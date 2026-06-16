@@ -1,0 +1,178 @@
+import type { FeatureContext, FeatureModule } from '../../core/types';
+
+import { normalizeHighlightedWords } from '../../core/highlighted-words';
+
+const BRIDGE_SCRIPT_PATH = 'dist/content/linter-bridge.js';
+const TOGGLE_EVENT = 'babel-helper-linter-bridge-toggle';
+const CONFIG_EVENT = 'babel-helper-linter-bridge-config';
+const BRIDGE_SCRIPT_ATTR = 'data-babel-helper-linter-bridge';
+const AUTOFIX_REQUEST_EVENT = 'babel-helper-linter-autofix';
+const AUTOFIX_RESPONSE_EVENT = 'babel-helper-linter-autofix-response';
+const AUTOFIX_TIMEOUT_MS = 2000;
+
+function setBridgeEnabled(enabled: boolean): void {
+  window.dispatchEvent(
+    new CustomEvent(TOGGLE_EVENT, {
+      detail: {
+        enabled
+      }
+    })
+  );
+}
+
+function setBridgeConfig(ctx: Pick<FeatureContext, 'helper'>): void {
+  window.dispatchEvent(
+    new CustomEvent(CONFIG_EVENT, {
+      detail: {
+        highlightedWordsEnabled: ctx.helper?.settings?.highlightedWordsEnabled !== false,
+        highlightedWords: normalizeHighlightedWords(ctx.helper?.settings?.highlightedWords)
+      }
+    })
+  );
+}
+
+function injectBridge(): Promise<boolean> {
+  if (document.querySelector(`script[${BRIDGE_SCRIPT_ATTR}="true"]`)) {
+    return Promise.resolve(true);
+  }
+
+  const chromeApi = (globalThis as { chrome?: any }).chrome;
+  if (!chromeApi || !chromeApi.runtime || typeof chromeApi.runtime.getURL !== 'function') {
+    return Promise.resolve(false);
+  }
+
+  const root = document.documentElement || document.head || document.body;
+  if (!(root instanceof HTMLElement)) {
+    return Promise.resolve(false);
+  }
+
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.setAttribute(BRIDGE_SCRIPT_ATTR, 'true');
+    try {
+      script.src = chromeApi.runtime.getURL(BRIDGE_SCRIPT_PATH);
+    } catch (_error) {
+      script.remove();
+      resolve(false);
+      return;
+    }
+    script.async = false;
+    script.onload = () => {
+      resolve(true);
+    };
+    script.onerror = () => {
+      script.remove();
+      resolve(false);
+    };
+
+    root.appendChild(script);
+  });
+}
+
+export async function bootstrapCustomLinterBridge(
+  ctx: Pick<FeatureContext, 'helper'>
+): Promise<boolean> {
+  const ready = await injectBridge();
+  if (!ready) {
+    return false;
+  }
+
+  setBridgeConfig(ctx);
+  setBridgeEnabled(true);
+  return true;
+}
+
+export function requestAutoFix(scope: 'current' | 'all'): Promise<{ ok: boolean; [key: string]: unknown }> {
+  return new Promise((resolve) => {
+    let settled = false;
+
+    const handleResponse = (event: Event) => {
+      if (settled) {
+        return;
+      }
+
+      settled = true;
+      window.removeEventListener(AUTOFIX_RESPONSE_EVENT, handleResponse, true);
+      window.clearTimeout(timeoutId);
+      const detail = (event as CustomEvent).detail || {};
+      resolve(detail);
+    };
+
+    const timeoutId = window.setTimeout(() => {
+      if (settled) {
+        return;
+      }
+
+      settled = true;
+      window.removeEventListener(AUTOFIX_RESPONSE_EVENT, handleResponse, true);
+      resolve({ ok: false, reason: 'timeout' });
+    }, AUTOFIX_TIMEOUT_MS);
+
+    window.addEventListener(AUTOFIX_RESPONSE_EVENT, handleResponse, true);
+    window.dispatchEvent(
+      new CustomEvent(AUTOFIX_REQUEST_EVENT, {
+        detail: { scope }
+      })
+    );
+  });
+}
+
+export function createCustomLinterFeature(): FeatureModule {
+  let startPromise: Promise<boolean> | null = null;
+  let bridgeReady = false;
+
+  async function ensureBridgeReady(ctx: FeatureContext): Promise<boolean> {
+    if (!startPromise) {
+      startPromise = injectBridge();
+    }
+
+    const ready = await startPromise;
+    if (!ready) {
+      startPromise = null;
+      bridgeReady = false;
+      ctx.logger.warn('Custom linter bridge did not load');
+      return false;
+    }
+
+    bridgeReady = true;
+    return true;
+  }
+
+  return {
+    id: 'custom-linter',
+    start(ctx: FeatureContext) {
+      ctx.helper.requestAutoFix = requestAutoFix;
+    },
+    async onLoaded(ctx: FeatureContext) {
+      const ready = bridgeReady || (await ensureBridgeReady(ctx));
+      if (!ready) {
+        return;
+      }
+
+      setBridgeConfig(ctx);
+      setBridgeEnabled(true);
+    },
+    async activate(ctx: FeatureContext, reason: string) {
+      if (!bridgeReady) {
+        const ready = await ensureBridgeReady(ctx);
+        if (!ready) {
+          return;
+        }
+      }
+
+      ctx.helper.perf?.count?.('bridge.inject.enabled', { id: 'custom-linter', reason });
+      setBridgeConfig(ctx);
+      setBridgeEnabled(true);
+    },
+    deactivate() {
+      setBridgeEnabled(false);
+    },
+    stop(ctx: FeatureContext) {
+      bridgeReady = false;
+      setBridgeEnabled(false);
+      if (ctx.helper.requestAutoFix === requestAutoFix) {
+        delete ctx.helper.requestAutoFix;
+      }
+    }
+  };
+}
