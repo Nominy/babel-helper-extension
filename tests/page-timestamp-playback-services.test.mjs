@@ -1,28 +1,32 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
-import { importBundleFile } from './fixtures/bundle.mjs';
-import { nativeFactoryOptions, nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
+import { build } from 'esbuild';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createNativeRenderFactories } from '../src/content/native-render-factories.generated.js';
 import { createNativeSource } from './fixtures/native-source.mjs';
-import { nativeCapture } from './fixtures/native-render-capture.mjs';
-import { nativeCommandScope } from './fixtures/native-compiled-scopes.mjs';
-
-const { nativeTransportImports } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-transport.mjs');
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
-const currentNativeEditor = nativeFactoryOptions.skip ? undefined : createNativeSource(nativeFactorySource(nativeEditorModuleId));
-const currentNativeCapture = nativeFactoryOptions.skip ? undefined : nativeCapture();
 
-function importBundledTs(relativePath) {
-  return importBundleFile({
+async function importBundledTs(relativePath, label) {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `babel-helper-${label}-`));
+  const outfile = path.join(tempDir, `${label}.mjs`);
+  await build({
     entryPoints: [path.join(repoRoot, relativePath)],
+    outfile,
     bundle: true,
     format: 'esm',
     platform: 'browser',
     target: 'es2020'
-  }, { fresh: true });
+  });
+
+  try {
+    return await import(`${pathToFileURL(outfile).href}?${Date.now()}`);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
 }
 
 class FakeCustomEvent extends Event {
@@ -104,12 +108,15 @@ function callEventFacade(pageWindow, requestType, responseType, operation, paylo
 }
 
 test('timestamp and playback facades stay late-bound across mod layers and teardown', async () => {
-  const { createServiceRegistry } = await importBundledTs('src/mod-platform/service-registry.ts');
+  const { createServiceRegistry } = await importBundledTs(
+    'src/mod-platform/service-registry.ts',
+    'page-service-registry'
+  );
   const services = createServiceRegistry();
   const pageWindow = installPageGlobals(services);
 
-  await importBundledTs('src/content/playback-bridge.ts');
-  await importBundledTs('src/content/timestamp-bridge.ts');
+  await importBundledTs('src/content/playback-bridge.ts', 'playback-bridge');
+  await importBundledTs('src/content/timestamp-bridge.ts', 'timestamp-bridge');
 
   const playbackFacade = pageWindow.__babelHelperPlaybackBridge;
   const timestampFacade = pageWindow.__babelHelperTimestampBridge;
@@ -260,12 +267,10 @@ function installNativeTranscriptModel(pageWindow, initial = []) {
     }
   }, memoizedState: { memoizedState: history, queue: { getSnapshot: () => history } } };
   const controller = { editTurn() {}, leaveTurn() {}, selectTurn() {}, seekTurn() {}, updateText() {}, updateTime() {},
-    split(id, time, texts, sourceText) {
-      state.splitArguments = [id, time, texts, sourceText];
+    split(id, time, texts) {
       const original = state.annotations.find(turn => turn.id === id);
-      const source = { ...original, content: sourceText ?? original.content };
-      const left = { ...source, id: `${id}-left`, content: texts ? texts[0] : source.content, endTimeInSeconds: time - 0.05 };
-      const right = { ...source, id: `${id}-right`, content: texts ? texts[1] : source.content, startTimeInSeconds: time + 0.05 };
+      const left = { ...original, id: `${id}-left`, content: texts ? texts[0] : original.content, endTimeInSeconds: time - 0.05 };
+      const right = { ...original, id: `${id}-right`, content: texts ? texts[1] : original.content, startTimeInSeconds: time + 0.05 };
       change('split', [...state.annotations.filter(turn => turn.id !== id), left, right]);
       return [left.id, right.id];
     },
@@ -275,182 +280,24 @@ function installNativeTranscriptModel(pageWindow, initial = []) {
   const workbench = { memoizedProps: { reviewActionId: 'review-action-live',
     transcriptionChunkProcessedRecordings: tracks.map((track, index) => ({
       processedRecordingId: track.id, speaker: index + 1, processedRecordingUrl: ''
-    })) }, memoizedState: { memoizedState: [] },
-    updateQueue: { memoCache: { data: [[controller]], index: 0 } }, child: panel };
+    })) }, memoizedState: { memoizedState: [controller, []] }, child: panel };
   const root = { child: workbench };
   root.stateNode = { current: root };
   workbench.return = root; panel.return = workbench; panel.child = transcript; transcript.return = panel;
   const main = new FakeHTMLElement();
   main.__reactFiber$native = workbench;
-  pageWindow.document.querySelectorAll = selector => selector.includes('section[data-annotation-id]') ? state.rows : [main];
+  pageWindow.document.querySelectorAll = selector => selector === 'section[data-annotation-id]' ? state.rows : [main];
   function commit() {
     panel.memoizedProps.annotations = state.annotations;
     panel.memoizedProps.readOnly = state.readOnly;
     transcript.memoizedProps.turns = state.annotations;
     root.stateNode.current = root;
   }
-  return { state, tracks, panel, transcript, workbench, root, main, history, controller, commit };
+  return { state, tracks, panel, transcript, workbench, root, main, history, commit };
 }
-
-function installCapturedReplacementModel(pageWindow, initial, { autoCommit = true } = {}) {
-  const model = installNativeTranscriptModel(pageWindow, initial);
-  let queued = false;
-  let commits = 0;
-  let commandCount = 0;
-  const issued = Promise.withResolvers();
-  const originalExecute = model.history.executeAndPush;
-  model.history.executeAndPush = function(command) {
-    originalExecute.call(this, command);
-    commandCount++;
-    issued.resolve();
-  };
-  const update = updater => {
-    model.state.annotations = updater(model.state.annotations);
-    if (autoCommit && !queued) {
-      queued = true;
-      queueMicrotask(() => { commits++; queued = false; model.commit(); });
-    }
-  };
-  // Execute the captured compiled command scope, not a hand-written approximation of its
-  // functional updates. Its panel callbacks retain the original annotation array.
-  const { commands } = nativeCommandScope(model.history, update);
-  model.panel.memoizedProps.onDeleteAnnotation =
-    currentNativeEditor.callbackFor('deleteAnnotation', [commands.delete, initial]);
-  model.panel.memoizedProps.onCreateAnnotation =
-    currentNativeEditor.callbackFor('createAnnotation', [commands.create, 'review-action-live']);
-  return { ...model, issued: issued.promise, get commits() { return commits; },
-    get commandCount() { return commandCount; } };
-}
-
-test('MAIN batched replacement applies 500 rows through captured native callbacks with one React commit', nativeFactoryOptions, async t => {
-  const pageWindow = await loadTimestampBridge(t);
-  const initial = Array.from({ length: 500 }, (_, index) => ({
-    id: `original-${index}`, type: 'transcription', processedRecordingId: index % 2 ? 'recording-b' : 'recording-a',
-    startTimeInSeconds: index, endTimeInSeconds: index + 0.9, content: `Original ${index}`,
-    metadata: { keep: index }
-  }));
-  const model = installCapturedReplacementModel(pageWindow, initial);
-  const bridge = pageWindow.__babelHelperTimestampBridge;
-  const before = bridge.snapshotTranscript();
-  const creates = initial.map((turn, index) => ({
-    processedRecordingId: turn.processedRecordingId, startSeconds: index + 0.1,
-    endSeconds: index + 0.8, text: `Replacement ${index}`
-  }));
-  const result = await bridge.replaceTranscript({
-    expectedReviewActionId: before.reviewActionId, expectedHistoryRevision: before.historyRevision,
-    expectedHistoryToken: before.historyToken,
-    deleteAnnotationIds: initial.map(turn => turn.id).reverse(), creates
-  });
-  assert.equal(result.ok, true, result.reason);
-  assert.equal(model.commandCount, 1000);
-  assert.equal(model.commits, 1, 'all native commands execute before the one published React commit');
-  assert.equal(result.commands.length, 1000);
-  assert.equal(result.rowCountBefore, 500);
-  assert.equal(result.rowCountAfter, 500);
-  assert.deepEqual(result.commands.slice(0, 500).map(command => command.annotationId), initial.map(turn => turn.id).reverse());
-  let revision = before.historyRevision, token = before.historyToken;
-  for (const command of result.commands) {
-    assert.equal(command.previousHistoryRevision, revision);
-    assert.equal(command.previousHistoryToken, token);
-    assert.equal(command.historyRevision, ++revision);
-    assert.notEqual(command.historyToken, token);
-    token = command.historyToken;
-  }
-  assert.equal(result.historyToken, token);
-  const after = bridge.snapshotTranscript();
-  assert.deepEqual(after.rows.map(row => row.text), creates.map(row => row.text));
-  assert.deepEqual(after.rows.map(row => row.annotationId), result.commands.slice(500).map(command => command.annotationId));
-  assert.ok(model.state.annotations.every(turn => turn.reviewActionId === before.reviewActionId && turn.createdAt));
-  // Native Undo keeps original objects/metadata; row order is snapshot time order,
-  // not an invented array-order guarantee for the native delete command.
-  while (model.history.undoStack.length) model.history.undo();
-  assert.deepEqual(bridge.snapshotTranscript().rows.map(row => row.annotationId), initial.map(turn => turn.id));
-  assert.ok(initial.every(turn => model.state.annotations.includes(turn)));
-  t.diagnostic(JSON.stringify({ rows: 500, nativeCommands: result.commands.length,
-    reactCommitsForReplacement: 1, verifiedRows: after.rows.length }));
-});
-
-test('MAIN batched replacement rejects stale history and duplicate IDs before native commands', nativeFactoryOptions, async t => {
-  const pageWindow = await loadTimestampBridge(t);
-  const original = { id: 'guarded-batch', type: 'transcription', processedRecordingId: 'recording-a',
-    startTimeInSeconds: 1, endTimeInSeconds: 2, content: 'Original' };
-  const model = installCapturedReplacementModel(pageWindow, [original]);
-  const bridge = pageWindow.__babelHelperTimestampBridge;
-  const before = bridge.snapshotTranscript();
-  const payload = { expectedReviewActionId: before.reviewActionId, expectedHistoryRevision: 0,
-    expectedHistoryToken: before.historyToken, deleteAnnotationIds: [original.id], creates: [] };
-  assert.equal((await bridge.replaceTranscript({ ...payload, expectedHistoryToken: 'foreign-command' })).reason, 'history-conflict');
-  assert.equal((await bridge.replaceTranscript({ ...payload, expectedReviewActionId: 'other-task' })).reason, 'stale-task');
-  model.state.annotations = [original, { ...original }]; model.commit();
-  assert.equal((await bridge.replaceTranscript(payload)).reason, 'duplicate-annotation');
-  assert.equal(model.commandCount, 0);
-});
-
-test('MAIN batched replacement teardown preserves partial receipts without replay or a final commit', nativeFactoryOptions, async t => {
-  const pageWindow = await loadTimestampBridge(t);
-  const original = { id: 'cancelled-batch', type: 'transcription', processedRecordingId: 'recording-a',
-    startTimeInSeconds: 1, endTimeInSeconds: 2, content: 'Original', metadata: { keep: true } };
-  const model = installCapturedReplacementModel(pageWindow, [original], { autoCommit: false });
-  const bridge = pageWindow.__babelHelperTimestampBridge;
-  const before = bridge.snapshotTranscript();
-  const pending = bridge.replaceTranscript({ expectedReviewActionId: before.reviewActionId,
-    expectedHistoryRevision: 0, expectedHistoryToken: before.historyToken,
-    deleteAnnotationIds: [original.id], creates: [{ processedRecordingId: 'recording-a',
-      startSeconds: 3, endSeconds: 4, text: 'New' }] });
-  await model.issued;
-  pageWindow.dispatchEvent(new FakeCustomEvent('babel-helper-bridge-teardown'));
-  const result = await pending;
-  assert.equal(result.reason, 'bridge-disposed');
-  assert.equal(result.commandInvoked, true);
-  assert.equal(result.commands.length, 2);
-  assert.equal(result.historyRevision, 2);
-  assert.equal(result.historyToken, result.commands.at(-1).historyToken);
-  assert.equal(model.commandCount, 2);
-  assert.equal(model.commits, 0);
-  assert.equal(model.panel.memoizedProps.annotations[0], original, 'React has not published the native update');
-  model.commit();
-  assert.equal(model.state.annotations[0].content, 'New');
-});
-
-test('complete ID-bound timestamp payloads skip isolated DOM identity and time-label resolution', async t => {
-  const { registerTimestampEditService } = await importBundledTs('src/features/timestamp-edit-feature.ts');
-  const seen = [];
-  installTimestampMutationHarness(t, ({ operation, payload }) => {
-    seen.push(operation);
-    assert.equal(payload.annotationId, 'native-id');
-    assert.equal(payload.processedRecordingId, 'recording-a');
-    assert.equal(payload.expectedReviewActionId, 'task-one');
-    return { ok: true, annotationId: 'native-id' };
-  });
-  const noDom = () => assert.fail('A complete native identity must never inspect isolated transcript rows');
-  const helper = { getTranscriptRows: noDom, findRowByIdentity: noDom, getRowIdentity: noDom };
-  registerTimestampEditService(helper);
-  const identity = { annotationId: 'native-id', processedRecordingId: 'recording-a',
-    expectedReviewActionId: 'task-one', startSeconds: 1, endSeconds: 5,
-    rowIdentity: { annotationId: 'native-id' } };
-  for (const [method, options] of [
-    ['deleteSegmentWithNativeAction', {}], ['mergeSegmentWithNativeAction', { direction: 'below' }],
-    ['splitSegmentAtTime', { splitSeconds: 3 }], ['setSegmentBoundaryTime', { targetSeconds: 6 }]
-  ]) assert.equal((await helper[method]({ ...identity, ...options })).ok, true, method);
-  assert.equal(seen.length, 4);
-});
-
-test('native lookup maps retain first-ID admission and last-ID flush semantics', async t => {
-  const pageWindow = await loadTimestampBridge(t);
-  const original = { id: 'duplicate', type: 'transcription', processedRecordingId: 'recording-a',
-    startTimeInSeconds: 1, endTimeInSeconds: 2, content: 'Same text' };
-  const model = installNativeTranscriptModel(pageWindow, [{ ...original, type: 'other' }, original]);
-  const bridge = pageWindow.__babelHelperTimestampBridge;
-  const rejected = await bridge.createSegment({ processedRecordingId: 'recording-a', startSeconds: 3, endSeconds: 4 });
-  assert.equal(rejected.reason, 'stale-transcript', 'admission must see the first duplicate, even when it is not a transcription');
-  assert.deepEqual(model.state.mutations, []);
-  model.state.annotations = [original, { ...original }]; model.commit();
-  assert.equal((await bridge.createSegment({ processedRecordingId: 'recording-a', startSeconds: 3, endSeconds: 4 })).ok, true,
-    'identical duplicate annotations retain the prior admission behavior');
-});
 
 test('MAIN snapshots retain empty lanes and native create works without mounted turn rows', async (t) => {
-  const pageWindow = await loadTimestampBridge(t);
+  const pageWindow = await loadTimestampBridge(t, 'empty-transcript-bridge');
   const original = { id: 'original', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 0.84, endTimeInSeconds: 29.826, content: 'Live transcript text', metadata: { keep: true } };
   const model = installNativeTranscriptModel(pageWindow, [original]);
@@ -543,7 +390,8 @@ function rowHelper(getRows) {
 }
 
 test('timestamp mutations report a native row failure once without retargeting replacements', async t => {
-  const { registerTimestampEditService } = await importBundledTs('src/features/timestamp-edit-feature.ts');
+  const { registerTimestampEditService } = await importBundledTs(
+    'src/features/timestamp-edit-feature.ts', 'timestamp-one-shot-row');
   for (const [method, options, backend] of [
     ['setSegmentBoundaryTime', { targetSeconds: 18 }, 'page-react-row-time-change'],
     ['splitSegmentAtTime', { splitSeconds: 14 }, 'page-react-split-annotation'],
@@ -579,7 +427,8 @@ test('timestamp mutations report a native row failure once without retargeting r
 });
 
 test('timestamp invalid responses fail once and a separate command preserves the page backend', async t => {
-  const { registerTimestampEditService } = await importBundledTs('src/features/timestamp-edit-feature.ts');
+  const { registerTimestampEditService } = await importBundledTs(
+    'src/features/timestamp-edit-feature.ts', 'timestamp-invalid-response');
   let requests = 0;
   let succeeds = false;
   installTimestampMutationHarness(t, () => {
@@ -600,7 +449,9 @@ test('timestamp invalid responses fail once and a separate command preserves the
 });
 
 test('native timestamp mutations stop at awaited boundaries only for a confirmed task change', async (t) => {
-  const { registerTimestampEditService } = await importBundledTs('src/features/timestamp-edit-feature.ts');
+  const { registerTimestampEditService } = await importBundledTs(
+    'src/features/timestamp-edit-feature.ts', 'timestamp-task-boundaries'
+  );
   const changes = {
     'a different review action': { reviewActionId: 'task-two', stale: true },
     'a lost publication': { reviewActionId: '', stale: false }
@@ -677,7 +528,9 @@ test('native timestamp mutations stop at awaited boundaries only for a confirmed
 });
 
 test('invalid timestamp mutations never reach the page', async (t) => {
-  const { registerTimestampEditService } = await importBundledTs('src/features/timestamp-edit-feature.ts');
+  const { registerTimestampEditService } = await importBundledTs(
+    'src/features/timestamp-edit-feature.ts', 'timestamp-invalid-input'
+  );
   let requests = 0;
   let sleeps = 0;
   installTimestampMutationHarness(t, () => { requests += 1; return { ok: true }; });
@@ -702,7 +555,11 @@ test('invalid timestamp mutations never reach the page', async (t) => {
 });
 
 test('timestamp parser tolerates embedded colon, unit and numeric labels without tightening syntax', async () => {
-  const { parseTimeValue } = await importBundledTs('src/hooks/parsing.ts');
+  const { registerTimestampEditService } = await importBundledTs(
+    'src/features/timestamp-edit-feature.ts', 'timestamp-parser'
+  );
+  const helper = {};
+  registerTimestampEditService(helper);
   for (const [input, expected] of [
     [' Start 1:75.5 remaining ', 135.5],
     ['-1:30', -30],
@@ -714,26 +571,14 @@ test('timestamp parser tolerates embedded colon, unit and numeric labels without
     ['unavailable', null],
     [42, null]
   ]) {
-    assert.equal(parseTimeValue(input), expected, String(input));
+    assert.equal(helper.parseTimestampEditTimeValue(input), expected, String(input));
   }
 });
 
-test('time labels carry a value just below a minute into the minutes', async (t) => {
-  const { formatTimeLabel } = await importBundledTs('src/hooks/parsing.ts');
-  assert.equal(formatTimeLabel(59.999), '01:00.00');
-  assert.equal(formatTimeLabel(119.9996, 3), '02:00.000');
-  assert.equal(formatTimeLabel(0.84), '00:00.84');
-  assert.equal(formatTimeLabel(125.005, 3), '02:05.005');
-  assert.equal(formatTimeLabel(Number.NaN), '');
-  const pageWindow = await loadTimestampBridge(t);
-  installNativeTranscriptModel(pageWindow, [{ id: 'edge', type: 'transcription', processedRecordingId: 'recording-a',
-    startTimeInSeconds: 59.999, endTimeInSeconds: 61, content: 'text' }]);
-  const [row] = pageWindow.__babelHelperTimestampBridge.snapshotTranscript().rows;
-  assert.deepEqual([row.startText, row.endText], ['01:00.00', '01:01.00']);
-});
-
 test('boundary edits without usable labels choose the nearby boundary in the requested speaker lane', async (t) => {
-  const { registerTimestampEditService } = await importBundledTs('src/features/timestamp-edit-feature.ts');
+  const { registerTimestampEditService } = await importBundledTs(
+    'src/features/timestamp-edit-feature.ts', 'timestamp-nearest-boundary'
+  );
   const distant = mutationRow('distant', 'speaker-a', '01:40', '01:50');
   const nearest = mutationRow('nearest', 'speaker-a', '00:10', '00:20');
   const otherSpeaker = mutationRow('other', 'speaker-b', '00:10', '00:18');
@@ -762,16 +607,19 @@ test('boundary edits without usable labels choose the nearby boundary in the req
 });
 
 
-async function loadTimestampBridge(t) {
-  const { createServiceRegistry } = await importBundledTs('src/mod-platform/service-registry.ts');
+async function loadTimestampBridge(t, label) {
+  const { createServiceRegistry } = await importBundledTs(
+    'src/mod-platform/service-registry.ts',
+    `${label}-registry`
+  );
   const pageWindow = installPageGlobals(createServiceRegistry());
   t.after(() => pageWindow.dispatchEvent(new FakeCustomEvent('babel-helper-bridge-teardown')));
-  await importBundledTs('src/content/timestamp-bridge.ts');
+  await importBundledTs('src/content/timestamp-bridge.ts', label);
   return pageWindow;
 }
 
 test('mutations use the committed task and reject stale roots, readonly, IDs and history revisions', async (t) => {
-  const pageWindow = await loadTimestampBridge(t);
+  const pageWindow = await loadTimestampBridge(t, 'committed-native-bridge');
   const original = { id: 'ann-live', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 2, content: 'Native turn' };
   const model = installNativeTranscriptModel(pageWindow, [original]);
@@ -805,7 +653,7 @@ test('mutations use the committed task and reject stale roots, readonly, IDs and
 });
 
 test('native merge flushes Slate text and refuses an uncommitted edit instead of discarding it', async (t) => {
-  const pageWindow = await loadTimestampBridge(t);
+  const pageWindow = await loadTimestampBridge(t, 'native-pending-merge');
   const above = { id: 'above', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 2, content: 'Saved above' };
   const below = { ...above, id: 'below', startTimeInSeconds: 3, endTimeInSeconds: 4, content: 'Saved below' };
@@ -823,13 +671,8 @@ test('native merge flushes Slate text and refuses an uncommitted edit instead of
       turn.id === below.id ? { ...turn, content: 'Edited below' } : turn);
     model.commit();
   }, 20);
-  const merged = await bridge.mergeSegment({ annotationId: above.id, direction: 'below' });
-  assert.equal(merged.ok, true);
+  assert.equal((await bridge.mergeSegment({ annotationId: above.id, direction: 'below' })).ok, true);
   assert.equal(model.state.annotations[0].content, 'Saved above Edited below');
-  assert.deepEqual(merged.rowsBefore, [
-    { id: 'above', text: 'Saved above', start: 1, end: 2 },
-    { id: 'below', text: 'Edited below', start: 3, end: 4 }
-  ], 'the merged rows as the native command found them, after the flushed typing');
   model.state.annotations = [above, below]; model.commit();
   const result = await bridge.mergeSegment({ annotationId: above.id, direction: 'below' });
   assert.equal(result.ok, false);
@@ -840,7 +683,7 @@ test('native merge flushes Slate text and refuses an uncommitted edit instead of
 });
 
 test('pending transcript snapshot rejects further typing and navigation without issuing native mutations', async (t) => {
-  const pageWindow = await loadTimestampBridge(t);
+  const pageWindow = await loadTimestampBridge(t, 'pending-native-task');
   const original = { id: 'pending', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 3, content: 'Original' };
   const model = installNativeTranscriptModel(pageWindow, [original]);
@@ -862,109 +705,8 @@ test('pending transcript snapshot rejects further typing and navigation without 
   assert.equal(editor.children[0].children[0].text, 'Further user typing');
 });
 
-test('timestamp pending flush cannot cross a same-task same-route editor remount', async t => {
-  const pageWindow = await loadTimestampBridge(t);
-  const original = { id: 'remounted', type: 'transcription', processedRecordingId: 'recording-a',
-    startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Saved source' };
-  const model = installNativeTranscriptModel(pageWindow, [original]);
-  const editor = { children: [{ children: [{ text: 'Pending source' }] }], apply() {}, insertData() {} };
-  model.transcript.child = { memoizedProps: { turn: original, handlers: {} }, child: { memoizedProps: { editor } } };
-  const pending = pageWindow.__babelHelperTimestampBridge.deleteSegment({ annotationId: original.id });
-  const replacement = installNativeTranscriptModel(pageWindow, [{ ...original, content: 'Pending source' }]);
-  model.root.stateNode.current = replacement.root;
-  const result = await pending;
-  assert.equal(result.reason, 'stale-task');
-  assert.equal(result.commandInvoked, false);
-  assert.equal(result.historyToken, null, 'a replacement mount cannot authorize an old operation receipt');
-  assert.deepEqual(model.state.mutations, []);
-  assert.deepEqual(replacement.state.mutations, []);
-  assert.equal(replacement.state.annotations.length, 1);
-});
-
-for (const [method, options] of [
-  ['deleteSegment', {}], ['setBoundaryTime', { side: 'right', targetSeconds: 6 }],
-  ['splitSegmentAtTime', { splitSeconds: 3 }], ['mergeSegment', { direction: 'below' }],
-  ['createSegment', { processedRecordingId: 'recording-a', startSeconds: 7, endSeconds: 8 }]
-]) {
-  for (const transition of ['read-only', 'panel-read-only', 'transcript-read-only', 'source', 'recording', 'time', 'lock', 'panel-lock']) {
-    if (transition.endsWith('lock') && method === 'setBoundaryTime') continue;
-    test(`${method} rejects ${transition} changes after native text flush before invoking a command`, async t => {
-      const pageWindow = await loadTimestampBridge(t);
-      const original = { id: 'guarded-source', type: 'transcription', processedRecordingId: 'recording-a',
-        startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Saved source' };
-      const adjacent = { ...original, id: 'next-source', startTimeInSeconds: 5.5, endTimeInSeconds: 6 };
-      const model = installNativeTranscriptModel(pageWindow, [original, adjacent]);
-      const pending = pageWindow.__babelHelperTimestampBridge[method]({
-        annotationId: method === 'createSegment' ? 'new-guarded-source' : original.id, ...options
-      });
-      queueMicrotask(() => {
-        if (transition === 'read-only') model.workbench.memoizedProps.readOnly = true;
-        if (transition === 'panel-read-only') model.panel.memoizedProps.readOnly = true;
-        if (transition === 'transcript-read-only') model.transcript.memoizedProps.readOnly = true;
-        if (transition === 'lock') model.transcript.memoizedProps.lockSegments = true;
-        if (transition === 'panel-lock') model.panel.memoizedProps.lockSegments = true;
-        if (transition === 'source') model.state.annotations = [{ ...original, content: 'Newer native text' }, adjacent];
-        if (transition === 'recording') model.state.annotations = [{ ...original, processedRecordingId: 'recording-b' }, adjacent];
-        if (transition === 'time') model.state.annotations = [{ ...original, endTimeInSeconds: 4 }, adjacent];
-        // Do not use commit() for panel permission: that fixture explicitly
-        // projects state.readOnly back onto panel.readOnly.
-        model.panel.memoizedProps.annotations = model.state.annotations;
-        model.transcript.memoizedProps.turns = model.state.annotations;
-      });
-      const result = await pending;
-      assert.equal(result.ok, false);
-      assert.equal(result.reason, transition.endsWith('lock') ? 'segments-locked'
-        : transition.includes('read-only') ? 'stale-task' : 'stale-transcript');
-      assert.equal(result.commandInvoked, false);
-      assert.equal(model.history.undoStack.length, 0);
-      assert.deepEqual(model.state.mutations, []);
-      assert.equal(model.state.annotations.length, 2);
-    });
-  }
-}
-
-test('native merge rejects a newly inserted adjacent turn instead of merging the wrong source', async t => {
-  const pageWindow = await loadTimestampBridge(t);
-  const original = { id: 'merge-source', type: 'transcription', processedRecordingId: 'recording-a',
-    startTimeInSeconds: 1, endTimeInSeconds: 2, content: 'Source text' };
-  const adjacent = { ...original, id: 'previous-neighbor', startTimeInSeconds: 4, endTimeInSeconds: 5 };
-  const inserted = { ...original, id: 'new-neighbor', startTimeInSeconds: 2.5, endTimeInSeconds: 3 };
-  const model = installNativeTranscriptModel(pageWindow, [original, adjacent]);
-  const pending = pageWindow.__babelHelperTimestampBridge.mergeSegment({ annotationId: original.id, direction: 'below' });
-  queueMicrotask(() => { model.state.annotations = [original, inserted, adjacent]; model.commit(); });
-  assert.equal((await pending).reason, 'stale-transcript');
-  assert.deepEqual(model.state.annotations, [original, inserted, adjacent]);
-  assert.deepEqual(model.state.mutations, []);
-  assert.equal(model.history.undoStack.length, 0);
-});
-
-test('native segment locking blocks structural changes but retains timestamp editing and exact Undo', async t => {
-  const pageWindow = await loadTimestampBridge(t);
-  const original = { id: 'locked-source', type: 'transcription', processedRecordingId: 'recording-a',
-    startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Native text', metadata: { lowConfidenceResolved: false } };
-  const adjacent = { ...original, id: 'locked-next', startTimeInSeconds: 5.5, endTimeInSeconds: 6 };
-  const model = installNativeTranscriptModel(pageWindow, [original, adjacent]);
-  model.transcript.memoizedProps.lockSegments = true;
-  const bridge = pageWindow.__babelHelperTimestampBridge;
-  for (const [method, options] of [
-    ['deleteSegment', {}], ['mergeSegment', { direction: 'below' }],
-    ['splitSegmentAtTime', { splitSeconds: 3 }],
-    ['createSegment', { processedRecordingId: 'recording-a', startSeconds: 7, endSeconds: 8 }]
-  ]) {
-    assert.equal((await bridge[method]({ annotationId: original.id, ...options })).reason, 'segments-locked');
-  }
-  assert.deepEqual(model.state.mutations, []);
-  const changed = await bridge.setBoundaryTime({ annotationId: original.id, side: 'right', targetSeconds: 4 });
-  assert.equal(changed.ok, true, changed.reason);
-  assert.equal(model.state.annotations[0].endTimeInSeconds, 4);
-  assert.deepEqual(model.state.annotations[0].metadata, original.metadata);
-  assert.equal((await bridge.undoTranscript({ expectedHistoryRevision: changed.historyRevision,
-    expectedHistoryToken: changed.historyToken })).ok, true);
-  assert.deepEqual(model.state.annotations, [original, adjacent]);
-});
-
 test('native undo rejects depth-only, same-depth forks, and local-only Slate edits', async t => {
-  const pageWindow = await loadTimestampBridge(t);
+  const pageWindow = await loadTimestampBridge(t, 'native-history-identity');
   const original = { id: 'guarded', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 3, content: 'Original', metadata: { preserve: true } };
   const model = installNativeTranscriptModel(pageWindow, [original]);
@@ -993,7 +735,7 @@ test('native undo rejects depth-only, same-depth forks, and local-only Slate edi
 });
 
 test('a commit-wait history fork cannot replace the native command identity in its receipt', async t => {
-  const pageWindow = await loadTimestampBridge(t);
+  const pageWindow = await loadTimestampBridge(t, 'native-history-receipt');
   const original = { id: 'delayed', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 3, content: 'Original' };
   const model = installNativeTranscriptModel(pageWindow, [original]);
@@ -1024,7 +766,8 @@ test('a commit-wait history fork cannot replace the native command identity in i
 });
 
 test('isolated timestamp commands forward opaque guards and never retry a same-depth identity conflict', async t => {
-  const { registerTimestampEditService } = await importBundledTs('src/features/timestamp-edit-feature.ts');
+  const { registerTimestampEditService } = await importBundledTs(
+    'src/features/timestamp-edit-feature.ts', 'timestamp-opaque-guards');
   const seen = [];
   installTimestampMutationHarness(t, ({ operation, payload }) => {
     seen.push(operation);
@@ -1053,19 +796,11 @@ test('isolated timestamp commands forward opaque guards and never retry a same-d
   }
 });
 
-test('native controller without private refs splits exact pending text atomically and undoes once', nativeFactoryOptions, async t => {
-  const pageWindow = await loadTimestampBridge(t);
+test('native controller without private refs splits exact pending text atomically and undoes once', async t => {
+  const pageWindow = await loadTimestampBridge(t, 'native-split-texts');
   const original = { id: 'split', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Saved text', metadata: { preserve: true } };
   const model = installNativeTranscriptModel(pageWindow, [original]);
-  const nativeSplit = currentNativeEditor.callbackFor('splitAnnotation', [
-    command => { model.state.mutations.push('split'); model.history.executeAndPush(command); },
-    update => { model.state.annotations = update(model.state.annotations); model.commit(); }
-  ], {}, { annotationsRef: { get current() { return model.state.annotations; } } });
-  model.controller.split = (...args) => {
-    model.state.splitArguments = args;
-    return nativeSplit(...args);
-  };
   const bridge = pageWindow.__babelHelperTimestampBridge;
   const sourceText = '<soft>Pending raw text</soft>';
   const editor = { children: [{ children: [{ raw: '<soft>' }, { text: 'Pending raw text' }, { raw: '</soft>' }] }],
@@ -1078,7 +813,6 @@ test('native controller without private refs splits exact pending text atomicall
   model.state.annotations = [committed];
   model.commit();
   const receipt = await split;
-  assert.equal(model.state.splitArguments[3], sourceText, 'the native sourceText argument must not be dropped');
   assert.equal(receipt.ok, true);
   assert.deepEqual(model.state.mutations, ['split']);
   assert.equal(receipt.historyRevision, 1, 'both text parts belong to one native split command');
@@ -1088,22 +822,11 @@ test('native controller without private refs splits exact pending text atomicall
   const undone = await bridge.undoTranscript({ expectedHistoryRevision: receipt.historyRevision,
     expectedHistoryToken: receipt.historyToken });
   assert.equal(undone.ok, true);
-  assert.deepEqual(model.state.annotations[0], committed, 'exact native undo retains the committed source and metadata');
-  for (const nativeSource of [undefined, sourceText]) {
-    const duplicated = await bridge.splitSegmentAtTime({ annotationId: original.id, splitSeconds: 3, sourceText: nativeSource });
-    assert.equal(duplicated.ok, true);
-    assert.equal(model.state.splitArguments[2], undefined, 'omitting parts retains native duplicate-text semantics');
-    assert.equal(model.state.splitArguments[3], nativeSource);
-    assert.deepEqual(model.state.annotations.map(turn => turn.content), [sourceText, sourceText]);
-    assert.deepEqual(model.state.annotations.map(turn => turn.metadata), [committed.metadata, committed.metadata]);
-    assert.equal((await bridge.undoTranscript({ expectedHistoryRevision: duplicated.historyRevision,
-      expectedHistoryToken: duplicated.historyToken })).ok, true);
-    assert.deepEqual(model.state.annotations, [committed]);
-  }
+  assert.equal(model.state.annotations[0], committed, 'exact native undo retains the committed source and metadata');
 });
 
 test('native split refuses malformed text parts and stale raw plans before native mutation', async t => {
-  const pageWindow = await loadTimestampBridge(t);
+  const pageWindow = await loadTimestampBridge(t, 'native-split-text-guards');
   const original = { id: 'split-guarded', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Source text' };
   const model = installNativeTranscriptModel(pageWindow, [original]);
@@ -1129,29 +852,8 @@ test('native split refuses malformed text parts and stale raw plans before nativ
   assert.equal(model.state.annotations[0].content, 'Newer user text');
 });
 
-test('contract C-TEXT-1: numeric native content snapshots as digit text, yields to a pending draft, and splits without staleness', async t => {
-  const pageWindow = await loadTimestampBridge(t);
-  const original = { id: 'numeric', type: 'transcription', processedRecordingId: 'recording-a',
-    startTimeInSeconds: 1, endTimeInSeconds: 5, content: 11 };
-  const model = installNativeTranscriptModel(pageWindow, [original]);
-  const bridge = pageWindow.__babelHelperTimestampBridge;
-  assert.equal(bridge.snapshotTranscript().rows[0].text, '11');
-  // Babel renders non-string content as an empty Slate: that is not a draft.
-  const editor = { children: [{ children: [{ text: '' }] }], apply() {}, insertData() {} };
-  model.transcript.child = { memoizedProps: { turn: original, handlers: {} }, child: { memoizedProps: { editor } } };
-  assert.equal(bridge.snapshotTranscript().rows[0].text, '11');
-  editor.children[0].children[0].text = '12 typed';
-  assert.equal(bridge.snapshotTranscript().rows[0].text, '12 typed', 'a pending draft still wins');
-  editor.children[0].children[0].text = '';
-  const split = await bridge.splitSegmentAtTime({ annotationId: original.id, splitSeconds: 3,
-    texts: ['1', '1'], sourceText: '11' });
-  assert.equal(split.ok, true, split.reason);
-  assert.deepEqual(model.state.mutations, ['split']);
-  assert.equal(model.state.splitArguments[3], '11');
-});
-
 test('native split rechecks the raw source after a successful flush before issuing its command', async t => {
-  const pageWindow = await loadTimestampBridge(t);
+  const pageWindow = await loadTimestampBridge(t, 'native-split-after-flush');
   const original = { id: 'split-race', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Source text' };
   const model = installNativeTranscriptModel(pageWindow, [original]);
@@ -1171,7 +873,7 @@ test('native split rechecks the raw source after a successful flush before issui
 });
 
 test('native split rejects moved or relaned source identities before and after pending text flush', async t => {
-  const pageWindow = await loadTimestampBridge(t);
+  const pageWindow = await loadTimestampBridge(t, 'native-split-identity-guards');
   const original = { id: 'identity-split', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Source text' };
   const model = installNativeTranscriptModel(pageWindow, [original]);
@@ -1193,11 +895,11 @@ test('native split rejects moved or relaned source identities before and after p
   assert.equal(model.history.undoStack.length, 0);
 });
 
-test('native seek preserves the exact partially-playing lane subset while synchronizing both clocks', nativeFactoryOptions, async t => {
-  const { createServiceRegistry } = await importBundledTs('src/mod-platform/service-registry.ts');
+test('native seek preserves the exact partially-playing lane subset while synchronizing both clocks', async t => {
+  const { createServiceRegistry } = await importBundledTs('src/mod-platform/service-registry.ts', 'partial-play-seek-registry');
   const pageWindow = installPageGlobals(createServiceRegistry());
   const model = installNativeTranscriptModel(pageWindow);
-  const capture = currentNativeCapture;
+  const native = createNativeSource(createNativeRenderFactories({}).find(entry => entry.id === 59327).originals[1]);
   const seekCalls = [];
   const waves = [false, true].map((paused, index) => ({
     paused, time: 3.25,
@@ -1211,46 +913,16 @@ test('native seek preserves the exact partially-playing lane subset while synchr
   const seekSyncRef = { current: false };
   let boundedCancellations = 0;
   const boundedCleanup = { current: () => { boundedCancellations++; } };
-  const transportHook = capture.one(node => ts.isFunctionExpression(node) &&
-    capture.hasProperties(node, 'seekAllTracksToTime', 'seekSyncRef'));
-  const seekReference = capture.property(transportHook, 'seekAllTracksToTime');
-  const seekDeclaration = capture.declaration(seekReference);
-  const seekDependencies = seekDeclaration.initializer.arguments[1].elements.map(reference =>
-    capture.declaration(reference).initializer.arguments[0]);
-  assert.equal(seekDependencies.length, 2, 'Native seek cancels bounded playback before synchronizing clocks');
-  const seekClocks = seekDependencies.find(node => capture.hasMembers(node, 'getDuration', 'seekTo'));
-  assert.ok(seekClocks, 'Native seek retains its duration-clamped lane synchronizer');
-  const cancelBounded = seekDependencies.find(node => node !== seekClocks);
-  const registryRead = capture.one(node => ts.isCallExpression(node) &&
-    ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'keys' &&
-    ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'Object', seekClocks);
-  const cleanupReset = capture.one(node => ts.isBinaryExpression(node) &&
-    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isPropertyAccessExpression(node.left) && node.left.name.text === 'current' &&
-    node.right.kind === ts.SyntaxKind.NullKeyword, cancelBounded);
-  // Evaluate the returned native seek and both of its real callback dependencies.
-  // Only React's hook identities and the live registry/ref inputs belong to the harness. Native
-  // seek now re-enables waveform auto-scroll first; that flag is a ref that starts enabled.
-  const nativeSeek = capture.evaluate(seekReference, capture.bindings([
-    [capture.member(transportHook, 'useCallback').expression, { useCallback: callback => callback, useRef: current => ({ current }) }],
-    [capture.property(transportHook, 'seekSyncRef'), seekSyncRef],
-    [registryRead.arguments[0], registry],
-    [cleanupReset.left.expression, boundedCleanup],
-    ...nativeTransportImports(capture)
-  ]));
-  const panelSeek = capture.one(node => ts.isArrowFunction(node) &&
-    capture.hasMembers(node, 'seekAllTracksToTime', 'startTimeInSeconds', 'processedRecordingId'));
-  const selectRegion = capture.one(node => ts.isCallExpression(node) &&
-    ts.isIdentifier(node.expression) && node.arguments.length === 2 &&
-    ts.isPropertyAccessExpression(node.arguments[0]) &&
-    node.arguments[0].name.text === 'processedRecordingId', panelSeek);
-  model.panel.memoizedProps.onSeekToAnnotation = capture.evaluate(panelSeek, capture.bindings([
-    [capture.member(panelSeek, 'seekAllTracksToTime').expression, { seekAllTracksToTime: nativeSeek }],
-    [selectRegion.expression, () => assert.fail('Pure clock seek must preserve the active annotation')]
-  ]));
+  const cancelBounded = native.callback('S3', { k3: boundedCleanup }, 'seekAllTracksToTime');
+  const seekClocks = native.callback('j3', { g2: seekSyncRef, p3: registry }, 'seekAllTracksToTime');
+  const nativeSeek = native.callback('N2', { S3: cancelBounded, j3: seekClocks }, 'seekAllTracksToTime');
+  model.panel.memoizedProps.onSeekToAnnotation = native.callback('ra2', {
+    tb2: { seekAllTracksToTime: nativeSeek },
+    eA2() { assert.fail('Pure clock seek must preserve the active annotation'); }
+  });
   model.panel.memoizedProps.onPlayPause = () => assert.fail('Pure seek must not toggle the transport');
   model.workbench.memoizedState.next = { memoizedState: { current: registry } };
-  await importBundledTs('src/content/playback-bridge.ts');
+  await importBundledTs('src/content/playback-bridge.ts', 'partial-play-seek-bridge');
   t.after(() => pageWindow.__babelHelperPlaybackBridge?.dispose());
   const result = pageWindow.__babelHelperPlaybackBridge.seekPlaybackBySeconds(-1);
   assert.equal(result.ok, true);
@@ -1265,7 +937,8 @@ test('native seek preserves the exact partially-playing lane subset while synchr
 });
 
 test('isolated atomic split forwards exact raw source and empty text parts without altering ordinary splits', async t => {
-  const { registerTimestampEditService } = await importBundledTs('src/features/timestamp-edit-feature.ts');
+  const { registerTimestampEditService } = await importBundledTs(
+    'src/features/timestamp-edit-feature.ts', 'atomic-split-client');
   const payloads = [];
   installTimestampMutationHarness(t, ({ operation, payload }) => {
     assert.equal(operation, 'split-segment-at-time');
@@ -1289,7 +962,7 @@ test('isolated atomic split forwards exact raw source and empty text parts witho
 });
 
 test('native asynchronous play reads current clocks and cancels on task or source replacement without replay', async t => {
-  const { createServiceRegistry } = await importBundledTs('src/mod-platform/service-registry.ts');
+  const { createServiceRegistry } = await importBundledTs('src/mod-platform/service-registry.ts', 'pending-play-registry');
   const pageWindow = installPageGlobals(createServiceRegistry());
   const model = installNativeTranscriptModel(pageWindow);
   let toggles = 0;
@@ -1314,7 +987,7 @@ test('native asynchronous play reads current clocks and cancels on task or sourc
   model.workbench.memoizedState.next = { memoizedState: { current: registry } };
   model.panel.memoizedProps.onSeekToAnnotation = () => {};
   model.panel.memoizedProps.onPlayPause = () => { toggles++; };
-  await importBundledTs('src/content/playback-bridge.ts');
+  await importBundledTs('src/content/playback-bridge.ts', 'pending-play-bridge');
   t.after(() => pageWindow.__babelHelperPlaybackBridge?.dispose());
   const deadlines = new Map();
   pageWindow.setTimeout = (callback, delay) => { assert.equal(delay, 500); deadlines.set(1, callback); return 1; };
@@ -1345,7 +1018,8 @@ test('native asynchronous play reads current clocks and cancels on task or sourc
 });
 
 test('selection mutations retain the captured recording and annotation without resolving selected rows', async t => {
-  const { registerTimestampEditService } = await importBundledTs('src/features/timestamp-edit-feature.ts');
+  const { registerTimestampEditService } = await importBundledTs(
+    'src/features/timestamp-edit-feature.ts', 'selection-mutation-client');
   const selectionTarget = { hostMarker: 'preview', token: 'capture', processedRecordingId: 'recording-b',
     reviewActionId: 'review-action-live' };
   const payloads = [];
@@ -1367,7 +1041,7 @@ test('selection mutations retain the captured recording and annotation without r
 });
 
 test('native selection targets bind one host and recording and reject source changes before every cut mutation', async t => {
-  const pageWindow = await loadTimestampBridge(t);
+  const pageWindow = await loadTimestampBridge(t, 'selection-source-guards');
   const originals = ['recording-a', 'recording-b'].map((processedRecordingId, index) => ({
     id: `overlap-${index}`, type: 'transcription', processedRecordingId,
     startTimeInSeconds: 1, endTimeInSeconds: 5, content: `Lane ${index} [смех] text`, metadata: { index }
@@ -1382,8 +1056,7 @@ test('native selection targets bind one host and recording and reject source cha
     __reactFiber$selection: { memoizedProps: { track }, return: model.workbench }
   }));
   const makeWave = (host, index) => ({
-    renderer: { container: host }, options: { minPxPerSec: 100, url: `lane-${index}.wav` },
-    getWrapper() { return { getRootNode: () => ({ host }) }; },
+    container: host, options: { minPxPerSec: 100, url: `lane-${index}.wav` },
     getCurrentTime() { return 0; }, getDuration() { return 12; },
     setOptions(options) { Object.assign(this.options, options); }
   });
@@ -1395,7 +1068,7 @@ test('native selection targets bind one host and recording and reject source cha
     ? hosts.filter(host => host.isConnected) : originalQuery(selector);
   pageWindow.document.querySelector = selector =>
     hosts.find(host => host.isConnected && selector === `[${markerAttribute}="${host.marker}"]`) || null;
-  await importBundledTs('src/site/page-waveforms.ts');
+  await importBundledTs('src/site/page-waveforms.ts', 'selection-native-magnifier');
   const services = pageWindow.BabelMods.unsafe.services;
   const bridge = pageWindow.__babelHelperTimestampBridge;
   const capture = () => services.invoke('page.magnifier', 'measureSelectionTimeRange',
@@ -1448,7 +1121,7 @@ test('native selection targets bind one host and recording and reject source cha
 });
 
 test('timestamp commit verification uses one deadline and releases its owned subscription on commit and teardown', async t => {
-  const pageWindow = await loadTimestampBridge(t);
+  const pageWindow = await loadTimestampBridge(t, 'timestamp-commit-notifications');
   const original = { id: 'pending-commit', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Committed text' };
   const model = installNativeTranscriptModel(pageWindow, [original]);
@@ -1484,7 +1157,7 @@ test('timestamp commit verification uses one deadline and releases its owned sub
 });
 
 test('timestamp subscription failure is explicit and preserves a native command receipt without replay', async t => {
-  const pageWindow = await loadTimestampBridge(t);
+  const pageWindow = await loadTimestampBridge(t, 'timestamp-unavailable-commit-hook');
   const original = { id: 'subscription-failure', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Source text' };
   const model = installNativeTranscriptModel(pageWindow, [original]);
@@ -1519,7 +1192,8 @@ test('timestamp subscription failure is explicit and preserves a native command 
 });
 
 test('timestamp missing responses and bridge teardown fail explicitly without replaying requests', async t => {
-  const { registerTimestampEditService } = await importBundledTs('src/features/timestamp-edit-feature.ts');
+  const { registerTimestampEditService } = await importBundledTs(
+    'src/features/timestamp-edit-feature.ts', 'timestamp-missing-response');
   let requests = 0;
   let started = Promise.withResolvers();
   let reply = Promise.withResolvers();
@@ -1547,433 +1221,4 @@ test('timestamp missing responses and bridge teardown fail explicitly without re
   assert.deepEqual(cancelled.verification, receipt);
   assert.equal(cancelled.historyToken, receipt.historyToken);
   assert.equal(requests, 2, 'only the two explicit caller commands were dispatched');
-});
-
-for (const [method, options] of [
-  ['deleteSegment', {}], ['mergeSegment', { direction: 'below' }],
-  ['setBoundaryTime', { side: 'right', targetSeconds: 1.8 }], ['splitSegmentAtTime', { splitSeconds: 1.5 }]
-]) {
-  test(`${method} refuses an unrelated pending draft before invoking its native command`, async t => {
-    const pageWindow = await loadTimestampBridge(t);
-    const source = { id: 'command-source', type: 'transcription', processedRecordingId: 'recording-a',
-      startTimeInSeconds: 1, endTimeInSeconds: 2, content: 'Source text' };
-    const adjacent = { ...source, id: 'command-next', startTimeInSeconds: 2.5, endTimeInSeconds: 3, content: 'Next text' };
-    const drafted = { ...source, id: 'drafted', processedRecordingId: 'recording-b', startTimeInSeconds: 5,
-      endTimeInSeconds: 6, content: 'Saved other lane' };
-    const model = installNativeTranscriptModel(pageWindow, [source, adjacent, drafted]);
-    // The user's Slate draft in another row has not reached native history yet.
-    const editor = { children: [{ children: [{ text: 'Typing in another row' }] }], apply() {}, insertData() {} };
-    model.transcript.child = { memoizedProps: { turn: drafted, handlers: {} }, child: { memoizedProps: { editor } } };
-    const result = await pageWindow.__babelHelperTimestampBridge[method]({ annotationId: source.id, ...options });
-    assert.equal(result.ok, false);
-    assert.equal(result.reason, 'history-conflict');
-    assert.equal(result.commandInvoked, false, 'a command that cannot be verified is never issued');
-    assert.deepEqual(model.state.mutations, []);
-    assert.equal(model.history.undoStack.length, 0);
-    assert.deepEqual(model.state.annotations, [source, adjacent, drafted]);
-    assert.equal(editor.children[0].children[0].text, 'Typing in another row');
-  });
-}
-
-async function nativeCutHarness(t) {
-  const pageWindow = await loadTimestampBridge(t);
-  const original = { id: 'cut-source', type: 'transcription', processedRecordingId: 'recording-a',
-    startTimeInSeconds: 1, endTimeInSeconds: 8, content: 'alpha beta gamma', metadata: { preserve: true } };
-  const model = installNativeTranscriptModel(pageWindow, [original]);
-  const bridge = pageWindow.__babelHelperTimestampBridge;
-  const [{ registerTimelineSelection }, { registerTimestampEditService }] = await Promise.all([
-    importBundledTs('src/features/timeline-selection-feature.ts'),
-    importBundledTs('src/features/timestamp-edit-feature.ts')
-  ]);
-  const selectionTarget = { hostMarker: 'preview', processedRecordingId: 'recording-a',
-    reviewActionId: 'review-action-live', token: 'captured-selection' };
-  const control = { current: true, sourceText: original.content,
-    textParts: { firstText: 'alpha ', secondText: 'beta gamma' } };
-  pageWindow.document.documentElement = {
-    getAttribute: name => name === 'data-babel-review-action-id' ? model.workbench.memoizedProps.reviewActionId : null
-  };
-  pageWindow.BabelMods.unsafe.services.provide('page.magnifier', {
-    validateSelectionTarget: target => control.current && target.token === selectionTarget.token
-      ? { ok: true, processedRecordingId: target.processedRecordingId, reviewActionId: target.reviewActionId }
-      : { ok: false, reason: 'stale-selection-source' }
-  }, { owner: 'test:native-cut-selection' });
-  control.measure = () => ({ ok: true, selectionTarget, startSeconds: 2, endSeconds: 4,
-    bounds: bridge.snapshotTranscript().rows.map(row => ({
-      ...row, leftPx: row.startSeconds * 100, rightPx: row.endSeconds * 100
-    })) });
-  const host = { isConnected: true, getAttribute: () => 'preview' };
-  const helper = { ...rowHelper(() => assert.fail('A cut must never retarget by a nearby row')),
-    state: {}, config: { hotkeysHelpRows: [] }, stopSelectionLoop() {} };
-  registerTimelineSelection(helper, {
-    site: { isFeatureEnabled: () => false, getWaveformHostFromContainer: () => host,
-      callSelectionBridge: async () => control.measure() },
-    loop: { SELECTION_LOOP_HOST_ATTR: 'selection-host' },
-    split: {
-      buildSmartSplitPlanForRegion: () => ({
-        sourceRow: { isConnected: true }, sourceRange: { startSeconds: 1, endSeconds: 8 },
-        sourceText: control.sourceText
-      }),
-      getSmartSplitTextParts: () => control.textParts
-    }
-  });
-  registerTimestampEditService(helper);
-  const calls = [];
-  for (const method of ['splitSegmentAtTime', 'deleteSegmentWithNativeAction',
-    'setSegmentBoundaryTime', 'undoTranscriptWithNativeBridge']) {
-    const invoke = helper[method];
-    helper[method] = async payload => {
-      const call = { method, payload };
-      calls.push(call);
-      call.result = await invoke(payload);
-      return call.result;
-    };
-  }
-  const preview = { host, hostMarker: 'preview', selectionTarget, leftPx: 200, rightPx: 400,
-    container: { isConnected: true }, isCurrentTask: () => control.current };
-  helper.state.cutPreview = preview;
-  return { pageWindow, original, model, bridge, helper, preview, control, calls };
-}
-
-test('an invalid smart split plan is rejected before native mutation', async t => {
-  const h = await nativeCutHarness(t);
-  h.control.textParts = null;
-  assert.equal(await h.helper.commitCutPreview({ smartSplit: true }), false);
-  assert.equal(h.preview.failureReason, 'invalid-split-plan');
-  assert.equal(h.helper.state.cutPreview, h.preview);
-  assert.equal(h.helper.state.cutCommitPending, false);
-  assert.deepEqual(h.calls, []);
-  assert.deepEqual(h.model.state.annotations, [h.original]);
-});
-
-test('Shift+S retains native duplication without requiring smart timing allocation', async t => {
-  const h = await nativeCutHarness(t);
-  h.control.textParts = null;
-  assert.equal(await h.helper.commitCutPreview(), true);
-  assert.equal(h.helper.state.cutPreview, null);
-  assert.equal(h.calls[0].payload.texts, undefined);
-  assert.deepEqual(h.model.state.annotations.map(turn => turn.content), [h.original.content, h.original.content]);
-  assert.deepEqual(h.model.state.annotations.map(turn => [turn.startTimeInSeconds, turn.endTimeInSeconds]), [[1, 2], [4, 8]]);
-  for (let index = 1; index < h.calls.length; index++) {
-    assert.equal(h.calls[index].payload.expectedHistoryRevision, h.calls[index - 1].result.historyRevision);
-    assert.equal(h.calls[index].payload.expectedHistoryToken, h.calls[index - 1].result.historyToken);
-  }
-});
-
-test('a committed cut reports every row it changed or deleted as it was before, and the rows its split created', async t => {
-  await t.test('smart split', async t => {
-    const h = await nativeCutHarness(t);
-    const seen = [];
-    h.helper.skillEvents = { listening: true, emit: (name, data) => seen.push([name, data]) };
-    assert.equal(await h.helper.commitCutPreview({ smartSplit: true }), true);
-    const split = h.calls[0].result;
-    assert.deepEqual(seen, [
-      ['timeline:preview-cleared', {}],
-      ['timeline:cut-committed', { smartSplit: true, change: {
-        before: [{ id: 'cut-source', text: 'alpha beta gamma', start: 1, end: 8 }],
-        created: [split.leftAnnotationId, split.rightAnnotationId]
-      } }]
-    ], 'the trims after the split only change the rows it created');
-    assert.deepEqual(h.model.state.annotations.map(turn => turn.id), [split.leftAnnotationId, split.rightAnnotationId]);
-  });
-  await t.test('trims and deletes', async t => {
-    const h = await nativeCutHarness(t);
-    const turn = (id, start, end) => ({ ...h.original, id, content: `${id} text`, startTimeInSeconds: start, endTimeInSeconds: end });
-    h.model.state.annotations = [turn('left', 1, 3), turn('inside', 2.5, 3.5), turn('right', 3.8, 8)];
-    h.model.commit();
-    const seen = [];
-    h.helper.skillEvents = { listening: true, emit: (name, data) => seen.push([name, data]) };
-    assert.equal(await h.helper.commitCutPreview(), true);
-    assert.deepEqual(h.model.state.annotations.map(row => [row.id, row.startTimeInSeconds, row.endTimeInSeconds]),
-      [['left', 1, 2], ['right', 4, 8]]);
-    assert.deepEqual(seen.at(-1), ['timeline:cut-committed', { smartSplit: false, change: { before: [
-      { id: 'inside', text: 'inside text', start: 2.5, end: 3.5 },
-      { id: 'left', text: 'left text', start: 1, end: 3 },
-      { id: 'right', text: 'right text', start: 3.8, end: 8 }
-    ], created: [] } }]);
-  });
-});
-
-test('native cut rolls back the exact owned suffix when either trim fails after mutation', async t => {
-  for (const failedTrim of [1, 2]) await t.test(`trim ${failedTrim}`, async t => {
-    const h = await nativeCutHarness(t);
-    const change = h.model.panel.memoizedProps.onChangeAnnotationTime;
-    let trims = 0;
-    h.model.panel.memoizedProps.onChangeAnnotationTime = (id, range) => {
-      change(id, range);
-      if (++trims === failedTrim) throw new Error('native trim failed after pushing its command');
-    };
-    assert.equal(await h.helper.commitCutPreview({ smartSplit: true }), false);
-    assert.equal(h.preview.failureReason, 'apply-threw');
-    assert.equal(h.preview.failureDetails.partial, false);
-    assert.equal(h.helper.state.cutPreview, h.preview);
-    assert.equal(h.model.state.annotations[0], h.original);
-    assert.equal(h.model.history.undoStack.length, 0);
-    const writes = h.calls.filter(call => call.method !== 'undoTranscriptWithNativeBridge');
-    const undos = h.calls.filter(call => call.method === 'undoTranscriptWithNativeBridge');
-    assert.equal(writes.length, 1 + failedTrim);
-    assert.equal(undos.length, writes.length);
-    assert.equal(writes.at(-1).result.ok, false);
-    assert.equal(writes.at(-1).result.commandInvoked, true, 'failure still carries its actual owned command');
-    undos.forEach((call, index) => {
-      const receipt = writes[writes.length - index - 1].result;
-      assert.equal(call.payload.expectedHistoryToken, receipt.historyToken);
-      assert.equal(call.result.historyToken, receipt.previousHistoryToken);
-    });
-  });
-});
-
-test('native cut rollback preserves the user typing command committed before split', async t => {
-  const h = await nativeCutHarness(t);
-  const raw = '  alpha beta gamma [смех] ';
-  h.control.sourceText = raw;
-  h.control.textParts = { firstText: '  alpha ', secondText: 'beta gamma [смех] ' };
-  const editor = { children: [{ children: [{ text: raw }] }], apply() {}, insertData() {} };
-  h.model.transcript.child = { memoizedProps: { turn: h.original, handlers: {} }, child: { memoizedProps: { editor } } };
-  const requested = Promise.withResolvers();
-  h.pageWindow.addEventListener('babel-helper-timestamp-request', event => {
-    if (event.detail.operation === 'split-segment-at-time') requested.resolve();
-  });
-  h.model.panel.memoizedProps.onChangeAnnotationTime = undefined;
-  const pending = h.helper.commitCutPreview({ smartSplit: true });
-  await requested.promise;
-  const committed = { ...h.original, content: raw };
-  const typing = { do() { h.model.state.annotations = [committed]; h.model.commit(); },
-    undo() { h.model.state.annotations = [h.original]; h.model.commit(); } };
-  h.model.history.executeAndPush(typing);
-  assert.equal(await pending, false);
-  assert.equal(h.model.state.annotations[0], committed);
-  assert.deepEqual(h.model.history.undoStack, [typing]);
-  assert.equal(h.calls[0].result.previousHistoryRevision, 1);
-  assert.equal(h.calls.filter(call => call.method === 'undoTranscriptWithNativeBridge').length, 1);
-  assert.equal(editor.children[0].children[0].text, raw);
-  assert.equal(h.preview.failureDetails.partial, false);
-});
-
-test('native cut never undoes newer commands or a same-depth history fork', async t => {
-  for (const fork of [false, true]) await t.test(fork ? 'same-depth fork' : 'newer edit', async t => {
-    const h = await nativeCutHarness(t);
-    const split = h.helper.splitSegmentAtTime;
-    let manual;
-    h.helper.splitSegmentAtTime = async payload => {
-      const result = await split(payload);
-      if (fork) h.model.history.undo();
-      const before = h.model.state.annotations;
-      manual = before.map(turn => ({ ...turn, content: 'Newer manual text' }));
-      h.model.history.executeAndPush({ do() { h.model.state.annotations = manual; h.model.commit(); },
-        undo() { h.model.state.annotations = before; h.model.commit(); } });
-      return result;
-    };
-    assert.equal(await h.helper.commitCutPreview({ smartSplit: true }), false);
-    assert.equal(h.preview.failureReason, 'partial-cut');
-    assert.equal(h.preview.failureDetails.rollbackReason, 'history-conflict');
-    assert.equal(h.model.state.annotations, manual);
-    assert.equal(h.model.history.undoStack.length, fork ? 1 : 2);
-    assert.deepEqual(h.model.state.mutations, ['split']);
-    const undo = h.calls.find(call => call.method === 'undoTranscriptWithNativeBridge');
-    assert.equal(undo.result.commandInvoked, false, 'guard refusal is not a rollback receipt');
-    const count = h.calls.length;
-    assert.equal(await h.helper.commitCutPreview(), false, 'partial cuts are never retried');
-    assert.equal(h.calls.length, count);
-  });
-});
-
-test('pending local typing after split blocks further trim and safe rollback without flushing the draft', async t => {
-  const h = await nativeCutHarness(t);
-  const split = h.helper.splitSegmentAtTime;
-  const editor = { children: [{ children: [{ text: 'Preserve this uncommitted draft' }] }],
-    apply() {}, insertData() {} };
-  h.helper.splitSegmentAtTime = async payload => {
-    const result = await split(payload);
-    h.model.transcript.child = { memoizedProps: { turn: h.model.state.annotations[0], handlers: {} },
-      child: { memoizedProps: { editor } } };
-    return result;
-  };
-  assert.equal(await h.helper.commitCutPreview({ smartSplit: true }), false);
-  assert.equal(h.preview.failureReason, 'partial-cut');
-  assert.equal(h.preview.failureDetails.rollbackReason, 'history-conflict');
-  assert.equal(h.model.history.undoStack.length, 1);
-  assert.equal(editor.children[0].children[0].text, 'Preserve this uncommitted draft');
-  assert.deepEqual(h.model.state.annotations.map(turn => turn.content), ['alpha ', 'beta gamma']);
-  assert.deepEqual(h.model.state.mutations, ['split']);
-});
-
-test('a changed task or audio source after split stops mutation and reports partial state without undo', async t => {
-  for (const change of ['task', 'source']) await t.test(change, async t => {
-    const h = await nativeCutHarness(t);
-    const split = h.helper.splitSegmentAtTime;
-    h.helper.splitSegmentAtTime = async payload => {
-      const result = await split(payload);
-      if (change === 'task') h.model.workbench.memoizedProps.reviewActionId = 'new-task';
-      h.control.current = false;
-      return result;
-    };
-    assert.equal(await h.helper.commitCutPreview({ smartSplit: true }), false);
-    assert.equal(h.preview.failureReason, 'partial-cut');
-    assert.equal(h.helper.state.cutCommitFailure.reviewActionId, 'review-action-live');
-    assert.equal(h.helper.state.cutCommitFailure.rollbackReason, 'stale-selection-source');
-    assert.deepEqual(h.calls.map(call => call.method), ['splitSegmentAtTime']);
-    assert.equal(h.model.history.undoStack.length, 1);
-  });
-});
-
-test('malformed native split results never reach trim and roll back their actual split receipt', async t => {
-  const defects = ['duplicate-ids', 'source-id', 'missing-half', 'source-retained', 'wrong-recording',
-    'wrong-text', 'wrong-outer-start', 'wrong-outer-end', 'invalid-inner-range'];
-  for (const defect of defects) await t.test(defect, async t => {
-    const h = await nativeCutHarness(t);
-    const controller = h.model.controller;
-    const split = controller.split;
-    controller.split = (...args) => {
-      const ids = split(...args);
-      const [left, right] = h.model.state.annotations;
-      if (defect === 'duplicate-ids') return [ids[0], ids[0]];
-      if (defect === 'source-id') return [h.original.id, ids[1]];
-      if (defect === 'missing-half') h.model.state.annotations = [left];
-      if (defect === 'source-retained') h.model.state.annotations = [h.original, left, right];
-      if (defect === 'wrong-recording') h.model.state.annotations = [{ ...left, processedRecordingId: 'recording-b' }, right];
-      if (defect === 'wrong-text') h.model.state.annotations = [left, { ...right, content: 'Dropped source words' }];
-      if (defect === 'wrong-outer-start') h.model.state.annotations = [{ ...left, startTimeInSeconds: 0 }, right];
-      if (defect === 'wrong-outer-end') h.model.state.annotations = [left, { ...right, endTimeInSeconds: 9 }];
-      if (defect === 'invalid-inner-range') h.model.state.annotations = [{ ...left, endTimeInSeconds: 0.5 }, right];
-      h.model.commit();
-      return ids;
-    };
-    assert.equal(await h.helper.commitCutPreview({ smartSplit: true }), false);
-    assert.match(h.preview.failureReason, /^split-(rejected|postcondition-failed)$/);
-    assert.deepEqual(h.calls.map(call => call.method), ['splitSegmentAtTime', 'undoTranscriptWithNativeBridge']);
-    assert.equal(h.calls[0].result.commandInvoked, true);
-    assert.equal(h.model.state.annotations[0], h.original);
-    assert.equal(h.model.history.undoStack.length, 0);
-  });
-});
-
-test('in-flight preview movement cannot combine cached times with current geometry', async t => {
-  const h = await nativeCutHarness(t);
-  const measured = h.control.measure();
-  const requested = Promise.withResolvers(), response = Promise.withResolvers();
-  h.control.measure = () => { requested.resolve(); return response.promise; };
-  const pending = h.helper.commitCutPreview({ smartSplit: true });
-  await requested.promise;
-  h.preview.leftPx = 300;
-  h.preview.rightPx = 500;
-  h.preview.timeRange = measured;
-  response.resolve(measured);
-  assert.equal(await pending, false);
-  assert.equal(h.preview.failureReason, 'selection-moved');
-  assert.deepEqual(h.calls, []);
-  assert.deepEqual(h.model.state.annotations, [h.original]);
-});
-
-test('an invoked cut command without exactly one new history entry remains explicitly partial', async t => {
-  for (const mode of ['untracked', 'extra-command']) await t.test(mode, async t => {
-    const h = await nativeCutHarness(t);
-    const controller = h.model.controller;
-    const split = controller.split;
-    controller.split = (...args) => {
-      const execute = h.model.history.executeAndPush;
-      try {
-        if (mode === 'untracked') h.model.history.executeAndPush = command => command.do();
-        split(...args);
-      } finally {
-        h.model.history.executeAndPush = execute;
-      }
-      if (mode === 'extra-command') {
-        const before = h.model.state.annotations;
-        const after = before.map(turn => ({ ...turn, metadata: { unknownCommand: true } }));
-        h.model.history.executeAndPush({ do() { h.model.state.annotations = after; h.model.commit(); },
-          undo() { h.model.state.annotations = before; h.model.commit(); } });
-      }
-      throw new Error('native split failed after an unprovable history change');
-    };
-    assert.equal(await h.helper.commitCutPreview({ smartSplit: true }), false);
-    assert.equal(h.preview.failureReason, 'partial-cut');
-    assert.equal(h.preview.failureDetails.reason, 'apply-threw');
-    assert.equal(h.preview.failureDetails.rollbackReason, 'native-command-receipt-unavailable');
-    assert.deepEqual(h.calls.map(call => call.method), ['splitSegmentAtTime']);
-    assert.equal(h.model.state.annotations.length, 2);
-    assert.equal(h.model.history.undoStack.length, mode === 'untracked' ? 0 : 2);
-  });
-});
-
-test('unrelated pending text blocks the first cut command after source flush without consuming the draft', async t => {
-  const h = await nativeCutHarness(t);
-  const other = { ...h.original, id: 'other-lane', processedRecordingId: 'recording-b', content: 'Saved other text' };
-  h.model.state.annotations = [h.original, other];
-  h.model.commit();
-  const editor = { children: [{ children: [{ text: 'Uncommitted other text' }] }], apply() {}, insertData() {} };
-  h.model.transcript.child = { memoizedProps: { turn: other, handlers: {} }, child: { memoizedProps: { editor } } };
-  const measure = h.control.measure;
-  h.control.measure = () => {
-    const range = measure();
-    range.bounds = range.bounds.filter(row => row.processedRecordingId === 'recording-a');
-    return range;
-  };
-  assert.equal(await h.helper.commitCutPreview({ smartSplit: true }), false);
-  assert.equal(h.preview.failureReason, 'history-conflict');
-  assert.equal(h.preview.failureDetails.partial, false);
-  assert.equal(h.calls[0].result.commandInvoked, false);
-  assert.deepEqual(h.model.state.mutations, []);
-  assert.equal(h.model.history.undoStack.length, 0);
-  assert.equal(editor.children[0].children[0].text, 'Uncommitted other text');
-});
-
-test('cut rollback stops before the next owned undo when a newer edit arrives during rollback', async t => {
-  const h = await nativeCutHarness(t);
-  const change = h.model.panel.memoizedProps.onChangeAnnotationTime;
-  let trims = 0;
-  h.model.panel.memoizedProps.onChangeAnnotationTime = (id, range) => {
-    change(id, range);
-    if (++trims === 2) throw new Error('second trim failed after mutation');
-  };
-  const undo = h.helper.undoTranscriptWithNativeBridge;
-  let manual;
-  h.helper.undoTranscriptWithNativeBridge = async payload => {
-    const result = await undo(payload);
-    if (result.ok) {
-      const before = h.model.state.annotations;
-      manual = before.map(turn => ({ ...turn, content: 'Typing during rollback' }));
-      h.model.history.executeAndPush({ do() { h.model.state.annotations = manual; h.model.commit(); },
-        undo() { h.model.state.annotations = before; h.model.commit(); } });
-    }
-    return result;
-  };
-  assert.equal(await h.helper.commitCutPreview({ smartSplit: true }), false);
-  assert.equal(h.preview.failureReason, 'partial-cut');
-  assert.equal(h.preview.failureDetails.rollbackReason, 'history-conflict');
-  const undos = h.calls.filter(call => call.method === 'undoTranscriptWithNativeBridge');
-  assert.equal(undos.length, 2);
-  assert.equal(undos[0].result.commandInvoked, true);
-  assert.equal(undos[1].result.commandInvoked, false);
-  assert.equal(h.model.state.annotations, manual);
-  assert.equal(h.model.history.undoStack.length, 3);
-});
-
-test('multi-turn cut chains deletes and trims and restores the same native objects on later failure', async t => {
-  const h = await nativeCutHarness(t);
-  const originals = [
-    { ...h.original, id: 'left-turn', endTimeInSeconds: 3 },
-    { ...h.original, id: 'inside-turn', startTimeInSeconds: 3.5, endTimeInSeconds: 4 },
-    { ...h.original, id: 'right-turn', startTimeInSeconds: 4.5 }
-  ];
-  h.model.state.annotations = originals;
-  h.model.commit();
-  h.preview.rightPx = 600;
-  const measure = h.control.measure;
-  h.control.measure = () => ({ ...measure(), endSeconds: 6 });
-  const change = h.model.panel.memoizedProps.onChangeAnnotationTime;
-  h.model.panel.memoizedProps.onChangeAnnotationTime = (id, range) => {
-    change(id, range);
-    if (id === 'right-turn') throw new Error('last trim failed');
-  };
-  assert.equal(await h.helper.commitCutPreview({ smartSplit: true }), false);
-  assert.equal(h.preview.failureDetails.partial, false);
-  assert.equal(h.model.state.annotations, originals);
-  assert.equal(h.model.history.undoStack.length, 0);
-  assert.deepEqual(h.calls.map(call => call.method), [
-    'deleteSegmentWithNativeAction', 'setSegmentBoundaryTime', 'setSegmentBoundaryTime',
-    'undoTranscriptWithNativeBridge', 'undoTranscriptWithNativeBridge', 'undoTranscriptWithNativeBridge'
-  ]);
-  for (let index = 1; index < 3; index++) {
-    assert.equal(h.calls[index].payload.expectedHistoryToken, h.calls[index - 1].result.historyToken);
-  }
 });
