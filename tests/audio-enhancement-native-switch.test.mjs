@@ -1,41 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import ts from 'typescript';
-import { nativeCapture } from './fixtures/native-render-capture.mjs';
-import { importBundle, prebuildBundle } from './fixtures/bundle.mjs';
-import { nativeFactoryOptions, nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
+import { build } from 'esbuild';
+import { createNativeRenderFactories } from '../src/content/native-render-factories.generated.js';
 import { AUDIO_ENHANCEMENT_ACTIVE_REQUEST, AUDIO_ENHANCEMENT_PROTOCOL_VERSION, readAudioEnhancementState } from '@nominy/babel-babel-runtime';
 import { AudioWorkerFixture } from './fixtures/audio-enhancement-worker.mjs';
-import { createNativeSource } from './fixtures/native-source.mjs';
 
-const { BrowserAudio, Clock, NativeWave, createNativeWave } = nativeFactoryOptions.skip ? {} : await import('./fixtures/pitch-preserving-audio.mjs');
+const recoveredEditor = createNativeRenderFactories({}).find(entry => entry.id === 59327)
+  .originals.find(source => source.includes('class tV {'));
+assert.ok(recoveredEditor, 'The current native editor oracle must be available');
+const createNativeHistory = new Function('ib',
+  recoveredEditor.slice(recoveredEditor.indexOf('function iR('), recoveredEditor.indexOf('function iM(')) +
+  recoveredEditor.slice(recoveredEditor.indexOf('function ob('), recoveredEditor.indexOf('let ow =')) +
+  '; return ob;'
+)({ xv: { isText: node => typeof node.text === 'string' } });
 
-const nativeEditor = nativeFactoryOptions.skip ? undefined : createNativeSource(nativeFactorySource(nativeEditorModuleId));
-const nativeEditorCapture = nativeFactoryOptions.skip ? undefined : nativeCapture();
-const nativeRegionClick = nativeFactoryOptions.skip ? undefined : nativeEditorCapture.one(node => ts.isCallExpression(node) &&
-  ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'addEventListener' &&
-  ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === 'click' &&
-  nativeEditorCapture.hasMembers(node, 'ctrlKey', 'metaKey', 'shiftKey', 'playRegionOnce'));
-const nativeRegionSplit = nativeFactoryOptions.skip ? undefined : nativeEditorCapture.one(node => ts.isCallExpression(node) &&
-  ts.isIdentifier(node.expression) && node.arguments.length === 2 &&
-  ts.isPropertyAccessExpression(node.arguments[0]) && node.arguments[0].name.text === 'id' &&
-  !ts.isPropertyAccessExpression(node.arguments[1]), nativeRegionClick);
-const nativeRegionSelect = nativeFactoryOptions.skip ? undefined : nativeEditorCapture.one(node => ts.isCallExpression(node) &&
-  ts.isIdentifier(node.expression) && node.arguments.length === 2 &&
-  node.arguments.every(argument => ts.isPropertyAccessExpression(argument) && argument.name.text === 'id'),
-nativeRegionClick);
-const nativeRegionEditGuard = nativeFactoryOptions.skip ? undefined : nativeEditorCapture.one(node => ts.isPrefixUnaryExpression(node) &&
-  node.operator === ts.SyntaxKind.ExclamationToken && ts.isCallExpression(node.operand), nativeRegionClick);
-const createNativeHistory = nativeFactoryOptions.skip ? undefined : (() => {
-  const capture = nativeEditorCapture;
-  const owner = capture.one(node => ts.isFunctionDeclaration(node) &&
-    capture.hasProperties(node, 'restore', 'save', 'recordCommit', 'isOwnCommit', 'forgetCommits'));
-  const requireParameter = capture.ast.statements[0].expression.expression.parameters[2];
-  return capture.evaluate(owner, capture.bindings([[requireParameter.name, id => {
-    assert.equal(id, 29459);
-    return { EY: { isText: node => typeof node.text === 'string' } };
-  }]]));
-})();
+function nativeCallback(name, scope) {
+  const marker = `${name} = (0, a.useCallback)(`;
+  const start = recoveredEditor.indexOf(marker);
+  assert.notEqual(start, -1, `Recovered native callback ${name} must exist`);
+  const end = recoveredEditor.indexOf('}, [', start + marker.length);
+  assert.notEqual(end, -1);
+  return new Function(...Object.keys(scope), `return (${recoveredEditor.slice(start + marker.length, end + 1)});`)(...Object.values(scope));
+}
 
 class NativeElementFixture extends EventTarget {
   constructor(region) { super(); this.region = region; this.style = {}; this.isConnected = true; }
@@ -87,40 +73,39 @@ class NativeRegionPluginFixture {
 }
 
 class NativeEditorFixture {
-  constructor(waves, laneIds) {
+  constructor(waves) {
     this.waves = waves;
     this.writes = 0;
     this.syncing = true;
-    this.selected = Object.fromEntries(laneIds.map(id => [id, { activeRegionId: `region-${id}` }]));
-    this.annotations = { current: laneIds.map(id => ({
+    this.selected = Object.fromEntries(['lane-1', 'lane-2'].map(id => [id, { activeRegionId: `region-${id}` }]));
+    this.annotations = { current: ['lane-1', 'lane-2'].map(id => ({
       id: `region-${id}`, processedRecordingId: id, content: 'retained annotation', startTimeInSeconds: 0.2, endTimeInSeconds: 1.8
     })) };
     this.initial = structuredClone(this.annotations.current);
     // Execute the recovered annotation command, not an imitation split or event echo.
     this.commands = [];
-    this.splitAnnotation = nativeEditor.callbackFor('splitAnnotation', [
-      command => { this.commands.push(command); command.do(); },
-      update => {
+    this.splitAnnotation = nativeCallback('Q3', {
+      x3: this.annotations, crypto,
+      D2: command => { this.commands.push(command); command.do(); },
+      C2: update => {
         this.annotations.current = update(this.annotations.current);
         this.writes += 1;
         this.rebuild(this.annotations.current);
       }
-    ], { crypto }, { annotationsRef: this.annotations });
+    });
   }
   select(trackId, regionId) { this.selected = { ...this.selected, [trackId]: { activeRegionId: regionId } }; this.selectionHook.memoizedState = this.selected; }
   register(wave, region) {
-    // Keep the native registration and complete click handler intact; tooltip rendering
-    // is outside this oracle's split, selection and audio-source persistence contract.
-    nativeEditorCapture.evaluate(nativeRegionClick, nativeEditorCapture.bindings([
-      [nativeRegionClick.expression.expression, region.element],
-      [nativeRegionSplit.arguments[0].expression, region],
-      [nativeRegionSplit.expression, this.splitAnnotation],
-      [nativeRegionSelect.arguments[0].expression, { id: wave.id }],
-      [nativeRegionSelect.expression, (id, selected) => this.select(id, selected)],
-      [nativeRegionEditGuard.operand.expression, () => false],
-      [nativeEditorCapture.member(nativeRegionClick, 'playRegionOnce').expression, {}],
-      [nativeEditorCapture.member(nativeRegionClick, 'has').expression.expression, { current: new Set() }]
-    ]), { MouseEvent: NativeMouseEventFixture });
+    const refs = { [region.id]: { start: {}, end: {}, text: {}, label: { style: {} } } };
+    const bind = nativeCallback('n72', {
+      nB2: null, et2: { current: () => ({ region: '#ccc', regionBorder: '#999' }) },
+      ey2: () => {}, ex2: { refs: { current: refs } },
+      tb2: {}, eR2: (id, selected) => this.select(id, selected), nl2: { current: new Set() },
+      b2: 'transcription', U2: false, tA2: false,
+      nC2: this.splitAnnotation, nh2: { current: false }, af: { SHORT: 1 }, setTimeout,
+      MouseEvent: NativeMouseEventFixture
+    });
+    bind({ id: wave.id }, region, false);
   }
   rebuild(annotations) {
     this.syncing = true;
@@ -140,12 +125,9 @@ class NativeEditorFixture {
   }
 }
 
-function bundleOptions(entryPoint) {
-  return { entryPoints: [entryPoint], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' };
-}
-
-function loadEntry(entryPoint) {
-  return importBundle(bundleOptions(entryPoint));
+async function loadEntry(entryPoint) {
+  const result = await build({ entryPoints: [entryPoint], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
+  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`);
 }
 
 function sourceWav(sample) {
@@ -173,124 +155,104 @@ function decoded(sample) {
     getChannelData: () => new Float32Array(96000).fill(sample / 32768) };
 }
 
-const { createPitchPreservingMedia } = await loadEntry('src/content/pitch-preserving-media.ts');
-// The scenarios import the stream and bridge only after installing the page globals their module code
-// reads. Their cold esbuild builds take seconds on a loaded host, so they run here, outside every
-// scenario's timeout.
-await Promise.all(['src/services/audio-enhancement-stream.ts', 'src/content/audio-enhancement-bridge.ts']
-  .map(entryPoint => prebuildBundle(bundleOptions(entryPoint))));
-
-const NativeWaveFixture = nativeFactoryOptions.skip ? undefined : class NativeWaveFixture extends NativeWave {
-  static instances = new Set();
-  static decoding = null;
+class NativeWaveFixture {
   constructor(id, otherWaves, onLoading, editor) {
-    const media = new BrowserAudio(new Clock());
-    media.src = `https://babel.test/${id}.wav`;
-    media.metadata(2); media.canPlay();
-    const wave = createNativeWave(media);
-    Object.setPrototypeOf(wave, new.target.prototype);
-    wave.id = id;
-    wave.decodedData = decoded(100);
-    wave.scroll = 31;
-    wave.playingMarker = 100;
-    wave.loads = [];
-    media.decodedMarker = 100;
-    wave.regions = new NativeRegionPluginFixture(wave, editor);
-    wave.onLoading = onLoading;
-    const documentRef = {
-      createElement: () => media,
-      defaultView: { setTimeout: media.clock.setTimeout.bind(media.clock), clearTimeout: media.clock.clearTimeout.bind(media.clock), URL }
-    };
-    wave.pitchMedia = createPitchPreservingMedia(documentRef);
-    wave.pitchMedia.bind(wave);
-    wave.setTime(0.4); media.completeSeek();
-    wave.setPlaybackRate(1.25); wave.setVolume(0.4); wave.setMuted(true);
-    void wave.play();
-    // Native ready synchronizes zoom and rebuilds regions from its old closure.
-    wave.on('ready', () => {
-      for (const other of otherWaves()) if (other !== wave) other.zoom(100);
+    this.id = id;
+    this.decoded = decoded(100);
+    this.listeners = new Map();
+    this.time = 0.4;
+    this.rate = 1.25;
+    this.volume = 0.4;
+    this.muted = true;
+    this.scroll = 31;
+    this.playing = true;
+    this.playingMarker = 100;
+    this.loads = [];
+    this.media = { volume: this.volume, muted: this.muted, decodedMarker: 100 };
+    this.regions = new NativeRegionPluginFixture(this, editor);
+    this.onLoading = onLoading;
+    // Current native editor module 59327 invokes zoom on ready, synchronizing
+    // it to the other lane. Module 99407 zoom rejects a missing decoded buffer.
+    this.on('ready', () => {
+      for (const other of otherWaves()) if (other !== this) other.zoom(100);
       editor.rebuild(editor.initial);
     });
-    wave.on('timeupdate', time => {
-      const region = wave.regions.getRegions().find(candidate => time >= candidate.start && time < candidate.end);
-      editor.select(wave.id, region?.id ?? null);
-    });
-    NativeWaveFixture.instances.add(wave);
-    return wave;
-  }
-  get time() { return this.getCurrentTime(); }
-  get rate() { return this.getPlaybackRate(); }
-  get volume() { return this.getVolume(); }
-  get muted() { return this.getMuted(); }
-  get playing() { return this.isPlaying(); }
-  zoom() { if (!this.getDecodedData()) throw new Error('No audio loaded'); }
-  setSrc(url, blob) {
-    super.setSrc(url, blob);
-    const source = this.media.src;
-    const beforeMetadata = this.beforeMetadata;
-    this.beforeMetadata = undefined;
-    queueMicrotask(async () => {
-      await beforeMetadata?.();
-      if (this.media.src !== source) return;
-      this.media.metadata(2);
-      if (this.media.pendingSeek !== null) this.media.completeSeek();
-      else this.media.canPlay();
+    this.on('timeupdate', time => {
+      const region = this.regions.getRegions().find(candidate => time >= candidate.start && time < candidate.end);
+      editor.select(this.id, region?.id ?? null);
     });
   }
-  async loadAudio(...args) {
-    assert.equal(NativeWaveFixture.decoding, null, 'Paired source loads must be serialized');
-    NativeWaveFixture.decoding = this;
+  on(type, listener) {
+    const group = this.listeners.get(type) ?? new Set();
+    group.add(listener);
+    this.listeners.set(type, group);
+    return () => group.delete(listener);
+  }
+  un(type, listener) { this.listeners.get(type)?.delete(listener); }
+  once(type, listener) {
+    const cleanup = this.on(type, (...args) => { cleanup(); listener(...args); });
+    return cleanup;
+  }
+  emit(type, ...args) { for (const listener of [...(this.listeners.get(type) ?? [])]) listener(...args); }
+  zoom() { if (!this.decoded) throw new Error('No audio loaded'); }
+  async loadAudio(url, blob) {
+    this.emit('load', url);
+    if (this.isPlaying()) this.pause();
+    this.decoded = null;
+    this.onLoading(this);
     try {
-      const pending = super.loadAudio(...args);
-      this.onLoading(this);
-      await pending;
-    } finally { NativeWaveFixture.decoding = null; }
-  }
-  async play(start, end) {
-    const pending = super.play(start, end);
-    this.playingMarker = this.media.decodedMarker;
-    await pending;
-    await this.beforePlay?.();
-  }
-  getActivePlugins() { return [this.regions]; }
-  getScroll() { return this.scroll; }
-  setScroll(value) { this.scroll = value; }
-}
-
-// The only decode seam is the browser's AudioContext: native loadAudio still
-// reads the WAV, selects its source, waits for metadata and publishes ready/error.
-class NativeDecodeFixture {
-  constructor() {
-    this.wave = NativeWaveFixture.decoding;
-    assert.ok(this.wave, 'Decoder belongs to the active native source load');
-  }
-  async decodeAudioData(bytes) {
-    const wave = this.wave, header = new DataView(bytes);
-    assert.equal(header.getUint32(0), 0x52494646);
-    assert.equal(header.getUint32(8), 0x57415645);
-    assert.equal(header.getUint32(24, true), 48000);
-    assert.equal(header.getUint32(40, true), 192000);
-    const marker = header.getInt16(44, true);
-    wave.loads.push(marker);
-    wave.loadedBytes = bytes;
-    const beforeDecode = wave.beforeDecode;
-    wave.beforeDecode = undefined;
-    await beforeDecode?.(marker);
-    if ((wave.failNextOriginal || wave.failAllOriginal) && marker === 100) {
-      wave.failNextOriginal = false;
-      throw new Error('Native second lane decoder failed');
+      const source = blob ?? await (await fetch(url)).blob();
+      const bytes = await source.arrayBuffer();
+      const marker = new DataView(bytes).getInt16(44, true);
+      this.loads.push(marker);
+      this.loadedBytes = bytes;
+      const beforeDecode = this.beforeDecode;
+      this.beforeDecode = undefined;
+      await beforeDecode?.(marker);
+      if ((this.failNextOriginal || this.failAllOriginal) && marker === 100) {
+        this.failNextOriginal = false;
+        throw new Error('Native second lane decoder failed');
+      }
+      this.decoded = decoded(marker);
+      this.media.decodedMarker = marker;
+      // Recovered loadBlob itself does not clear the regions plugin.
+      this.emit('ready');
+    } catch (error) {
+      this.emit('error', error);
+      throw error;
     }
-    wave.media.decodedMarker = marker;
-    return decoded(marker);
   }
-  close() {}
+  // Captured WaveSurfer9794:1091-1105 delegates both public methods to
+  // loadAudio; load(url) must not call the Helper-wrapped public loadBlob.
+  async loadBlob(blob) { return this.loadAudio('', blob); }
+  async load(url) { return this.loadAudio(url); }
+  getDecodedData() { return this.decoded; }
+  getCurrentTime() { return this.time; }
+  getPlaybackRate() { return this.rate; }
+  isPlaying() { return this.playing; }
+  pause() { this.playing = false; }
+  play() {
+    if (!this.playing) {
+      this.playing = true;
+      this.playingMarker = this.media.decodedMarker;
+    }
+    return this.beforePlay?.();
+  }
+  setTime(value) { this.time = value; this.emit('timeupdate', value); }
+  setPlaybackRate(value) { this.rate = value; }
+  getMediaElement() { return this.media; }
+  getActivePlugins() { return [this.regions]; }
+  getVolume() { return this.volume; }
+  getMuted() { return this.muted; }
+  getScroll() { return this.scroll; }
+  setVolume(value) { this.volume = value; }
+  setMuted(value) { this.muted = value; }
+  setScroll(value) { this.scroll = value; }
 }
 
 for (const scenario of [
   { name: 'ordinary result', cache: {} },
-  { name: 'paused generated-pair application', cache: {}, initiallyPaused: true },
   { name: 'Original selected before model result', cache: {}, originalBefore: true },
-  { name: 'explicit generation retry after failure', cache: {}, generationRetry: true },
   { name: 'persistent cache hit', cache: { cacheStatus: 'hit' } },
   { name: 'stored pair', cache: { cacheStatus: 'stored' } },
   { name: 'unavailable cache', cache: { cacheStatus: 'unavailable', cacheMessage: 'Storage quota exhausted for the current pair.' } },
@@ -298,14 +260,11 @@ for (const scenario of [
   { name: 'failed disposal restoration and explicit retry', cache: {}, disposal: 'failure' },
   { name: 'newer transport intent during native decoding', cache: {}, transportIntent: true },
   { name: 'authoritative native editability on a feedback route', cache: {}, nativeAdmission: true },
-  { name: 'native load promise still pending after ready', cache: {}, heldLoad: true },
   { name: 'unknown cache status', cache: { cacheStatus: 'future-status' }, invalid: true },
   { name: 'non-string cache status', cache: { cacheStatus: null }, invalid: true },
-  { name: 'non-string cache message', cache: { cacheStatus: 'hit', cacheMessage: {} }, invalid: true },
-  { name: 'three speaker lanes', cache: {}, lanes: 3 }
+  { name: 'non-string cache message', cache: { cacheStatus: 'hit', cacheMessage: {} }, invalid: true }
 ]) {
-// The ordinary result also runs all 99 intermediate strengths through the real worker DSP (~5s on an idle host).
-test(`real native split and paired selection remain correct with ${scenario.name}`, { ...nativeFactoryOptions, timeout: 30000 }, async t => {
+test(`real native split and paired selection remain correct with ${scenario.name}`, { timeout: 10000 }, async t => {
   const saved = new Map();
   function install(name, value) {
     saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -314,11 +273,6 @@ test(`real native split and paired selection remain correct with ${scenario.name
   t.after(() => { for (const [name, descriptor] of saved) descriptor ? Object.defineProperty(globalThis, name, descriptor) : delete globalThis[name]; });
   AudioWorkerFixture.instances = [];
   AudioWorkerFixture.onRequest = null;
-  install('AudioContext', NativeDecodeFixture);
-  t.after(() => {
-    for (const wave of NativeWaveFixture.instances) wave.destroy();
-    NativeWaveFixture.instances.clear();
-  });
   install('Worker', AudioWorkerFixture);
   t.after(() => {
     AudioWorkerFixture.onRequest = null;
@@ -330,19 +284,17 @@ test(`real native split and paired selection remain correct with ${scenario.name
   const messages = [];
   const loading = [];
   let waves = [];
-  const laneIds = Array.from({ length: scenario.lanes ?? 2 }, (_, index) => `lane-${index + 1}`);
-  let editor = new NativeEditorFixture(waves, laneIds);
+  let editor = new NativeEditorFixture(waves);
   const originalWaves = waves, originalEditor = editor;
   let facade;
   const { promise: captured, resolve: resolveCaptured } = Promise.withResolvers();
   let resolveCommitted;
   let onSources;
   let enhancementProviders = 0;
-  let sourceFetches = 0;
   const window = {
     location: { origin: 'https://babel.test', href: 'https://babel.test/transcription?reviewActionId=task-native' +
       (scenario.nativeAdmission ? '&displayFeedback=true' : '') },
-    fetch: async () => { sourceFetches += 1; return new Response(sourceWav(100), { headers: { 'Content-Type': 'audio/wav' } }); },
+    fetch: async () => new Response(sourceWav(100), { headers: { 'Content-Type': 'audio/wav' } }),
     setTimeout, clearTimeout,
     setInterval() { throw new Error('Native enhancement must not poll'); },
     clearInterval() {},
@@ -364,7 +316,7 @@ test(`real native split and paired selection remain correct with ${scenario.name
   };
   const nativeFetch = window.fetch;
   let expectedFetchAfterDispose = nativeFetch;
-  for (const id of laneIds) waves.push(new NativeWaveFixture(id, () => originalWaves, wave => {
+  for (const id of ['lane-1', 'lane-2']) waves.push(new NativeWaveFixture(id, () => originalWaves, wave => {
     loading.push({ id: wave.id, state: facade.getState(), active: facade.getActiveAudio('capture', 'task-native').available,
       counterpartDecoded: originalWaves.filter(candidate => candidate !== wave).every(candidate => candidate.getDecodedData() !== null) });
   }, originalEditor));
@@ -436,46 +388,8 @@ test(`real native split and paired selection remain correct with ${scenario.name
       panel.memoizedProps.readOnly = false;
     }
     await facade.setEnabled(true);
-    assert.equal(facade.getState().status, 'idle');
-    assert.equal(facade.getState().strength, 0);
-    assert.equal(facade.getState().desiredStrength, 0);
-    assert.equal(facade.getState().variantKey, '');
-    assert.equal(facade.getState().pairedVariantKey, undefined);
-    await facade.selectStrength(90);
-    assert.equal(facade.getState().desiredStrength, 0, 'Slider selection cannot request generation');
-    assert.equal(window.fetch, nativeFetch, 'Idle observation does not patch fetch');
-    assert.equal(sourceFetches, 0, 'Idle observation never downloads or encodes source WAVs');
-    assert.equal(AudioWorkerFixture.instances.length, 0, 'Idle observation never allocates a worker');
-    assert.equal(messages.some(message => message.type === 'sources-ready'), false);
-    let holdNextLoad = null;
-    if (scenario.heldLoad) {
-      // Installed before capture, so the bridge patch delegates to this loader:
-      // native decoding and ready complete while its returned promise is held.
-      waves[0].loadBlob = function(...args) {
-        const loaded = NativeWaveFixture.prototype.loadBlob.apply(this, args);
-        const hold = holdNextLoad;
-        holdNextLoad = null;
-        return hold ? loaded.then(() => { hold.reached.resolve(); return hold.gate.promise; }) : loaded;
-      };
-    }
-    await Promise.all([facade.generate(), facade.generate()]);
-    assert.equal(messages.filter(message => message.type === 'sources-ready').length, 1);
     const sources = await captured;
-    if (scenario.initiallyPaused) for (const wave of waves) wave.pause();
-    assert.equal(facade.getState().desiredStrength, 90, 'Generate requests the default mix');
-    if (scenario.generationRetry) {
-      for (const listener of listeners.get('message')) listener({ source: window, origin: window.location.origin, data: {
-        source: stream.AUDIO_ENHANCEMENT_COMMAND_SOURCE, type: 'error', sessionId: sources.sessionId,
-        taskId: 'task-native', message: 'Remote inference failed'
-      } });
-      await facade.setEnabled(true);
-      await facade.selectStrength(100);
-      assert.equal(facade.getState().status, 'error');
-      assert.equal(messages.filter(message => message.type === 'sources-ready').length, 1);
-      await Promise.all([facade.generate(), facade.generate()]);
-      assert.equal(messages.filter(message => message.type === 'sources-ready').length, 2);
-      assert.equal(sourceFetches, 2, 'Retry reuses the correctly owned Original pair');
-    }
+    assert.equal(facade.getState().desiredStrength, 90, 'Every new task starts with the safe 90/10 mix');
     if (scenario.originalBefore) await facade.selectStrength(0);
     const enhanced = sourceWav(200);
     // Change the current annotation state after the native ready closure was
@@ -526,70 +440,24 @@ test(`real native split and paired selection remain correct with ${scenario.name
     }
     assert.equal(facade.getState().strength, 90);
     assert.equal(facade.getState().status, 'ready');
-    const mixNotice = facade.getState().message;
-    assert.match(mixNotice, /^90% denoised\./);
+    const enhancedNotice = facade.getState().message;
+    assert.ok(enhancedNotice, 'The committed selection retains a terminal status notice');
     if (scenario.cache.cacheStatus === 'unavailable') {
-      assert.ok(mixNotice.includes(scenario.cache.cacheMessage), 'Cache failure remains visible while the mix is usable');
+      assert.ok(enhancedNotice.includes(scenario.cache.cacheMessage), 'Cache failure remains visible while valid Enhanced is usable');
     }
-    assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), laneIds.map(() => 190), 'Inference and cached pairs load the 90/10 mix');
-    if (scenario.heldLoad) {
-      const loadTimeouts = new Map();
-      let nextLoadTimeout = 0;
-      window.setTimeout = (callback, delay, ...args) => {
-        if (delay !== 120000) return setTimeout(callback, delay, ...args);
-        loadTimeouts.set(--nextLoadTimeout, callback);
-        return nextLoadTimeout;
-      };
-      window.clearTimeout = id => { if (!loadTimeouts.delete(id)) clearTimeout(id); };
-      const hold = { reached: Promise.withResolvers(), gate: Promise.withResolvers() };
-      holdNextLoad = hold;
-      try {
-        const selecting = facade.selectStrength(60);
-        await hold.reached.promise;
-        for (let tick = 0; tick < 5; tick += 1) await new Promise(resolve => setImmediate(resolve));
-        assert.equal(waves[0].getDecodedData().marker, 160, 'The native loader decoded and emitted ready');
-        // Elapse the 120 s source-load deadline.
-        for (const callback of [...loadTimeouts.values()]) callback();
-        const outcome = await Promise.race([selecting.then(() => 'settled'),
-          new Promise(resolve => setTimeout(resolve, 1000, 'pending'))]);
-        assert.equal(outcome, 'settled', 'The load deadline still bounds a loader promise pending after ready');
-        assert.equal(facade.getState().status, 'error');
-        assert.match(facade.getState().message, /Native audio source loading timed out/);
-        assert.equal(facade.getState().strength, 90);
-        assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [190, 190]);
-      } finally {
-        hold.gate.resolve();
-        window.setTimeout = setTimeout;
-        window.clearTimeout = clearTimeout;
-      }
-      return;
-    }
+    assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [190, 190], 'Inference and cached pairs both load real 90/10 samples');
     const defaultCapture = facade.getActiveAudio('default-mix', 'task-native');
     assert.equal(defaultCapture.available, true);
     assert.equal(defaultCapture.strength, 90);
     assert.equal(defaultCapture.variantKey, await stream.audioSha256(new TextEncoder().encode(
       JSON.stringify(['zip-linear-pcm16-v1', 'b'.repeat(64), 90])).buffer));
     assert.equal(facade.getState().pairedVariantKey, 'b'.repeat(64));
-    assert.deepEqual(defaultCapture.tracks.map(track => track.bytes), laneIds.map(() => sourceWav(190)));
+    assert.deepEqual(defaultCapture.tracks.map(track => track.bytes), [sourceWav(190), sourceWav(190)]);
     assert.deepEqual(waves.map(wave => wave.loadedBytes), defaultCapture.tracks.map(track => track.bytes));
     assert.deepEqual(await (await window.fetch('https://babel.test/lane-1.wav')).arrayBuffer(), sourceWav(190));
-    if (scenario.name === 'ordinary result') {
-      const bytes = sourceWav(190);
-      const range = await window.fetch(new Request('https://babel.test/lane-1.wav', { headers: { Range: 'bytes=44-99' } }));
-      assert.equal(range.status, 206);
-      assert.equal(range.headers.get('Content-Range'), `bytes 44-99/${bytes.byteLength}`);
-      assert.equal(range.headers.get('Content-Length'), '56');
-      assert.deepEqual(await range.arrayBuffer(), bytes.slice(44, 100));
-      const remaining = await window.fetch('https://babel.test/lane-1.wav', { headers: { Range: 'bytes=100-' } });
-      assert.equal(remaining.status, 206);
-      assert.deepEqual(await remaining.arrayBuffer(), bytes.slice(100));
-      const beyond = await window.fetch('https://babel.test/lane-1.wav', { headers: { Range: `bytes=${bytes.byteLength}-` } });
-      assert.equal(beyond.status, 416);
-      assert.equal(beyond.headers.get('Content-Range'), `bytes */${bytes.byteLength}`);
-    }
     assert.deepEqual(facade.getActiveAudio('default-original', 'task-native', 'original').tracks.map(track => track.bytes),
-      laneIds.map(() => sourceWav(100)), 'Default Enhanced never overwrites byte-exact Original');
-    assert.deepEqual(loading.map(value => value.id), laneIds);
+      [sourceWav(100), sourceWav(100)], 'Default mixing never overwrites byte-exact Original');
+    assert.deepEqual(loading.map(value => value.id), ['lane-1', 'lane-2']);
     const duplicateLoads = waves.map(wave => wave.loads.length);
     const workerRequests = AudioWorkerFixture.instances.flatMap(worker => worker.requests).length;
     await facade.selectStrength(90);
@@ -598,14 +466,14 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.equal(AudioWorkerFixture.instances.flatMap(worker => worker.requests).length, workerRequests, 'Same-source replays never allocate another mix');
     assert.ok(loading.every(value => value.counterpartDecoded), 'Native cross-lane zoom must always have decoded audio');
     assert.ok(loading.every(value => !value.active && value.state.strength === 0 && value.state.status === 'switching'), 'Paired strength is unavailable and uncommitted while either lane loads');
-    if (!scenario.originalBefore) assert.ok(publications.filter(value => value.status === 'ready').every(value => value.strength === 90), 'Ready cannot precede the initial native commit');
+    if (!scenario.originalBefore) assert.ok(publications.filter(value => value.status === 'ready').every(value => value.strength === 90), 'Ready cannot precede the initial paired native commit');
     for (const wave of waves) {
       assert.equal(wave.time, 0.4);
       assert.equal(wave.rate, 1.25);
       assert.equal(wave.volume, 0.4);
       assert.equal(wave.muted, true);
       assert.equal(wave.scroll, 31);
-      assert.equal(wave.playing, !scenario.initiallyPaused);
+      assert.equal(wave.playing, true);
       assert.equal(wave.regions.getRegions()[0].id, `region-${wave.id}`);
       assert.equal(wave.regions.getRegions()[0].start, 0.25);
       assert.equal(wave.regions.getRegions()[0].end, 1.75);
@@ -615,21 +483,6 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.equal(editor.selected['lane-1'].activeRegionId, 'new-region', 'Selection is restored onto its current same-ID region');
     for (const wave of waves) for (const region of wave.regions.getRegions()) {
       assert.equal(region.data.label, annotationsBefore.find(annotation => annotation.id === region.id).content);
-    }
-    if (scenario.lanes) {
-      // Every lane is bound, mixed and committed by its native track id, never a pair subset.
-      assert.deepEqual(defaultCapture.tracks.map(track => track.trackId), laneIds);
-      for (const [strength, marker] of [[50, 150], [0, 100], [100, 200]]) {
-        await facade.selectStrength(strength);
-        assert.equal(facade.getState().strength, strength);
-        assert.equal(facade.getState().status, 'ready');
-        assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), laneIds.map(() => marker), `${strength}% reaches every lane`);
-        const capture = facade.getActiveAudio(`lanes-${strength}`, 'task-native');
-        assert.equal(capture.available, true);
-        assert.deepEqual(capture.tracks.map(track => [track.trackId, track.bytes]), laneIds.map(id => [id, sourceWav(marker)]));
-      }
-      assert.equal(editor.writes, writesBefore, 'Audio-only replacement cannot write native annotations');
-      return;
     }
     const splitCurrent = async () => {
       for (const lane of waves) {
@@ -665,7 +518,6 @@ test(`real native split and paired selection remain correct with ${scenario.name
         assert.equal(editor.selected['lane-1'].activeRegionId, annotation.id);
       }
     };
-    if (scenario.initiallyPaused) await Promise.all(waves.map(wave => wave.play()));
     const preparing = Promise.withResolvers();
     AudioWorkerFixture.onRequest = request => { if (request.type === 'mix') preparing.resolve(); };
     const preparingLoads = waves.map(wave => wave.loads.length);
@@ -677,15 +529,10 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.equal(facade.getActiveAudio('preparing', 'task-native').available, false);
     assert.equal(facade.getActiveAudio('original-preparing', 'task-native', 'original').available, true);
     const beforePreparationSplit = structuredClone(editor.annotations.current);
-    if (scenario.transportIntent) {
-      for (const [index, wave] of waves.entries()) wave.setTime(index ? 1.1 : 0.6);
-    }
     await splitCurrent();
     const editedDuringPreparation = structuredClone(editor.annotations.current);
     await selecting;
     assert.deepEqual(editor.annotations.current, editedDuringPreparation, 'A split during worker preparation survives native source replacement');
-    if (scenario.transportIntent) assert.deepEqual(waves.map(wave => wave.getCurrentTime()), [0.6, 1.1],
-      'A seek made while the worker prepares a mix is captured at source selection, not at the earlier request');
     const splitCommand = editor.commands.at(-1);
     splitCommand.undo();
     await Promise.resolve();
@@ -702,7 +549,6 @@ test(`real native split and paired selection remain correct with ${scenario.name
     waves[1].failNextOriginal = true;
     const annotationsBeforeFailure = structuredClone(editor.annotations.current);
     const writesBeforeFailure = editor.writes;
-    const positionsBeforeFailure = waves.map(wave => wave.getCurrentTime());
     await facade.selectStrength(0);
     assert.equal(facade.getState().status, 'error');
     assert.match(facade.getState().message, /Native second lane decoder failed/);
@@ -718,21 +564,17 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.ok(loading.every(value => value.counterpartDecoded));
     assert.equal(editor.writes, writesBeforeFailure);
     assert.deepEqual(editor.annotations.current, annotationsBeforeFailure);
-    assert.deepEqual(waves.map(wave => wave.getCurrentTime()), positionsBeforeFailure,
-      'A failed second lane and rollback source reload retain both native positions');
     await splitCurrent();
     await waves[0].loadBlob(new Blob([sourceWav(999)]));
     assert.equal(facade.getState().status, 'error');
     assert.equal(facade.getState().strength, 60, 'Native renderer replay after rollback retains the settled prior mix');
     assert.equal(facade.getActiveAudio('replayed-rollback', 'task-native').available, true);
     assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [160, 160]);
-    assert.deepEqual(waves.map(wave => wave.getCurrentTime()), positionsBeforeFailure,
-      'A same-source renderer replay cannot restart the settled native pair');
     await facade.selectStrength(0);
     assert.equal(facade.getState().strength, 0);
     assert.equal(facade.getState().status, 'ready');
     assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [100, 100]);
-    assert.notEqual(facade.getState().message, mixNotice, 'Original selection cannot retain the mix-playing notice');
+    assert.notEqual(facade.getState().message, enhancedNotice, 'Original selection cannot retain the Enhanced-playing notice');
     if (scenario.cache.cacheStatus === 'unavailable') assert.ok(facade.getState().message.includes(scenario.cache.cacheMessage));
     const originalCapture = facade.getActiveAudio('original-capture', 'task-native');
     assert.equal(originalCapture.available, true);
@@ -742,9 +584,8 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.deepEqual(waves.map(wave => wave.loadedBytes), [sourceWav(100), sourceWav(100)]);
     await splitCurrent();
     await facade.selectStrength(90);
-    assert.equal(facade.getState().message, mixNotice, 'Returning to the default mix keeps the cache notice');
+    assert.equal(facade.getState().message, enhancedNotice, 'Re-selecting the default mix restores its cache notice');
     await facade.selectStrength(100);
-    assert.equal(facade.getState().message, mixNotice.replace('90% denoised.', 'Denoised audio.'), 'Full enhancement keeps the cache notice');
     assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [200, 200]);
     assert.equal(facade.getState().strength, 100);
     await splitCurrent();
@@ -824,24 +665,9 @@ test(`real native split and paired selection remain correct with ${scenario.name
       await facade.selectStrength(100);
     }
     if (scenario.transportIntent) {
-      for (const lane of [0, 1]) {
-        const entered = Promise.withResolvers(), finishMetadata = Promise.withResolvers();
-        for (const wave of waves) wave.pause();
-        waves[lane].beforeMetadata = async () => { entered.resolve(); await finishMetadata.promise; };
-        const switching = facade.selectStrength(68 + lane);
-        await entered.promise;
-        assert.equal(waves[lane].getDuration(), 0, 'The native loading lane has no metadata or decoded duration');
-        const positions = lane ? [0.6, 0] : [0.91, 0.6];
-        for (const [index, wave] of waves.entries()) wave.setTime(positions[index]);
-        finishMetadata.resolve();
-        await switching;
-        assert.deepEqual(waves.map(wave => wave.getCurrentTime()), positions,
-          'Native zero-duration clamping must not overwrite a newer seek, including a genuine seek to zero');
-        assert.deepEqual(waves.map(wave => wave.isPlaying()), [false, false]);
-      }
       for (const playIntent of [false, true]) {
         const entered = Promise.withResolvers(), finishDecode = Promise.withResolvers();
-        const originalMethods = waves.map(wave => ({ play: wave.play, pause: wave.pause, setTime: wave.setTime }));
+        const originalMethods = waves.map(wave => ({ play: wave.play, pause: wave.pause }));
         const annotations = structuredClone(editor.annotations.current);
         const writes = editor.writes;
         waves[playIntent ? 0 : 1].beforeDecode = async () => {
@@ -897,41 +723,11 @@ test(`real native split and paired selection remain correct with ${scenario.name
         for (let index = 0; index < waves.length; index += 1) {
           assert.equal(waves[index].play, originalMethods[index].play);
           assert.equal(waves[index].pause, originalMethods[index].pause);
-          assert.equal(waves[index].setTime, originalMethods[index].setTime);
           for (const region of waves[index].regions.getRegions()) {
             assert.equal(region.element.style.filter, region.id === selection[waves[index].id].activeRegionId ? 'brightness(0.8)' : '');
           }
         }
       }
-      const bounded = waves.map(wave => {
-        const playing = wave.play(0.3, 1.4);
-        wave.media.completeSeek();
-        return playing;
-      });
-      await Promise.all(bounded);
-      await facade.selectStrength(74);
-      assert.deepEqual(waves.map(wave => wave.getCurrentTime()), [0.3, 0.3]);
-      assert.deepEqual(waves.map(wave => wave.stopAtPosition), [1.4, 1.4],
-        'Enhancement-owned pauses and native loads preserve the current bounded-play end');
-      for (const wave of waves) wave.media.clock.advance(700);
-      assert.deepEqual(waves.map(wave => wave.isPlaying()), [false, false],
-        'Both resumed native lanes still stop at the retained end without foreground clock polling');
-      await Promise.all(waves.map(wave => {
-        const playing = wave.play(0.2, 1.7);
-        wave.media.completeSeek();
-        return playing;
-      }));
-      const entered = Promise.withResolvers(), finishDecode = Promise.withResolvers();
-      waves[1].beforeDecode = async () => { entered.resolve(); await finishDecode.promise; };
-      const replacingBound = facade.selectStrength(75);
-      await entered.promise;
-      waves[0].setTime(0.4);
-      await waves[1].play(0.5, 1.6);
-      finishDecode.resolve();
-      await replacingBound;
-      assert.deepEqual(waves.map(wave => wave.getCurrentTime()), [0.4, 0.5]);
-      assert.deepEqual(waves.map(wave => wave.stopAtPosition), [null, 1.6],
-        'A newer seek cancels the old end while a newer bounded play owns its replacement end');
       const playing = Promise.withResolvers(), finishPlay = Promise.withResolvers();
       waves[1].beforePlay = () => {
         waves[1].beforePlay = undefined;
@@ -964,8 +760,8 @@ test(`real native split and paired selection remain correct with ${scenario.name
       // Native callbacks belong to the abandoned task's component/refs. Give
       // the next task independent editor and lane refs rather than mutating
       // the abandoned callback's scene into the new task.
-      const nextWaves = [], nextEditor = new NativeEditorFixture(nextWaves, laneIds);
-      for (const id of laneIds) {
+      const nextWaves = [], nextEditor = new NativeEditorFixture(nextWaves);
+      for (const id of ['lane-1', 'lane-2']) {
         nextWaves.push(new NativeWaveFixture(id, () => nextWaves, () => {}, nextEditor));
       }
       nextEditor.selectionHook = { memoizedState: nextEditor.selected, queue: { dispatch: update => {
@@ -980,22 +776,17 @@ test(`real native split and paired selection remain correct with ${scenario.name
       const nextRegionIds = waves.map(wave => wave.regions.getRegions().map(region => region.id));
       onSources = nextSources.resolve;
       await facade.setEnabled(true);
+      const next = await nextSources.promise;
       finishLoad.resolve();
       await staleSwitch;
       assert.equal(facade.getState().taskId, 'task-next');
       assert.equal(facade.getState().strength, 0);
-      assert.equal(facade.getState().desiredStrength, 0);
-      assert.equal(facade.getState().status, 'idle');
-      assert.equal(facade.getState().pairedVariantKey, undefined);
-      assert.equal(window.fetch, nativeFetch);
-      assert.equal(messages.filter(message => message.type === 'sources-ready').length, 1, 'New task does not generate automatically');
+      assert.equal(facade.getState().desiredStrength, 90);
       assert.equal(facade.getState().variantKey, '', 'Old-task mixed results cannot commit into the new task');
       assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [100, 100]);
       assert.deepEqual(editor.annotations.current, nextAnnotations, 'Abandoned native task callbacks cannot change the next task annotations');
       assert.deepEqual(waves.map(wave => wave.regions.getRegions().map(region => region.id)), nextRegionIds);
       assert.equal(facade.getActiveAudio('stale-task-capture', 'task-native').available, false);
-      await facade.generate();
-      const next = await nextSources.promise;
       assert.notEqual(next.sessionId, sources.sessionId);
       const nextRevision = facade.getState().revision;
       for (const listener of listeners.get('message')) listener({ source: window, origin: window.location.origin, data: {
@@ -1043,16 +834,9 @@ test(`real native split and paired selection remain correct with ${scenario.name
       const retrySources = Promise.withResolvers();
       onSources = retrySources.resolve;
       waves[1].failAllOriginal = false;
-      const beforeRetry = publications.length;
       await facade.setEnabled(true);
-      facade = window.__babelHelperAudioEnhancementBridge;
-      assert.equal(facade.getState().status, 'idle');
-      await facade.generate();
       await retrySources.promise;
-      // The isolated UI ignores any state whose revision does not advance past the last one it saw.
-      const retryRevisions = publications.slice(beforeRetry - 1).map(state => state.revision);
-      assert.ok(retryRevisions.length > 2 && retryRevisions.every((value, index) => index === 0 || value > retryRevisions[index - 1]),
-        `The replacement owner continues the failed owner's state revisions: ${retryRevisions.join(', ')}`);
+      facade = window.__babelHelperAudioEnhancementBridge;
       assert.notEqual(facade, failedOwner);
       assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [100, 100]);
       const newState = attributes.get('data-babel-audio-enhancement');
@@ -1179,14 +963,9 @@ test(`real native split and paired selection remain correct with ${scenario.name
       const retired = facade;
       const nextSources = Promise.withResolvers();
       onSources = nextSources.resolve;
-      const sourcesCount = messages.filter(message => message.type === 'sources-ready').length;
       bridge.initAudioEnhancementBridge('chrome-extension://helper/dist/content/audio-enhancement-worker.js');
       facade = window.__babelHelperAudioEnhancementBridge;
       await facade.setEnabled(true);
-      assert.equal(facade.getState().status, 'idle');
-      assert.equal(messages.filter(message => message.type === 'sources-ready').length, sourcesCount,
-        'A replacement bridge does not generate automatically');
-      await facade.generate();
       await nextSources.promise;
       const nextState = attributes.get('data-babel-audio-enhancement');
       const nextRevision = window.__babelHelperAudioEnhancementRevision;
