@@ -37,6 +37,7 @@ const separatelyLoaded = await import(`data:text/javascript;base64,${Buffer.from
 class ElementFixture {
   constructor(tagName = 'div') { this.tagName = tagName; this.dataset = {}; this.attributes = new Map(); this.isConnected = true; }
   getAttribute(name) { return this.attributes.get(name) ?? null; }
+  hasAttribute(name) { return this.attributes.has(name); }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
   removeAttribute(name) { this.attributes.delete(name); }
   matches(selector) {
