@@ -14,24 +14,30 @@ const websiteAppearanceSource = path.join(rootDir, 'src/content/website-appearan
 const websiteAppearanceOutput = path.join(rootDir, 'dist/content/website-appearance.css');
 const classicAssetsSource = path.join(rootDir, 'assets/classic');
 const classicAssetsOutput = path.join(rootDir, 'dist/classic');
+const splitAssetsSource = path.join(rootDir, 'assets/split');
+const splitAssetsOutput = path.join(rootDir, 'dist/split');
 
 await buildClassicEditor();
 
-async function copyClassicAssets() {
-  await cp(classicAssetsSource, classicAssetsOutput, { recursive: true });
+async function copyEditorAssets() {
+  await Promise.all([
+    cp(classicAssetsSource, classicAssetsOutput, { recursive: true }),
+    cp(splitAssetsSource, splitAssetsOutput, { recursive: true })
+  ]);
 }
 
-function watchClassicAssets() {
+function watchEditorAssets() {
   let pendingCopy = Promise.resolve();
   const enqueueCopy = () => {
-    const copy = pendingCopy.then(copyClassicAssets);
+    const copy = pendingCopy.then(copyEditorAssets);
     pendingCopy = copy.then(
-      () => console.log('Copied Classic editor assets.'),
-      (error) => console.error('Failed to copy Classic editor assets:', error)
+      () => console.log('Copied Classic and Split editor assets.'),
+      (error) => console.error('Failed to copy editor assets:', error)
     );
     return copy;
   };
   watchFileChanges(classicAssetsSource, { recursive: true }, enqueueCopy);
+  watchFileChanges(splitAssetsSource, { recursive: true }, enqueueCopy);
   return enqueueCopy;
 }
 
@@ -92,6 +98,16 @@ const tasks = [
     ...shared,
     entryPoints: ['src/content/classic-performance-entry.ts'],
     outfile: 'dist/content/classic-performance-entry.js'
+  },
+  {
+    ...shared,
+    entryPoints: ['src/content/split-horizontal-performance-entry.ts'],
+    outfile: 'dist/content/split-horizontal-performance-entry.js'
+  },
+  {
+    ...shared,
+    entryPoints: ['src/content/split-vertical-performance-entry.ts'],
+    outfile: 'dist/content/split-vertical-performance-entry.js'
   },
   {
     ...shared,
@@ -182,10 +198,10 @@ if (watch) {
   const contexts = await Promise.all(tasks.map((options) => context(options)));
   await Promise.all(contexts.map((ctx) => ctx.watch()));
   const enqueueWebsiteAppearanceCopy = watchWebsiteAppearanceStylesheet();
-  const enqueueClassicAssetsCopy = watchClassicAssets();
-  await Promise.all([copyUserscriptDeclaration(), enqueueWebsiteAppearanceCopy(), enqueueClassicAssetsCopy()]);
-  console.log('Watching extension bundles, website appearance stylesheet and Classic editor assets...');
+  const enqueueEditorAssetsCopy = watchEditorAssets();
+  await Promise.all([copyUserscriptDeclaration(), enqueueWebsiteAppearanceCopy(), enqueueEditorAssetsCopy()]);
+  console.log('Watching extension bundles, website appearance stylesheet and editor assets...');
 } else {
   await Promise.all(tasks.map((options) => build(options)));
-  await Promise.all([copyUserscriptDeclaration(), copyWebsiteAppearanceStylesheet(), copyClassicAssets()]);
+  await Promise.all([copyUserscriptDeclaration(), copyWebsiteAppearanceStylesheet(), copyEditorAssets()]);
 }

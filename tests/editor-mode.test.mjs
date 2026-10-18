@@ -74,8 +74,10 @@ async function workerFixture({ settings, manifest, initialScripts = [], beforeWr
     },
     send(mode) {
       return new Promise(resolve => {
-        assert.equal(listeners.message({ type: 'babel-helper:sync-editor-mode', mode },
-          { id: api.runtime.id }, response => resolve(structuredClone(response))), true);
+        let responded = false;
+        const pending = listeners.message({ type: 'babel-helper:sync-editor-mode', mode },
+          { id: api.runtime.id }, response => { responded = true; resolve(structuredClone(response)); });
+        assert.ok(pending === true || responded, 'the worker must acknowledge or keep the response channel open');
       });
     }
   };
@@ -104,16 +106,16 @@ test('first-install native bootstrap owns the page before any background event o
   assert.equal(context.__babelHelperEditorMode, 'native');
 });
 
-test('Classic preparation works before or after static injection without acquiring a second bootstrap lease', async () => {
-  const { registerClassicEditorAdapter } = await importTs('src/content/editor-mode-adapter.ts');
-  for (const prepareFirst of [false, true]) {
+test('Classic and Split preparation work before or after static injection without a second bootstrap lease', async () => {
+  const { registerEditorAdapter } = await importTs('src/content/editor-mode-adapter.ts');
+  for (const { mode, prepareFirst } of ['classic', 'split-horizontal', 'split-vertical'].flatMap(mode => [false, true].map(prepareFirst => ({ mode, prepareFirst })))) {
     const context = vm.createContext({ console });
     vm.runInContext('globalThis.window = globalThis', context);
     const target = vm.runInContext('globalThis', context);
     let adapterCreations = 0;
-    const prepare = () => registerClassicEditorAdapter(() => {
+    const prepare = () => registerEditorAdapter(mode, () => {
       adapterCreations++;
-      return { adaptImport: namespace => `classic:${namespace}`, release() {} };
+      return { adaptImport: namespace => `${mode}:${namespace}`, release() {} };
     }, target);
     if (prepareFirst) prepare();
     vm.runInContext((await nativeEntryBundle).outputFiles[0].text, context);
@@ -131,8 +133,8 @@ test('Classic preparation works before or after static injection without acquiri
       payload[1][1]({}, exported, () => 'native value');
       globalThis.importResult = exported.value;
     `, context);
-    assert.equal(context.importResult, 'classic:native value');
-    assert.equal(context.__babelHelperEditorMode, 'classic');
+    assert.equal(context.importResult, `${mode}:native value`);
+    assert.equal(context.__babelHelperEditorMode, mode);
     assert.equal(adapterCreations, 1);
   }
 });
@@ -163,6 +165,107 @@ test('Classic registers preparation and CSS only; native removes both without in
   await worker.send('native');
   assert.deepEqual(worker.scripts, []);
   assert.deepEqual(worker.calls.filter(call => call.kind !== 'read').map(call => call.kind), ['register', 'unregister']);
+});
+
+test('Classic and both Split orientations transition through one registration with shared stylesheets', async () => {
+  const worker = await workerFixture({ settings: { editorMode: 'classic' } });
+  await worker.send('classic');
+  const registrationId = worker.scripts[0].id;
+  for (const mode of ['split-horizontal', 'split-vertical', 'split-horizontal', 'classic', 'split-vertical']) {
+    worker.setSettings({ editorMode: mode });
+    assert.deepEqual(await worker.send(mode), { ok: true, mode });
+    assert.equal(worker.scripts.length, 1);
+    assert.equal(worker.scripts[0].id, registrationId);
+    assert.deepEqual(worker.scripts[0].js, [`dist/content/${mode}-performance-entry.js`]);
+    assert.deepEqual(worker.scripts[0].css, mode === 'classic'
+      ? ['dist/classic/editor.css'] : ['dist/classic/editor.css', 'dist/split/editor.css']);
+    assert.equal(worker.scripts[0].world, 'MAIN');
+    assert.equal(worker.scripts[0].runAt, 'document_start');
+  }
+  worker.setSettings({ editorMode: 'native' });
+  assert.deepEqual(await worker.send('native'), { ok: true, mode: 'native' });
+  assert.deepEqual(worker.scripts, []);
+  assert.deepEqual(worker.calls.filter(call => call.kind !== 'read').map(call => call.kind),
+    ['register', 'update', 'update', 'update', 'update', 'update', 'unregister']);
+});
+
+test('both Split registrations persist across restart without duplicate scripts or unnecessary updates', async () => {
+  for (const mode of ['split-horizontal', 'split-vertical']) {
+    const first = await workerFixture({ settings: { editorMode: mode } });
+    await first.send(mode);
+    const restarted = await workerFixture({ settings: { editorMode: mode }, initialScripts: first.scripts });
+    restarted.listeners.startup();
+    assert.deepEqual(await restarted.send(mode), { ok: true, mode });
+    assert.equal(restarted.calls.filter(call => call.kind !== 'read').length, 0);
+    restarted.setSettings({ editorMode: mode, highlightedWordsEnabled: false });
+    assert.deepEqual(restarted.scripts, first.scripts);
+  }
+});
+
+test('legacy saved Split upgrades its persisted registration to horizontal without changing ownership', async () => {
+  const { EDITOR_MODE_REGISTRATION_ID } = await importTs('src/core/editor-mode.ts');
+  const legacyScript = {
+    id: EDITOR_MODE_REGISTRATION_ID,
+    matches: ['https://dashboard.babel.audio/*'],
+    js: ['dist/content/split-performance-entry.js'],
+    css: ['dist/classic/editor.css', 'dist/split/editor.css'],
+    runAt: 'document_start',
+    world: 'MAIN',
+    persistAcrossSessions: true,
+    allFrames: false
+  };
+  const worker = await workerFixture({ settings: { editorMode: 'split' }, initialScripts: [legacyScript] });
+  worker.listeners.startup();
+  assert.deepEqual(await worker.send('split-horizontal'), { ok: true, mode: 'split-horizontal' });
+  assert.equal(worker.scripts.length, 1);
+  assert.equal(worker.scripts[0].id, legacyScript.id);
+  assert.deepEqual(worker.scripts[0].js, ['dist/content/split-horizontal-performance-entry.js']);
+  assert.deepEqual(worker.scripts[0].css, legacyScript.css);
+  assert.deepEqual(worker.calls.filter(call => call.kind !== 'read').map(call => call.kind), ['update']);
+});
+
+test('obsolete and unknown live requests cannot alter a registration, while unknown stored modes fall back to native', async () => {
+  const worker = await workerFixture({ settings: { editorMode: 'split-vertical' } });
+  await worker.send('split-vertical');
+  const registered = structuredClone(worker.scripts);
+  const calls = worker.calls.length;
+  for (const mode of ['split', 'unknown', null, undefined, 1, {}]) {
+    assert.equal((await worker.send(mode)).ok, false);
+    assert.deepEqual(worker.scripts, registered);
+    assert.equal(worker.calls.length, calls);
+  }
+  const restarted = await workerFixture({ settings: { editorMode: 'unknown' }, initialScripts: registered });
+  restarted.listeners.startup();
+  assert.deepEqual(await restarted.send('native'), { ok: true, mode: 'native' });
+  assert.deepEqual(restarted.scripts, []);
+  assert.deepEqual(restarted.calls.filter(call => call.kind !== 'read').map(call => call.kind), ['unregister']);
+});
+
+test('Classic to Split acknowledgement waits for the update and reports failure without native fallback', async () => {
+  const classic = await workerFixture({ settings: { editorMode: 'classic' } });
+  await classic.send('classic');
+  for (const mode of ['split-horizontal', 'split-vertical']) {
+    let release;
+    let started;
+    const gate = new Promise(resolve => { release = resolve; });
+    const entered = new Promise(resolve => { started = resolve; });
+    const split = await workerFixture({ settings: { editorMode: mode }, initialScripts: classic.scripts,
+      beforeWrite: async () => { started(); await gate; } });
+    let acknowledged = false;
+    const request = split.send(mode).then(response => { acknowledged = true; return response; });
+    await entered;
+    assert.equal(acknowledged, false);
+    assert.deepEqual(split.scripts, classic.scripts);
+    release();
+    assert.deepEqual(await request, { ok: true, mode });
+    assert.deepEqual(split.calls.filter(call => call.kind !== 'read').map(call => call.kind), ['update']);
+    const failed = await workerFixture({ settings: { editorMode: mode }, initialScripts: classic.scripts,
+      beforeWrite: () => { throw new Error('Registration update denied'); } });
+    const response = await failed.send(mode);
+    assert.equal(response.ok, false);
+    assert.match(response.error, /Registration update denied/);
+    assert.deepEqual(failed.scripts, classic.scripts);
+  }
 });
 
 test('persistent Classic registration survives a worker restart and unrelated settings writes', async () => {
@@ -261,30 +364,61 @@ test('native selection awaits removal of Classic preparation and surfaces remova
   assert.deepEqual(failed.scripts, classic.scripts);
 });
 
-test('Classic preparation selects once at module execution without installing another bootstrap', async () => {
-  const { registerClassicEditorAdapter, selectEditorAdapterFactory } = await importTs('src/content/editor-mode-adapter.ts');
-  const { getActiveEditorMode } = await importTs('src/core/editor-mode.ts');
-  const calls = [];
-  const nativeFactory = (...args) => calls.push(['native', ...args]);
-  const classicFactory = (...args) => calls.push(['classic', ...args]);
-  const currentDocument = {};
-  registerClassicEditorAdapter(classicFactory, currentDocument);
-  assert.equal(getActiveEditorMode(currentDocument), null, 'preparation does not prematurely start an editor');
-  assert.deepEqual(calls, []);
-  const selected = selectEditorAdapterFactory(nativeFactory, currentDocument);
-  assert.equal(selected, classicFactory);
-  selected('report', 'native-require');
-  assert.deepEqual(calls, [['classic', 'report', 'native-require']]);
-  assert.equal(getActiveEditorMode(currentDocument), 'classic');
-  assert.equal(selectEditorAdapterFactory(nativeFactory, currentDocument), classicFactory);
-  assert.throws(() => registerClassicEditorAdapter(nativeFactory, currentDocument), /already owns/);
-  const nextDocument = {};
-  assert.equal(selectEditorAdapterFactory(nativeFactory, nextDocument), nativeFactory);
-  assert.equal(getActiveEditorMode(nextDocument), 'native');
-  assert.throws(() => registerClassicEditorAdapter(classicFactory, nextDocument), /already started/);
+test('each registered mode selects once at module execution and cannot hot-switch the document', async () => {
+  const { registerEditorAdapter, selectEditorAdapterFactory } = await importTs('src/content/editor-mode-adapter.ts');
+  const { getActiveEditorMode, publishActiveEditorMode } = await importTs('src/core/editor-mode.ts');
+  for (const mode of ['native', 'classic', 'split-horizontal', 'split-vertical']) {
+    const nativeFactory = () => {};
+    const factory = () => {};
+    const currentDocument = {};
+    registerEditorAdapter(mode, factory, currentDocument);
+    registerEditorAdapter(mode, factory, currentDocument);
+    assert.equal(getActiveEditorMode(currentDocument), null, 'preparation does not prematurely start an editor');
+    const registration = Object.getOwnPropertyDescriptor(currentDocument, Symbol.for('babel-helper/editor-adapter'));
+    assert.equal(registration.writable, false);
+    assert.equal(registration.configurable, false);
+    assert.equal(Object.isFrozen(registration.value), true);
+    const selected = selectEditorAdapterFactory(nativeFactory, currentDocument);
+    assert.equal(selected, factory);
+    assert.equal(getActiveEditorMode(currentDocument), mode);
+    assert.equal(selectEditorAdapterFactory(nativeFactory, currentDocument), factory);
+    const activeMode = Object.getOwnPropertyDescriptor(currentDocument, '__babelHelperEditorMode');
+    assert.equal(activeMode.writable, false);
+    assert.equal(activeMode.configurable, false);
+    for (const otherMode of ['native', 'classic', 'split-horizontal', 'split-vertical'].filter(value => value !== mode)) {
+      assert.throws(() => registerEditorAdapter(otherMode, factory, currentDocument), /already owns/);
+      assert.throws(() => publishActiveEditorMode(otherMode, currentDocument), /already selected/);
+    }
+    assert.throws(() => registerEditorAdapter(mode, nativeFactory, currentDocument), /already owns/);
+    const nextDocument = {};
+    assert.equal(selectEditorAdapterFactory(nativeFactory, nextDocument), nativeFactory);
+    assert.equal(getActiveEditorMode(nextDocument), 'native');
+    assert.throws(() => registerEditorAdapter(mode, factory, nextDocument), /already started/);
+  }
 });
 
-test('settings normalization, JSON roundtrip and unrelated saves retain Classic preference', async (t) => {
+test('legacy Split is normalized only at the boundary, never accepted as a live document mode', async () => {
+  const { registerEditorAdapter } = await importTs('src/content/editor-mode-adapter.ts');
+  const { getActiveEditorMode, publishActiveEditorMode, normalizeEditorMode, isEditorMode, isSplitEditorMode } =
+    await importTs('src/core/editor-mode.ts');
+  assert.equal(normalizeEditorMode('split'), 'split-horizontal');
+  for (const mode of ['native', 'classic', 'split-horizontal', 'split-vertical']) {
+    assert.equal(isEditorMode(mode), true);
+    assert.equal(isSplitEditorMode(mode), mode.startsWith('split-'));
+  }
+  for (const mode of ['split', 'unknown', null, undefined, 1, {}]) {
+    assert.equal(isEditorMode(mode), false);
+    assert.equal(isSplitEditorMode(mode), false);
+    const target = {};
+    assert.throws(() => registerEditorAdapter(mode, () => {}, target));
+    assert.throws(() => publishActiveEditorMode(mode, target));
+    assert.equal(getActiveEditorMode(target), null);
+    assert.equal(Object.hasOwn(target, Symbol.for('babel-helper/editor-adapter')), false);
+    assert.equal(Object.hasOwn(target, '__babelHelperEditorMode'), false);
+  }
+});
+
+test('settings normalization, JSON roundtrip and unrelated saves retain every editor mode preference', async (t) => {
   const { normalizeExtensionSettings, saveExtensionSettings, loadExtensionSettings } = await importTs('src/core/settings.ts');
   let record;
   const previousChrome = globalThis.chrome;
@@ -295,14 +429,26 @@ test('settings normalization, JSON roundtrip and unrelated saves retain Classic 
   } } };
   assert.equal(normalizeExtensionSettings({}).editorMode, 'native');
   assert.equal(normalizeExtensionSettings({ editorMode: 'unknown' }).editorMode, 'native');
-  const imported = normalizeExtensionSettings(JSON.parse(JSON.stringify({ editorMode: 'classic', features: {} })));
-  await saveExtensionSettings(imported);
-  const loaded = await loadExtensionSettings();
-  assert.equal(loaded.loaded, true);
-  assert.equal(loaded.settings.editorMode, 'classic');
-  await saveExtensionSettings({ ...loaded.settings, highlightedWordsEnabled: false });
-  assert.equal(record.settings.editorMode, 'classic');
-  assert.equal(record.settings.highlightedWordsEnabled, false);
+  for (const mode of ['native', 'classic', 'split-horizontal', 'split-vertical']) {
+    const imported = normalizeExtensionSettings(JSON.parse(JSON.stringify({ editorMode: mode, features: {} })));
+    await saveExtensionSettings(imported);
+    const loaded = await loadExtensionSettings();
+    assert.equal(loaded.loaded, true);
+    assert.equal(loaded.settings.editorMode, mode);
+    await saveExtensionSettings({ ...loaded.settings, highlightedWordsEnabled: false });
+    assert.equal(record.settings.editorMode, mode);
+    assert.equal(record.settings.highlightedWordsEnabled, false);
+  }
+  record = { settings: { editorMode: 'split', highlightedWordsEnabled: false } };
+  const legacySaved = await loadExtensionSettings();
+  assert.equal(legacySaved.loaded, true);
+  assert.equal(legacySaved.settings.editorMode, 'split-horizontal');
+  assert.equal(legacySaved.settings.highlightedWordsEnabled, false);
+  const legacyImported = normalizeExtensionSettings(JSON.parse(JSON.stringify(record.settings)));
+  assert.equal(legacyImported.editorMode, 'split-horizontal');
+  await saveExtensionSettings(legacyImported);
+  assert.equal(record.settings.editorMode, 'split-horizontal');
+  assert.equal((await loadExtensionSettings()).settings.editorMode, 'split-horizontal');
 });
 
 test('options acknowledgement rejects messaging, background and stale-mode failures', async (t) => {

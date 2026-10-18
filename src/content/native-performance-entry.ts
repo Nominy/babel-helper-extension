@@ -5,7 +5,12 @@ import { selectEditorAdapterFactory } from './editor-mode-adapter';
 import { getActiveEditorMode } from '../core/editor-mode';
 
 function reportFailure(boundary: string, reason: string): void {
-  const mode = getActiveEditorMode() === 'classic' ? 'Classic' : 'Native';
+  const mode = {
+    native: 'Native',
+    classic: 'Classic',
+    'split-horizontal': 'Split (horizontal)',
+    'split-vertical': 'Split (vertical)'
+  }[getActiveEditorMode() ?? 'native'];
   console.error(`[Babel Helper] ${mode} rendering stopped:`, boundary, reason);
   const show = () => showNativeAutomationFailure(`${mode} ${boundary.replace(/-/g, ' ')}`, reason);
   if (document.documentElement) show();

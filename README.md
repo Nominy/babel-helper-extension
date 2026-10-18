@@ -16,6 +16,60 @@ Load `babel-helper-extension/` unpacked in `chrome://extensions`. Run `npm run b
 
 `build` preserves the version. Use `npm run version:patch` explicitly when preparing a new release. The manifest includes the official public identity key so the unpacked Helper can connect to Gold's broker.
 
+## Transcript interface: Native, Classic or Split
+
+Open **Babel Helper Settings → Editor → Transcript interface** and choose **Native**
+(the default current Babel interface), **Classic** (the September 5 table and
+textarea layout), **Split (horizontal)** (side-by-side speaker panes), or
+**Split (vertical)** (speakers stacked top/bottom). Both Split modes use Classic
+editing controls.
+Wait for Settings to confirm that the mode is ready, finish or save pending work,
+then refresh the dashboard yourself. A mode change never switches or reloads an
+open editor. Login and project pages are unchanged.
+
+Split keeps Babel's current task controller, audio, saving, validation and backend;
+it is a layout of the same Classic row runtime, not a separate editor fork.
+
+- Each speaker has independently scrolling rows with compact metadata above full-width text.
+- In **Split (horizontal)**, drag the vertical divider left/right to adjust pane
+  widths. With the divider focused, use **Left/Right**.
+  When both panes are visible, the left pane's transcript text is right-aligned
+  toward the divider. Solo and vertical views keep the project's normal text
+  alignment; text direction, timestamps and controls are unchanged.
+- In **Split (vertical)**, drag the horizontal divider up/down to adjust pane
+  heights. With the divider focused, use **Up/Down**.
+- For either divider, **Shift** makes arrow-key adjustments larger, **Home/End**
+  selects the minimum/maximum ratio, and **Enter** or double-click resets to equal
+  panes. Each orientation remembers its own ratio on this browser/site; the
+  existing side-by-side width preference is preserved for Split (horizontal).
+  Existing saved or imported **Split** settings also become Split (horizontal).
+  Both dividers use a high-contrast line and turn blue on hover or keyboard focus.
+- Use Babel's existing transcript track dropdown to choose **Speaker 1** or
+  **Speaker 2** for the full transcript area; **All Tracks** restores both panes,
+  their previous orientation-specific ratio, and each pane's position. No extra
+  visibility toolbar is added. Split and solo views retain their own scroll
+  positions. Hidden rows and their input state remain mounted.
+- **Ctrl+I** swaps pane positions in either orientation: left/right or top/bottom.
+  The divider stays in place; each speaker retains their editor, focus, selection
+  and scroll position. Press again to swap back. In solo view, the new order is
+  used when both speakers are shown again. The left visual pane keeps the
+  right-aligned text treatment, whichever speaker occupies it.
+  Remap or disable **Swap Split speaker panes** in the shortcut editor.
+  Key repeats, active composition and keys inside dialogs cannot trigger swaps.
+- Existing hotkeys are unchanged in both orientations. The dropdown does not mute
+  audio. Existing **Alt+1 / Alt+2** speaker workflows
+  still collapse/mute the other waveform and also solo that transcript pane.
+  **Alt+Backquote** restores both lanes and both panes.
+- **Right Shift+Left/Right** moves between rows of the current speaker.
+  **Tab** switches the cursor lane and reveals a hidden destination. Explicit
+  issue jumps reveal and scroll the target pane; passive playback never reveals it.
+- Playback follow and manual-scroll suppression are independent per pane.
+  A pending composition blocks visibility/workflow changes until it finishes.
+
+Editing, native Save/Undo/Redo, lint actions, autocomplete, readonly checks and
+speaker colors remain shared with Classic. Comparison ghosts stay on the speaker
+identified by the native comparison mapping, including deleted turns.
+
 ## Current Babel editor
 
 Helper targets the turn/Slate editor captured on 2026-10-15 (module `59327`), not the archived
@@ -59,6 +113,13 @@ Up/Down keeps the highlighted option visible by scrolling only the dropdown,
 including wrap-around and native keyboard-opened tag menus. Already-visible
 options do not jump; the transcript, page and waveform scroll positions stay
 unchanged. Rapid keys share one post-key frame, with no background polling.
+
+Classic and both Split layouts anchor tag suggestions to the measured caret or
+the center of the visible selected text, including wrapped and right-aligned
+text. The shared panel follows scrolling, pane swaps and layout changes, flips
+above the text when needed, and fits the actual menu inside the visual viewport.
+It closes when its editor or selection leaves view. Textarea and rich-text
+editors retain their native suggestions, insertion, selection and Undo ownership.
 
 
 Native WaveSurfer notifications drive playback tracking; there is no independent

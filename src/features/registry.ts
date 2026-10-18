@@ -96,6 +96,7 @@ export const FEATURE_REGISTRATIONS = [
         add('speaker.second', 'Switch to the second speaker workflow lane');
         add('speaker.reset', 'Reset lanes: show both, unmute both, select All Tracks');
       }
+      add('split.swapPanes', 'Swap speaker pane positions in either Split layout');
       add('playback.rewind', 'Rewind playback 1000ms');
       if (featureSettings.playbackSpeedHotkeys) {
         add('playback.faster', 'Increase playback speed');

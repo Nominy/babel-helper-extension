@@ -1,21 +1,34 @@
-export type EditorMode = 'native' | 'classic';
+export type SplitEditorMode = 'split-horizontal' | 'split-vertical';
+export type SplitOrientation = 'horizontal' | 'vertical';
+export type EditorMode = 'native' | 'classic' | SplitEditorMode;
 
 export const SETTINGS_STORAGE_KEY = 'settings';
 export const EDITOR_MODE_RUNTIME_KEY = '__babelHelperEditorMode';
 export const EDITOR_MODE_REGISTRATION_ID = 'babel-helper-editor-mode';
 export const EDITOR_MODE_SYNC_MESSAGE = 'babel-helper:sync-editor-mode';
 
+export function isSplitEditorMode(value: unknown): value is SplitEditorMode {
+  return value === 'split-horizontal' || value === 'split-vertical';
+}
+
+export function isEditorMode(value: unknown): value is EditorMode {
+  return value === 'native' || value === 'classic' || isSplitEditorMode(value);
+}
+
+/** Normalize saved/imported preferences only; legacy modes are never live aliases. */
 export function normalizeEditorMode(value: unknown): EditorMode {
-  return value === 'classic' ? 'classic' : 'native';
+  if (value === 'split') return 'split-horizontal';
+  return isEditorMode(value) ? value : 'native';
 }
 
 /** The MAIN-world selection is fixed for this document, never a live storage preference. */
 export function getActiveEditorMode(target: object = globalThis): EditorMode | null {
   const value = Object.getOwnPropertyDescriptor(target, EDITOR_MODE_RUNTIME_KEY)?.value;
-  return value === 'native' || value === 'classic' ? value : null;
+  return isEditorMode(value) ? value : null;
 }
 
 export function publishActiveEditorMode(mode: EditorMode, target: object = globalThis): void {
+  if (!isEditorMode(mode)) throw new Error('The active editor mode is invalid.');
   const current = Object.getOwnPropertyDescriptor(target, EDITOR_MODE_RUNTIME_KEY);
   if (current) {
     if (current.value !== mode) throw new Error('Editor mode is already selected. Refresh the page to change it.');

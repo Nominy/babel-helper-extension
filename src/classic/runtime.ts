@@ -81,7 +81,7 @@ export function assertClassicTranscript(props) {
 
 /** Catch only captured-view descendants; the current controller/panel are
  * siblings/ancestors and retain their own native error handling. */
-export function createClassicViewBoundary(React, jsx, onUnsupported) {
+export function createClassicViewBoundary(React, jsx, onUnsupported, label = 'Classic') {
   return class ClassicViewBoundary extends React.Component {
     constructor(props) {
       super(props);
@@ -101,7 +101,7 @@ export function createClassicViewBoundary(React, jsx, onUnsupported) {
         role: 'alert', 'data-babel-classic-surface': '', 'data-babel-classic-unavailable': '',
         className: 'rounded border border-red-300 bg-red-50 p-4 text-sm',
         children: [
-          jsx.jsx('h2', { className: 'font-semibold', children: 'Classic transcript unavailable' }),
+          jsx.jsx('h2', { className: 'font-semibold', children: `${label} transcript unavailable` }),
           jsx.jsx('p', { className: 'mt-2 whitespace-pre-wrap', children: reason }),
           jsx.jsx('p', { className: 'mt-2', children: 'The current task controls remain active. Do not reload or submit while unsaved work is at risk. Report this error; after preserving your work, select Native mode and refresh manually.' })
         ]

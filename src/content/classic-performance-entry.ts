@@ -1,5 +1,5 @@
 import { createClassicEditorAdapter } from './classic-editor';
-import { registerClassicEditorAdapter } from './editor-mode-adapter';
+import { registerEditorAdapter } from './editor-mode-adapter';
 import { showNativeAutomationFailure } from '../ui/native-automation-failure';
 
 function reportFailure(boundary: string, reason: string): void {
@@ -10,7 +10,7 @@ function reportFailure(boundary: string, reason: string): void {
 }
 
 try {
-  registerClassicEditorAdapter(createClassicEditorAdapter);
+  registerEditorAdapter('classic', (report, nativeRequire) => createClassicEditorAdapter(report, nativeRequire, 'classic'));
 } catch (error) {
   reportFailure('rendering hooks', error instanceof Error ? error.message : String(error));
 }

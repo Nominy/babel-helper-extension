@@ -3,6 +3,12 @@ import { createNativeEditorAdapter } from './native-render-editor';
 import { createClassicControls } from './classic-controls';
 import { createClassicRuntime, createClassicViewBoundary, classicAutocomplete, classicOrderedRows, assertClassicTranscript } from '../classic/runtime';
 import { createClassicScrollPolicy, isClassicNativeFollowEffect } from './classic-scroll';
+import { createSplitLayout, indexSplitComparison } from './split-layout';
+import { flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
+import { revealSplitRow } from '../core/split-layout';
+import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
+import { isSplitEditorMode, type SplitEditorMode } from '../core/editor-mode';
+import { createClassicTagPanel } from './classic-tag-panel';
 
 const objectLike = value => value !== null && (typeof value === 'object' || typeof value === 'function');
 const emptyIssues = Object.freeze([]);
@@ -33,27 +39,54 @@ function facade(namespace, overrides) {
 
 /** Only the current workbench's transcript callback is replaced. The original
  * panel still owns track filtering, action dialogs, save, Undo and all gates. */
-export function createClassicEditorAdapter(report, nativeRequire) {
+export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic' | SplitEditorMode = 'classic') {
   const native = createNativeEditorAdapter(report), imports = new WeakMap();
-  let React, jsx, nativeJsx, ReactDOM, Context, ViewBoundary, controls, runtime, portals, released = false, unsupportedReported = false;
+  const split = isSplitEditorMode(mode);
+  const orientation = mode === 'split-vertical' ? 'vertical' : 'horizontal';
+  const label = split ? `Split (${orientation})` : 'Classic';
+  const boundary = split ? 'split-transcript' : 'classic-transcript';
+  let React, jsx, nativeJsx, ReactDOM, Context, ViewBoundary, SplitLayout, controls, runtime, portals, released = false, unsupportedReported = false;
   const workbenches = new WeakMap(), panels = new WeakMap();
+  const ghostTracks = new WeakMap(), indexedComparisons = new WeakSet();
   let panelScope = null;
   const scrollPolicies = new Set();
   const unsupported = error => {
     if (unsupportedReported) return;
     unsupportedReported = true;
     const reason = error instanceof Error ? error.message : String(error);
-    report({ boundary: 'classic-transcript', state: 'unsupported', reason });
+    report({ boundary, state: 'unsupported', reason });
   };
   const fail = reason => {
     const error = new Error(reason);
     unsupported(error);
     throw error;
   };
+  function revealJumpTarget(annotation) {
+    if (!split) return true;
+    const id = typeof annotation === 'string' ? annotation : annotation?.id;
+    if (typeof id !== 'string') return false;
+    const row = document.querySelector(`[data-babel-classic-row][data-annotation-id="${CSS.escape(id)}"]`);
+    if (!row) return true;
+    if (!revealSplitRow(row)) return false;
+    const viewport = row.closest('[data-transcript-scroll]');
+    if (viewport) {
+      const top = getClassicTranscriptScrollTop(viewport, row);
+      if (top !== null) scrollTranscriptTo(viewport, top);
+    }
+    return true;
+  }
   function ensureContext() {
     if (!React || !jsx) return fail('Classic requires the live React and JSX imports');
     if (!Context) Context = React.createContext(null);
-    if (!ViewBoundary) ViewBoundary = createClassicViewBoundary(React, jsx, unsupported);
+    if (!ViewBoundary) ViewBoundary = createClassicViewBoundary(React, jsx, unsupported, label);
+  }
+  function getPortalRoot() {
+    if (!portals) {
+      portals = document.createElement('div');
+      portals.setAttribute('data-babel-classic-portals', '');
+      document.body.appendChild(portals);
+    }
+    return portals;
   }
   function ready() {
     if (runtime) return runtime;
@@ -63,21 +96,21 @@ export function createClassicEditorAdapter(report, nativeRequire) {
     ReactDOM = nativeRequire(91284);
     if (!objectLike(ReactDOM) || !Object.hasOwn(ReactDOM, 'createPortal') || !Object.hasOwn(ReactDOM, 'flushSync') ||
         typeof ReactDOM.createPortal !== 'function' || typeof ReactDOM.flushSync !== 'function') return fail('Classic requires the live ReactDOM portal/flush contract');
-    controls = createClassicControls(React, () => React.useContext(Context));
+    controls = {
+      ...createClassicControls(React, () => React.useContext(Context)),
+      TagPanel: createClassicTagPanel(React, {
+        useContext: () => React.useContext(Context),
+        portal: child => ReactDOM.createPortal(child, getPortalRoot())
+      })
+    };
+    SplitLayout = createSplitLayout(React, jsx, ReactDOM.flushSync);
     runtime = createClassicRuntime({ React, jsx, ReactDOM, nativeRequire, controls,
       useAutocomplete: () => {
         const context = React.useContext(Context);
         if (!context?.autocomplete) return fail('Classic TTS input has no current vocabulary owner');
         return context.autocomplete;
       },
-      portalRoot: () => {
-        if (!portals) {
-          portals = document.createElement('div');
-          portals.setAttribute('data-babel-classic-portals', '');
-          document.body.appendChild(portals);
-        }
-        return portals;
-      }
+      portalRoot: getPortalRoot
     });
     return runtime;
   }
@@ -140,7 +173,10 @@ export function createClassicEditorAdapter(report, nativeRequire) {
       linterErrors: errors, lintWarnings: warnings, lintVersion: transcript.lintVersion,
       assertedWarningKeys: panel.assertedWarningKeys, answeredPromptKeys: panel.answeredPromptKeys,
       onToggleAssertion: mutation('onConfirmWarnings'), onAnswerSignalPrompt: mutation('onAnswerPrompt'),
-      onJumpToAnnotation: handlers.onJumpTo,
+      onJumpToAnnotation: id => {
+        if (!revealJumpTarget(id)) return;
+        return handlers.onJumpTo(id);
+      },
       resolveJumpTarget: id => {
         const target = owner.current?.context.annotationById.get(id);
         if (!target) return null;
@@ -207,15 +243,23 @@ export function createClassicEditorAdapter(report, nativeRequire) {
     if (panel.showReviewers) headers.push('Reviewer');
     headers.push('Text', 'Linter');
     if (!props.lockSegments || props.turns.length > 1) headers.push('Actions');
-    return jsx.jsx(Context.Provider, { value: context, children: jsx.jsx(runtime.view.TooltipProvider, { delayDuration: 0, children:
-      jsx.jsx('div', { ref: parent.scroll.setSurface, 'data-babel-classic-surface': '', 'data-hide-timestamps': props.hideTimestamps ? '' : undefined,
+    const renderTable = (rows, setSurface) =>
+      jsx.jsx('div', { ref: setSurface, 'data-babel-classic-surface': '', 'data-hide-timestamps': props.hideTimestamps ? '' : undefined,
+        'data-show-reviewers': panel.showReviewers ? '' : undefined,
         children: jsx.jsxs(table.iA, { noWrapper: true, children: [
           jsx.jsx(table.xD, { className: 'sticky top-0 z-10 bg-white', children: jsx.jsx(table.SC, { className: 'hover:bg-white', children: headers.map((label, index) => jsx.jsx(table.ss, { className: '!px-2 !py-1 text-xs', children: label }, index)) }) }),
-          jsx.jsx(table.RM, { children: ordered.length ? ordered.map(row => row.turn
+          jsx.jsx(table.RM, { children: rows.length ? rows.map(row => row.turn
             ? jsx.jsx(ClassicRowHost, { turn: row.turn, handlers: props.handlers, readOnly: Boolean(props.readOnly || panel.readOnly || panel.assessment?.isAssessmentReadOnly), index: row.index, issueIndex }, `${parent.reviewActionId}:${row.turn.id}`)
             : jsx.jsx(runtime.view.GhostRow, { modifiedSegment: row.ghost, isRTL: props.isRTL, showAsAdded: props.ghostsAsAdded, showReviewers: panel.showReviewers, hideActions: props.lockSegments && props.turns.length <= 1 }, `ghost-${row.ghost.segmentInfo.annotationId}`))
             : jsx.jsx(table.SC, { children: jsx.jsx(table.pj, { colSpan: headers.length, className: 'py-4 text-center text-sm', children: 'No transcriptions yet. Click and drag on the waveform above to create a region, then add your transcription text.' }) }) })
-        ] }) }) }) });
+        ] }) });
+    const content = split ? jsx.jsx(SplitLayout, {
+      reviewActionId: parent.reviewActionId, tracks: panel.tracks, rows: ordered, orientation,
+      visibility: parent.visibility, setVisibility: parent.setVisibility, renderTable,
+      activeRegionByTrack: panel.activeRegionByTrack, playingState: panel.playingState, ghostTracks
+    }) : renderTable(ordered, parent.scroll.setSurface);
+    return jsx.jsx(Context.Provider, { value: context, children:
+      jsx.jsx(runtime.view.TooltipProvider, { delayDuration: 0, children: content }) });
   }
   function workbenchFor(type) {
     let wrapper = workbenches.get(type);
@@ -232,15 +276,18 @@ export function createClassicEditorAdapter(report, nativeRequire) {
     }
     return wrapper;
   }
-  function ClassicNativePanel({ nativeType, scroll, ...nativeProps }) {
+  function ClassicNativePanel({ nativeType, scroll, splitFilter, ...nativeProps }) {
     React.useLayoutEffect(() => {
       scrollPolicies.add(scroll);
       return () => { scroll.release(); scrollPolicies.delete(scroll); };
     }, [scroll]);
     React.useLayoutEffect(() => { scroll.setPlaying(Boolean(nativeProps.isAnyPlaying)); });
+    const jumpToIssue = React.useCallback(annotation => {
+      if (revealJumpTarget(annotation)) return nativeProps.onJumpToIssue(annotation);
+    }, [nativeProps.onJumpToIssue]);
     const previous = panelScope;
-    panelScope = { scroll, playing: Boolean(nativeProps.isAnyPlaying) };
-    try { return nativeType(nativeProps); }
+    panelScope = { scroll, playing: Boolean(nativeProps.isAnyPlaying), splitFilter };
+    try { return nativeType(split ? { ...nativeProps, onJumpToIssue: jumpToIssue } : nativeProps); }
     finally { panelScope = previous; }
   }
   function panelFor(type) {
@@ -252,14 +299,29 @@ export function createClassicEditorAdapter(report, nativeRequire) {
         const scrollRef = React.useRef(null);
         if (!scrollRef.current) scrollRef.current = createClassicScrollPolicy();
         const scroll = scrollRef.current;
+        // The native Select exposes pane visibility while its own annotation
+        // filter stays at 'all'. Every row therefore keeps one native owner.
+        const [selection, setSelection] = React.useState({ task: parent.reviewActionId, trackId: null });
+        const visibility = selection.task === parent.reviewActionId && nativeProps.tracks.some(track => track.id === selection.trackId)
+          ? selection.trackId : null;
+        const setVisibility = React.useCallback(trackId => {
+          if (released || !parent.taskOwner.current || parent.taskOwner.current.reviewActionId !== parent.reviewActionId ||
+              (trackId !== null && !nativeProps.tracks.some(track => track.id === trackId))) return false;
+          if (!flushBabelClassicInputs()) return false;
+          const active = document.activeElement, pane = active?.closest?.('[data-babel-split-pane]');
+          if (trackId !== null && pane && pane.dataset.babelSplitPane !== trackId) active.blur();
+          ReactDOM.flushSync(() => setSelection({ task: parent.reviewActionId, trackId }));
+          return true;
+        }, [parent.reviewActionId, parent.taskOwner, nativeProps.tracks]);
+        const splitFilter = split ? { value: visibility ?? 'all', onValueChange: value => setVisibility(value === 'all' ? null : value) } : null;
         const original = nativeProps.renderTranscript;
         const renderTranscript = React.useCallback((...args) => {
           const element = original(...args);
           return jsx.jsx(ViewBoundary, { children: jsx.jsx(ClassicTranscriptResult, { nativeElement: element }) });
         }, [original]);
-        const value = { ...parent, panelProps: nativeProps, scroll };
+        const value = { ...parent, panelProps: nativeProps, scroll, visibility, setVisibility };
         return jsx.jsx(Context.Provider, { value, children: jsx.jsx(ClassicNativePanel, {
-          ...nativeProps, renderTranscript, nativeType, scroll
+          ...nativeProps, renderTranscript, nativeType, scroll, splitFilter
         }) });
       };
       panels.set(type, wrapper);
@@ -296,12 +358,23 @@ export function createClassicEditorAdapter(report, nativeRequire) {
         nativeJsx = adapted;
         const override = {};
         for (const name of ['jsx', 'jsxs']) override[name] = function(type, props, key) {
+          if (!released && split && Array.isArray(props?.diffResult?.speakerDiffs) &&
+              !indexedComparisons.has(props.diffResult)) {
+            indexSplitComparison(props.diffResult, ghostTracks);
+            indexedComparisons.add(props.diffResult);
+          }
+          const scope = panelScope;
+          if (!released && scope?.splitFilter && typeof props?.onValueChange === 'function' &&
+              Array.isArray(props.children) && props.children.some(child => Array.isArray(child?.props?.children) &&
+                child.props.children.some(option => option?.props?.value === 'all'))) {
+            return adapted[name](type, { ...props, ...scope.splitFilter }, key);
+          }
           if (!released && props && typeof type === 'function') {
             if (typeof props.reviewActionId === 'string' && Array.isArray(props.annotations) && Array.isArray(props.transcriptionChunkProcessedRecordings) && Object.hasOwn(props, 'projectId')) {
               return adapted[name](workbenchFor(type), { nativeType: type, nativeProps: props }, key);
             }
             if (Array.isArray(props.annotations) && props.saveState && typeof props.onSave === 'function' && typeof props.renderTranscript === 'function') {
-              if (!unsupportedReported) report({ boundary: 'classic-transcript', state: 'installed' });
+              if (!unsupportedReported) report({ boundary, state: 'installed' });
               return adapted[name](panelFor(type), { nativeType: type, nativeProps: props }, key);
             }
           }

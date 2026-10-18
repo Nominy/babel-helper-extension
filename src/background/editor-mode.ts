@@ -2,6 +2,8 @@ import {
   EDITOR_MODE_REGISTRATION_ID,
   EDITOR_MODE_SYNC_MESSAGE,
   SETTINGS_STORAGE_KEY,
+  isEditorMode,
+  isSplitEditorMode,
   normalizeEditorMode,
   type EditorMode
 } from '../core/editor-mode';
@@ -73,8 +75,8 @@ export function installEditorModeBackground(api: EditorModeChrome): void {
         const desired: RegisteredScript = {
           id: EDITOR_MODE_REGISTRATION_ID,
           matches,
-          js: ['dist/content/classic-performance-entry.js'],
-          css: ['dist/classic/editor.css'],
+          js: [`dist/content/${mode}-performance-entry.js`],
+          css: isSplitEditorMode(mode) ? ['dist/classic/editor.css', 'dist/split/editor.css'] : ['dist/classic/editor.css'],
           runAt: 'document_start',
           world: 'MAIN',
           persistAcrossSessions: true,
@@ -120,7 +122,7 @@ export function installEditorModeBackground(api: EditorModeChrome): void {
   api.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== api.runtime.id || !message || typeof message !== 'object' ||
         !('type' in message) || message.type !== EDITOR_MODE_SYNC_MESSAGE) return;
-    if (!('mode' in message) || (message.mode !== 'native' && message.mode !== 'classic')) {
+    if (!('mode' in message) || !isEditorMode(message.mode)) {
       respond({ ok: false, error: 'Unknown editor mode.' });
       return;
     }

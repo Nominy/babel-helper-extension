@@ -40,7 +40,12 @@ class ElementFixture {
   hasAttribute(name) { return this.attributes.has(name); }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
   removeAttribute(name) { this.attributes.delete(name); }
+  get hidden() { return this.hasAttribute('hidden'); }
+  set hidden(value) { if (value) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); }
   matches(selector) {
+    if (selector === '[data-babel-split]' || selector === '[data-babel-split-pane]' || selector === '[data-transcript-scroll]') {
+      return this.hasAttribute(selector.slice(1, -1));
+    }
     return this.tagName === 'section' ? selector.includes('section[data-annotation-id]')
       : this.tagName === 'tr' ? selector.includes('[data-babel-classic-row="true"]') &&
         this.getAttribute('data-babel-classic-row') === 'true'
@@ -108,6 +113,8 @@ function harness(t) {
   install('HTMLInputElement', TextInputFixture);
   install('HTMLTextAreaElement', class extends TextInputFixture {});
   install('CustomEvent', class { constructor(type, options) { this.type = type; Object.assign(this, options); } });
+  windowRef.CustomEvent = globalThis.CustomEvent;
+  doc.defaultView = windowRef;
   install('document', doc);
   install('DOMRect', class { constructor(left, top, width, height) { Object.assign(this, { left, top, width, height }); } });
   t.after(() => {
@@ -120,6 +127,7 @@ function harness(t) {
   function turn(text, { id = `turn-${rows.length}`, lane = 'speaker-one', readOnly = false } = {}) {
     const row = new ElementFixture('section');
     row.dataset.annotationId = id;
+    row.setAttribute('data-annotation-id', id);
     row.ownerDocument = doc;
     row.classList = new Set();
     row.state = { ok: true, annotationId: id, reviewActionId: 'task-one', processedRecordingId: lane, trackLabel: lane, startSeconds: 1, endSeconds: 3, text, start: 0, end: 0, direction: 'none', readOnly };
@@ -307,6 +315,74 @@ test('focus restoration centers only the native transcript viewport and retains 
   row.parentElement = outer;
   assert.equal(helper.focusRow(row, { selectionStart: 8 }), true);
   assert.equal(outer.scrollTop, 17, 'a missing transcript viewport never falls back to document scrolling');
+});
+
+test('Split conversation rows are chronological while row moves and same-speaker adjacency stay in their pane', t => {
+  const h = harness(t);
+  const first = h.turn('first'), later = h.turn('later');
+  const other = h.turn('other', { lane: 'speaker-two' }), last = h.turn('last', { lane: 'speaker-two' });
+  for (const [row, start] of [[first, 0], [later, 10], [other, 5], [last, 15]]) {
+    Object.assign(row.state, { startSeconds: start, endSeconds: start + 2 });
+  }
+  const split = new ElementFixture(), left = new ElementFixture(), right = new ElementFixture();
+  split.setAttribute('data-babel-split', '');
+  left.setAttribute('data-babel-split-pane', 'speaker-one');
+  right.setAttribute('data-babel-split-pane', 'speaker-two');
+  left.parentElement = right.parentElement = split;
+  first.parentElement = later.parentElement = left;
+  other.parentElement = last.parentElement = right;
+  const helper = { state: {} };
+  api.createRowSiteApi(helper, { time: { getLastPlaybackRow: () => null } });
+  h.doc.activeElement = first.nativeElement;
+  assert.deepEqual(helper.getTranscriptRows(), [first, other, later, last], 'pane DOM order is not conversation order');
+  assert.equal(helper.findAdjacentRowBySpeaker(first, 1), later);
+  assert.equal(helper.findAdjacentRowBySpeaker(other, 1), last);
+  assert.equal(helper.moveFocus(1), true);
+  assert.equal(h.doc.activeElement, later.nativeElement);
+  assert.equal(helper.moveFocus(1), false, 'the pane boundary cannot move focus into the other speaker');
+
+  later.state.startSeconds = 3;
+  h.commit();
+  assert.deepEqual(helper.getTranscriptRows(), [first, later, other, last], 'native timing commits reorder the shared index');
+});
+
+test('Split passive row targeting excludes hidden panes and explicit focus reveals before selecting', t => {
+  const h = harness(t), hiddenRow = h.turn('hidden'), visibleRow = h.turn('visible', { lane: 'speaker-two' });
+  const split = new ElementFixture(), hiddenPane = new ElementFixture(), visiblePane = new ElementFixture();
+  split.setAttribute('data-babel-split', '');
+  split.dataset.babelSplitVisibility = 'speaker-two';
+  hiddenPane.setAttribute('data-babel-split-pane', 'speaker-one');
+  visiblePane.setAttribute('data-babel-split-pane', 'speaker-two');
+  hiddenPane.hidden = true;
+  hiddenPane.parentElement = visiblePane.parentElement = split;
+  hiddenRow.parentElement = hiddenPane;
+  visibleRow.parentElement = visiblePane;
+  hiddenRow.state.isActive = true;
+  const helper = { state: {}, resolveTimelineSegmentTargetRow: () => hiddenRow };
+  api.createRowSiteApi(helper, { time: {
+    getLastPlaybackRow: () => hiddenRow, resolveConnectedRow: row => row
+  } });
+  helper.setCurrentRow(hiddenRow);
+  assert.equal(helper.findActiveRowByReactState(), null);
+  assert.equal(helper.getCurrentRow(), visibleRow);
+  assert.equal(helper.getCurrentActionRow(), null, 'timeline, playback and remembered rows cannot passively target a hidden pane');
+  let request;
+  split.dispatchEvent = event => {
+    request = JSON.parse(event.detail);
+    assert.equal(hiddenRow.calls.some(call => call.operation === 'focus'), false);
+    hiddenPane.hidden = false;
+    split.dataset.babelSplitVisibility = 'all';
+  };
+  assert.equal(helper.focusRow(hiddenRow, { selectionStart: 2, scroll: false }), true);
+  assert.deepEqual(request, { trackId: null, annotationId: hiddenRow.dataset.annotationId });
+  assert.equal(h.doc.activeElement, hiddenRow.nativeElement);
+  assert.equal(hiddenRow.state.start, 2);
+
+  hiddenPane.hidden = true;
+  split.dispatchEvent = () => {};
+  h.doc.activeElement = visibleRow.nativeElement;
+  assert.equal(helper.focusRow(hiddenRow), false, 'a blocked layout flush leaves focus and selection untouched');
+  assert.equal(h.doc.activeElement, visibleRow.nativeElement);
 });
 
 test('digit conversion uses native raw selection while preserving generic input and readonly semantics', (t) => {
@@ -527,6 +603,62 @@ test('arrow suppression runs after native handling, follows live settings, and l
   assert.equal(press(new TextInputFixture('settings input')).stopped, false);
   interactive = false;
   assert.equal(press(row.nativeElement).stopped, false, 'noninteractive sessions retain native behavior');
+});
+
+test('Split pane swap owns its configurable binding before native formatting without repeating or escaping input guards', t => {
+  const h = harness(t), row = h.turn('keep this selection');
+  const layout = new ElementFixture();
+  layout.ownerDocument = h.doc;
+  let present = true, interactive = true, enabled = true, requests = 0, blocked = false;
+  h.doc.querySelector = selector => selector === '[data-babel-split]' && present ? layout : null;
+  h.doc.defaultView.CustomEvent = class extends Event {
+    constructor(type, options) { super(type, options); this.detail = options.detail; }
+  };
+  layout.dispatchEvent = event => {
+    requests++;
+    if (!blocked) event.preventDefault();
+    return !event.defaultPrevented;
+  };
+  const helper = { state: {}, config: { rowEditorSelector: '[data-slate-editor="true"]', shortcuts: {} },
+    runtime: { isSessionInteractive: () => interactive }, isFeatureEnabled: () => enabled };
+  const input = api.createEditorInput(helper);
+  const press = (extra = {}) => {
+    const event = { type: 'keydown', code: 'KeyI', key: 'i', ctrlKey: true,
+      altKey: false, metaKey: false, shiftKey: false, target: row.nativeElement,
+      defaultPrevented: false, immediate: false, composedPath() { return [this.target]; },
+      preventDefault() { this.defaultPrevented = true; },
+      stopImmediatePropagation() { this.immediate = true; },
+      stopPropagation() {}, ...extra };
+    input.handleKeyCapture(event);
+    input.handleKeydown(event);
+    return event;
+  };
+  assert.equal(press().immediate, true);
+  assert.equal(requests, 1);
+  assert.equal(press({ repeat: true }).defaultPrevented, true);
+  assert.equal(press({ isComposing: true }).defaultPrevented, true);
+  assert.equal(press({ keyCode: 229 }).defaultPrevented, true);
+  assert.equal(requests, 1, 'held/composing keys cannot repeatedly change pane order');
+  blocked = true;
+  assert.equal(press().defaultPrevented, true, 'a refused swap cannot fall through to native italics');
+  blocked = false;
+  helper.config.shortcuts = { 'split.swapPanes': [{ code: 'KeyK', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false }] };
+  assert.equal(press().defaultPrevented, false);
+  assert.equal(press({ code: 'KeyK', key: 'k' }).immediate, true);
+  assert.equal(requests, 3);
+  helper.config.shortcuts['split.swapPanes'] = null;
+  assert.equal(press({ code: 'KeyK', key: 'k' }).defaultPrevented, false);
+  helper.config.shortcuts = {};
+  const dialog = new ElementFixture();
+  dialog.matches = selector => selector.includes('[role="dialog"]');
+  assert.equal(press({ composedPath() { return [this.target, dialog]; } }).defaultPrevented, false);
+  interactive = false;
+  assert.equal(press().defaultPrevented, false);
+  interactive = true; enabled = false;
+  assert.equal(press().defaultPrevented, false);
+  enabled = true; present = false;
+  assert.equal(press().defaultPrevented, false, 'Native/Classic retain their normal Ctrl+I behavior');
+  assert.equal(requests, 3);
 });
 
 test('native keydown synchronizes live selection before hooks without touching generic or composing input', (t) => {

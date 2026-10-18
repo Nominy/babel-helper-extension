@@ -33,6 +33,7 @@ export const SHORTCUT_ACTIONS = [
   action('speaker.first', 'Switch to Speaker 1', 'Digit1', { altKey: true }),
   action('speaker.second', 'Switch to Speaker 2', 'Digit2', { altKey: true }),
   action('speaker.reset', 'Reset speaker lanes', 'Backquote', { altKey: true, ignoreModifiers: ['shiftKey'] }),
+  action('split.swapPanes', 'Swap Split speaker panes', 'KeyI', { ctrlKey: true }),
   action('text.previous', 'Move text to previous segment', 'BracketLeft', { altKey: true }),
   action('text.next', 'Move text to next segment', 'BracketRight', { altKey: true }),
   action('number.convert', 'Convert selected number to words', 'KeyA', { altKey: true, ignoreModifiers: ['ctrlKey'] }),

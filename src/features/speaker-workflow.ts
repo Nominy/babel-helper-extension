@@ -3,8 +3,9 @@ import { matchesShortcut } from '../core/shortcuts';
 import type { RowModules } from '../services/row-service';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
-import { readBabelTrackBindings } from '@nominy/babel-babel-runtime';
+import { readBabelTrackBindings, flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
+import { requestSplitPaneSwap } from '../core/split-layout';
 
 export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'playback' | 'cursor'>) {
   helper.state.speakerSwitchPending = false;
@@ -137,6 +138,19 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
 
 export function registerSpeakerInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled, isTypingInTextControl } = input;
+  hooks.on('capture', event => {
+    if (event.defaultPrevented || !isFeatureEnabled('rowActions') ||
+        !helper.runtime?.isSessionInteractive() ||
+        !matchesShortcut(helper.config?.shortcuts, 'split.swapPanes', event, helper.state?.rightShiftPressed)) return false;
+    const root = document.querySelector<HTMLElement>('[data-babel-split]');
+    if (!root) return false;
+    // Own the binding even when composition blocks the layout command, so a
+    // native rich-text handler cannot apply italics as an accidental fallback.
+    if (!event.repeat && !event.isComposing && event.keyCode !== 229) requestSplitPaneSwap(root);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return true;
+  }, 20);
 
   hooks.on('keydown', (event) => {
     let handled = false;
@@ -186,6 +200,9 @@ export function registerSpeakerInput(helper: any, hooks: EditorHooks, input: Edi
 }
 
 export async function setSpeakerWorkflow(targetLabel) {
+  if (document.querySelector('[data-babel-split]') && !flushBabelClassicInputs()) {
+    return { ok: false, reason: 'native-input-pending' };
+  }
   const bindings = readBabelTrackBindings();
   if (!bindings?.setFilter) return { ok: false, reason: 'track-controls-unavailable' };
   const lanes = ['Speaker 1', 'Speaker 2'].map(label => bindings.tracks.find(track => track.label === label));

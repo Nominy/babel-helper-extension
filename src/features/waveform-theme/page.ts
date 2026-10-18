@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { findBabelEditorFiber, readBabelPlaybackBindings, subscribeBabelEditorCommits, readBabelTurnIdentity } from '@nominy/babel-babel-runtime';
-import { getActiveEditorMode } from '../../core/editor-mode';
+import { getActiveEditorMode, isSplitEditorMode } from '../../core/editor-mode';
 // Wavesurfer paints the waveform into a canvas and the regions plugin writes its colours as
 // inline styles inside a shadow root, so neither can be themed from a page stylesheet. This
 // page-world bridge reads the workbench's native WaveSurfer registry and drives only its
@@ -488,7 +488,8 @@ import { getActiveEditorMode } from '../../core/editor-mode';
         [LANE_LABEL_ATTRIBUTE]: lane.label
       });
     }
-    if (getActiveEditorMode() === 'classic') for (const row of document.querySelectorAll('[data-babel-classic-row="true"][data-annotation-id]')) {
+    const editorMode = getActiveEditorMode();
+    if (editorMode === 'classic' || isSplitEditorMode(editorMode)) for (const row of document.querySelectorAll('[data-babel-classic-row="true"][data-annotation-id]')) {
       const identity = readBabelTurnIdentity(row.getAttribute('data-annotation-id'));
       const lane = identity && laneByTrackId[identity.processedRecordingId];
       if (!lane) continue;

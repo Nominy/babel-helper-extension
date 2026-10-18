@@ -7,7 +7,7 @@ const bundled = await build({ entryPoints: ['src/content/classic-scroll.ts'], bu
 const { createClassicScrollPolicy, isClassicNativeFollowEffect } = await import(
   `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`);
 
-function fixture() {
+function fixture(options = {}) {
   const events = new Map(), calls = [];
   const doc = { activeElement: null, defaultView: { matchMedia: () => ({ matches: true }), CSS: { escape: value => value }, getComputedStyle: () => ({ overflowY: 'auto' }) } };
   let rect = { top: 50, bottom: 80, height: 30 }, scrollTop = 0;
@@ -17,11 +17,12 @@ function fixture() {
     removeEventListener: name => events.delete(name),
     getBoundingClientRect: () => ({ top: 0, bottom: 200 }) };
   container.querySelector = selector => surface.querySelector(selector);
+  container.contains = active => active.container === container;
   const row = { getAttribute: () => 'row', getBoundingClientRect: () => rect };
   const surface = { isConnected: true, parentElement: container,
     querySelector: selector => selector === 'thead' ? { getBoundingClientRect: () => ({ height: 20 }) } : row };
-  const policy = createClassicScrollPolicy(); policy.setSurface(surface);
-  return { policy, calls, container, doc, events, move(value) { rect = value; } };
+  const policy = createClassicScrollPolicy(options); policy.setSurface(surface);
+  return { policy, calls, container, doc, events, surface, move(value) { rect = value; } };
 }
 
 test('Classic leaves near-start rows visible, centers reachable rows, and never follows paused restoration', () => {
@@ -73,6 +74,35 @@ test('manual wheel and scrollbar scrolling suspend follow until playback restart
     h.policy.setPlaying(false); h.policy.setPlaying(true); h.policy.follow('row');
     assert.equal(h.calls.length, 1);
   }
+});
+
+test('Split suppresses only its own editing/manual pane and never follows hidden panes', () => {
+  const left = fixture({ independent: true }), right = fixture({ independent: true });
+  const editor = { container: left.container, matches: () => true };
+  for (const pane of [left, right]) {
+    pane.doc.activeElement = editor;
+    pane.policy.setPlaying(true);
+    pane.move({ top: 250, bottom: 280, height: 30 });
+    pane.policy.follow('row');
+  }
+  assert.equal(left.container.scrollTop, 0);
+  assert.equal(right.container.scrollTop, 155);
+  right.events.get('scroll')();
+  right.events.get('wheel')();
+  right.move({ top: 450, bottom: 480, height: 30 });
+  right.policy.follow('row');
+  assert.equal(right.container.scrollTop, 155);
+  left.doc.activeElement = null;
+  left.surface.closest = () => ({ hidden: true });
+  left.policy.follow('row');
+  assert.equal(left.container.scrollTop, 0);
+  left.surface.closest = () => null;
+  left.policy.setContainer(left.container);
+  left.policy.restore(300);
+  left.events.get('scroll')();
+  left.policy.follow('row');
+  assert.equal(left.container.scrollTop, 455, 'restoring a pane must not count as manual scroll');
+  left.policy.release(); right.policy.release();
 });
 
 test('only the native panel follow dependency and callback contract is replaced', () => {

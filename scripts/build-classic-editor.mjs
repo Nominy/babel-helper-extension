@@ -64,17 +64,75 @@ function select(source, roots, exportNames) {
   body.push(`${requireName}.d(${exportsName},{${Object.entries(exportNames).map(([key, value]) => `${JSON.stringify(key)}:()=>${value}`).join(',')}});`);
   return `function(${factory.parameters.map(parameter => parameter.name.text).join(',')}){${body.join('\n')}}`;
 }
-function instrumentRow(source) {
+/** The maintained panel reads live input geometry. Remove the captured mirrors
+ * and frozen coordinates rather than paying for a second, inaccurate layout. */
+function stripTagPanelPositioning(source) {
   const { file, names } = parse(source), edits = [];
+  let textareaAnchors = 0, richAnchors = 0, richGates = 0;
+  const isTagState = node => ts.isObjectLiteralExpression(node) &&
+    ['isOpen', 'suggestions', 'highlightedIndex', 'position'].every(key =>
+      node.properties.some(property => property.name?.getText(file) === key));
+  const withoutPosition = node => ts.factory.updateObjectLiteralExpression(node,
+    node.properties.filter(property => property.name?.getText(file) !== 'position'));
+  const stripState = node => {
+    const result = ts.transform(node, [context => {
+      const visit = child => isTagState(child) ? withoutPosition(child) : ts.visitEachChild(child, visit, context);
+      return root => ts.visitNode(root, visit);
+    }]);
+    try { return print(result.transformed[0], file); }
+    finally { result.dispose(); }
+  };
+  const unwrap = node => ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node;
+  for (const name of ['nX', 'nZ']) {
+    const fn = names.get(name);
+    if (!fn) throw new Error(`Captured tag owner ${name} is unavailable`);
+    const visit = node => {
+      if (ts.isVariableStatement(node) && node.declarationList.declarations.length === 1) {
+        const declaration = node.declarationList.declarations[0], value = declaration.initializer;
+        if (name === 'nX' && value && ts.isCallExpression(value) && value.expression.getText(file) === 'n$') {
+          edits.push([node.getStart(file), node.end, '']); textareaAnchors++; return;
+        }
+        if (name === 'nZ' && declaration.name.getText(file) === 'a2' && value &&
+            ts.isCallExpression(value) && ts.isFunctionExpression(value.expression) &&
+            value.getText(file).includes('window.getSelection()') &&
+            value.getText(file).includes('getBoundingClientRect()')) {
+          edits.push([node.getStart(file), node.end, '']); richAnchors++; return;
+        }
+      }
+      if (name === 'nZ' && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+          ts.isIdentifier(node.left) && node.left.text === 'a2') {
+        const body = unwrap(node.right);
+        if (ts.isBinaryExpression(body) && body.operatorToken.kind === ts.SyntaxKind.CommaToken &&
+            ts.isBinaryExpression(body.left) && body.left.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            body.left.left.getText(file) === 'v2.current' &&
+            ts.isCallExpression(body.right) && body.right.expression.getText(file) === 'f2') {
+          edits.push([node.getStart(file), node.end, stripState(node.right)]); richGates++; return;
+        }
+      }
+      if (isTagState(node)) {
+        edits.push([node.getStart(file), node.end, print(withoutPosition(node), file)]); return;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(fn.body);
+  }
+  if (textareaAnchors !== 2 || richAnchors !== 1 || richGates !== 1) {
+    throw new Error('Captured tag panel positioning contract changed');
+  }
+  return patches(file.text, edits);
+}
+
+function instrumentRow(source) {
+  const { file, names } = parse(stripTagPanelPositioning(source)), edits = [];
   const replace = (node, value) => edits.push([node.getStart(file), node.end, value]);
   for (const name of ['nX', 'nZ', 'nS', 'nN', 'nD', 'nj', 'tf', 'nq', 'nY', 'nL']) {
     const fn = names.get(name);
     if (!fn) throw new Error(`Captured view ${name} is unavailable`);
+    if (name === 'nL') {
+      replace(fn.body, '{return (0,r.jsx)(n.classic.TagPanel,e10);}');
+      continue;
+    }
     walk(fn.body, node => {
-      if (name === 'nL' && ts.isPropertyAssignment(node) && node.name.getText(file) === 'role' && node.initializer.getText(file) === '"presentation"') {
-        // Keep the group slot so native highlightedIndex still addresses DOM children.
-        edits.push([node.parent.getStart(file) + 1, node.parent.getStart(file) + 1, 'hidden:e11.label==="Tags",']);
-      }
       if (name === 'nX' && ts.isCallExpression(node) && node.expression.getText(file) === 'nq') edits.push([node.end - 1, node.end - 1, ',e11.foreignOptions']);
       if (name === 'nY' && ts.isPropertyAccessExpression(node) && node.getText(file) === 'L.v') replace(node, 'arguments[4]');
       if (name === 'nq' && ts.isPropertyAccessExpression(node) && node.getText(file) === 'L.v') replace(node, 'classicForeignOptions');

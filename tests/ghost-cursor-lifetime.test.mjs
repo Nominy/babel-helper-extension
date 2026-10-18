@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
-async function loadEntry(entryPoint) {
-  const result = await build({ entryPoints: [entryPoint], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
+async function loadEntry(entryPoint, options = {}) {
+  const result = await build({ entryPoints: [entryPoint], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent', ...options });
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`);
 }
 
@@ -16,6 +16,19 @@ const { buildCurrentL0TimingTaskId } = await loadEntry('src/services/l0-timing-i
 const { createState } = await loadEntry('src/core/state-store.ts');
 const { getCurrentL0TimingIndex, parseL0TimingUpdate } = await loadEntry('src/content/l0-timing-listener.ts');
 const { registerAutoSegmentation } = await loadEntry('src/features/auto-segmentation.ts');
+const splitWorkflow = await loadEntry('src/features/speaker-workflow.ts', {
+  plugins: [{
+    name: 'split-workflow-native-bindings',
+    setup(build) {
+      build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'split-workflow' }));
+      build.onLoad({ filter: /.*/, namespace: 'split-workflow' }, () => ({ contents: `
+        export const readBabelTrackBindings = () => document.splitWorkflowFixture.readBindings();
+        export const flushBabelClassicInputs = () => document.splitWorkflowFixture.flushInputs();
+        export const readAudioEnhancementState = () => null;
+      ` }));
+    }
+  }]
+});
 const SOURCE_EVENT = 'babel-audio-enhancement-state';
 
 class ElementFixture {
@@ -43,6 +56,8 @@ class ElementFixture {
   hasAttribute(name) { return this.attributes.has(name); }
   dispatchEvent() { return true; }
   removeAttribute(name) { this.attributes.delete(name); }
+  get hidden() { return this.hasAttribute('hidden'); }
+  set hidden(value) { if (value) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); }
   closest(selector) { return this.matches(selector) ? this : this.parentNode?.closest(selector) ?? null; }
   querySelector(selector) {
     for (const child of this.children) {
@@ -53,6 +68,8 @@ class ElementFixture {
     return null;
   }
   matches(selector) {
+    if (selector === '[data-babel-split]' || selector === '[data-babel-split-pane]') return this.hasAttribute(selector.slice(1, -1));
+    if (selector === '[data-babel-split-pane][hidden]') return this.hasAttribute('data-babel-split-pane') && this.hidden;
     return (selector === '[data-transcript-scroll]' && this.hasAttribute('data-transcript-scroll')) || selector === this.tagName ||
       (selector.includes('section[data-annotation-id]') && this.tagName === 'section' && Boolean(this.dataset.annotationId)) ||
       (selector.includes('[data-slate-editor') && this.getAttribute('data-slate-editor') === 'true');
@@ -80,6 +97,7 @@ class RowFixture extends ElementFixture {
     super('section');
     this.identity = { annotationId, processedRecordingId: `stable-${lane}`, speakerKey: `stable-${lane}`, trackLabel: `Speaker ${lane}`, startText: '0:00', endText: '0:20', startSeconds: 0, endSeconds: 20 };
     this.dataset.annotationId = annotationId;
+    this.setAttribute('data-annotation-id', annotationId);
     this.editor = new EditorControlFixture(this, 'alpha beta gamma delta');
   }
   dispatchEvent(event) {
@@ -152,6 +170,7 @@ function createHarness(t) {
   install('CustomEvent', class extends Event {
     constructor(type, options) { super(type); this.detail = options.detail; }
   });
+  window.CustomEvent = globalThis.CustomEvent;
   install('getComputedStyle', window.getComputedStyle);
   install('setInterval', (callback) => { const id = ++nextTimerId; intervals.set(id, callback); return id; });
   install('clearInterval', (id) => intervals.delete(id));
@@ -226,6 +245,31 @@ function createHarness(t) {
   Object.assign(harness, {
     helper, api, rows, body, root, window, sourceListeners, documentListeners, intervals, timers, playbackListeners,
     playbackCalls: () => playbackCalls,
+    split() {
+      const layout = body.appendChild(new ElementFixture());
+      layout.setAttribute('data-babel-split', '');
+      layout.dataset.babelSplitVisibility = 'all';
+      const panes = rows.map(row => {
+        const pane = layout.appendChild(new ElementFixture());
+        pane.setAttribute('data-babel-split-pane', row.identity.processedRecordingId);
+        pane.setAttribute('data-transcript-scroll', '');
+        pane.clientTop = 0;
+        pane.clientHeight = 24;
+        row.remove();
+        pane.appendChild(row);
+        return pane;
+      });
+      const requests = [];
+      layout.dispatchEvent = event => {
+        const request = JSON.parse(event.detail);
+        requests.push(request);
+        if (layout.blocked) return true;
+        layout.dataset.babelSplitVisibility = request.trackId ?? 'all';
+        panes.forEach(pane => { pane.hidden = request.trackId !== null && pane.getAttribute('data-babel-split-pane') !== request.trackId; });
+        return true;
+      };
+      return { layout, panes, requests };
+    },
     deferPlayback() { const request = Promise.withResolvers(); pendingPlayback.push(request); return request; },
     visibility(hidden) {
       document.hidden = hidden;
@@ -268,6 +312,100 @@ function createHarness(t) {
 }
 
 const words = (starts) => ['alpha', 'beta', 'gamma', 'delta'].map((text, index) => ({ id: text, text, startSeconds: starts[index], endSeconds: starts[index] + 1 }));
+
+test('Split passive ghost playback switches away from a hidden pane without revealing it', async t => {
+  const h = createHarness(t), split = h.split();
+  await h.start();
+  split.panes[0].hidden = true;
+  split.layout.dataset.babelSplitVisibility = 'stable-2';
+  h.rows[0].editor.getCaretRect = () => { throw new Error('hidden pane geometry must not be sampled'); };
+  await h.tick();
+  assert.equal(h.helper.state.ghostCursorRow, h.rows[1]);
+  assert.equal(h.helper.state.lastBlur.row, h.rows[1]);
+  assert.equal(h.helper.state.ghostCursorLaneLock.speakerKey, 'stable-2');
+  assert.equal(split.panes[0].hidden, true);
+  assert.deepEqual(split.requests, [], 'passive playback cannot change pane visibility');
+  h.api.cursor.stopGhostCursor();
+});
+
+test('Split cross-speaker Tab reveals the target synchronously and scrolls only its nearest transcript pane', async t => {
+  const h = createHarness(t), split = h.split();
+  split.panes[1].hidden = true;
+  split.layout.dataset.babelSplitVisibility = 'stable-1';
+  await h.start();
+  h.body.scrollTop = 17;
+  h.rows[1].editor.getCaretRect = offset => {
+    assert.equal(split.panes[1].hidden, false, 'reveal precedes target geometry');
+    return { top: 80, left: 10 + offset * 5, height: 24 };
+  };
+  assert.equal(h.helper.toggleGhostCursorLane(), true);
+  assert.deepEqual(split.requests, [{ trackId: null, annotationId: h.rows[1].dataset.annotationId }]);
+  assert.equal(h.helper.state.ghostCursorRow, h.rows[1]);
+  assert.equal(split.panes[0].scrollTop, 0);
+  assert.equal(split.panes[1].scrollTop, 70);
+  assert.equal(h.body.scrollTop, 17);
+  h.api.cursor.stopGhostCursor();
+});
+
+test('Split focused Tab can reveal a later-starting speaker before any playback sample', t => {
+  const h = createHarness(t), split = h.split();
+  h.rows[1].identity.startSeconds = 5;
+  h.rows[1].identity.startText = '0:05';
+  h.helper.invalidateRowTimeCache();
+  h.playback = { ok: true, paused: true, currentTime: 0 };
+  split.panes[1].hidden = true;
+  split.layout.dataset.babelSplitVisibility = 'stable-1';
+  h.helper.focusRow(h.rows[0], { selectionStart: 4 });
+  assert.equal(h.helper.toggleGhostCursorLane(), true);
+  assert.equal(split.panes[1].hidden, false);
+  assert.equal(h.focusedEditor, h.rows[1].editor);
+  assert.equal(h.rows[1].editor.selectionStart, 0);
+  assert.equal(h.playbackCalls(), 0, 'focused navigation must not query or invent a playback clock');
+  assert.equal(h.helper.state.ghostCursorPlaybackTime, null);
+});
+
+test('Split cross-speaker Tab leaves the current lane unchanged when input composition blocks reveal', async t => {
+  const h = createHarness(t), split = h.split();
+  split.panes[1].hidden = true;
+  split.layout.dataset.babelSplitVisibility = 'stable-1';
+  split.layout.blocked = true;
+  await h.start();
+  assert.equal(h.helper.toggleGhostCursorLane(), false);
+  assert.equal(h.helper.state.ghostCursorRow, h.rows[0]);
+  assert.equal(h.helper.state.ghostCursorProjectionSpeakerKey, 'stable-1');
+  assert.equal(split.panes[1].hidden, true);
+  h.api.cursor.stopGhostCursor();
+});
+
+test('Split speaker workflow flushes native input before any filter, collapse or mute side effect', async t => {
+  const h = createHarness(t), effects = [];
+  h.split();
+  const tracks = ['Speaker 1', 'Speaker 2'].map((label, index) => {
+    const track = { id: `stable-${index + 1}`, label, collapsed: false, muted: false };
+    track.toggleCollapsed = () => { effects.push(`collapse:${track.id}`); track.collapsed = !track.collapsed; };
+    track.toggleMuted = () => { effects.push(`mute:${track.id}`); track.muted = !track.muted; };
+    return track;
+  });
+  const bindings = {
+    reviewActionId: 'task-one', filterValue: 'all', tracks,
+    setFilter(value) { effects.push(`filter:${value}`); bindings.filterValue = value; }
+  };
+  let composing = true;
+  document.splitWorkflowFixture = {
+    flushInputs() { effects.push('flush'); return !composing; },
+    readBindings() { effects.push('read'); return bindings; }
+  };
+  h.window.setTimeout = callback => { callback(); return 1; };
+  assert.deepEqual(await splitWorkflow.setSpeakerWorkflow('Speaker 1'), { ok: false, reason: 'native-input-pending' });
+  assert.deepEqual(effects, ['flush'], 'composition refusal causes no binding reads or workflow mutations');
+  composing = false;
+  effects.length = 0;
+  assert.deepEqual(await splitWorkflow.setSpeakerWorkflow('Speaker 1'), { ok: true });
+  assert.deepEqual(effects, ['flush', 'read', 'collapse:stable-2', 'mute:stable-2', 'filter:stable-1', 'read']);
+  effects.length = 0;
+  assert.deepEqual(await splitWorkflow.setSpeakerWorkflow(null), { ok: true });
+  assert.deepEqual(effects, ['flush', 'read', 'collapse:stable-2', 'mute:stable-2', 'filter:all', 'read']);
+});
 
 test('published timing is prepared once per lane and reused by playback, backwards seeks and word clicks', async t => {
   const h = createHarness(t);

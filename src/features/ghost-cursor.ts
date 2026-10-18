@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { matchesShortcut } from '../core/shortcuts';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
+import { revealSplitRow } from '../core/split-layout';
 import { getCurrentL0PlaybackTimingIndex } from '../content/l0-timing-listener';
 import {
   createL0TimingAlignmentCache,
@@ -32,6 +33,20 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
   let timingRowsIndex = null;
   let timingRows = new WeakMap();
   let timingRowEntries = null;
+  let visibleEntriesSource = null, hiddenSplitPane = null, visibleEntries = null;
+  const isVisibleRow = row => row instanceof HTMLElement &&
+    !row.closest('[data-babel-split-pane]')?.hasAttribute('hidden');
+
+  function getVisiblePlaybackEntries(entries) {
+    const hiddenPane = document.querySelector('[data-babel-split-pane][hidden]');
+    if (!hiddenPane) return entries;
+    if (entries !== visibleEntriesSource || hiddenPane !== hiddenSplitPane) {
+      visibleEntriesSource = entries;
+      hiddenSplitPane = hiddenPane;
+      visibleEntries = entries.filter(entry => isVisibleRow(entry.row));
+    }
+    return visibleEntries;
+  }
 
   function invalidatePlaybackContext() {
     playbackGeneration += 1;
@@ -363,6 +378,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     timingRowsIndex = null;
     timingRows = new WeakMap();
     timingRowEntries = null;
+    visibleEntriesSource = hiddenSplitPane = visibleEntries = null;
     window.removeEventListener(AUDIO_ENHANCEMENT_STATE_EVENT, onSourceChange);
     document.removeEventListener('visibilitychange', onSourceChange);
     unsubscribePlayback?.();
@@ -569,7 +585,10 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
 
   function getGhostCursorToggleSpeakerKeys() {
-    return [...recordingIds];
+    if (recordingIds.size || !document.querySelector('[data-babel-split]')) return [...recordingIds];
+    // Before playback starts, Split's committed row identities already identify
+    // its lanes. Navigation does not need to sample or start the audio transport.
+    return [...new Set(api.time.getRowTimeEntries().map(entry => api.time.getRowSpeakerKeySafe(entry.row)).filter(Boolean))];
   }
 
 
@@ -691,7 +710,9 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
   function findGhostCursorProjectionEntryByPlaybackTime(currentTime, speakerKey) {
     const entries = api.time.getRowTimeEntries();
     return api.time.findRowEntryByPlaybackTime(currentTime, { speakerKey }, entries) ||
-      api.time.findLatestRowEntryBeforePlaybackTime(currentTime, { speakerKey }, entries);
+      api.time.findLatestRowEntryBeforePlaybackTime(currentTime, { speakerKey }, entries) ||
+      entries.find(entry => entry.row.closest('[data-babel-split-pane]') &&
+        api.time.getRowSpeakerKeySafe(entry.row) === speakerKey);
   }
 
 
@@ -749,15 +770,16 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
         ? helper.state.ghostCursorProjectionSpeakerKey
         : helper.state.ghostCursorDefaultProjectionSpeakerKey;
     const projection = getRememberedGhostCursorProjection(selectedKey);
-    if (projection) {
+    if (projection && isVisibleRow(projection.row)) {
       return projection;
     }
 
     const defaultKey = helper.state.ghostCursorDefaultProjectionSpeakerKey;
-    if (defaultKey && defaultKey !== selectedKey) {
+    const fallback = getRememberedGhostCursorProjection(defaultKey);
+    if (defaultKey && defaultKey !== selectedKey && fallback && isVisibleRow(fallback.row)) {
       helper.state.ghostCursorProjectionSpeakerKey = defaultKey;
       helper.state.ghostCursorProjectionSource = 'auto';
-      return getRememberedGhostCursorProjection(defaultKey);
+      return fallback;
     }
 
     return null;
@@ -765,7 +787,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
 
   function renderGhostCursorProjection(projection, sampledEditor = null, sampledTextLength = null) {
-    if (!projection || !(projection.row instanceof HTMLElement) || !projection.row.isConnected) {
+    if (!projection || !isVisibleRow(projection.row) || !projection.row.isConnected) {
       return false;
     }
 
@@ -883,7 +905,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     stopGhostCursor(true); // clean up any previous instance
 
     if (!helper.config.features.proportionalCursorRestore) { return; }
-    if (!(row instanceof HTMLElement) || !row.isConnected) { return; }
+    if (!isVisibleRow(row) || !row.isConnected) { return; }
 
     const textarea = helper.getRowEditor(row);
     if (!textarea) { return; }
@@ -976,7 +998,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
         }
 
         const currentTime = playback.currentTime;
-        const rowTimeEntries = api.time.getRowTimeEntries();
+        const rowTimeEntries = getVisiblePlaybackEntries(api.time.getRowTimeEntries());
         if (timingRowEntries !== rowTimeEntries) {
           timingAlignmentCache.retainRows((row) => api.time.getRowTimeEntry(row)?.row === row);
           timingRowEntries = rowTimeEntries;
@@ -1003,7 +1025,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
         const laneLock = getGhostCursorLaneLock();
         const trackedSpeakerKey = api.time.getRowSpeakerKeySafe(trackedRow);
         if (
-          !trackedEntry ||
+          !trackedEntry || !isVisibleRow(trackedRow) ||
           currentTime < trackedTimeRange.startSeconds ||
           currentTime >= trackedTimeRange.endSeconds ||
           (laneLock && laneLock.speakerKey && trackedSpeakerKey && laneLock.speakerKey !== trackedSpeakerKey)
@@ -1135,7 +1157,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       helper.state.ghostCursorRowIdentity
     );
     const offset = helper.state.ghostCursorOffset;
-    if (!(row instanceof HTMLElement) || typeof offset !== 'number' || offset < 0) {
+    if (!isVisibleRow(row) || typeof offset !== 'number' || offset < 0) {
       return null;
     }
 
@@ -1178,6 +1200,9 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       return false;
     }
     if ((isSourceSwitching() || helper.state.speakerSwitchPending) && helper.state.ghostCursorElement) {
+      const targetRow = getRememberedGhostCursorProjection(targetKey)?.row ||
+        api.time.getRowTimeEntries().find(entry => api.time.getRowSpeakerKeySafe(entry.row) === targetKey)?.row;
+      if (targetRow && !revealSplitRow(targetRow)) return false;
       helper.state.ghostCursorProjectionSpeakerKey = targetKey;
       helper.state.ghostCursorProjectionSource = 'manual';
       return true;
@@ -1193,8 +1218,17 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       );
     }
 
-    const projection = getRememberedGhostCursorProjection(targetKey);
-    if (!projection) {
+    let projection = getRememberedGhostCursorProjection(targetKey);
+    if (!projection && focusedProjection?.row.closest('[data-babel-split-pane]') &&
+        !isSourceSwitching() && !helper.state.speakerSwitchPending) {
+      const range = api.time.getRowTimeRange(focusedProjection.row);
+      const entry = range && findGhostCursorProjectionEntryByPlaybackTime(range.startSeconds, targetKey);
+      if (entry) projection = rememberGhostCursorProjection(entry.row, 0, {
+        cursorBaseline: 0, playbackTime: null,
+        timeRange: { startSeconds: entry.startSeconds, endSeconds: entry.endSeconds }
+      });
+    }
+    if (!projection || !revealSplitRow(projection.row)) {
       return false;
     }
 

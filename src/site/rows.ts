@@ -3,6 +3,7 @@ import { BABEL_TRANSCRIPT_ROW_SELECTOR, isBabelActiveRowClassList } from '../cor
 import { getEditorControl, getEditorControlFromTarget, readTurnState, readNativeRowIdentityIndex } from './editor-control';
 import type { RowModules } from '../services/row-service';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
+import { revealSplitRow } from '../core/split-layout';
 
 export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
 
@@ -13,6 +14,8 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
   const formatTime = seconds => Number.isFinite(seconds)
     ? `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toFixed(3).padStart(6, '0')}` : '';
 
+  const isVisibleRow = row => row instanceof HTMLElement &&
+    !row.closest('[data-babel-split-pane]')?.hasAttribute('hidden');
   function invalidate() {
     dirty = true;
     revision++;
@@ -84,8 +87,17 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     activeIds = new Set(snapshot?.activeIds || []);
     byRow = new Map();
     byAnnotation = new Map();
-    rowOrder = new Map(rows.map((row, index) => [row, index]));
     const identities = new Map((snapshot?.identities || []).map(identity => [identity.annotationId, identity]));
+    if (rows.some(row => row.closest('[data-babel-split-pane]'))) {
+      const nativeOrder = new Map((snapshot?.identities || []).map((identity, index) => [identity.annotationId, index]));
+      rows.sort((left, right) => {
+        const a = identities.get(left.dataset.annotationId), b = identities.get(right.dataset.annotationId);
+        return (a?.startSeconds ?? Infinity) - (b?.startSeconds ?? Infinity) ||
+          (a?.endSeconds ?? Infinity) - (b?.endSeconds ?? Infinity) ||
+          (nativeOrder.get(left.dataset.annotationId) ?? Infinity) - (nativeOrder.get(right.dataset.annotationId) ?? Infinity);
+      });
+    }
+    rowOrder = new Map(rows.map((row, index) => [row, index]));
     for (const row of rows) {
       const identity = identities.get(row.dataset.annotationId);
       if (!identity) continue;
@@ -209,7 +221,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     let first = null;
     for (const id of activeIds) {
       const row = byAnnotation.get(id);
-      if (row?.isConnected && (!first || rowOrder.get(row) < rowOrder.get(first))) first = row;
+      if (isVisibleRow(row) && row.isConnected && (!first || rowOrder.get(row) < rowOrder.get(first))) first = row;
     }
     return first;
   };
@@ -219,7 +231,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     const rows = helper.getTranscriptRows();
     return (
       rows.find((row) => {
-        if (!(row instanceof HTMLElement)) {
+        if (!isVisibleRow(row)) {
           return false;
         }
 
@@ -234,7 +246,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     let first = null, firstStart = Infinity, firstOrder = Infinity;
     for (const id of activeIds) {
       const row = byAnnotation.get(id);
-      if (!row?.isConnected) continue;
+      if (!isVisibleRow(row) || !row.isConnected) continue;
       const start = byRow.get(row)?.startSeconds ?? 0, order = rowOrder.get(row);
       if (start < firstStart || start === firstStart && order < firstOrder) {
         first = row;
@@ -325,7 +337,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     const active = document.activeElement;
     if (active instanceof HTMLElement) {
       const activeRow = active.closest(BABEL_TRANSCRIPT_ROW_SELECTOR);
-      if (activeRow) {
+      if (isVisibleRow(activeRow)) {
         helper.setCurrentRow(activeRow);
         return activeRow;
       }
@@ -338,7 +350,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     }
 
     const playbackRow = api.time.getLastPlaybackRow();
-    if (playbackRow) {
+    if (isVisibleRow(playbackRow)) {
       helper.setCurrentRow(playbackRow);
       return playbackRow;
     }
@@ -360,7 +372,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
       helper.state.currentRowIdentity ||
       (cachedRow instanceof HTMLElement ? helper.getRowIdentity(cachedRow) : null);
 
-    if (cachedRow instanceof HTMLElement && cachedRow.isConnected) {
+    if (isVisibleRow(cachedRow) && cachedRow.isConnected) {
       if (!cachedIdentity || helper.rowMatchesIdentity(cachedRow, cachedIdentity)) {
         return cachedRow;
       }
@@ -368,7 +380,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
 
     if (cachedIdentity) {
       const resolved = helper.findRowByIdentity(cachedIdentity);
-      if (resolved) {
+      if (isVisibleRow(resolved)) {
         helper.state.currentRow = resolved;
         helper.state.currentRowIdentity = helper.getRowIdentity(resolved);
         return resolved;
@@ -380,7 +392,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     }
 
     const rows = helper.getTranscriptRows();
-    return rows[0] || null;
+    return rows.find(isVisibleRow) || null;
   };
 
 
@@ -389,7 +401,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     const active = document.activeElement;
     if (active instanceof HTMLElement) {
       const activeRow = active.closest(BABEL_TRANSCRIPT_ROW_SELECTOR);
-      if (activeRow) {
+      if (isVisibleRow(activeRow)) {
         helper.setCurrentRow(activeRow);
         return activeRow;
       }
@@ -397,7 +409,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
 
     if (typeof helper.resolveTimelineSegmentTargetRow === 'function') {
       const timelineRow = helper.resolveTimelineSegmentTargetRow();
-      if (timelineRow instanceof HTMLElement) {
+      if (isVisibleRow(timelineRow)) {
         helper.setCurrentRow(timelineRow);
         return timelineRow;
       }
@@ -410,7 +422,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     }
 
     const playbackRow = api.time.getLastPlaybackRow();
-    if (playbackRow) {
+    if (isVisibleRow(playbackRow)) {
       helper.setCurrentRow(playbackRow);
       return playbackRow;
     }
@@ -420,7 +432,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
       helper.state.currentRowIdentity ||
       (cachedRow instanceof HTMLElement ? helper.getRowIdentity(cachedRow) : null);
     const resolvedCached = api.time.resolveConnectedRow(cachedRow, cachedIdentity);
-    if (resolvedCached) {
+    if (isVisibleRow(resolvedCached)) {
       helper.setCurrentRow(resolvedCached);
       return resolvedCached;
     }
@@ -452,7 +464,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
 
 
   helper.focusRow = function focusRow(row, options) {
-    if (!row) {
+    if (!row || !revealSplitRow(row)) {
       return false;
     }
 
@@ -490,12 +502,16 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
 
 
   helper.moveFocus = function moveFocus(offset) {
-    const rows = helper.getTranscriptRows();
+    const currentRow = helper.getCurrentRow();
+    const pane = currentRow?.closest('[data-babel-split-pane]');
+    const rows = pane
+      ? helper.getTranscriptRows().filter(row => row.closest('[data-babel-split-pane]') === pane)
+      : helper.getTranscriptRows().filter(isVisibleRow);
     if (!rows.length) {
       return false;
     }
 
-    const currentIndex = helper.getCurrentRowIndex();
+    const currentIndex = rows.indexOf(currentRow);
     const baseIndex = currentIndex >= 0 ? currentIndex : 0;
     const nextIndex = Math.max(0, Math.min(rows.length - 1, baseIndex + offset));
     if (nextIndex === baseIndex && currentIndex >= 0) {
