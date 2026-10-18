@@ -104,6 +104,11 @@ retain their own lifecycle boundaries.
 Guarded transcript mutations and rollback bind the complete row snapshot, pending
 local text and exact native undo-command identity. An undo/redo fork at the same
 history depth cannot authorize an old replacement receipt.
+Segment creation commits pending transcript text before taking its native history
+receipt. In Classic, externally changed model text (merge/Undo/Redo) synchronizes
+in the guarded layout commit, not a passive effect. Otherwise stale textarea text
+can look like a competing draft, abort Alt+C before focus, or overwrite merged
+text when the destination is focused. Conflicting local drafts remain protected.
 
 Feedback draft restoration shares one native hydration gate with Review Helper:
 disabling Helper's setting releases Helper's ownership, not an independently
@@ -197,6 +202,12 @@ same reaction-compensated clock used during forward playback. Lane toggles and
 Escape restoration share that bound instead of retaining a later word after seek.
 Each real blur captures the current native caret as its new baseline, including
 selections made by native commands without input or pointer events.
+Classic text focus, Tab lane switches, Escape restoration and playback follow
+share one sticky-header-aware row center. This avoids a vertical jump when
+switching between paused editing and playback. Rows taller than the viewport
+reveal the requested caret instead; near-start visibility and bottom clamping
+remain intact. Only the transcript scrolls, and revealing a ghost destination
+does not focus its textarea.
 
 Owned strength changes briefly hide/freeze the same ghost cursor instead of treating the native players' temporary pause as a real stop. Stale playback reads cannot stop a newly committed cursor. Same-task row remounts and equal-shaped native speaker filters resolve current DOM rows. A settled real pause, task navigation, or teardown disposes the cursor; the ghost never resumes transport itself.
 

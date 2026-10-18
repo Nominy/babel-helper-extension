@@ -88,7 +88,11 @@ function instrumentRow(source) {
       if (name === 'nX' && ts.isVariableDeclaration(node) && node.name.getText(file) === 'eD2') {
         replace(node.initializer, '(0,a.useCallback)(()=>{classicRowControl.requestFocus();eg2(true);},[X2])');
       }
-      if (name === 'nX' && ts.isCallExpression(node) && node.expression.getText(file) === 'em2' && node.arguments[0]?.getText(file) === 'ev2') replace(node, 'classicRowControl.canSyncModelText() && em2(ev2)');
+      // useRow synchronizes model text in its guarded layout commit. The
+      // captured passive effect would expose obsolete text as a fresh draft.
+      if (name === 'nX' && ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) &&
+          node.expression.expression.getText(file) === '(0, a.useEffect)' &&
+          node.expression.arguments[1]?.getText(file) === '[ev2]') replace(node, '');
       if (name === 'nS' && ts.isCallExpression(node) && node.arguments[0]?.getText(file) === 'tp.pj') {
         const props = node.arguments[1];
         edits.push([props.getStart(file) + 1, props.getStart(file) + 1, '"data-babel-classic-speaker":"true",']);

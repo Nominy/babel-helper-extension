@@ -16,6 +16,7 @@ function fixture() {
     addEventListener: (name, callback) => events.set(name, callback),
     removeEventListener: name => events.delete(name),
     getBoundingClientRect: () => ({ top: 0, bottom: 200 }) };
+  container.querySelector = selector => surface.querySelector(selector);
   const row = { getAttribute: () => 'row', getBoundingClientRect: () => rect };
   const surface = { isConnected: true, parentElement: container,
     querySelector: selector => selector === 'thead' ? { getBoundingClientRect: () => ({ height: 20 }) } : row };

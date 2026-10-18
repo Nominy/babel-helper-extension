@@ -63,6 +63,11 @@ export function createClassicControls(React, useContext) {
       }
       if (binding.readOnly) previous.cancel();
       committed.current = { binding, context };
+      // Merge/Undo changes the model without typing. Synchronize a clean
+      // textarea before commit subscribers verify history or focus flushes it.
+      // A conflicting local draft must remain untouched.
+      if (!conflict.current && (source.content ?? '') !== (next.content ?? '') &&
+          binding.text !== (next.content ?? '')) binding.setText(next.content ?? '');
     });
     React.useLayoutEffect(() => {
       if (released) return;
@@ -348,8 +353,7 @@ export function createClassicControls(React, useContext) {
         if (!lease || conflict.current) return false;
         const owned = readBabelClassicInput(binding.annotation.id, binding.rootRef.current?.ownerDocument);
         return owned?.input === lease && !owned.readOnly && !lease.read().composing;
-      },
-      canSyncModelText() { return !conflict.current; }
+      }
     };
   }
 

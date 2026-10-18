@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { matchesShortcut } from '../core/shortcuts';
-import { scrollTranscriptTo } from '../services/transcript-scroll';
+import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
 import { getCurrentL0PlaybackTimingIndex } from '../content/l0-timing-listener';
 import {
   createL0TimingAlignmentCache,
@@ -158,19 +158,12 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     if (!scrollParent) return;
     const caret = textarea.getCaretRect(offset);
     if (!caret) return;
-    const viewport = scrollParent.getBoundingClientRect();
     if (row.hasAttribute('data-babel-classic-row')) {
-      const headerHeight = scrollParent.querySelector('thead')?.getBoundingClientRect().height || 0;
-      const top = viewport.top + scrollParent.clientTop + headerHeight + 4;
-      const bottom = viewport.top + scrollParent.clientTop + scrollParent.clientHeight - 4;
-      const centered = scrollParent.scrollTop + caret.top + caret.height / 2 - (top + bottom) / 2;
-      if (centered >= 0) {
-        const target = Math.min(scrollParent.scrollHeight - scrollParent.clientHeight, centered);
-        if (Math.abs(target - scrollParent.scrollTop) >= 1) scrollTranscriptTo(scrollParent, target);
-      } else if (caret.top < top) scrollTranscriptTo(scrollParent, scrollParent.scrollTop + caret.top - top);
-      else if (caret.top + caret.height > bottom) scrollTranscriptTo(scrollParent, scrollParent.scrollTop + caret.top + caret.height - bottom);
+      const target = getClassicTranscriptScrollTop(scrollParent, row, caret);
+      if (target !== null) scrollTranscriptTo(scrollParent, target);
       return;
     }
+    const viewport = scrollParent.getBoundingClientRect();
     scrollParent.scrollTop += caret.top + caret.height / 2 -
       (viewport.top + scrollParent.clientTop + scrollParent.clientHeight / 2);
   }
@@ -1210,6 +1203,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     const rendered = helper.state.ghostCursorElement instanceof HTMLElement
       ? renderGhostCursorProjection(projection)
       : focusGhostCursorProjection(projection);
+    if (rendered) scrollToCaret(projection.row, projection.offset);
     if (helper.analytics) {
       helper.analytics.record('hotkey:ghost-lane-toggle', {
         speakerKey: targetKey,

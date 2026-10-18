@@ -385,6 +385,171 @@ test('Alt+C creates an empty native region only over uncovered speech, then D de
   await expect(page.locator(TEXT)).toHaveCount(3);
 });
 
+for (const extend of [false, true]) {
+  test(`Classic Alt+C ${extend ? 'extends' : 'creates'} an offscreen segment while another textarea has pending text`, async ({ page, babel }) => {
+    const state = await babel.state();
+    const annotations = state.action.annotations.filter(row => row.id !== 'row-2')
+      .map(row => extend && row.id === 'row-1' ? { ...row, endTimeInSeconds: 2.8 } : row);
+    const trailing = Array.from({ length: 50 }, (_, index) => ({
+      ...state.action.annotations[2], id: `trailing-${index}`,
+      startTimeInSeconds: 10.5 + index * 0.008, endTimeInSeconds: 10.5 + (index + 1) * 0.008
+    }));
+    await babel.reset('baseline', { action: { annotations: [...annotations, ...trailing] } });
+    const options = await babel.options('helper');
+    await options.locator('[data-role="editor-mode"]').selectOption('classic');
+    await expect(options.locator('[data-role="status"]')).toContainText('ready for your next dashboard refresh');
+    await options.close();
+    await page.reload();
+    const inputs = page.locator('textarea[data-babel-classic-input="true"]');
+    await expect(inputs).toHaveCount(53);
+    await expect.poll(() => page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks
+      .filter(track => track.decoded && track.duration === 12).length)).toBe(2);
+    await expect(page.locator(HOST)).toHaveCount(2);
+    await page.locator(ZOOM).focus();
+    await page.keyboard.press('Home');
+    await seek(page, 3.8);
+    const previousText = await inputs.last().inputValue();
+    await inputs.last().focus();
+    await page.keyboard.insertText('новый текст');
+    await page.locator('[data-transcript-scroll]').evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await expect(inputs.first()).not.toBeInViewport();
+    await page.keyboard.press('Alt+KeyC');
+    const target = extend ? inputs.first() : inputs.nth(1);
+    await expect(inputs).toHaveCount(extend ? 53 : 54);
+    await expect(page.locator('#babel-helper-long-task-progress')).toHaveCount(0);
+    await expect(target).toBeFocused();
+    await expect(target).toBeInViewport();
+    await page.keyboard.insertText('фокус');
+    await expect(target).toHaveValue(extend ? annotations[0].content + 'фокус' : 'фокус');
+    await expect(inputs.last()).toHaveValue('новый текст' + previousText);
+    if (extend) {
+      // Text entry and the structural merge retain their separate native Undo steps.
+      await page.locator('button:has(svg.lucide-undo2)').click();
+      await expect(target).toHaveValue(annotations[0].content);
+      await page.locator('button:has(svg.lucide-undo2)').click();
+      await expect(inputs).toHaveCount(54);
+      await expect(page.locator('tr[data-annotation-id="row-1"] textarea')).toHaveValue(annotations[0].content);
+      await page.locator('button:has(svg.lucide-redo2)').click();
+      await expect(inputs).toHaveCount(53);
+      await expect(inputs.first()).toHaveValue(annotations[0].content);
+    }
+    await test.info().attach('classic-alt-c-focus', { body: await page.screenshot(), contentType: 'image/png' });
+  });
+}
+
+test('Classic Tab centers the destination for focused and ghost lane switches without scrolling the page', async ({ page, babel }) => {
+  const { action } = await babel.state();
+  const source = { ...action.annotations[0], endTimeInSeconds: 12 };
+  const destination = { ...action.annotations[2], startTimeInSeconds: 7.5, endTimeInSeconds: 11 };
+  const filler = Array.from({ length: 70 }, (_, index) => ({
+    ...action.annotations[1], id: `tab-filler-${index}`,
+    startTimeInSeconds: index < 50 ? 1 + index * 0.1 : 11 + (index - 50) * 0.02,
+    endTimeInSeconds: index < 50 ? 1.05 + index * 0.1 : 11.01 + (index - 50) * 0.02
+  }));
+  await babel.reset('baseline', { action: { annotations: [source, destination, ...filler] } });
+  const options = await babel.options('helper');
+  await options.locator('[data-role="editor-mode"]').selectOption('classic');
+  await expect(options.locator('[data-role="status"]')).toContainText('ready for your next dashboard refresh');
+  await options.close();
+  await page.reload();
+  const first = page.locator('tr[data-annotation-id="row-1"] textarea');
+  const target = page.locator('tr[data-annotation-id="row-3"] textarea');
+  await expect(first).toHaveValue(source.content);
+  await expect.poll(() => page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks
+    .filter(track => track.decoded && track.duration === 12).length)).toBe(2);
+  await expect(page.locator(HOST)).toHaveCount(2);
+  await page.locator(ZOOM).focus();
+  await page.keyboard.press('Home');
+  await seek(page, 8);
+  await first.focus();
+  // Focused Tab reuses the lane projections established by the Escape workflow.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-babel-helper-ghost-cursor]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(first).toBeFocused();
+  const outerScroll = () => page.locator('[data-transcript-scroll]').evaluate(element => {
+    const offsets = [];
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+      offsets.push([parent.scrollLeft, parent.scrollTop]);
+    }
+    return { offsets, window: [window.scrollX, window.scrollY] };
+  });
+  const before = await outerScroll();
+  const centerError = () => target.evaluate(input => {
+    const viewport = input.closest('[data-transcript-scroll]');
+    const bounds = viewport.getBoundingClientRect(), row = input.closest('tr').getBoundingClientRect();
+    const header = viewport.querySelector('thead').getBoundingClientRect().height;
+    return Math.abs(row.top + row.height / 2 - (bounds.top + viewport.clientTop +
+      header / 2 + viewport.clientHeight / 2));
+  });
+  await expect(target).not.toBeInViewport();
+  await page.keyboard.press('Tab');
+  await expect(target).toBeFocused();
+  await expect.poll(centerError).toBeLessThan(3);
+  expect(await outerScroll()).toEqual(before);
+
+  await page.keyboard.press('Tab');
+  await expect(first).toBeFocused();
+  await page.keyboard.press('Escape');
+  const ghost = page.locator('[data-babel-helper-ghost-cursor]');
+  await expect(ghost).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect.poll(centerError).toBeLessThan(3);
+  await expect(ghost).toBeVisible();
+  await expect(target).not.toBeFocused();
+  expect(await outerScroll()).toEqual(before);
+  await page.getByRole('button', { name: 'Pause all tracks', exact: true }).click();
+  await test.info().attach('classic-tab-centered', { body: await page.screenshot(), contentType: 'image/png' });
+});
+
+test('Classic paused focus and playback use the same segment center', async ({ page, babel }) => {
+  const { action } = await babel.state();
+  const targetAnnotation = { ...action.annotations[0], startTimeInSeconds: 4, endTimeInSeconds: 10 };
+  const filler = Array.from({ length: 70 }, (_, index) => ({
+    ...action.annotations[2], id: `center-filler-${index}`,
+    startTimeInSeconds: index < 50 ? index * 0.05 : 10.5 + (index - 50) * 0.05,
+    endTimeInSeconds: index < 50 ? index * 0.05 + 0.04 : 10.54 + (index - 50) * 0.05
+  }));
+  // Keep Alt+C on the covered target: uncovered speech on the other lane
+  // would create a second destination while we measure this row's center.
+  await babel.reset('baseline', { action: { annotations: [targetAnnotation, ...filler] },
+    audio: { voicedWindows: { 'speaker-2': [] } } });
+  const options = await babel.options('helper');
+  await options.locator('[data-role="editor-mode"]').selectOption('classic');
+  await expect(options.locator('[data-role="status"]')).toContainText('ready for your next dashboard refresh');
+  await options.close();
+  await page.reload();
+  const target = page.locator('tr[data-annotation-id="row-1"] textarea');
+  const viewport = page.locator('[data-transcript-scroll]');
+  await expect(target).toHaveValue(targetAnnotation.content);
+  await expect.poll(() => page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks
+    .filter(track => track.decoded && track.duration === 12).length)).toBe(2);
+  await expect(page.locator(HOST)).toHaveCount(2);
+  await page.locator(ZOOM).focus();
+  await page.keyboard.press('Home');
+  await seek(page, 6);
+  await page.keyboard.press('Alt+KeyC');
+  await expect(target).toBeFocused();
+  const geometry = () => target.evaluate(input => {
+    const row = input.closest('tr').getBoundingClientRect();
+    const viewport = input.closest('[data-transcript-scroll]');
+    const bounds = viewport.getBoundingClientRect();
+    const header = viewport.querySelector('thead').getBoundingClientRect().height;
+    return { scrollTop: viewport.scrollTop,
+      error: row.top + row.height / 2 - (bounds.top + viewport.clientTop + (header + viewport.clientHeight) / 2) };
+  });
+  await expect.poll(async () => Math.abs((await geometry()).error)).toBeLessThan(1);
+  const paused = await geometry();
+  await page.getByRole('button', { name: 'Play all tracks', exact: true }).click();
+  await expect.poll(async () => Math.abs((await geometry()).error)).toBeLessThan(1);
+  await page.getByRole('button', { name: 'Pause all tracks', exact: true }).click();
+  expect(Math.abs((await geometry()).scrollTop - paused.scrollTop)).toBeLessThan(1);
+  await page.keyboard.press('Alt+KeyC');
+  await expect(target).toBeFocused();
+  await expect.poll(async () => Math.abs((await geometry()).scrollTop - paused.scrollTop)).toBeLessThan(1);
+  await test.info().attach('classic-stable-center', { body: await viewport.screenshot(), contentType: 'image/png' });
+});
+
 test('auto segmentation splits known long silence and aligns text using genuine Gold L0 timing', async ({ page, babel }) => {
   const state = await babel.state();
   const lane = state.action.annotations.filter((row) => row.processedRecordingId === 'speaker-1');

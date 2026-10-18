@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { cancelTranscriptScroll, isTranscriptScrollAnimating, scrollTranscriptTo } from '../services/transcript-scroll';
+import { cancelTranscriptScroll, getClassicTranscriptScrollTop, isTranscriptScrollAnimating, scrollTranscriptTo } from '../services/transcript-scroll';
 /** The native panel chooses the filtered active row and schedules this policy.
  * Manual scrolling suspends follow for the current playback run. Editing and
  * paused caret restoration never initiate a follow scroll. */
@@ -46,18 +46,8 @@ export function createClassicScrollPolicy() {
       if (active && (active.isContentEditable || active.matches?.('textarea,input,select'))) return;
       const row = surface.querySelector(`[data-babel-classic-row="true"][data-annotation-id="${container.ownerDocument.defaultView.CSS.escape(id)}"]`);
       if (!row) return;
-      const bounds = container.getBoundingClientRect(), rect = row.getBoundingClientRect();
-      const header = surface.querySelector('thead')?.getBoundingClientRect().height ?? 0;
-      const top = bounds.top + container.clientTop + header + 4, bottom = bounds.top + container.clientTop + container.clientHeight - 4;
-      const centered = container.scrollTop + rect.top + rect.height / 2 - (top + bottom) / 2;
-      let target = centered;
-      if (centered < 0 || rect.height > bottom - top) {
-        // Near the start, or within an oversized row, reveal only clipped edges.
-        if (rect.top <= top && rect.bottom >= bottom || rect.top >= top && rect.bottom <= bottom) return;
-        target = container.scrollTop + (rect.top < top || rect.height > bottom - top ? rect.top - top : rect.bottom - bottom);
-      }
-      target = Math.max(0, Math.min(container.scrollHeight - container.clientHeight, target));
-      if (Math.abs(target - container.scrollTop) < 1) return;
+      const target = getClassicTranscriptScrollTop(container, row);
+      if (target === null || Math.abs(target - container.scrollTop) < 1) return;
       expectedTop = target;
       scrollTranscriptTo(container, target);
     },

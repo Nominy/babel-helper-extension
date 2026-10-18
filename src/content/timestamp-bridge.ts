@@ -262,6 +262,11 @@ export function initTimestampBridge() {
     const annotationId = payload?.annotationId || crypto.randomUUID();
     if (context.binding.annotations.some(turn => turn.id === annotationId)) return failure(backend, 'duplicate-annotation');
     if (typeof context.binding.panel.onCreateAnnotation !== 'function') return failure(backend, 'binding-not-found');
+    // A fresh Classic draft is a separate native history command. Commit it
+    // before creation so verification cannot mistake it for a competing edit
+    // after the new segment has already been inserted.
+    const flushed = await flushEdits(context, turns(context.binding));
+    if (flushed) return flushed;
     const rowCountBefore = turns(context.binding).length;
     const command = invokeNativeCommand(context, latest => latest.panel.onCreateAnnotation({
       id: annotationId, type: 'transcription', content: payload?.text || '',

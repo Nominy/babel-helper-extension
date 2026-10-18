@@ -10,6 +10,29 @@ export function isTranscriptScrollAnimating(container: HTMLElement) {
   return animations.has(container);
 }
 
+/** Classic focus, Tab and playback share the same header-aware row center.
+ * Oversized rows retain their visible portion unless an explicit caret needs revealing. */
+export function getClassicTranscriptScrollTop(
+  container: HTMLElement,
+  row: HTMLElement,
+  caret?: Pick<DOMRect, 'top' | 'height'>
+): number | null {
+  const bounds = container.getBoundingClientRect();
+  const header = container.querySelector('thead')?.getBoundingClientRect().height ?? 0;
+  const top = bounds.top + container.clientTop + header + 4;
+  const bottom = bounds.top + container.clientTop + container.clientHeight - 4;
+  const rowRect = row.getBoundingClientRect();
+  const rect = caret && rowRect.height > bottom - top ? caret : rowRect;
+  const rectBottom = rect.top + rect.height;
+  let target = container.scrollTop + rect.top + rect.height / 2 - (top + bottom) / 2;
+  if (target < 0 || rect.height > bottom - top) {
+    if (rect.top <= top && rectBottom >= bottom || rect.top >= top && rectBottom <= bottom) return null;
+    target = container.scrollTop + (rect.top < top || rect.height > bottom - top
+      ? rect.top - top : rectBottom - bottom);
+  }
+  return Math.max(0, Math.min(container.scrollHeight - container.clientHeight, target));
+}
+
 /** One deadline per movement; replacement and user input retire the old owner. */
 export function scrollTranscriptTo(container: HTMLElement, requestedTop: number) {
   cancelTranscriptScroll(container);

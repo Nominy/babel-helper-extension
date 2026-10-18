@@ -919,6 +919,7 @@ test('Classic caret restoration centers when reachable and preserves visible con
   const header = h.body.appendChild(new ElementFixture('thead'));
   header.getBoundingClientRect = () => ({ height: 20 });
   let caretTop = 150;
+  row.getBoundingClientRect = () => ({ top: caretTop, height: 16 });
   row.editor.getCaretRect = () => ({ top: caretTop, height: 16 });
   h.api.cursor.scrollToCaret(row, 6);
   assert.equal(h.body.scrollTop, 0, 'not enough content above: keep the visible caret in place');
@@ -932,6 +933,15 @@ test('Classic caret restoration centers when reachable and preserves visible con
   caretTop = 290;
   h.api.cursor.scrollToCaret(row, 6);
   assert.equal(h.body.scrollTop, 800, 'centering clamps at the bottom');
+  h.body.scrollTop = 200;
+  caretTop = 190;
+  row.getBoundingClientRect = () => ({ top: 190, height: 40 });
+  h.api.cursor.scrollToCaret(row, 6);
+  assert.equal(h.body.scrollTop, 200, 'a centered row stays put even when its caret is above the row midpoint');
+  row.getBoundingClientRect = () => ({ top: 100, height: 400 });
+  caretTop = 250;
+  h.api.cursor.scrollToCaret(row, 6);
+  assert.equal(h.body.scrollTop, 248, 'an oversized row centers the requested caret instead');
 });
 
 test('Escape waits for pause and restores the captured ghost after pause removes it', async t => {
