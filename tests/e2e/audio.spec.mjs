@@ -386,10 +386,11 @@ test('Alt+C creates an empty native region only over uncovered speech, then D de
 });
 
 for (const extend of [false, true]) {
-  test(`Classic Alt+C ${extend ? 'extends' : 'creates'} an offscreen segment while another textarea has pending text`, async ({ page, babel }) => {
+  test(`Classic Alt+C ${extend ? 'extends' : 'creates'} an offscreen segment without refocusing the covered other lane`, async ({ page, babel }) => {
     const state = await babel.state();
     const annotations = state.action.annotations.filter(row => row.id !== 'row-2')
-      .map(row => extend && row.id === 'row-1' ? { ...row, endTimeInSeconds: 2.8 } : row);
+      .map(row => extend && row.id === 'row-1' ? { ...row, endTimeInSeconds: 2.8 }
+        : row.id === 'row-3' ? { ...row, startTimeInSeconds: 0.6, endTimeInSeconds: 8 } : row);
     const trailing = Array.from({ length: 50 }, (_, index) => ({
       ...state.action.annotations[2], id: `trailing-${index}`,
       startTimeInSeconds: 10.5 + index * 0.008, endTimeInSeconds: 10.5 + (index + 1) * 0.008
@@ -414,7 +415,7 @@ for (const extend of [false, true]) {
     await page.locator('[data-transcript-scroll]').evaluate(element => { element.scrollTop = element.scrollHeight; });
     await expect(inputs.first()).not.toBeInViewport();
     await page.keyboard.press('Alt+KeyC');
-    const target = extend ? inputs.first() : inputs.nth(1);
+    const target = extend ? inputs.first() : inputs.nth(2);
     await expect(inputs).toHaveCount(extend ? 53 : 54);
     await expect(page.locator('#babel-helper-long-task-progress')).toHaveCount(0);
     await expect(target).toBeFocused();
@@ -422,6 +423,8 @@ for (const extend of [false, true]) {
     await page.keyboard.insertText('фокус');
     await expect(target).toHaveValue(extend ? annotations[0].content + 'фокус' : 'фокус');
     await expect(inputs.last()).toHaveValue('новый текст' + previousText);
+    await expect(page.locator('tr[data-annotation-id="row-3"] textarea'))
+      .toHaveValue(state.action.annotations.find(row => row.id === 'row-3').content);
     if (extend) {
       // Text entry and the structural merge retain their separate native Undo steps.
       await page.locator('button:has(svg.lucide-undo2)').click();

@@ -443,15 +443,17 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
   }
 
 
-  function focusAutoInsertResultRow(fallbackRow, mergeResult) {
+  function focusAutoInsertResultRow(fallbackRow, mergeResult, target) {
     const row = getAutoInsertFocusedRow(fallbackRow, mergeResult);
-    if (!(row instanceof HTMLElement) || typeof helper.focusRow !== 'function') {
+    if (!(row instanceof HTMLElement) || !row.isConnected || typeof helper.focusRow !== 'function') {
       return {
         ok: false,
         reason: 'missing-row'
       };
     }
 
+    const labels = api.site.getRowTimeLabels(row);
+    if (labels) api.site.rememberTimelineSegmentTarget(row, target.container, labels, helper.getRowSpeakerKey(row));
     const caretOffset = getAutoInsertCaretOffset(row, mergeResult);
     const focused = helper.focusRow(row, {
       activateRow: true,
@@ -539,6 +541,7 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
       let skippedCount = 0;
       let focusedExistingCount = 0;
       const results = [];
+      let focusCandidate = null;
 
       for (let index = 0; index < scanned.length; index += 1) {
         if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount };
@@ -562,7 +565,14 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
 
         if (islandResult.skipped || !islandResult.foundAudio) {
           skippedCount += 1;
-          let focus = null;
+          const result = {
+            ok: true,
+            changed: false,
+            trackId: target.trackId,
+            reason: islandResult.reason || 'no-nearest-speech',
+            island: islandResult,
+            focus: null
+          };
           if (islandResult.reason === 'covered-at-caret' && Number.isFinite(islandResult.caretSeconds)) {
             const existing = helper.getTranscriptRows().find(row => {
               const identity = helper.getRowIdentity(row);
@@ -570,21 +580,16 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
               return identity?.processedRecordingId === target.trackId && range &&
                 islandResult.caretSeconds >= range.startSeconds && islandResult.caretSeconds < range.endSeconds;
             });
-            if (existing) {
-              const labels = api.site.getRowTimeLabels(existing);
-              if (labels) api.site.rememberTimelineSegmentTarget(existing, target.container, labels, helper.getRowSpeakerKey(existing));
-              focus = focusAutoInsertResultRow(existing, null);
-              if (focus.ok) focusedExistingCount += 1;
+            if (existing && !focusCandidate?.createResult) {
+              focusCandidate = {
+                target,
+                row: existing,
+                mergeResult: { row: existing, rowIdentity: helper.getRowIdentity(existing) },
+                result
+              };
             }
           }
-          results.push({
-            ok: true,
-            changed: false,
-            trackId: target.trackId,
-            reason: islandResult.reason || 'no-nearest-speech',
-            island: islandResult,
-            focus
-          });
+          results.push(result);
           continue;
         }
 
@@ -634,12 +639,6 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
             ? await mergeAutoInsertAdjacentRows(trimTarget.row)
             : null;
         if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount };
-        // Creation has already committed even when optional trimming fails.
-        // Resolve again after mutations: React may have replaced the row.
-        const focusResult = focusAutoInsertResultRow(
-          findAutoInsertCreatedRow(target, createResult, islandResult),
-          mergeResult
-        );
         if (trimResult && trimResult.ok) {
           trimCount += 1;
         }
@@ -647,7 +646,7 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
           mergeCount += Number(mergeResult.mergeCount);
         }
 
-        results.push({
+        const result = {
           ok: Boolean(trimResult && trimResult.ok && (!mergeResult || mergeResult.ok)),
           changed: true,
           trackId: target.trackId,
@@ -655,8 +654,10 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
           create: createResult,
           trim: trimResult || { ok: false, reason: 'created-row-not-found' },
           merge: serializeAutoInsertMergeResult(mergeResult),
-          focus: focusResult
-        });
+          focus: null
+        };
+        results.push(result);
+        focusCandidate = { target, createResult, islandResult, mergeResult, result };
         api.progress.updateLongTaskProgress({
           label: 'Creating segment near caret',
           current: index + 1,
@@ -664,6 +665,18 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
           detail: 'Created ' + createCount + ' segments'
         });
         await helper.sleep(16);
+      }
+      if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount };
+      if (focusCandidate) {
+        // All lanes share one keyboard action. An unchanged covered lane must
+        // never undo the focus/scroll of a created or extended segment.
+        // Resolve the chosen row only after all mutations have settled.
+        const { target, createResult, islandResult, mergeResult, result } = focusCandidate;
+        const row = createResult
+          ? findAutoInsertCreatedRow(target, createResult, islandResult)
+          : focusCandidate.row;
+        result.focus = focusAutoInsertResultRow(row, mergeResult, target);
+        if (!createResult && result.focus.ok) focusedExistingCount += 1;
       }
 
       const ok = createCount > 0 || focusedExistingCount > 0;

@@ -109,6 +109,11 @@ receipt. In Classic, externally changed model text (merge/Undo/Redo) synchronize
 in the guarded layout commit, not a passive effect. Otherwise stale textarea text
 can look like a competing draft, abort Alt+C before focus, or overwrite merged
 text when the destination is focused. Conflicting local drafts remain protected.
+Alt+C processes all visible lanes before choosing one final focus destination.
+A successfully created or extended segment takes precedence over an unchanged
+segment covering the caret on another lane. Focus and its timeline target are
+applied once, with the current task and row identity rechecked after mutations;
+covered-only actions retain their existing-segment focus behavior.
 
 Feedback draft restoration shares one native hydration gate with Review Helper:
 disabling Helper's setting releases Helper's ownership, not an independently

@@ -31,6 +31,12 @@ function fixture(t, options = {}) {
   });
   const container = new Row();
   let row = new Row();
+  const coveredRow = new Row();
+  const coveredContainer = new Row();
+  const coveredIdentity = { annotationId: 'covered', processedRecordingId: 'other-track', reviewActionId: 'task' };
+  const lanes = options.coveredLane === 'only' ? [coveredContainer]
+    : options.coveredLane === 'first' ? [coveredContainer, container]
+      : options.coveredLane === 'last' ? [container, coveredContainer] : [container];
   const focusCalls = [];
   let createCount = 0;
   let labelLookups = 0;
@@ -41,15 +47,16 @@ function fixture(t, options = {}) {
       createCount++;
       return options.createFailure ? { ok: false, reason: 'native-commit-failed', changed: true } : { ok: true, ...identity };
     },
-    findRowByIdentity: value => value.annotationId === 'created' && !options.missingRow ? row : null,
-    getRowIdentity: () => identity,
+    findRowByIdentity: value => value.annotationId === 'covered' ? coveredRow
+      : value.annotationId === 'created' && !options.missingRow ? row : null,
+    getRowIdentity: target => target === coveredRow ? coveredIdentity : identity,
     getRowSpeakerKey: () => 'speaker',
     getRowEditor: () => ({ value: '' }),
-    getTranscriptRows: () => [row],
+    getTranscriptRows: () => [row, coveredRow],
     getRowTextValue: () => '',
     mergeSegmentWithNativeAction: async () => { throw new Error('No adjacent rows'); },
     focusRow: (target, settings) => { focusCalls.push({ target, settings }); return true; },
-    sleep: async () => {},
+    sleep: async () => { if (options.staleAfterLane) current = false; },
     waitFor: () => { throw new Error('Native commit must not be polled'); }
   };
   const api = {
@@ -57,15 +64,21 @@ function fixture(t, options = {}) {
       AUTO_SEGMENT_SPLIT_SETTLE_MS: 100,
       getAutoSegmentRowActionSnapshot: () => null
     },
-    loop: { ensureSelectionHostMarker: () => 'host' },
+    loop: { ensureSelectionHostMarker: target => target === coveredContainer ? 'covered-host' : 'host' },
     progress: { updateLongTaskProgress() {}, dismissLongTaskProgress() {} },
     site: {
-      discoverWaveformContainers: () => [container],
-      getWaveformHostFromContainer: () => container,
+      discoverWaveformContainers: () => lanes,
+      getWaveformHostFromContainer: target => target,
       isAutoInsertLaneSemanticallyVisible: () => true,
-      callSelectionBridge: async operation => operation === 'resolve-visible-lane-targets'
-        ? { targets: [{ hostMarker: 'host', hasWave: true, processedRecordingId: 'track', speakerKey: 'speaker' }] }
-        : { ok: true, foundAudio: true, targetStartSeconds: 2, targetEndSeconds: 3 },
+      callSelectionBridge: async (operation, payload) => operation === 'resolve-visible-lane-targets'
+        ? { targets: [
+          { hostMarker: 'host', hasWave: true, processedRecordingId: 'track', speakerKey: 'speaker' },
+          { hostMarker: 'covered-host', hasWave: true, processedRecordingId: 'other-track', speakerKey: 'other-speaker' }
+        ] }
+        : payload.hostMarker === 'covered-host'
+          ? { ok: true, skipped: true, reason: 'covered-at-caret', caretSeconds: 2.5 }
+          : { ok: true, foundAudio: true, targetStartSeconds: 2, targetEndSeconds: 3 },
+      getRowTimeRange: () => ({ startSeconds: 1, endSeconds: 4 }),
       getRowTimeLabels: () => options.missingLabels ? null : { startText: '2', endText: '3' },
       rememberTimelineSegmentTarget() {},
       findRowByTimeLabels: () => { labelLookups++; return new Row(); },
@@ -79,7 +92,7 @@ function fixture(t, options = {}) {
     } }
   };
   registerAutoInsertSegment(helper, api);
-  return { run: () => helper.autoInsertSegmentAtCaret(), focusCalls,
+  return { run: () => helper.autoInsertSegmentAtCaret(), focusCalls, coveredRow,
     get row() { return row; }, get createCount() { return createCount; }, get labelLookups() { return labelLookups; } };
 }
 
@@ -138,4 +151,32 @@ test('Alt+C focuses once after successful trim and no adjacent merges', async t 
   assert.equal(result.results[0].focus.ok, true);
   assert.equal(f.createCount, 1);
   assert.equal(f.focusCalls.length, 1);
+});
+
+for (const order of ['first', 'last']) {
+  test(`Alt+C focuses the created segment once with the covered lane ${order}`, async t => {
+    const f = fixture(t, { coveredLane: order });
+    const result = await f.run();
+    assert.equal(result.createCount, 1);
+    assert.equal(result.focusedExistingCount, 0);
+    assert.deepEqual(f.focusCalls.map(call => call.target), [f.row]);
+    assert.equal(result.results.find(lane => lane.changed).focus.ok, true);
+    assert.equal(result.results.find(lane => !lane.changed).focus, null);
+  });
+}
+
+test('Alt+C still focuses a covered segment when no segment is created', async t => {
+  const f = fixture(t, { coveredLane: 'only' });
+  const result = await f.run();
+  assert.equal(result.ok, true);
+  assert.equal(result.createCount, 0);
+  assert.equal(result.focusedExistingCount, 1);
+  assert.deepEqual(f.focusCalls.map(call => call.target), [f.coveredRow]);
+});
+
+test('Alt+C does not apply its deferred focus after task replacement', async t => {
+  const f = fixture(t, { staleAfterLane: true });
+  const result = await f.run();
+  assert.equal(result.reason, 'stale-task');
+  assert.equal(f.focusCalls.length, 0);
 });
