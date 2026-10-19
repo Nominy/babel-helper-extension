@@ -8,13 +8,6 @@ import { createNativeSource } from './fixtures/native-source.mjs';
 const source = createNativeSource(nativeFactorySource(59327));
 const nativeCoverage = ['tF', 'tU', 'tW', 'tG', 'tK', 'tH', 'tV', 'tZ']
   .map(name => source.declaration(name)).join('\n');
-const backendSource = nativeFactorySource(99407);
-const NativeBackend = new Function(
-  backendSource.slice(backendSource.indexOf('function r('), backendSource.indexOf('i.d(e,')) +
-  backendSource.slice(backendSource.indexOf('class s {'), backendSource.indexOf('let n = { decode:')) +
-  backendSource.slice(backendSource.indexOf('class C extends s {'), backendSource.indexOf('let S = { waveColor:')) +
-  '; return C;'
-)();
 const bundle = await build({ entryPoints: ['src/content/native-coverage-performance.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent', plugins: [{ name: 'native-coverage-contract', setup(build) {
     build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'fixture' }));
@@ -26,55 +19,43 @@ const bundle = await build({ entryPoints: ['src/content/native-coverage-performa
   } }] });
 const { attachNativeCoverage, readNativeCoverageBinding, installNativeCoveragePerformance } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
 
+// A native HTML media contract: currentTime advances independently of callbacks,
+// rate changes never relocate it, and seeks/source loads use native media events.
 class NativeMedia {
-  constructor(context, duration) {
-    this.audioContext = context; this.bufferNode = null; this.playStartTime = 0; this.playedDuration = 0;
-    this._muted = false; this._playbackRate = 1; this._volume = 1; this.buffer = { duration };
-    this.currentSrc = 'native-original'; this.paused = true; this.events = new Map();
+  constructor(duration) {
+    this._time = 0; this._src = 'native-original'; this.currentSrc = this._src;
+    this._muted = false; this._playbackRate = 1; this._volume = 1;
+    this.duration = duration; this.readyState = 4; this.paused = true;
+    this.seeking = false; this.ended = false; this.stalled = false; this.events = new Map();
   }
-  on(name, listener) { if (!this.events.has(name)) this.events.set(name, new Set()); this.events.get(name).add(listener); return () => this.un(name, listener); }
-  un(name, listener) { this.events.get(name)?.delete(listener); }
-  emit(name, ...args) { for (const listener of [...this.events.get(name) || []]) listener(...args); }
-  get src() { return this.currentSrc; }
-  set src(value) { this.currentSrc = value; this.buffer = null; }
-  get currentTime() { return (this.paused ? this.playedDuration : this.playedDuration + this.audioContext.currentTime - this.playStartTime) * this._playbackRate; }
-  set currentTime(value) { const playing = !this.paused; if (playing) this._pause(); this.playedDuration = value / this._playbackRate; if (playing) this._play(); this.emit('seeking'); this.emit('timeupdate'); }
+  addEventListener(name, listener) { if (!this.events.has(name)) this.events.set(name, new Set()); this.events.get(name).add(listener); }
+  removeEventListener(name, listener) { this.events.get(name)?.delete(listener); }
+  emit(name) { for (const listener of [...this.events.get(name) || []]) listener(new Event(name)); }
+  get src() { return this._src; }
+  set src(value) { this._src = value; this.load(); }
+  get currentTime() { return this._time; }
+  set currentTime(value) {
+    this.seeking = true; this._time = value; this.ended = false;
+    this.emit('seeking'); this.emit('timeupdate');
+    this.seeking = false; this.emit('seeked');
+  }
   get playbackRate() { return this._playbackRate; }
-  set playbackRate(value) { this._playbackRate = value; }
+  set playbackRate(value) { this._playbackRate = value; this.emit('ratechange'); }
   get volume() { return this._volume; }
   set volume(value) { this._volume = value; this.emit('volumechange'); }
   get muted() { return this._muted; }
-  set muted(value) { this._muted = value; }
-  get duration() { return this.buffer?.duration || 0; }
-  _play() {
-    if (!this.paused) return;
-    this.paused = false; this.bufferNode = { buffer: this.buffer };
-    const offset = this.playedDuration * this._playbackRate;
-    if (offset >= this.duration || offset < 0) this.playedDuration = 0;
-    this.playStartTime = this.audioContext.currentTime;
-  }
-  _pause() { this.paused = true; this.playedDuration += this.audioContext.currentTime - this.playStartTime; }
-  play() { if (this.paused) { this._play(); this.emit('play'); } }
-  pause() { if (!this.paused) { this._pause(); this.emit('pause'); } }
-  stopAt(time) { this.scheduledStopClock = this.audioContext.currentTime + time - this.currentTime; }
-  finishScheduledStop() { this.bufferNode = null; this.pause(); }
+  set muted(value) { this._muted = value; this.emit('volumechange'); }
+  play() { if (this.paused) { this.paused = false; this.ended = false; this.emit('play'); this.emit('playing'); } return Promise.resolve(); }
+  pause() { if (!this.paused) { this.paused = true; this.emit('pause'); } }
+  load() { this._time = 0; this.readyState = 0; this.paused = true; this.emit('emptied'); this.emit('loadstart'); }
+  fastSeek(time) { this.currentTime = time; }
+  finish() { this._time = this.duration; this.paused = true; this.ended = true; this.emit('ended'); }
 }
 
-function fixture(t, { duration = 30, ids = ['a'], segments = {}, nativeBackend = false } = {}) {
-  const context = Object.assign(new EventTarget(), {
-    currentTime: 0, state: 'running', destination: {},
-    createGain: () => ({ gain: { value: 1 }, connect() {}, disconnect() {} }),
-    createBufferSource() {
-      return Object.assign(new EventTarget(), {
-        buffer: null, playbackRate: { value: 1 }, connect() {}, disconnect() {},
-        start(clock, offset) { this.startedAt = clock; this.offset = offset; },
-        stop(clock) { this.stoppedAt = clock; }
-      });
-    }
-  });
+function fixture(t, { duration = 30, ids = ['a'], segments = {} } = {}) {
   const timers = new Map(), writes = [], storage = new Map();
   let nextTimer = 0;
-  const f = { context, timers, writes, storage, wall: 0, current: true, waves: new Map(), commits: new Set() };
+  const f = { timers, writes, storage, wall: 0, current: true, waves: new Map(), commits: new Set() };
   const environment = Object.assign(new EventTarget(), {
     performance: { now: () => f.wall },
     setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, { callback, due: f.wall + delay }); return id; },
@@ -89,11 +70,13 @@ function fixture(t, { duration = 30, ids = ['a'], segments = {}, nativeBackend =
   f.nativeSnapshot = store.buildSnapshot.bind(store);
   f.originalRecord = store.recordTime;
   for (const id of ids) {
-    const media = nativeBackend ? new NativeBackend(context) : new NativeMedia(context, duration);
-    if (nativeBackend) { media.buffer = { duration }; media.currentSrc = 'native-original'; }
-    const wave = { getMediaElement: () => media, getDuration: () => media.duration, getCurrentTime: () => media.currentTime,
-      on: media.on.bind(media), un: media.un.bind(media), media };
-    media.on('timeupdate', () => store.recordTime(id, wave.getCurrentTime(), wave.getDuration(), !media.paused && media.volume > 0));
+    const media = new NativeMedia(duration), events = new Map();
+    const wave = { getMediaElement: () => media, getDuration: () => duration, getCurrentTime: () => media.currentTime,
+      decoded: { duration }, getDecodedData() { return this.decoded; },
+      on(name, listener) { if (!events.has(name)) events.set(name, new Set()); events.get(name).add(listener); return () => this.un(name, listener); },
+      un(name, listener) { events.get(name)?.delete(listener); },
+      emit(name) { for (const listener of [...events.get(name) || []]) listener(); }, events, media };
+    media.addEventListener('timeupdate', () => store.recordTime(id, wave.getCurrentTime(), wave.getDuration(), !media.paused && media.volume > 0));
     store.setTrackDuration(id, duration);
     f.waves.set(id, wave);
   }
@@ -102,8 +85,18 @@ function fixture(t, { duration = 30, ids = ['a'], segments = {}, nativeBackend =
   const binding = { store, playback, taskId: 'task-a', isCurrent: () => f.current && store.reviewActionId === 'task-a' };
   f.attach = () => { f.lease = attachNativeCoverage(binding, environment); return f.lease; };
   f.advance = (seconds, tick = true) => {
-    context.currentTime += seconds; f.wall += seconds * 1000;
-    if (tick) for (const { media } of f.waves.values()) media.emit('timeupdate');
+    f.wall += seconds * 1000;
+    for (const { media } of f.waves.values()) {
+      if (!media.paused && !media.stalled && !media.seeking && media.readyState >= 2) {
+        media._time = Math.min(media.duration, media._time + seconds * media.playbackRate);
+      }
+      if (tick) media.emit('timeupdate');
+    }
+  };
+  f.ready = (id = ids[0]) => {
+    const wave = f.waves.get(id);
+    wave.decoded = { duration }; wave.media.currentSrc = wave.media.src; wave.media.readyState = 4;
+    wave.media.emit('loadedmetadata'); wave.media.emit('canplay'); wave.emit('ready');
   };
   f.runTimers = () => { for (const [id, timer] of [...timers]) if (timer.due <= f.wall) { timers.delete(id); timer.callback(); } };
   f.media = f.waves.get(ids[0])?.media;
@@ -113,10 +106,9 @@ function fixture(t, { duration = 30, ids = ['a'], segments = {}, nativeBackend =
 
 function assertNativeSnapshot(f) { assert.deepEqual(f.store.getSnapshot(), f.nativeSnapshot()); }
 
-test('audio-clock continuity credits a multi-second UI stall including the endpoint before pause', t => {
+test('advancing native media credits a multi-second UI stall including the endpoint before pause', t => {
   const f = fixture(t); f.attach(); f.media.play();
-  f.advance(6.2, false);
-  f.media.pause();
+  f.advance(6.2, false); f.media.pause();
   assert.ok(f.store.timeline.has(61));
   assert.equal(f.store.timeline.has(64), false);
   assertNativeSnapshot(f);
@@ -124,7 +116,7 @@ test('audio-clock continuity credits a multi-second UI stall including the endpo
   assert.equal(f.timers.size, 0);
 });
 
-test('seeks, loop jumps, pause, mute, zero gain and source replacement never create connecting coverage', t => {
+test('seeks, loop jumps, pause, mute, zero volume and source replacement never create connecting coverage', t => {
   const f = fixture(t, { duration: 60 }); f.attach(); f.media.play();
   f.advance(1, false); f.media.currentTime = 10;
   assert.equal(f.store.timeline.has(50), false);
@@ -135,38 +127,44 @@ test('seeks, loop jumps, pause, mute, zero gain and source replacement never cre
   f.advance(1); f.media.pause();
   f.advance(5); f.media.play(); f.media.currentTime = 2;
   f.advance(1); f.media.src = 'native-enhanced';
-  f.advance(8); f.media.buffer = { duration: 60 }; f.media.emit('ready');
-  f.media.pause(); f.media.play();
+  f.advance(8); f.ready(); f.media.currentTime = 30; f.media.play();
   f.advance(1); f.lease.flush();
   for (const bin of [50, 125, 185, 245, 65, 85]) assert.equal(f.store.timeline.has(bin), false, `bin ${bin} was never audible`);
-  for (const bin of [5, 105, 165, 225, 25, 115]) assert.ok(f.store.timeline.has(bin), `bin ${bin} was audible`);
+  for (const bin of [5, 105, 165, 225, 25, 305]) assert.ok(f.store.timeline.has(bin), `bin ${bin} was audible`);
   assertNativeSnapshot(f);
 });
 
-test('rate discontinuities preserve old endpoint and credit new 2x audio-clock span without a 1.25x wall gate', t => {
-  const f = fixture(t); f.attach(); f.media.play(); f.advance(0.5, false);
-  const time = f.media.currentTime;
-  f.media.playbackRate = 2;
-  // This is Helper native-speed-fix's actual corrective seek, not a coverage call.
-  f.media.currentTime = time;
-  f.advance(3, false); f.media.pause();
-  assert.ok(f.store.timeline.has(64));
-  assert.equal(f.store.timeline.has(70), false);
+test('rate changes preserve old endpoints and use actual media progress at every selected speed', t => {
+  const f = fixture(t, { duration: 120 }); f.attach(); f.media.play();
+  let expected = 0;
+  for (const rate of [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]) {
+    const position = f.media.currentTime;
+    f.media.playbackRate = rate;
+    assert.equal(f.media.currentTime, position);
+    f.advance(2, false); expected += 2 * rate;
+  }
+  f.media.pause();
+  assert.ok(f.store.timeline.has(Math.floor((expected - 0.1) / 0.1)));
+  assert.equal(f.store.timeline.has(Math.ceil((expected + 0.2) / 0.1)), false);
+  assert.equal(f.store.getSnapshot().gaps[0].start > expected - 0.1, true);
   assertNativeSnapshot(f);
 });
 
-test('a raw WebAudio rate change does not credit its incorrect reported-clock jump', t => {
-  const f = fixture(t); f.attach(); f.media.play(); f.advance(3, false);
-  f.media.playbackRate = 2;
+test('monotonic elapsed time bounds positive media-clock jumps but never supplies missing progress', t => {
+  const f = fixture(t); f.attach(); f.media.play();
+  f.media._time = 10; f.wall += 100; f.media.emit('timeupdate');
+  assert.equal(f.store.timeline.size, 0, 'An unannounced impossible clock jump is not listening');
+  f.wall += 10000; f.media.emit('timeupdate');
+  assert.equal(f.store.timeline.size, 0, 'A stationary clock is not listening');
   f.advance(1, false); f.media.pause();
-  assert.ok(f.store.timeline.has(49));
-  assert.equal(f.store.timeline.has(60), false, 'reported time jumps to 6, but the buffer was at 3');
+  assert.ok(f.store.timeline.has(105));
+  assert.equal(f.store.timeline.has(50), false);
   assertNativeSnapshot(f);
 });
 
-test('natural end clamps a delayed callback and preserves native last-half-second bin credit', t => {
+test('natural end credits only the native final position even when delivery is delayed', t => {
   const f = fixture(t, { duration: 10.03 }); f.attach(); f.media.play();
-  f.advance(12, false); f.media.pause(); f.media.emit('ended');
+  f.advance(12, false); f.media.finish();
   assert.equal(f.store.getSnapshot().percent, 100);
   assert.equal(f.store.timeline.size, 101);
   assertNativeSnapshot(f);
@@ -180,57 +178,62 @@ test('the native inclusive bins and last-half-second tail are unchanged for frac
   assertNativeSnapshot(f);
 });
 
-test('scheduled stopAt caps audible time even when its ended callback runs after a long UI stall', t => {
-  const f = fixture(t); f.attach(); f.media.play(); f.media.stopAt(2);
-  f.advance(7, false); f.media.finishScheduledStop();
-  assert.ok(f.store.timeline.has(19));
-  assert.equal(f.store.timeline.has(30), false);
-  assertNativeSnapshot(f);
-});
-
-test('the actual current WebAudio backend keeps audible rate spans separate from its reported clock jump', t => {
-  const f = fixture(t, { nativeBackend: true }); f.attach(); f.media.play();
-  const firstNode = f.media.bufferNode;
-  f.advance(3, false);
-  f.media.playbackRate = 2;
-  assert.equal(f.media.currentTime, 6, 'Native reported time changes slope retroactively');
-  assert.equal(firstNode.playbackRate.value, 2, 'The same audible source changes speed, not offset');
-  f.advance(1, false); f.media.pause();
-  assert.ok(f.store.timeline.has(49));
-  assert.equal(f.store.timeline.has(60), false);
-  assertNativeSnapshot(f);
-});
-
-test('actual native stopAt uses its AudioContext deadline at non-unit speed and ignores an abandoned node end', t => {
-  const f = fixture(t, { nativeBackend: true }); f.attach();
-  f.media.playbackRate = 2; f.media.play(); f.media.stopAt(2);
-  const stopped = f.media.bufferNode;
-  assert.equal(stopped.stoppedAt, 2, '99407 schedules the raw audio-clock difference, not a rate-adjusted timer');
-  f.advance(7, false); stopped.dispatchEvent(new Event('ended'));
-  assert.equal(f.media.paused, true);
-  assert.ok(f.store.timeline.has(39), 'Two real audio seconds at 2x were audible');
-  assert.equal(f.store.timeline.has(45), false, 'Delayed delivery cannot earn credit beyond the scheduled stop');
-  f.media.currentTime = 10; f.media.play(); f.media.stopAt(12);
-  const abandoned = f.media.bufferNode;
-  f.media.currentTime = 15;
-  const replacement = f.media.bufferNode;
-  abandoned.dispatchEvent(new Event('ended'));
-  assert.equal(f.media.bufferNode, replacement);
-  assert.equal(f.media.paused, false, 'The native identity guard does not pause a replacement source');
-  f.advance(0.5, false); f.media.pause();
-  assert.ok(f.store.timeline.has(159));
+test('waiting, seeking, insufficient readyState and stale tasks cannot gain wall-time credit', t => {
+  const f = fixture(t); f.attach(); f.media.play();
+  f.advance(1, false); f.media.stalled = true; f.media.readyState = 1; f.media.emit('waiting');
+  f.advance(20); assert.equal(f.store.timeline.has(15), false);
+  f.media.readyState = 4; f.media.stalled = false; f.media.emit('playing');
+  f.advance(1);
+  f.media.seeking = true; f.media._time = 10; f.media.emit('seeking');
+  f.advance(10); f.media.seeking = false; f.media.emit('seeked');
+  f.advance(1);
+  assert.equal(f.store.timeline.has(50), false);
+  assert.ok(f.store.timeline.has(105));
+  f.current = false; f.advance(9); f.media.pause();
   assert.equal(f.store.timeline.has(120), false);
   assertNativeSnapshot(f);
 });
 
-test('suspended audio contexts and stale tasks cannot gain heard credit from wall time', t => {
-  const f = fixture(t); f.attach(); f.media.play();
-  f.advance(1, false); f.context.state = 'suspended'; f.context.dispatchEvent(new Event('statechange'));
-  f.wall += 20000; f.media.emit('timeupdate');
-  assert.equal(f.store.timeline.has(15), false);
-  f.context.state = 'running'; f.context.dispatchEvent(new Event('statechange')); f.advance(1);
-  f.current = false; f.advance(9); f.media.pause();
-  assert.equal(f.store.timeline.has(30), false);
+test('a replaced decoded buffer and an in-place source reload cannot connect listening spans', t => {
+  const f = fixture(t); f.attach(); f.media.play(); f.advance(1);
+  f.waves.get('a').decoded = { duration: 30 };
+  f.advance(3);
+  assert.equal(f.store.timeline.has(20), false);
+  f.advance(1); f.media.load(); f.advance(10); f.ready();
+  f.media.currentTime = 10; f.media.play(); f.advance(1); f.media.pause();
+  assert.ok(f.store.timeline.has(45));
+  assert.ok(f.store.timeline.has(105));
+  assert.equal(f.store.timeline.has(65), false);
+  assertNativeSnapshot(f);
+});
+
+test('native pause/end ordering retains final credit when timeupdate is delivered first', t => {
+  const f = fixture(t, { duration: 10 }); f.attach(); f.media.play();
+  f.advance(2, false); f.media.paused = true; f.media.emit('timeupdate'); f.media.emit('pause');
+  assert.ok(f.store.timeline.has(19));
+  f.media.play(); f.advance(20, false);
+  f.media.paused = true; f.media.ended = true; f.media.emit('timeupdate'); f.media.emit('ended');
+  assert.equal(f.store.getSnapshot().percent, 100);
+  assertNativeSnapshot(f);
+});
+
+test('only actual advancement below the rate-aware monotonic bound earns coverage', t => {
+  const f = fixture(t); f.attach(); f.media.play(); f.media.playbackRate = 2;
+  f.wall += 10000; f.media._time = 0.5; f.media.emit('timeupdate'); f.media.pause();
+  assert.ok(f.store.timeline.has(4));
+  assert.equal(f.store.timeline.has(10), false);
+  assertNativeSnapshot(f);
+});
+
+test('native seeking notifications block even plausible forward jumps and backward loop jumps', t => {
+  const f = fixture(t); f.attach(); f.media.play(); f.advance(1, false);
+  f.wall += 5000; f.media._time = 4; f.media.seeking = true; f.media.emit('seeking');
+  f.media.seeking = false; f.media.emit('seeked'); f.advance(1);
+  assert.equal(f.store.timeline.has(25), false);
+  assert.ok(f.store.timeline.has(45));
+  f.media.fastSeek(0); f.advance(1); f.media.pause();
+  assert.ok(f.store.timeline.has(5));
+  assert.equal(f.store.timeline.has(20), false);
   assertNativeSnapshot(f);
 });
 
@@ -285,13 +288,51 @@ test('teardown restores only owned native methods and releases timers and source
   assert.deepEqual(Object.getOwnPropertyDescriptor(f.media, 'currentTime'), descriptor);
   assert.equal(f.timers.size, 0);
   assert.equal([...f.media.events.values()].reduce((sum, listeners) => sum + listeners.size, 0), 1);
+  assert.equal([...f.waves.get('a').events.values()].reduce((sum, listeners) => sum + listeners.size, 0), 0);
+});
+
+test('teardown restores layered source-helper accessors and leaves later media owners untouched', t => {
+  const f = fixture(t), layered = {};
+  for (const key of ['currentTime', 'src']) {
+    const native = Object.getOwnPropertyDescriptor(NativeMedia.prototype, key);
+    Object.defineProperty(f.media, key, {
+      configurable: true, enumerable: true,
+      get() { return native.get.call(this); },
+      set(value) { native.set.call(this, value); }
+    });
+    layered[key] = Object.getOwnPropertyDescriptor(f.media, key);
+  }
+  const nativePlay = f.media.play;
+  f.media.play = function() { return nativePlay.call(this); };
+  const helperPlay = f.media.play;
+  f.attach(); f.media.play(); f.advance(1);
+  const laterPause = () => {};
+  f.media.pause = laterPause;
+  f.lease.dispose();
+  assert.deepEqual(Object.getOwnPropertyDescriptor(f.media, 'currentTime'), layered.currentTime);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(f.media, 'src'), layered.src);
+  assert.equal(f.media.play, helperPlay);
+  assert.equal(f.media.pause, laterPause);
+});
+
+test('wave destruction flushes its boundary once and releases native media observation', t => {
+  const f = fixture(t); f.attach(); f.media.play(); f.advance(2, false);
+  const wave = f.waves.get('a');
+  wave.emit('destroy');
+  assert.ok(f.store.timeline.has(19));
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.timers.size, 0);
+  assert.equal([...wave.events.values()].reduce((sum, listeners) => sum + listeners.size, 0), 0);
+  f.advance(5); f.media.pause(); f.lease.flush();
+  assert.equal(f.store.timeline.has(40), false);
+  assertNativeSnapshot(f);
 });
 
 test('an unownable backend fails before playback mutation and rolls back the store lease', t => {
   const f = fixture(t);
   const native = Object.getOwnPropertyDescriptor(NativeMedia.prototype, 'currentTime');
   Object.defineProperty(f.media, 'currentTime', { ...native, configurable: false });
-  assert.throws(() => f.attach(), /cannot own WebAudio currentTime/);
+  assert.throws(() => f.attach(), /cannot own HTML media currentTime/);
   assert.equal(f.store.recordTime, f.originalRecord);
   assert.equal(f.store.timeline.size, 0);
   assert.equal(f.timers.size, 0);

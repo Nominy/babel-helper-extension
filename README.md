@@ -195,9 +195,16 @@ It reuses upstream word memoization instead of wrapping it again. Rate-aware
 bounded playback and its listener/timer cleanup remain native; timeline patches
 use the current viewport parameter order.
 
+Native, Classic and both Split layouts automatically preserve natural pitch at
+the selected playback speed on both tracks, including dropdown and hotkey changes.
+Playback uses native HTML audio; WaveSurfer still owns waveform decoding and
+rendering. Pitch preservation does not alter encoded source bytes or source-time
+coordinates. Changing speed does not seek, and source replacement retains position,
+rate, volume and mute. Queued media events retain Babel's play-all/pause-all guard.
 
-Listening coverage follows continuous native Web Audio clock spans rather than
-discarding playback after a two-second UI callback delay. Explicit seek, pause,
+Listening coverage follows real HTML media advancement, bounded by monotonic
+elapsed time at the selected speed. Unready, buffering, seeking and inaudible
+media earns no credit. Explicit seek, pause,
 mute, speed, source and loop boundaries prevent skipped or inaudible intervals
 from becoming credit. Native speaker obligations, 100ms bins and final-half-second
 coverage semantics remain intact; the native store and submission gate remain
@@ -393,8 +400,9 @@ The browser command requires the [shared browser setup](../shared/babel-extensio
 ## Package and publish
 
 ```sh
-npm run build:zip                     # rebuilds and bumps the version
-npm run build:zip -- --no-build       # package existing dist/ without a bump
+npm run version:patch                 # bump the committed release version
+npm run build:zip                     # rebuild and package the current version
+npm run build:zip -- --no-build       # package existing dist/ without rebuilding
 ```
 
 Output: `.artifacts/babel-helper-extension-<version>.zip`. `BABEL_EXTENSION_ZIP_DIR` overrides the output directory; `BABEL_EXTENSION_ZIP_PATH` overrides the full path. Relative paths resolve from this directory.

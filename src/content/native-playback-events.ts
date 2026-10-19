@@ -130,9 +130,7 @@ export function subscribeNativePlayback(listener, onBindingsChanged = () => {}, 
         queueSample('destroy');
       });
       on('error', error => fail(error));
-      // The native WaveSurfer does not forward media ratechange. WebAudio's
-      // silent rate setter is already corrected by installNativeSpeedFix,
-      // whose same-time seek emits real seeking/timeupdate notifications.
+      // Native media rate changes do not seek or necessarily move the clock.
       const media = wave.getMediaElement?.();
       if (typeof media?.addEventListener !== 'function' || typeof media.removeEventListener !== 'function') {
         throw new Error('WaveSurfer media ratechange subscription is unavailable');

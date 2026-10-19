@@ -4,6 +4,7 @@ import {
   releaseNativeRegionState, releaseNativeRegionView, scrollIntoView,
   updateVisibleNotches, virtualAppendRegion
 } from './native-render-algorithms';
+import { createPitchPreservingMedia } from './pitch-preserving-media';
 
 const identifier = '[A-Za-z_$][\\w$]*';
 // Inspect only the small method being replaced. No source is executed or rewritten.
@@ -278,17 +279,31 @@ export function createNativeWaveAdapters(report) {
       : methods(prototype, ['initTimeline', 'updateVisibleNotches', 'defaultTimeInterval']) ? bindTimeline
         : methods(prototype, ['registerPlugin', 'getDuration', 'getCurrentTime', 'getWrapper']) ? bindWave : null;
     if (!bind) return value;
-    const create = function(...args) {
-      const result = Reflect.apply(value.create, value, args);
-      if (!released) bind(result);
-      return result;
-    };
+    const pitchPlayer = bind === bindWave &&
+      methods(prototype, ['loadAudio', 'loadBlob', 'getMediaElement', 'setMediaElement', 'setPlaybackRate']);
+    function instantiate(args, make) {
+      const options = args[0];
+      const media = !released && pitchPlayer && options?.backend === 'WebAudio' && !options.media
+        ? createPitchPreservingMedia(options.container?.ownerDocument || document) : null;
+      const input = media ? [{ ...options, backend: 'MediaElement', media: media.element }, ...args.slice(1)] : args;
+      try {
+        const result = make(input);
+        media?.bind(result);
+        if (!released) {
+          bind(result);
+          if (media) instances.get(result).pitchMedia = media;
+        }
+        return result;
+      } catch (error) {
+        media?.dispose();
+        throw error;
+      }
+    }
+    const create = (...args) => instantiate(args, input => Reflect.apply(value.create, value, input));
     const facade = new Proxy(value, {
       get(target, key, receiver) { return key === 'create' ? create : Reflect.get(target, key, receiver); },
       construct(target, args, newTarget) {
-        const result = Reflect.construct(target, args, newTarget === facade ? target : newTarget);
-        if (!released) bind(result);
-        return result;
+        return instantiate(args, input => Reflect.construct(target, input, newTarget === facade ? target : newTarget));
       }
     });
     classes.set(value, facade);
@@ -323,6 +338,18 @@ export function createNativeWaveAdapters(report) {
       adapted = function(track, container, handlers, ...rest) {
         if (released) return Reflect.apply(callback, this, arguments);
         let plugin;
+        let createdWave;
+        const restoreTransport = [];
+        for (const [name, kind] of [['onPlay', 'play'], ['onPause', 'pause']]) {
+          const original = handlers?.[name];
+          if (typeof original !== 'function') continue;
+          const restore = ownMethod(handlers, name, function(...args) {
+            const state = instances.get(createdWave);
+            if (!released && state?.live && state.pitchMedia?.isGroupedTransport(kind)) return;
+            return Reflect.apply(original, this, args);
+          });
+          if (restore) restoreTransport.push(restore);
+        }
         const original = handlers?.onTimeUpdate;
         let restoreTime;
         const query = typeof original === 'function' && queryContract(original);
@@ -355,8 +382,9 @@ export function createNativeWaveAdapters(report) {
         } else if (typeof original === 'function') unsupported('wave-active-query', 'Native active-region query changed');
         let result;
         try { result = Reflect.apply(callback, this, [track, container, handlers, ...rest]); }
-        catch (error) { restoreTime?.(); throw error; }
+        catch (error) { restoreTime?.(); for (const restore of restoreTransport) restore(); throw error; }
         plugin = result?.plugins?.regions;
+        createdWave = result?.wavesurfer;
         if (result?.wavesurfer && plugin && methods(plugin, ['getRegions', 'on']) && Array.isArray(plugin.regions)) {
           bindWave(result.wavesurfer); bindRegions(plugin);
           if (result.plugins.timeline) bindTimeline(result.plugins.timeline);
@@ -364,8 +392,10 @@ export function createNativeWaveAdapters(report) {
           tracks.set(track.id, result);
           state.releases.push(() => { if (tracks.get(track.id) === result) tracks.delete(track.id); });
           if (restoreTime) { state.releases.push(restoreTime); notify('wave-active-query', 'installed'); }
+          state.releases.push(...restoreTransport);
         } else {
           restoreTime?.();
+          for (const restore of restoreTransport) restore();
           if (result != null) unsupported('wave-active-query', 'Native create callback did not return an owned track');
         }
         return result;

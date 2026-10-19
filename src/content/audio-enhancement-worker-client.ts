@@ -96,7 +96,7 @@ export class AudioEnhancementWorkerClient {
   }
 
   async encode(audio: AudioBuffer): Promise<ArrayBuffer> {
-    // Native WebAudio owns its channel memory: never detach or modify it.
+    // Native decoded audio owns its channel memory: never detach or modify it.
     const channels = Array.from({ length: audio.numberOfChannels }, (_, channel) => audio.getChannelData(channel).slice());
     const response = await this.request({ id: ++this.nextId, type: 'encode', sampleRate: audio.sampleRate, channels },
       channels.map(channel => channel.buffer));

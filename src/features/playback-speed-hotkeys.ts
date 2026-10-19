@@ -52,7 +52,6 @@ export function registerPlaybackSpeedInput(helper: any, hooks: EditorHooks, inpu
 
 export function installNativeSpeedFix() {
   const speedPatches = new Map();
-  const rateCorrectionIntent = Symbol.for('babel-helper-native-rate-correction');
   function patchNativeSpeed() {
     const waves = readBabelPlaybackBindings()?.waves || [];
     for (const [wave, patch] of speedPatches) {
@@ -63,24 +62,12 @@ export function installNativeSpeedFix() {
     for (const wave of waves) {
       if (speedPatches.has(wave)) continue;
       const original = wave.setPlaybackRate;
-      if (typeof original !== 'function' || typeof wave.seekTo !== 'function') continue;
+      if (typeof original !== 'function') continue;
       function wrapped(...args) {
-        const time = this.getCurrentTime();
-        const result = original.apply(this, args);
-        const duration = this.getDuration();
-        // Babel's native speed control changes the WebAudio time base.
-        // Restore this lane after the rate change, including native UI calls.
-        if (Number.isFinite(time) && duration > 0) {
-          const previousIntent = this[rateCorrectionIntent];
-          this[rateCorrectionIntent] = time;
-          try {
-            this.seekTo(Math.max(0, Math.min(1, time / duration)));
-          } finally {
-            if (previousIntent === undefined) delete this[rateCorrectionIntent];
-            else this[rateCorrectionIntent] = previousIntent;
-          }
-        }
-        return result;
+        // All native UI, hotkey and source-restoration callers share the
+        // browser's pitch-preserving media engine. A rate change is not a seek.
+        args[1] = true;
+        return original.apply(this, args);
       }
       wave.setPlaybackRate = wrapped;
       speedPatches.set(wave, { original, wrapped });

@@ -39,7 +39,7 @@ function wave() {
     getCurrentTime() { return this.time; }, getDuration() { return 30; },
     getPlaybackRate() { return this.rate; }, isPlaying() { return !this.paused; },
     getMediaElement() { return media; },
-    setPlaybackRate(rate) { this.rate = rate; },
+    setPlaybackRate(rate) { this.rate = rate; for (const listener of [...rateListeners]) listener(); },
     seekTo(ratio) { this.time = 30 * ratio; this.emit('seeking'); this.emit('timeupdate'); },
     listenerCount() { return [...events.values()].reduce((sum, set) => sum + set.size, 0) + rateListeners.size; }
   };
@@ -200,7 +200,7 @@ test('pause commands settle from native events and retain only an explicit failu
   assert.equal(f.wave.listenerCount(), 0);
 });
 
-test('native speed correction supplies real timeupdate after WebAudio silent rate changes', async t => {
+test('native media rate changes publish the new speed without moving the source clock', async t => {
   const f = fixture(t);
   await bridge(f);
   const samples = [];
@@ -210,6 +210,7 @@ test('native speed correction supplies real timeupdate after WebAudio silent rat
   await flush();
   assert.equal(samples.at(-1).playbackRate, 2);
   assert.equal(samples.at(-1).currentTime, 1);
+  assert.equal(samples.at(-1).event, 'ratechange');
   release();
 });
 

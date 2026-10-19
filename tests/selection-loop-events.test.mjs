@@ -86,7 +86,7 @@ function assertReleased(h) {
   for (const wave of h.waves) assert.equal(wave.count(), 0);
 }
 
-test('captured WebAudio reactive seeking order stays owned through initial play and every wrap', async () => {
+test('native reactive seeking order stays owned through initial play and every wrap', async () => {
   // Captured 99407: media seeking first sets the reactive seeking signal
   // (whose time is stale), then forwards actual time. The ensuing media
   // timeupdate updates the signal and emits seeking again before play.
@@ -114,7 +114,7 @@ test('captured WebAudio reactive seeking order stays owned through initial play 
     for (const wave of h.waves) assert.equal(wave.getCurrentTime(), 0.8);
   }
   for (const wave of h.waves) assert.deepEqual(wave.plays, [0.8, 0.8, 0.8, 0.8]);
-  // The own seek token must not survive WebAudio's synchronous operation.
+  // A completed synchronous own seek must not mask a later external seek.
   h.waves[0].emit('seeking', 0.8);
   assertReleased(h);
 });
@@ -268,68 +268,39 @@ test('isolated bridge failure is shown on the preview and never selects a local 
   assert.match(label.textContent, /Loop unavailable: play denied/);
 });
 
-test('actual native speed correction preserves looping without owning later external seeks', async () => {
-  for (const asynchronousSeek of [false, true]) {
-    class SpeedWave extends Wave {
-      setPlaybackRate(rate) {
-        // Native WebAudio changes its time base without emitting a seek.
-        this.time *= rate;
-      }
-      seekTo(position) {
-        const staleTime = this.time;
-        this.time = position * this.getDuration();
-        this.media.seeking = asynchronousSeek;
-        this.emit('seeking', staleTime);
-        this.emit('seeking', this.time);
-        this.emit('timeupdate', this.time);
-        this.emit('seeking', this.time);
-      }
+test('native rate changes preserve source position and loop boundaries without owning external seeks', async () => {
+  class SpeedWave extends Wave {
+    setPlaybackRate(rate) {
+      this.rate = rate;
+      this.media.dispatchEvent(new Event('ratechange'));
     }
-    const h = harness([new SpeedWave(), new SpeedWave()]);
-    const install = new Function('readBabelPlaybackBindings',
-      `${speedImplementation}\nreturn installNativeSpeedFix;`
-    )(() => ({ waves: h.waves }));
-    const speedFix = install();
-    await h.startLoop('host', 0.8, 2.2);
-    const correctionIntent = Symbol.for('babel-helper-native-rate-correction');
-    for (const wave of h.waves) {
-      wave.tick(1.5);
-      let nativeSeeks = 0;
-      const off = wave.on('seeking', () => nativeSeeks++);
-      wave.setPlaybackRate(2);
-      assert.equal(wave.getCurrentTime(), 1.5);
-      assert.ok(nativeSeeks, 'correction must preserve genuine events for other native consumers');
-      off();
-      assert.equal(Object.hasOwn(wave, correctionIntent), false, 'intent ends with the corrective command');
-      if (asynchronousSeek) {
-        wave.emit('seeking', 3);
-        wave.emit('seeking', 1.5);
-        wave.media.seeking = false;
-        wave.media.dispatchEvent(new Event('seeked'));
-      }
+    seekTo(position) {
+      this.time = position * this.getDuration();
+      this.emit('seeking', this.time);
+      this.emit('timeupdate', this.time);
     }
-    assert.equal(h.loops.size, 1);
-    h.waves[0].tick(2.2);
-    await settle();
-    for (const wave of h.waves) assert.deepEqual(wave.plays, [0.8, 0.8]);
-    h.waves[0].seekTo(0.4);
-    assertReleased(h);
-    speedFix.dispose();
   }
-});
-
-test('speed correction releases its scoped intent when the real corrective seek throws', () => {
-  const wave = {
-    getCurrentTime: () => 1,
-    getDuration: () => 10,
-    setPlaybackRate() {},
-    seekTo() { throw new Error('native seek rejected'); }
-  };
+  const h = harness([new SpeedWave(), new SpeedWave()]);
   const install = new Function('readBabelPlaybackBindings',
     `${speedImplementation}\nreturn installNativeSpeedFix;`
-  )(() => ({ waves: [wave] }));
+  )(() => ({ waves: h.waves }));
   const speedFix = install();
-  assert.throws(() => wave.setPlaybackRate(2), /native seek rejected/);
-  assert.equal(Object.hasOwn(wave, Symbol.for('babel-helper-native-rate-correction')), false);
+  await h.startLoop('host', 0.8, 2.2);
+  for (const wave of h.waves) {
+    wave.tick(1.5);
+    let nativeSeeks = 0;
+    const off = wave.on('seeking', () => nativeSeeks++);
+    wave.setPlaybackRate(2);
+    assert.equal(wave.getCurrentTime(), 1.5);
+    assert.equal(nativeSeeks, 0, 'changing speed is not a source seek');
+    off();
+  }
+  assert.equal(h.loops.size, 1);
+  h.waves[0].tick(2.2);
+  await settle();
+  for (const wave of h.waves) assert.deepEqual(wave.plays, [0.8, 0.8]);
+  h.waves[0].seekTo(0.4);
+  assertReleased(h);
   speedFix.dispose();
 });
+

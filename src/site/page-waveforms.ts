@@ -4633,7 +4633,6 @@ export function initMagnifierBridge() {
     const reviewActionId = readBabelPlaybackBindings()?.reviewActionId;
     if (!reviewActionId) return { ok: false, reason: 'missing-task' };
     const audioVariantKey = readAudioEnhancementState()?.variantKey || '';
-    const rateCorrectionIntent = Symbol.for('babel-helper-native-rate-correction');
     const startSeconds = Number(start);
     const endSeconds = Number(end);
     if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || endSeconds <= startSeconds) {
@@ -4686,9 +4685,7 @@ export function initMagnifierBridge() {
           // so a real user pause always cancels instead of replaying a toggle.
           try {
             const play = wave.play(startSeconds);
-            // WebAudioPlayer emits all seeking/reactive callbacks inline and
-            // never emits seeked. HTMLMediaElement keeps seeking true until
-            // its asynchronous seeked event; retain ownership until then.
+            // Retain the owned target until native asynchronous seeking ends.
             if (!wave.getMediaElement().seeking) loop.expectedSeeks.delete(wave);
             return Promise.resolve(play);
           } catch (error) { return Promise.reject(error); }
@@ -4732,16 +4729,8 @@ export function initMagnifierBridge() {
           if (typeof off !== 'function') throw new Error('Native loop unsubscribe unavailable: ' + event);
           loop.subscriptions[loop.subscriptions.length - 1] = off;
         };
-        const ownsRateCorrection = () => {
-          const time = wave[rateCorrectionIntent];
-          if (!Number.isFinite(time)) return false;
-          // Only installNativeSpeedFix's scoped corrective command owns this
-          // seek. Preserve its native events for other playback consumers.
-          if (media.seeking) loop.expectedSeeks.set(wave, time);
-          return true;
-        };
         on('timeupdate', (time) => {
-          if (!active() || loop.internalTransport || loop.restarting || ownsRateCorrection() || media.seeking) return;
+          if (!active() || loop.internalTransport || loop.restarting || media.seeking) return;
           if (!loop.host.isConnected) { cancel('membership-changed'); return; }
           if (!Number.isFinite(time)) { fail(new Error('Native loop time unavailable')); return; }
           if (time >= endSeconds) wrap();
@@ -4751,7 +4740,7 @@ export function initMagnifierBridge() {
           // Native reactive state emits stale and duplicate seeking values
           // while play(start) sets currentTime. Own the operation, not a
           // single event or an arbitrary wall-clock grace period.
-          if (!active() || loop.internalTransport || ownsRateCorrection()) return;
+          if (!active() || loop.internalTransport) return;
           const expected = loop.expectedSeeks.get(wave);
           if (expected !== undefined && media.seeking &&
               Math.abs(wave.getCurrentTime() - expected) < 0.001) return;

@@ -573,10 +573,10 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     }
     async function restoreTransport(): Promise<void> {
       if (!stillSameWaves()) return;
-      // Native WebAudio source replacement retains time, gain, mute, rate and
+      // Pitch-preserving media retains time, gain, mute, rate and
       // selection. Replaying a pre-decode snapshot overwrites newer user intent.
       // Only region DOM was recreated, and only our temporary pause needs undoing.
-      // A user may have started the old WebAudio buffer during decoding. Rebind
+      // A user may have started the previous source during decoding. Rebind
       // playback to the newly decoded pair without changing the latest intent.
       pauseForSwitch();
       const selection = nativeSnapshot(!enabled, true)?.selection;

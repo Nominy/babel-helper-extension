@@ -61,56 +61,41 @@ function descriptorFor(object, key) {
   return null;
 }
 
-/** Patch one verified native instance, never the WebAudio prototype or WaveSurfer's UI callbacks. */
+/** Observe one verified HTML media instance without replacing its native clock or transport. */
 function bindAudioTrack(wave, trackId, owner) {
   const media = wave.getMediaElement?.();
-  const context = media?.audioContext;
-  if (!media || !context || !Number.isFinite(context.currentTime) || !('bufferNode' in media) ||
-      !('playedDuration' in media) || !('playStartTime' in media) || !('buffer' in media) ||
+  if (!media || !Number.isFinite(media.readyState) || typeof media.addEventListener !== 'function' ||
+      typeof media.removeEventListener !== 'function' || typeof wave.getDecodedData !== 'function' ||
       typeof wave.on !== 'function' || typeof wave.un !== 'function') {
-    throw new Error(`Native listening requires the verified WebAudio backend for ${trackId}`);
+    throw new Error(`Native listening requires HTML media playback for ${trackId}`);
   }
   const setters = ['currentTime', 'playbackRate', 'volume', 'muted', 'src'];
-  const descriptors = new Map();
+  const descriptors: Record<string, PropertyDescriptor> = {};
   for (const key of setters) {
     const descriptor = descriptorFor(media, key);
     if (!descriptor?.get || !descriptor?.set || Object.getOwnPropertyDescriptor(media, key)?.configurable === false) {
-      throw new Error(`Native listening cannot own WebAudio ${key} for ${trackId}`);
+      throw new Error(`Native listening cannot own HTML media ${key} for ${trackId}`);
     }
-    descriptors.set(key, descriptor);
+    descriptors[key] = descriptor;
   }
-  for (const key of ['_play', '_pause', 'stopAt']) {
-    if (typeof media[key] !== 'function') throw new Error(`Native listening requires WebAudio ${key} for ${trackId}`);
+  for (const key of ['play', 'pause', 'load']) {
+    if (typeof media[key] !== 'function') throw new Error(`Native listening requires HTML media ${key} for ${trackId}`);
   }
-  if (typeof context.addEventListener !== 'function' || typeof context.removeEventListener !== 'function') {
-    throw new Error(`Native listening AudioContext state events are unavailable for ${trackId}`);
-  }
-  let active = true, depth = 0, loading = !media.buffer, stoppedAt = Infinity, baseline = null;
-  let spare = {}, positionNode = null, positionClock = 0, positionTime = 0, positionRate = 1;
+  let active = true, depth = 0, loading = media.readyState < 2 || !wave.getDecodedData();
+  let buffering = false, generation = 0, baseline = null, spare = {};
   const cleanups = [];
   const valid = () => active && owner.isCurrent() && wave.getMediaElement() === media;
   function readEndpoint(target) {
-    const clock = context.currentTime, rate = media.playbackRate, node = media.bufferNode;
-    if (node && node !== positionNode) {
-      positionNode = node;
-      positionClock = clock;
-      positionTime = media.currentTime;
-      positionRate = rate;
-    } else if (rate !== positionRate) {
-      // WebAudio's native rate setter changes its reported time base, not the
-      // buffer's audible offset. Close the old-rate span before changing slope.
-      positionTime += (clock - positionClock) * positionRate;
-      positionClock = clock;
-      positionRate = rate;
-    }
-    target.clock = clock;
-    target.time = media.paused ? media.currentTime : positionTime + (clock - positionClock) * positionRate;
-    target.rate = rate;
-    target.node = node;
-    target.buffer = media.buffer;
-    target.src = media.currentSrc;
-    target.audible = !loading && !media.paused && !media.muted && media.volume > 0 &&
-      context.state === 'running' && Boolean(node && media.buffer && node.buffer === media.buffer);
+    target.clock = owner.now();
+    target.time = media.currentTime;
+    target.rate = media.playbackRate;
+    target.buffer = wave.getDecodedData();
+    target.src = media.src;
+    target.currentSrc = media.currentSrc;
+    target.generation = generation;
+    target.seeking = media.seeking;
+    target.audible = !loading && !buffering && media.readyState >= 2 && !media.seeking &&
+      !media.paused && !media.ended && !media.muted && media.volume > 0 && Boolean(target.buffer);
     return target;
   }
   function reset() { baseline = valid() ? readEndpoint(baseline || {}) : null; }
@@ -121,41 +106,50 @@ function bindAudioTrack(wave, trackId, owner) {
     spare = previous || {};
     const track = owner.store.trackFor(trackId);
     track.lastTime = next.time;
-    track.lastWallTime = owner.now();
-    // stopAt's native ended listener clears bufferNode before calling pause.
-    const scheduledEnd = boundary && previous?.node && next.node === null && next.clock >= stoppedAt;
-    if (!previous?.audible || (!next.audible && !boundary) || (previous.node !== next.node && !scheduledEnd) ||
-        previous.buffer !== next.buffer || previous.src !== next.src || previous.rate !== next.rate ||
-        !Number.isFinite(next.time) || !Number.isFinite(next.rate) || next.rate <= 0) return;
-    const elapsed = next.clock - previous.clock;
-    const expected = elapsed * previous.rate;
-    // AudioContext time, not rAF/wall time, proves that the source actually advanced.
-    if (elapsed <= 0 || Math.abs(next.time - previous.time - expected) > 0.05) return;
-    const audibleClock = Math.min(next.clock, stoppedAt);
+    track.lastWallTime = next.clock;
+    // Browsers may queue a final timeupdate after marking the element paused or
+    // ended, before delivering pause/ended. Preserve that genuine final delta.
+    const closing = boundary || media.paused || media.ended;
+    if (!previous?.audible || (!next.audible && !closing) || next.seeking || loading ||
+        previous.buffer !== next.buffer || previous.src !== next.src || previous.currentSrc !== next.currentSrc ||
+        previous.generation !== next.generation || (!closing && previous.rate !== next.rate) ||
+        !Number.isFinite(next.time) || !Number.isFinite(previous.rate) || previous.rate <= 0) return;
+    const elapsed = (next.clock - previous.clock) / 1000, advanced = next.time - previous.time;
+    const bound = elapsed * previous.rate;
+    // The native clock must really advance. Monotonic elapsed time only bounds
+    // that progress; neither a stalled clock nor a seek can earn wall-time credit.
+    if (!(elapsed > 0) || !(advanced > 0) || advanced > bound + 0.05) return;
     const duration = wave.getDuration();
-    const end = Math.min(duration, previous.time + Math.max(0, audibleClock - previous.clock) * previous.rate);
+    const end = Math.min(duration, previous.time + Math.min(advanced, bound));
     if (!(duration > 0) || previous.time < 0 || end <= previous.time) return;
     if (owner.store.trackDurations.get(trackId) !== duration) {
       owner.store.setTrackDuration(trackId, duration);
-      if (!valid() || media.buffer !== next.buffer || media.currentSrc !== next.src) return;
+      if (!valid() || wave.getDecodedData() !== next.buffer || media.src !== next.src ||
+          media.currentSrc !== next.currentSrc || generation !== next.generation) return;
     }
     if (owner.index.credit(trackId, previous.time, end, duration)) owner.changed();
   }
-  function boundary(action, sourceChange = false, restart = false) {
+  function boundary(action, sourceChange = false) {
     if (!valid()) return action();
     if (!depth) sample(true);
+    if (sourceChange) { loading = true; generation++; }
     depth++;
     try { return action(); }
     finally {
       depth--;
-      if (sourceChange) { loading = true; owner.flush(false); }
-      if (restart) stoppedAt = Infinity;
+      if (sourceChange) owner.flush(false);
       if (!depth) reset();
     }
   }
-  function ownMethod(key, make) {
+  function ownMethod(key) {
     const descriptor = Object.getOwnPropertyDescriptor(media, key), original = media[key];
-    const wrapped = make(original);
+    const wrapped = function(...args) {
+      const result = boundary(() => original.apply(this, args), key === 'load');
+      // Close/persist an explicit pause even when its native event is delivered
+      // synchronously inside our boundary or queued until after the caller.
+      if (key === 'pause') owner.flush(false);
+      return result;
+    };
     Object.defineProperty(media, key, { configurable: true, writable: true, value: wrapped });
     cleanups.push(() => {
       if (media[key] !== wrapped) return;
@@ -171,10 +165,8 @@ function bindAudioTrack(wave, trackId, owner) {
   };
   try {
     for (const key of setters) {
-      const original = descriptors.get(key), own = Object.getOwnPropertyDescriptor(media, key);
-      const set = function(value) {
-        return boundary(() => original.set.call(this, value), key === 'src', key === 'currentTime');
-      };
+      const original = descriptors[key], own = Object.getOwnPropertyDescriptor(media, key);
+      const set = function(value) { return boundary(() => original.set.call(this, value), key === 'src'); };
       Object.defineProperty(media, key, { configurable: true, enumerable: original.enumerable, get: original.get, set });
       cleanups.push(() => {
         if (Object.getOwnPropertyDescriptor(media, key)?.set !== set) return;
@@ -182,33 +174,40 @@ function bindAudioTrack(wave, trackId, owner) {
         else delete media[key];
       });
     }
-    ownMethod('_play', original => function(...args) {
-      const restarting = this.paused;
-      return boundary(() => original.apply(this, args), false, restarting);
-    });
-    ownMethod('_pause', original => function(...args) { return boundary(() => original.apply(this, args)); });
-    ownMethod('stopAt', original => function(time, ...args) {
-      sample();
-      const stopClock = context.currentTime + time - media.currentTime;
-      const result = original.call(this, time, ...args);
-      stoppedAt = stopClock;
-      return result;
-    });
-    function on(name, callback) {
-      const guarded = (...args) => { if (valid()) callback(...args); };
+    for (const key of ['play', 'pause', 'load']) ownMethod(key);
+    if (typeof media.fastSeek === 'function') ownMethod('fastSeek');
+    function onMedia(name, callback) {
+      const guarded = () => { if (valid()) callback(); };
+      media.addEventListener(name, guarded);
+      cleanups.push(() => media.removeEventListener(name, guarded));
+    }
+    function onWave(name, callback) {
+      const guarded = () => { if (valid()) callback(); };
       cleanups.push(() => wave.un(name, guarded));
       if (typeof wave.on(name, guarded) !== 'function') throw new Error(`Native listening ${name} subscription is not owned`);
     }
-    on('load', () => { sample(true); loading = true; reset(); owner.flush(false); });
-    on('ready', () => { loading = false; reset(); });
-    on('destroy', () => { sample(true); owner.flush(false); release(); });
-    on('seeking', reset);
-    on('play', reset);
-    on('pause', () => { if (!depth) { sample(true); reset(); owner.flush(false); } });
-    on('finish', () => { sample(true); reset(); owner.flush(false); });
-    const onContextState = () => { if (valid()) { sample(true); reset(); } };
-    context.addEventListener('statechange', onContextState);
-    cleanups.push(() => context.removeEventListener('statechange', onContextState));
+    function sourceLoading() {
+      sample(true);
+      loading = true; buffering = false; generation++;
+      reset(); owner.flush(false);
+    }
+    onWave('load', sourceLoading);
+    onWave('ready', () => { loading = false; buffering = false; reset(); });
+    onWave('destroy', () => { sample(true); owner.flush(false); release(); });
+    onMedia('loadstart', sourceLoading);
+    onMedia('emptied', sourceLoading);
+    onMedia('seeking', reset);
+    onMedia('seeked', reset);
+    onMedia('play', reset);
+    onMedia('playing', () => { sample(); buffering = false; reset(); });
+    onMedia('waiting', () => { sample(true); buffering = true; reset(); });
+    onMedia('error', () => { sample(true); loading = true; reset(); owner.flush(false); });
+    onMedia('timeupdate', () => sample());
+    onMedia('ratechange', () => { sample(true); reset(); });
+    onMedia('volumechange', () => { sample(true); reset(); });
+    for (const name of ['pause', 'ended']) onMedia(name, () => {
+      if (!depth) { sample(true); reset(); owner.flush(false); }
+    });
     reset();
     return { trackId, wave, sample, reset, release };
   } catch (error) { release(); throw error; }
