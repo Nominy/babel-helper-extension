@@ -328,54 +328,57 @@ test('Split passive ghost playback switches away from a hidden pane without reve
   h.api.cursor.stopGhostCursor();
 });
 
-test('Split cross-speaker Tab reveals the target synchronously and scrolls only its nearest transcript pane', async t => {
+test('Split Tab switches visible lanes and scrolls only the destination pane without changing visibility', async t => {
   const h = createHarness(t), split = h.split();
-  split.panes[1].hidden = true;
-  split.layout.dataset.babelSplitVisibility = 'stable-1';
   await h.start();
   h.body.scrollTop = 17;
-  h.rows[1].editor.getCaretRect = offset => {
-    assert.equal(split.panes[1].hidden, false, 'reveal precedes target geometry');
-    return { top: 80, left: 10 + offset * 5, height: 24 };
-  };
+  h.rows[1].editor.getCaretRect = offset => ({ top: 80, left: 10 + offset * 5, height: 24 });
   assert.equal(h.helper.toggleGhostCursorLane(), true);
-  assert.deepEqual(split.requests, [{ trackId: null, annotationId: h.rows[1].dataset.annotationId }]);
   assert.equal(h.helper.state.ghostCursorRow, h.rows[1]);
+  assert.equal(split.layout.dataset.babelSplitVisibility, 'all');
+  assert.deepEqual(split.requests, []);
   assert.equal(split.panes[0].scrollTop, 0);
   assert.equal(split.panes[1].scrollTop, 70);
   assert.equal(h.body.scrollTop, 17);
   h.api.cursor.stopGhostCursor();
 });
 
-test('Split focused Tab can reveal a later-starting speaker before any playback sample', t => {
+test('Split focused Tab can reach a visible later-starting speaker without inventing a playback clock', t => {
   const h = createHarness(t), split = h.split();
   h.rows[1].identity.startSeconds = 5;
   h.rows[1].identity.startText = '0:05';
   h.helper.invalidateRowTimeCache();
   h.playback = { ok: true, paused: true, currentTime: 0 };
-  split.panes[1].hidden = true;
-  split.layout.dataset.babelSplitVisibility = 'stable-1';
   h.helper.focusRow(h.rows[0], { selectionStart: 4 });
   assert.equal(h.helper.toggleGhostCursorLane(), true);
-  assert.equal(split.panes[1].hidden, false);
   assert.equal(h.focusedEditor, h.rows[1].editor);
   assert.equal(h.rows[1].editor.selectionStart, 0);
-  assert.equal(h.playbackCalls(), 0, 'focused navigation must not query or invent a playback clock');
+  assert.equal(split.layout.dataset.babelSplitVisibility, 'all');
+  assert.deepEqual(split.requests, []);
+  assert.equal(h.playbackCalls(), 0, 'Focused navigation must not query or invent a playback clock');
   assert.equal(h.helper.state.ghostCursorPlaybackTime, null);
 });
 
-test('Split cross-speaker Tab leaves the current lane unchanged when input composition blocks reveal', async t => {
-  const h = createHarness(t), split = h.split();
-  split.panes[1].hidden = true;
-  split.layout.dataset.babelSplitVisibility = 'stable-1';
-  split.layout.blocked = true;
-  await h.start();
-  assert.equal(h.helper.toggleGhostCursorLane(), false);
-  assert.equal(h.helper.state.ghostCursorRow, h.rows[0]);
-  assert.equal(h.helper.state.ghostCursorProjectionSpeakerKey, 'stable-1');
-  assert.equal(split.panes[1].hidden, true);
-  h.api.cursor.stopGhostCursor();
-});
+for (const focused of [false, true]) {
+  test(`Split Tab cannot reveal a hidden speaker with ${focused ? 'editor focus' : 'an active ghost'}`, async t => {
+    const h = createHarness(t), split = h.split();
+    split.panes[1].hidden = true;
+    split.layout.dataset.babelSplitVisibility = 'stable-1';
+    h.rows[1].editor.getCaretRect = () => { throw new Error('Hidden speaker geometry must not be sampled'); };
+    if (focused) {
+      h.helper.focusRow(h.rows[0], { selectionStart: 4 });
+    } else {
+      await h.start();
+    }
+    const target = h.helper.getGhostCursorTarget(), editor = h.focusedEditor;
+    assert.equal(h.helper.toggleGhostCursorLane(), false);
+    assert.deepEqual(h.helper.getGhostCursorTarget(), target);
+    assert.equal(h.focusedEditor, editor);
+    assert.equal(split.layout.dataset.babelSplitVisibility, 'stable-1');
+    assert.equal(split.panes[1].hidden, true);
+    assert.deepEqual(split.requests, []);
+  });
+}
 
 test('Split speaker workflow flushes native input before any filter, collapse or mute side effect', async t => {
   const h = createHarness(t), effects = [];
@@ -406,6 +409,46 @@ test('Split speaker workflow flushes native input before any filter, collapse or
   assert.deepEqual(await splitWorkflow.setSpeakerWorkflow(null), { ok: true });
   assert.deepEqual(effects, ['flush', 'read', 'collapse:stable-2', 'mute:stable-2', 'filter:all', 'read']);
 });
+
+for (const [name, currentTime, offset] of [['current segment', 51.5, 11], ['gap after the latest segment', 71.5, 22]]) {
+  test(`speaker workflow reveals the time-matched caret in a ${name}, not the first segment`, async t => {
+    const h = createHarness(t), split = h.split();
+    const later = [1, 2].map((lane, index) => {
+      const row = new RowFixture(`later-${lane}`, lane);
+      Object.assign(row.identity, { startSeconds: 40, endSeconds: lane === 1 ? 90 : 60, startText: '0:40', endText: lane === 1 ? '1:30' : '1:00' });
+      h.rows.push(row);
+      const pane = split.panes[index];
+      pane.appendChild(row);
+      pane.clientHeight = 200;
+      pane.getBoundingClientRect = () => ({ top: 100, bottom: 300, left: 0, right: 300, width: 300, height: 200 });
+      row.editor.getCaretRect = caret => {
+        assert.equal(pane.hidden, false, 'Hidden speaker geometry is never a navigation target');
+        return { top: 1000 - pane.scrollTop, left: 10 + caret * 5, height: 24 };
+      };
+      return row;
+    });
+    h.helper.invalidateRowTimeCache();
+    h.playback.currentTime = currentTime;
+    await h.start();
+    h.body.scrollTop = 17;
+    h.bridge = async () => {
+      split.panes[0].hidden = true;
+      split.layout.dataset.babelSplitVisibility = 'stable-2';
+      return { ok: true };
+    };
+    assert.equal(await h.helper.switchSpeakerWorkflow('Speaker 2'), true);
+    await h.tick();
+    assert.deepEqual(h.helper.getGhostCursorTarget(), { row: later[1], offset });
+    assert.equal(split.panes[1].scrollTop, 812, 'The current caret, including a completed segment in a gap, is centered');
+    assert.equal(h.helper.state.ghostCursorElement.style.display, '');
+    assert.equal(split.panes[0].scrollTop, 0, 'The other speaker retains its independent scroll position');
+    assert.equal(h.body.scrollTop, 17);
+    assert.equal(h.playback.currentTime, currentTime, 'Lane navigation must not seek playback');
+    split.panes[1].scrollTop = 300;
+    await h.tick();
+    assert.equal(split.panes[1].scrollTop, 300, 'Later samples do not undo manual scrolling after the explicit reveal');
+  });
+}
 
 test('published timing is prepared once per lane and reused by playback, backwards seeks and word clicks', async t => {
   const h = createHarness(t);

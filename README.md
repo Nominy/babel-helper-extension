@@ -59,10 +59,13 @@ it is a layout of the same Classic row runtime, not a separate editor fork.
 - Existing hotkeys are unchanged in both orientations. The dropdown does not mute
   audio. Existing **Alt+1 / Alt+2** speaker workflows
   still collapse/mute the other waveform and also solo that transcript pane.
+  Switching reveals the current ghost caret in that lane, or its latest preceding
+  segment during a gap, without seeking playback or resetting to the first row.
   **Alt+Backquote** restores both lanes and both panes.
 - **Right Shift+Left/Right** moves between rows of the current speaker.
-  **Tab** switches the cursor lane and reveals a hidden destination. Explicit
-  issue jumps reveal and scroll the target pane; passive playback never reveals it.
+  **Tab** switches the cursor only between currently visible lanes; it never changes
+  which speakers are displayed. Explicit issue jumps can still reveal and scroll
+  the target pane; passive playback never reveals it.
 - Playback follow and manual-scroll suppression are independent per pane.
   A pending composition blocks visibility/workflow changes until it finishes.
 

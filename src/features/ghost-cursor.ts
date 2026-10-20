@@ -1,7 +1,6 @@
 // @ts-nocheck
 import { matchesShortcut } from '../core/shortcuts';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
-import { revealSplitRow } from '../core/split-layout';
 import { getCurrentL0PlaybackTimingIndex } from '../content/l0-timing-listener';
 import {
   createL0TimingAlignmentCache,
@@ -29,6 +28,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
   let renderedTop: number | null = null;
   let recordingTracks = [];
   let recordingIds = new Set();
+  let pendingLaneNavigation: string | null = null;
   const timingAlignmentCache = createL0TimingAlignmentCache();
   let timingRowsIndex = null;
   let timingRows = new WeakMap();
@@ -374,6 +374,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     cursorGeneration += 1;
     renderedRow = null;
     renderedTop = null;
+    pendingLaneNavigation = null;
     timingAlignmentCache.clear();
     timingRowsIndex = null;
     timingRows = new WeakMap();
@@ -451,22 +452,22 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       return null;
     }
 
-    const row =
-      api.time.getRowTimeEntries()
-        .map((entry) => api.time.resolveRowTimeEntry(entry))
-        .find((entry) => entry && api.time.getRowSpeakerKeySafe(entry.row) === normalized)?.row || null;
-
     helper.state.ghostCursorLaneLock = {
       speakerKey: normalized,
       source: source || 'manual',
       acquiredAt: Date.now(),
-      rowIdentity: row instanceof HTMLElement ? helper.getRowIdentity(row) : null
+      rowIdentity: null
     };
+    helper.state.ghostCursorProjectionSpeakerKey = normalized;
+    helper.state.ghostCursorProjectionSource = 'manual';
+    pendingLaneNavigation = normalized;
     return helper.state.ghostCursorLaneLock;
   }
 
 
   function setGhostCursorLaneLockAuto() {
+    pendingLaneNavigation = null;
+    helper.state.ghostCursorProjectionSource = 'auto';
     const lock = getGhostCursorLaneLock();
     if (lock) {
       helper.state.ghostCursorLaneLock = {
@@ -593,8 +594,10 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
 
   function getToggleableGhostCursorSpeakerKeys() {
+    const entries = getVisiblePlaybackEntries(api.time.getRowTimeEntries());
     return getGhostCursorToggleSpeakerKeys().filter(
-      (speakerKey) => api.time.hasRowsForSpeakerKey(speakerKey) || getRememberedGhostCursorProjection(speakerKey)
+      (speakerKey) => api.time.hasRowsForSpeakerKey(speakerKey, entries) ||
+        isVisibleRow(getRememberedGhostCursorProjection(speakerKey)?.row)
     );
   }
 
@@ -1116,9 +1119,20 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
           clamped: result.clamped
         });
         const renderedProjection = getRenderedGhostCursorProjection() || activeProjection;
+        // An explicit speaker switch must reveal its time-matched caret even
+        // between segments, where native active-region follow has no target.
+        // Wait for this committed lane's genuine playback sample, not its first row.
+        const navigateLane = pendingLaneNavigation === api.time.getRowSpeakerKeySafe(renderedProjection.row);
+        if (navigateLane) scrollToCaret(renderedProjection.row, renderedProjection.offset);
         if (!renderGhostCursorProjection(renderedProjection, ta, text.length)) {
           helper.state.ghostCursorOffset = null;
           el.style.display = 'none';
+        } else if (navigateLane) {
+          pendingLaneNavigation = null;
+          const lock = getGhostCursorLaneLock();
+          if (lock?.speakerKey === api.time.getRowSpeakerKeySafe(renderedProjection.row)) {
+            lock.rowIdentity = renderedProjection.rowIdentity;
+          }
         }
       } catch (error) {
         // A retired subscription cannot tear down a replacement cursor.
@@ -1200,9 +1214,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       return false;
     }
     if ((isSourceSwitching() || helper.state.speakerSwitchPending) && helper.state.ghostCursorElement) {
-      const targetRow = getRememberedGhostCursorProjection(targetKey)?.row ||
-        api.time.getRowTimeEntries().find(entry => api.time.getRowSpeakerKeySafe(entry.row) === targetKey)?.row;
-      if (targetRow && !revealSplitRow(targetRow)) return false;
+      pendingLaneNavigation = null;
       helper.state.ghostCursorProjectionSpeakerKey = targetKey;
       helper.state.ghostCursorProjectionSource = 'manual';
       return true;
@@ -1228,10 +1240,11 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
         timeRange: { startSeconds: entry.startSeconds, endSeconds: entry.endSeconds }
       });
     }
-    if (!projection || !revealSplitRow(projection.row)) {
+    if (!projection || !isVisibleRow(projection.row)) {
       return false;
     }
 
+    pendingLaneNavigation = null;
     helper.state.ghostCursorProjectionSpeakerKey = targetKey;
     helper.state.ghostCursorProjectionSource = 'manual';
     const rendered = helper.state.ghostCursorElement instanceof HTMLElement
