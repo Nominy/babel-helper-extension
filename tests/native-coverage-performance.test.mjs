@@ -162,6 +162,42 @@ test('monotonic elapsed time bounds positive media-clock jumps but never supplie
   assertNativeSnapshot(f);
 });
 
+for (const { rate, stationaryMs, catchupMs } of [
+  { rate: 1, stationaryMs: 80, catchupMs: 120 },
+  { rate: 3, stationaryMs: 40, catchupMs: 60 }
+]) test(`repeated quantized native clock readings retain playback allowance at ${rate}x`, t => {
+  const f = fixture(t); f.attach(); f.media.playbackRate = rate; f.media.play();
+  f.wall = stationaryMs;
+  f.media.emit('timeupdate');
+  f.media.emit('timeupdate');
+  assert.equal(f.store.timeline.size, 0, 'Callbacks without media progress cannot supply listening');
+  f.wall = catchupMs;
+  f.media._time = catchupMs / 1000 * rate;
+  f.media.emit('timeupdate');
+  assert.ok(f.store.timeline.has(1), 'The clock catch-up includes playback before its final callback interval');
+  assert.equal(f.store.timeline.has(2), false, 'Elapsed playback allowance never invents media progress');
+  f.media.pause();
+  assertNativeSnapshot(f);
+});
+
+test('quantized clock allowance cannot cross mute, seek or rate boundaries', t => {
+  const f = fixture(t); f.attach(); f.media.play();
+  f.wall = 80; f.media.emit('timeupdate');
+  f.media.muted = true;
+  f.wall = 120; f.media._time = 0.12; f.media.emit('timeupdate');
+  assert.equal(f.store.timeline.size, 0);
+  f.media.muted = false;
+  f.wall = 200; f.media.emit('timeupdate');
+  f.media.currentTime = 10;
+  f.wall = 240; f.media._time = 10.04; f.media.emit('timeupdate');
+  assert.equal(f.store.timeline.has(50), false, 'A seek must not spend earlier clock allowance');
+  f.wall = 320; f.media.emit('timeupdate');
+  f.media.playbackRate = 3;
+  f.wall = 340; f.media._time = 10.22; f.media.emit('timeupdate');
+  assert.equal(f.store.timeline.has(102), false, 'A rate boundary starts a new playback allowance');
+  assertNativeSnapshot(f);
+});
+
 test('natural end credits only the native final position even when delivery is delayed', t => {
   const f = fixture(t, { duration: 10.03 }); f.attach(); f.media.play();
   f.advance(12, false); f.media.finish();

@@ -122,13 +122,13 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
   function ClassicRowHost({ turn, handlers, readOnly, index, issueIndex }) {
     const context = React.useContext(Context), transcript = context.transcriptProps, panel = context.panelProps;
     const actions = transcript.renderActions(turn), actionProps = actions?.props;
-    const owner = React.useRef(null);
+    const owner = React.useRef({ context, turn, handlers, readOnly });
     React.useLayoutEffect(() => { owner.current = { context, turn, handlers, readOnly }; });
     React.useLayoutEffect(() => () => { owner.current = null; }, []);
-    const owned = () => {
+    const owned = (write = true) => {
       const state = owner.current;
       if (released || !state || !state.context.taskOwner.current || state.context.reviewActionId !== state.context.taskOwner.current.reviewActionId) return fail('Classic input no longer owns this task');
-      if (state.readOnly || state.context.panelProps.readOnly || state.context.panelProps.assessment?.isAssessmentReadOnly) return fail('This Classic transcript is read-only');
+      if (write && (state.readOnly || state.context.panelProps.readOnly || state.context.panelProps.assessment?.isAssessmentReadOnly)) return fail('This Classic transcript is read-only');
       const current = state.context.annotationById.get(turn.id);
       if (!current || current.processedRecordingId !== state.turn.processedRecordingId) return fail('Classic annotation no longer belongs to this recording');
       return state;
@@ -160,11 +160,14 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     // Keep the captured subtree/context stable on unrelated playback commits.
     // Event callbacks resolve the latest committed owner, not this render snapshot.
     return React.useMemo(() => {
-    const rowContext = { ...context, annotation: turn, annotationId: turn.id };
+    // Native handler collections change on playback commits. Controls must read
+    // the committed owner even when this row's visual subtree needs no render.
+    const rowContext = { ...context, annotation: turn, annotationId: turn.id,
+      get transcriptProps() { return owner.current?.context.transcriptProps; } };
     const rowProps = {
       annotation: turn, index, isActive: transcript.activeIds.has(turn.id), isPlaying: Boolean(panel.playingState[turn.processedRecordingId]),
       colors, tracks: panel.tracks,
-      regionRowRef, onSeek: seek,
+      regionRowRef, onSeek: (...args) => owned(false).handlers.onSeek(...args),
       onLabelChange: mutation('onChangeText'), onTrackChange: mutation('onChangeSpeaker'), onTimeChange: mutation('onChangeTime'),
       onDelete: action('onDelete'), onMergeAbove: action('onMergeAbove'), onMergeBelow: action('onMergeBelow'),
       canMergeAbove: !readOnly && Boolean(actionProps?.canMergeAbove), canMergeBelow: !readOnly && Boolean(actionProps?.canMergeBelow),
@@ -175,7 +178,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       onToggleAssertion: mutation('onConfirmWarnings'), onAnswerSignalPrompt: mutation('onAnswerPrompt'),
       onJumpToAnnotation: id => {
         if (!revealJumpTarget(id)) return;
-        return handlers.onJumpTo(id);
+        return owned(false).handlers.onJumpTo(id);
       },
       resolveJumpTarget: id => {
         const target = owner.current?.context.annotationById.get(id);
@@ -195,13 +198,14 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       showReviewers: panel.showReviewers, reviewer,
       reviewerColorMap: panel.reviewerColorMap, isTtsProject: panel.isTtsProject,
       ttsTranscriptWords: transcript.machineWords, onSeekToTime: time => {
-        if (typeof handlers.onPlayFrom !== 'function') return fail('Classic TTS requires the current word playback handler');
-        return handlers.onPlayFrom(turn, time);
+        const state = owned(false);
+        if (typeof state.handlers.onPlayFrom !== 'function') return fail('Classic TTS requires the current word playback handler');
+        return state.handlers.onPlayFrom(state.turn, time);
       },
       classicAutocomplete: context.autocomplete, classicActions: actions
     };
     return jsx.jsx(Context.Provider, { value: rowContext, children: jsx.jsx(runtime.view.Row, rowProps) });
-    }, [turn, handlers, readOnly, index, transcript.activeIds.has(turn.id),
+    }, [turn, readOnly, index, transcript.activeIds.has(turn.id),
       transcript.editingId === turn.id, Boolean(panel.playingState[turn.processedRecordingId]),
       colors, panel.tracks, regionRowRef, Boolean(actions), Boolean(actionProps?.canMergeAbove),
       Boolean(actionProps?.canMergeBelow), transcript.isRTL, transcript.hideTimestamps, transcript.lockSegments,

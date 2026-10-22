@@ -29,6 +29,8 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
   let recordingTracks = [];
   let recordingIds = new Set();
   let pendingLaneNavigation: string | null = null;
+  let playbackSnapshot: { playback: unknown; isCurrent: () => boolean } | null = null;
+  let refreshSpeakerProjection: (() => void) | null = null;
   const timingAlignmentCache = createL0TimingAlignmentCache();
   let timingRowsIndex = null;
   let timingRows = new WeakMap();
@@ -50,6 +52,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
   function invalidatePlaybackContext() {
     playbackGeneration += 1;
+    playbackSnapshot = null;
     timingAlignmentCache.clear();
     timingRowsIndex = null;
     timingRows = new WeakMap();
@@ -375,6 +378,8 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     renderedRow = null;
     renderedTop = null;
     pendingLaneNavigation = null;
+    playbackSnapshot = null;
+    refreshSpeakerProjection = null;
     timingAlignmentCache.clear();
     timingRowsIndex = null;
     timingRows = new WeakMap();
@@ -476,6 +481,19 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
         acquiredAt: Date.now()
       };
     }
+  }
+
+
+  function suspendGhostCursorForSpeakerWorkflow() {
+    // Filtering changes the presented lane, not the native playback source.
+    // Retire cursor actions without discarding the same-source clock/baselines.
+    cursorGeneration += 1;
+    if (helper.state.ghostCursorElement) helper.state.ghostCursorElement.style.display = 'none';
+  }
+
+
+  function refreshGhostCursorForSpeakerWorkflow() {
+    if (playbackSnapshot?.isCurrent()) refreshSpeakerProjection?.();
   }
 
 
@@ -873,6 +891,12 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
   function findGhostCursorEntryByPlaybackTime(playbackTime, entries) {
     const lock = getGhostCursorLaneLock();
+    if (lock?.source === 'manual') {
+      // A committed lane can temporarily have no mounted rows. Keep its lock
+      // and wait for its identity, rather than selecting another lane/first row.
+      return api.time.findRowEntryByPlaybackTime(playbackTime, { speakerKey: lock.speakerKey }, entries) ||
+        api.time.findLatestRowEntryBeforePlaybackTime(playbackTime, { speakerKey: lock.speakerKey }, entries);
+    }
     if (lock && !api.time.hasRowsForSpeakerKey(lock.speakerKey, entries)) {
       helper.state.ghostCursorLaneLock = null;
     }
@@ -968,9 +992,15 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
           stopGhostCursor(true);
           return;
         }
-        // Only the published, task-owned paired load may suspend pause handling.
-        // Speaker filtering may remount rows; its committed lane is resolved next tick.
-        if (isSourceSwitching() || helper.state.speakerSwitchPending) {
+        // Only a real source load retires a native sample. Presentation-only
+        // filtering may finish between samples, so retain its latest owned clock
+        // and reproject it once the committed lane is available.
+        if (isSourceSwitching()) {
+          el.style.display = 'none';
+          return;
+        }
+        playbackSnapshot = { playback, isCurrent: capturePlaybackGuard({ includeCursor: false }) };
+        if (helper.state.speakerSwitchPending) {
           el.style.display = 'none';
           return;
         }
@@ -1141,6 +1171,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
         helper.reportPlaybackFailure?.({ reason: 'native-playback-update-failed', message: String(error) });
       }
     }
+    refreshSpeakerProjection = () => tick(playbackSnapshot?.playback);
 
     try {
       if (typeof helper.subscribePlayback !== 'function') throw new Error('Native playback subscription is unavailable');
@@ -1166,6 +1197,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       stopGhostCursor(true);
       return null;
     }
+    if (isSourceSwitching() || helper.state.speakerSwitchPending || pendingLaneNavigation) return null;
     const row = api.time.resolveConnectedRow(
       helper.state.ghostCursorRow,
       helper.state.ghostCursorRowIdentity
@@ -1260,7 +1292,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     return rendered;
   };
 
-  return { setGhostCursorLaneLockForSpeaker, setGhostCursorLaneLockAuto, getGhostCursorTarget, stopGhostCursor, scrollToCaret, PROPORTIONAL_MIN_DELTA_SECONDS, computeRestoreOffset, startGhostCursor, capturePlaybackGuard, isSourceSwitching, invalidatePlaybackContext, timingAlignmentCache };
+  return { setGhostCursorLaneLockForSpeaker, setGhostCursorLaneLockAuto, suspendGhostCursorForSpeakerWorkflow, refreshGhostCursorForSpeakerWorkflow, getGhostCursorTarget, stopGhostCursor, scrollToCaret, PROPORTIONAL_MIN_DELTA_SECONDS, computeRestoreOffset, startGhostCursor, capturePlaybackGuard, isSourceSwitching, invalidatePlaybackContext, timingAlignmentCache };
 }
 
 export function registerGhostCursorInput(helper: any, hooks: EditorHooks, input: EditorInputState) {

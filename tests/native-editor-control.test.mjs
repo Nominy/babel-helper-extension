@@ -385,6 +385,43 @@ test('Split passive row targeting excludes hidden panes and explicit focus revea
   assert.equal(h.doc.activeElement, visibleRow.nativeElement);
 });
 
+test('current rows follow the live ghost through a speaker gap and remount, never native first-row selection', t => {
+  const h = harness(t), first = h.turn('first'), later = h.turn('later', { lane: 'speaker-two' });
+  Object.assign(later.state, { startSeconds: 40, endSeconds: 60 });
+  first.state.isActive = true;
+  const helper = { state: { ghostCursorElement: new ElementFixture() } }, modules = {};
+  modules.rows = api.createRowSiteApi(helper, modules);
+  modules.time = api.createRowTimeApi(helper);
+  h.cleanup.push(() => helper.disposeRowIndex());
+  const identity = helper.getRowIdentity(later);
+  let projecting = true;
+  helper.getGhostCursorTarget = () => projecting
+    ? { row: modules.time.resolveConnectedRow(later, identity), offset: 5 } : null;
+  modules.time.rememberPlaybackRow(first);
+  helper.setCurrentRow(later);
+  assert.equal(helper.getCurrentRow(), later, 'A retained native active ID cannot overwrite the playback-time ghost row');
+  assert.equal(helper.getCurrentActionRow(), later);
+  later.isConnected = false;
+  h.membership([], [later]);
+  assert.equal(helper.getCurrentRow(), null, 'A remount gap cannot fall through to the first connected row');
+  assert.equal(helper.getCurrentActionRow(), null);
+  const replacement = h.turn('later', { id: identity.annotationId, lane: 'speaker-two' });
+  Object.assign(replacement.state, { startSeconds: 40, endSeconds: 60 });
+  h.membership([replacement]);
+  assert.equal(helper.getCurrentRow(), replacement);
+  assert.equal(helper.getCurrentActionRow(), replacement);
+  assert.equal(helper.state.currentRow, replacement);
+  projecting = false;
+  assert.equal(helper.getCurrentRow(), null, 'A pending/source-invalid projection is not replaced by native selection');
+  assert.equal(helper.getCurrentActionRow(), null);
+  h.doc.activeElement = first.nativeElement;
+  assert.equal(helper.getCurrentRow(), first, 'A genuinely focused editor remains authoritative');
+  assert.equal(helper.getCurrentActionRow(), first);
+  h.doc.activeElement = null;
+  helper.state.ghostCursorElement = null;
+  assert.equal(helper.getCurrentRow(), first, 'Without an active ghost the native selection path is unchanged');
+});
+
 test('digit conversion uses native raw selection while preserving generic input and readonly semantics', (t) => {
   const h = harness(t), row = h.turn('<тихо> пять </тихо> книг');
   Object.assign(row.state, { start: 7, end: 11 });

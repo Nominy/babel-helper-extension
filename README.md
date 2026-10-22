@@ -134,6 +134,21 @@ Playback clocks remain live; concurrent explicit command reads share only their
 in-flight request. Recording metadata does not trigger full transcript snapshots.
 Hidden tabs and owned source switches suspend drawing until native visibility or
 ready notifications, without a watchdog timer.
+Speaker filtering is a presentation change, not a playback-source replacement.
+Its committed lane reuses the latest native subscription clock and same-row
+offset floor immediately, including gaps and row remounts; an absent projection
+does not select the first row. Task or audio-source changes retire that snapshot.
+
+Classic/Split row subtrees depend on row-visible state, not the native handler
+collection recreated on segment transitions. Navigation, edits and registered
+input ownership resolve handlers through the latest committed row owner; caching
+the old transcript context would invalidate otherwise healthy native inputs.
+
+Listening uses actual media-clock progress bounded by elapsed playback time.
+Repeated stationary clock readings retain that interval's elapsed allowance
+until the clock advances, so delayed/quantized callbacks do not discard listening.
+Seek, mute, rate and source boundaries reset the allowance; elapsed time alone
+cannot create listening credit.
 
 Native commits and navigation events drive task/permission admission, enhancement
 ownership, diff refresh and mutation verification. The shared commit hook preserves

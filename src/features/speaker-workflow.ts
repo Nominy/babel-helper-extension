@@ -69,7 +69,7 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
     const operation = {};
     pendingSwitch = operation;
     const isCurrentTask = captureL0TaskGuard();
-    api.cursor.invalidatePlaybackContext();
+    api.cursor.suspendGhostCursorForSpeakerWorkflow();
 
     try {
       const result = await api.playback.callPlaybackBridge('speaker-workflow', { targetLabel });
@@ -85,7 +85,7 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
       if (pendingSwitch === operation) {
         pendingSwitch = null;
         helper.state.speakerSwitchPending = false;
-        if (isCurrentTask()) api.cursor.invalidatePlaybackContext();
+        if (isCurrentTask()) api.cursor.refreshGhostCursorForSpeakerWorkflow();
       }
     }
   };
@@ -112,7 +112,7 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
     const operation = {};
     pendingSwitch = operation;
     const isCurrentTask = captureL0TaskGuard();
-    api.cursor.invalidatePlaybackContext();
+    api.cursor.suspendGhostCursorForSpeakerWorkflow();
 
     try {
       const result = await api.playback.callPlaybackBridge('speaker-workflow', { targetLabel: null });
@@ -128,7 +128,7 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
       if (pendingSwitch === operation) {
         pendingSwitch = null;
         helper.state.speakerSwitchPending = false;
-        if (isCurrentTask()) api.cursor.invalidatePlaybackContext();
+        if (isCurrentTask()) api.cursor.refreshGhostCursorForSpeakerWorkflow();
       }
     }
   };

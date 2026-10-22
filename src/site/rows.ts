@@ -343,6 +343,15 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
       }
     }
 
+    // The live ghost owns playback-time/lane selection, including gaps and
+    // filtered remounts. A missing projection must not become a first-row guess.
+    if (helper.state.ghostCursorElement) {
+      const ghostRow = helper.getGhostCursorTarget?.()?.row;
+      if (!isVisibleRow(ghostRow) || !ghostRow.isConnected) return null;
+      helper.setCurrentRow(ghostRow);
+      return ghostRow;
+    }
+
     const snapshotRow = getActiveRowFromCommittedIndex();
     if (snapshotRow) {
       helper.setCurrentRow(snapshotRow);
@@ -413,6 +422,13 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
         helper.setCurrentRow(timelineRow);
         return timelineRow;
       }
+    }
+
+    if (helper.state.ghostCursorElement) {
+      const ghostRow = helper.getGhostCursorTarget?.()?.row;
+      if (!isVisibleRow(ghostRow) || !ghostRow.isConnected) return null;
+      helper.setCurrentRow(ghostRow);
+      return ghostRow;
     }
 
     const snapshotRow = getActiveRowFromCommittedIndex();

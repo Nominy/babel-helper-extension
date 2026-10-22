@@ -295,6 +295,7 @@ function createHarness(t) {
     replaceRow(row) {
       row.remove();
       const replacement = new RowFixture(row.identity.annotationId, row.identity.trackLabel.endsWith('1') ? 1 : 2);
+      replacement.identity = { ...row.identity };
       rows[rows.indexOf(row)] = replacement;
       body.appendChild(replacement);
       helper.invalidateRowTimeCache();
@@ -437,8 +438,9 @@ for (const [name, currentTime, offset] of [['current segment', 51.5, 11], ['gap 
       return { ok: true };
     };
     assert.equal(await h.helper.switchSpeakerWorkflow('Speaker 2'), true);
-    await h.tick();
     assert.deepEqual(h.helper.getGhostCursorTarget(), { row: later[1], offset });
+    assert.equal(h.helper.state.currentRow, later[1], 'The bridge completion publishes the matched row before another clock event');
+    assert.equal(h.helper.state.lastBlur.row, later[1]);
     assert.equal(split.panes[1].scrollTop, 812, 'The current caret, including a completed segment in a gap, is centered');
     assert.equal(h.helper.state.ghostCursorElement.style.display, '');
     assert.equal(split.panes[0].scrollTop, 0, 'The other speaker retains its independent scroll position');
@@ -449,6 +451,79 @@ for (const [name, currentTime, offset] of [['current segment', 51.5, 11], ['gap 
     assert.equal(split.panes[1].scrollTop, 300, 'Later samples do not undo manual scrolling after the explicit reveal');
   });
 }
+
+test('speaker workflow uses the latest pending sample and waits for its committed lane remount', async t => {
+  const h = createHarness(t), split = h.split();
+  const later = [1, 2].map((lane, index) => {
+    const row = new RowFixture(`later-${lane}`, lane);
+    Object.assign(row.identity, { startSeconds: 40, endSeconds: 60, startText: '0:40', endText: '1:00' });
+    h.rows.push(row);
+    split.panes[index].appendChild(row);
+    return row;
+  });
+  h.helper.invalidateRowTimeCache();
+  h.playback.currentTime = 43;
+  await h.start();
+  const pending = Promise.withResolvers();
+  h.bridge = () => pending.promise;
+  const switching = h.helper.switchSpeakerWorkflow('Speaker 2');
+  h.rows[1].remove();
+  later[1].remove();
+  h.helper.invalidateRowTimeCache();
+  h.playback.currentTime = 71.5;
+  await h.tick();
+  pending.resolve({ ok: true });
+  assert.equal(await switching, true);
+  assert.equal(h.helper.state.ghostCursorLaneLock.speakerKey, 'stable-2', 'A temporary empty lane cannot drop the explicit lock');
+  assert.equal(h.helper.state.ghostCursorLaneLock.source, 'manual');
+  assert.equal(h.helper.getGhostCursorTarget(), null, 'No other-lane or first-row target is exposed while the lane remounts');
+  assert.equal(h.helper.state.ghostCursorElement.style.display, 'none');
+  const replacement = h.replaceRow(later[1]);
+  split.panes[1].appendChild(replacement);
+  await h.tick();
+  assert.deepEqual(h.helper.getGhostCursorTarget(), { row: replacement, offset: replacement.editor.value.length });
+  assert.equal(h.helper.state.currentRow, replacement);
+  assert.equal(h.helper.state.lastBlur.row, replacement);
+  assert.equal(h.playbackCalls(), 0, 'Remount completion uses native subscription clocks, never a command/source resample');
+});
+
+test('speaker workflow reprojects its latest pending native clock without a post-commit sample', async t => {
+  const h = createHarness(t);
+  h.playback.currentTime = 2;
+  await h.start();
+  const pending = Promise.withResolvers();
+  h.bridge = () => pending.promise;
+  const switching = h.helper.switchSpeakerWorkflow('Speaker 2');
+  h.playback.currentTime = 14;
+  await h.tick();
+  pending.resolve({ ok: true });
+  assert.equal(await switching, true);
+  assert.deepEqual(h.helper.getGhostCursorTarget(), { row: h.rows[1], offset: 17 });
+  assert.equal(h.helper.state.currentRow, h.rows[1]);
+  assert.equal(h.helper.state.ghostCursorPlaybackTime, 14);
+  assert.equal(h.playbackCalls(), 0);
+});
+
+test('speaker workflow cannot replay a clock retired by a paired audio-source change', async t => {
+  const h = createHarness(t);
+  await h.start();
+  const pending = Promise.withResolvers();
+  h.bridge = () => pending.promise;
+  const switching = h.helper.switchSpeakerWorkflow('Speaker 2');
+  h.playback.currentTime = 14;
+  await h.tick();
+  h.publish({ status: 'switching', desiredStrength: 100 });
+  h.publish({ status: 'ready', strength: 100, variantKey: 'enhanced-b' });
+  pending.resolve({ ok: true });
+  assert.equal(await switching, true);
+  assert.equal(h.helper.getGhostCursorTarget(), null);
+  assert.equal(h.helper.state.ghostCursorPlaybackTime, null);
+  assert.equal(h.helper.state.ghostCursorElement.style.display, 'none', 'The old source cannot paint at bridge completion');
+  h.playback.currentTime = 8;
+  await h.tick();
+  assert.deepEqual(h.helper.getGhostCursorTarget(), { row: h.rows[1], offset: 6 });
+  assert.equal(h.helper.state.ghostCursorPlaybackTime, 8);
+});
 
 test('published timing is prepared once per lane and reused by playback, backwards seeks and word clicks', async t => {
   const h = createHarness(t);
@@ -479,12 +554,14 @@ test('published timing is prepared once per lane and reused by playback, backwar
 
   h.rows[0].identity.startSeconds = 13;
   h.helper.invalidateRowTimeCache();
-  assert.equal(h.helper.getL0TimestampForRowOffset(h.rows[0], 24), 18);
+  const timestampBeforeRemount = h.helper.getL0TimestampForRowOffset(h.rows[0], 24);
+  assert.equal(timestampBeforeRemount, 18);
   assert.equal(cache.getStatistics().alignmentPreparations, 4, 'in-place range edits rebuild row preparation');
   const replacement = h.replaceRow(h.rows[0]);
   h.playback.currentTime = 14;
   await h.tick();
-  assert.equal(h.helper.getL0TimestampForRowOffset(replacement, 12), 12);
+  assert.equal(h.helper.getL0TimestampForRowOffset(replacement, 24), timestampBeforeRemount,
+    'remounting preserves the edited text/range word seek');
   assert.equal(cache.getStatistics().lanePreparations, 2, 'remounts reuse the immutable lane lookup');
   assert.equal(cache.getStatistics().rows, 2);
 

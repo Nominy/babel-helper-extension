@@ -116,6 +116,15 @@ function bindAudioTrack(wave, trackId, owner) {
         !Number.isFinite(next.time) || !Number.isFinite(previous.rate) || previous.rate <= 0) return;
     const elapsed = (next.clock - previous.clock) / 1000, advanced = next.time - previous.time;
     const bound = elapsed * previous.rate;
+    // Media currentTime can stay quantized while native callbacks keep arriving.
+    // Keep that interval's clock budget until the media clock actually advances;
+    // otherwise its eventual catch-up is compared only with the final callback's
+    // elapsed time and genuine listening is discarded as an impossible jump.
+    if (advanced === 0 && next.audible && previous.rate === next.rate) {
+      baseline = previous;
+      spare = next;
+      return;
+    }
     // The native clock must really advance. Monotonic elapsed time only bounds
     // that progress; neither a stalled clock nor a seek can earn wall-time credit.
     if (!(elapsed > 0) || !(advanced > 0) || advanced > bound + 0.05) return;
