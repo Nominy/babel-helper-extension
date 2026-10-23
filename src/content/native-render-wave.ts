@@ -1,10 +1,11 @@
 // @ts-nocheck
 import {
-  highlightRegion, invalidateRegion, invalidateNativeTimeline, readNativeRegionState,
+  invalidateRegion, invalidateNativeTimeline, readNativeRegionState,
   releaseNativeRegionState, releaseNativeRegionView, scrollIntoView,
   updateVisibleNotches, virtualAppendRegion
 } from './native-render-algorithms';
 import { createPitchPreservingMedia } from './pitch-preserving-media';
+import { readNativeActiveQuery } from './native-active-query';
 
 const identifier = '[A-Za-z_$][\\w$]*';
 // Inspect only the small method being replaced. No source is executed or rewritten.
@@ -82,29 +83,11 @@ function eventContract(callback) {
   const ending = rest.match(new RegExp(`;${next}\\.forEach\\((${identifier})=>\\{(${identifier})\\.includes\\(\\1\\)\\|\\|this\\.emit\\("region-in",\\1\\)\\}\\),\\2\\.forEach\\((${identifier})=>\\{${next}\\.includes\\(\\3\\)\\|\\|this\\.emit\\("region-out",\\3\\)\\}\\),\\2=${next}\\}$`));
   return !!ending && rest === `${region}.start<=${time}&&(${region}.end===${region}.start?${region}.start+0.05:${region}.end)>=${time})${ending[0]}`;
 }
-function queryContract(callback) {
-  const text = source(callback);
-  const time = text.match(new RegExp(`^(${identifier})=>\\{`))?.[1];
-  if (!time || (text.match(/getRegions/g) || []).length !== 1 || (text.match(/\.filter\(/g) || []).length !== 1 || (text.match(/\.find\(/g) || []).length !== 2) return false;
-  const match = text.match(new RegExp(`\\.filter\\(((${identifier})=>\\2\\.id!==${identifier}&&!${identifier}\\(\\2\\.id\\))\\),${identifier}=(${identifier})\\.find\\((${identifier})=>`));
-  if (!match) return false;
-  const [, predicate, , eligible, region] = match;
-  const last = text.slice(match.index + match[0].length);
-  const endRegion = last.match(new RegExp(`\\|\\|${eligible}\\.find\\((${identifier})=>`))?.[1];
-  return endRegion && last.startsWith(`${time}>=${region}.start&&${time}<${region}.end)||${eligible}.find(${endRegion}=>${time}>=${endRegion}.start&&${time}===${endRegion}.end&&${endRegion}===${eligible}[${eligible}.length-1]);`) ? predicate : false;
-}
-function styleLoopContract(callback, activeId) {
-  const text = typeof callback === 'string' ? callback : source(callback);
-  const match = text.match(new RegExp(`^(${identifier})=>\\{let(${identifier})=\\1\\.element;`));
-  if (!match) return false;
-  const [, region, element] = match;
-  return text === `${region}=>{let${element}=${region}.element;${element}&&(${region}.id===${activeId}?${element}.style.filter="brightness(0.8)":${element}.style.filter="")}`;
-}
 
 export function createNativeWaveAdapters(report) {
   let released = false;
   const notices = new Map(), namespaces = new WeakMap(), classes = new WeakMap(), callbacks = new WeakMap();
-  const instances = new WeakMap(), owned = new Set(), tracks = new Map();
+  const instances = new WeakMap(), owned = new Set();
   const notify = (boundary, state, reason) => {
     if (notices.get(boundary) === 'unsupported' || notices.get(boundary) === state) return;
     notices.set(boundary, state);
@@ -283,7 +266,10 @@ export function createNativeWaveAdapters(report) {
       methods(prototype, ['loadAudio', 'loadBlob', 'getMediaElement', 'setMediaElement', 'setPlaybackRate']);
     function instantiate(args, make) {
       const options = args[0];
-      const media = !released && pitchPlayer && options?.backend === 'WebAudio' && !options.media
+      // Current native factories omit backend/media and use the HTML default.
+      // Retain source/seek intent for that path as well as explicit backends.
+      const media = !released && pitchPlayer && options && !options.media &&
+        (options.backend === undefined || options.backend === 'MediaElement' || options.backend === 'WebAudio')
         ? createPitchPreservingMedia(options.container?.ownerDocument || document) : null;
       const input = media ? [{ ...options, backend: 'MediaElement', media: media.element }, ...args.slice(1)] : args;
       try {
@@ -352,14 +338,17 @@ export function createNativeWaveAdapters(report) {
         }
         const original = handlers?.onTimeUpdate;
         let restoreTime;
-        const query = typeof original === 'function' && queryContract(original);
+        const query = readNativeActiveQuery(original);
         if (query) {
           restoreTime = ownMethod(handlers, 'onTimeUpdate', function(time, ...args) {
             if (released || !plugin || !instances.get(plugin)?.indexSupported) return Reflect.apply(original, this, [time, ...args]);
             const array = plugin.regions;
             if (!Array.isArray(array) || array.filter !== Array.prototype.filter) return Reflect.apply(original, this, [time, ...args]);
             const restoreFilter = ownMethod(array, 'filter', function(predicate, thisArg) {
-              if (this !== array || typeof predicate !== 'function' || source(predicate) !== query) return Array.prototype.filter.call(this, predicate, thisArg);
+              if (this !== array || typeof predicate !== 'function' ||
+                  Function.prototype.toString.call(predicate) !== query.predicateSource) {
+                return Array.prototype.filter.call(this, predicate, thisArg);
+              }
               restoreFilter();
               const candidates = readNativeRegionState(plugin).index.query(time, time, true);
               // Evaluate Babel's actual exclusion predicate, including its closure,
@@ -389,8 +378,6 @@ export function createNativeWaveAdapters(report) {
           bindWave(result.wavesurfer); bindRegions(plugin);
           if (result.plugins.timeline) bindTimeline(result.plugins.timeline);
           const state = record(result.wavesurfer);
-          tracks.set(track.id, result);
-          state.releases.push(() => { if (tracks.get(track.id) === result) tracks.delete(track.id); });
           if (restoreTime) { state.releases.push(restoreTime); notify('wave-active-query', 'installed'); }
           state.releases.push(...restoreTransport);
         } else {
@@ -400,33 +387,6 @@ export function createNativeWaveAdapters(report) {
         }
         return result;
       };
-    } else if (text.includes('getRegions') && text.includes('brightness(0.8)')) {
-      const parameters = text.match(new RegExp(`^\\((${identifier}),(${identifier})\\)=>`));
-      const loop = text.match(/\.forEach\((.*)\)\}$/)?.[1];
-      if (parameters && loop) {
-        // Validate the complete pure loop as text; surrounding native state updates run unchanged.
-        const [, , activeId] = parameters;
-        if (styleLoopContract(loop, activeId) && (text.match(/getRegions/g) || []).length === 1 && (text.match(/\.forEach\(/g) || []).length === 1) {
-          adapted = function(trackId, regionId, ...args) {
-            const plugin = tracks.get(trackId)?.plugins.regions;
-            if (released || !plugin || !instances.get(plugin)?.indexSupported) return Reflect.apply(callback, this, [trackId, regionId, ...args]);
-            const array = plugin.regions;
-            if (!Array.isArray(array) || array.forEach !== Array.prototype.forEach) return Reflect.apply(callback, this, [trackId, regionId, ...args]);
-            const restore = ownMethod(array, 'forEach', function(each, thisArg) {
-              if (this !== array || typeof each !== 'function' || source(each) !== loop) return Array.prototype.forEach.call(this, each, thisArg);
-              restore();
-              return highlightRegion(plugin, regionId);
-            });
-            if (!restore) {
-              unsupported('wave-active-style', 'Native regions iteration is not locally writable');
-              return Reflect.apply(callback, this, [trackId, regionId, ...args]);
-            }
-            try { return Reflect.apply(callback, this, [trackId, regionId, ...args]); }
-            finally { restore(); }
-          };
-          notify('wave-active-style', 'installed');
-        } else unsupported('wave-active-style', 'Native active-region loop has additional behavior');
-      } else unsupported('wave-active-style', 'Native active-region callback changed');
     }
     callbacks.set(callback, adapted);
     return adapted;
@@ -437,7 +397,6 @@ export function createNativeWaveAdapters(report) {
       if (released) return;
       released = true;
       for (const state of [...owned]) state.release();
-      tracks.clear();
     }
   };
 }

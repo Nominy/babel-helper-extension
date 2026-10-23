@@ -2,11 +2,11 @@
 import { findBabelEditorFiber, readBabelPlaybackBindings, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import { NativeCoverageIndex } from './native-coverage-index';
 
-const STORAGE_KEY = 'tx-listen-coverage';
+const STORAGE_PREFIX = 'tx-listen-coverage:';
 const PUBLISH_DELAY = 200;
 const SAVE_DELAY = 2000;
 const storeOwners = new WeakMap();
-const STORE_METHODS = ['recordTime', 'buildSnapshot', 'publish', 'save', 'load', 'getSnapshot', 'nextGapStart', 'rebuildRequired', 'trackFor', 'playableDuration', 'setTrackDuration'];
+const STORE_METHODS = ['recordTime', 'buildSnapshot', 'publish', 'save', 'flush', 'load', 'mergeSaved', 'mergeStored', 'getSnapshot', 'nextGapStart', 'rebuildRequired', 'trackFor', 'playableDuration', 'setTrackDuration'];
 
 function coverageStore(value) {
   return value && STORE_METHODS.every(key => typeof value[key] === 'function') &&
@@ -249,9 +249,9 @@ export function attachNativeCoverage(binding, environment = window) {
   function persistNow() {
     cancelSave();
     if (!persistenceDirty || store.reviewActionId !== taskId) return;
-    // Retain native persistence format/key so native load and teardown need no migration or alternate authority.
+    // Native task-scoped storage remains the only authority, including its retention timestamp.
     try {
-      environment.localStorage.setItem(STORAGE_KEY, JSON.stringify(index.persisted(taskId)));
+      environment.localStorage.setItem(STORAGE_PREFIX + taskId, JSON.stringify({ ...index.persisted(taskId), savedAt: Date.now() }));
       persistenceDirty = false;
     } catch (error) {
       // Storage failure must be visible, but cannot interrupt native pause/seek.
@@ -304,6 +304,14 @@ export function attachNativeCoverage(binding, environment = window) {
       return originalGetSnapshot();
     });
     patch('save', changed);
+    patch('flush', () => flush());
+    const originalMergeSaved = store.mergeSaved;
+    patch('mergeSaved', function(...args) {
+      const result = originalMergeSaved.apply(this, args);
+      // Native cross-tab merges add bins to the existing Sets rather than replacing them.
+      index.rebuild();
+      return result;
+    });
     const originalLoad = store.load;
     patch('load', function(...args) {
       flush();

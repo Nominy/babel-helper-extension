@@ -66,7 +66,11 @@ function harness(waves = [new Wave(), new Wave()]) {
     'getLoopWaveSet', 'subscribeBabelEditorCommits', 'AUDIO_ENHANCEMENT_STATE_EVENT', 'setInterval',
     `${stopSource}\n${startSource}\nreturn { startLoop, stopLoop };`
   )(
-    loops, window, DetailEvent, () => ({ reviewActionId: state.task }), () => ({ variantKey: state.variant }),
+    loops, window, DetailEvent, () => {
+      const task = state.task, waves = [...state.waves];
+      return { reviewActionId: task, isCurrent: () => state.task === task &&
+        state.waves.length === waves.length && state.waves.every((wave, index) => wave === waves[index]) };
+    }, () => ({ variantKey: state.variant }),
     () => { state.scans++; return { host, wave: state.waves[0], waves: state.waves }; },
     callback => {
       if (state.nativeUnavailable) throw new Error('Native editor commits unavailable');

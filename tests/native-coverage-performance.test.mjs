@@ -1,13 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
-import { createNativeSource } from './fixtures/native-source.mjs';
+import ts from 'typescript';
+import { nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
-// Execute the checked-in current store itself as the oracle, not a second coverage implementation.
-const source = createNativeSource(nativeFactorySource(59327));
-const nativeCoverage = ['tF', 'tU', 'tW', 'tG', 'tK', 'tH', 'tV', 'tZ']
-  .map(name => source.declaration(name)).join('\n');
+// Resolve lexical dependencies, not today's minified aliases, from the current store's public methods.
+const capture = nativeCapture(nativeEditorModuleId);
+const stores = capture.nodes(node => ts.isClassDeclaration(node) &&
+  ['playableDuration', 'trackFor', 'rebuildRequired', 'buildSnapshot'].every(name =>
+    node.members.some(member => member.name?.getText(capture.ast) === name)));
+assert.equal(stores.length, 1, 'The current native listening store must be uniquely identifiable');
+function createStore(environment) {
+  const Store = capture.evaluate(stores[0], new Map(), {
+    localStorage: environment.localStorage, performance: environment.performance,
+    setTimeout: environment.setTimeout, clearTimeout: environment.clearTimeout
+  });
+  return new Store();
+}
 const bundle = await build({ entryPoints: ['src/content/native-coverage-performance.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent', plugins: [{ name: 'native-coverage-contract', setup(build) {
     build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'fixture' }));
@@ -60,11 +70,15 @@ function fixture(t, { duration = 30, ids = ['a'], segments = {} } = {}) {
     performance: { now: () => f.wall },
     setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, { callback, due: f.wall + delay }); return id; },
     clearTimeout(id) { timers.delete(id); },
-    localStorage: { getItem: key => storage.get(key) || null, setItem(key, value) { storage.set(key, value); writes.push(JSON.parse(value)); } }
+    localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem(key, value) { storage.set(key, value); writes.push(JSON.parse(value)); },
+      removeItem: key => storage.delete(key), key: index => [...storage.keys()][index] ?? null,
+      get length() { return storage.size; }
+    }
   });
   f.environment = environment;
-  const Store = new Function('localStorage', 'performance', `${nativeCoverage}; return tZ;`)(environment.localStorage, environment.performance);
-  const store = new Store();
+  const store = createStore(environment);
   store.load('task-a'); store.setDuration(duration); store.setSpeakerSegments(segments);
   f.store = store;
   f.nativeSnapshot = store.buildSnapshot.bind(store);
@@ -105,6 +119,90 @@ function fixture(t, { duration = 30, ids = ['a'], segments = {} } = {}) {
 }
 
 function assertNativeSnapshot(f) { assert.deepEqual(f.store.getSnapshot(), f.nativeSnapshot()); }
+
+test('current native accepted intervals and fractional speaker bins match the incremental store', t => {
+  const duration = 3.07, segments = { a: [{ start: 0.07, end: 0.33 }, { start: 0.25, end: 1.03 }],
+    b: [{ start: 1.13, end: 4 }] };
+  const f = fixture(t, { duration, ids: ['a', 'b'], segments });
+  const native = createStore(f.environment);
+  native.setDuration(duration); native.setSpeakerSegments(segments);
+  for (const id of ['a', 'b']) native.setTrackDuration(id, duration);
+  f.attach(); f.media.play();
+  for (const seconds of [0.07, 0.13, 0.31, 0.61, 0.17, 0.59]) {
+    f.advance(seconds);
+    native.recordTime('a', f.media.currentTime, duration, true, f.wall);
+    assert.deepEqual([...f.store.timeline], [...native.timeline]);
+    assert.deepEqual([...f.store.trackFor('a').heard], [...native.trackFor('a').heard]);
+    assert.deepEqual(f.store.getSnapshot(), native.getSnapshot());
+  }
+  f.media.pause();
+  assertNativeSnapshot(f);
+});
+
+test('current native speaker-gap insertion order remains exact for unsorted annotation spans', t => {
+  const f = fixture(t, { duration: 4, segments: { a: [
+    { start: 2, end: 2.2 }, { start: 0, end: 0.2 }, { start: 2.2, end: 2.4 }
+  ] } });
+  f.attach();
+  assert.equal(f.store.getSnapshot().speakers[0].gapCount, 3);
+  assertNativeSnapshot(f);
+  f.media.play(); f.advance(0.13); assertNativeSnapshot(f);
+  f.media.currentTime = 2; f.advance(0.13); assertNativeSnapshot(f);
+  f.advance(0.13); f.media.pause(); assertNativeSnapshot(f);
+});
+
+test('helper persistence round-trips through current native task-scoped load and retention metadata', t => {
+  const f = fixture(t, { segments: { a: [{ start: 0, end: 2 }] } });
+  f.attach(); f.media.play(); f.advance(1.25, false); f.store.flush();
+  const saved = JSON.parse(f.storage.get('tx-listen-coverage:task-a'));
+  assert.equal(saved.reviewActionId, 'task-a');
+  assert.equal(typeof saved.savedAt, 'number');
+  assert.equal(f.storage.has('tx-listen-coverage'), false, 'Never recreate the obsolete single-task authority');
+  const native = createStore(f.environment);
+  native.setDuration(30); native.setTrackDuration('a', 30); native.setSpeakerSegments(f.store.segments);
+  native.load('task-a');
+  assert.deepEqual([...native.timeline], [...f.store.timeline]);
+  assert.deepEqual([...native.trackFor('a').heard], [...f.store.trackFor('a').heard]);
+  assert.deepEqual(native.getSnapshot(), f.store.getSnapshot());
+  native.load('task-b');
+  assert.equal(native.timeline.size, 0, 'A different task cannot inherit this task’s listening');
+  native.load('task-a');
+  assert.ok(native.timeline.has(12), 'Switching tasks retains the successful task checkpoint');
+});
+
+test('current native storage merges update existing Sets, required gaps and subsequent persistence', t => {
+  const f = fixture(t, { duration: 6, segments: { a: [{ start: 2, end: 3 }] } });
+  f.attach(); f.media.play(); f.advance(0.5);
+  const timeline = f.store.timeline, heard = f.store.trackFor('a').heard;
+  const incoming = JSON.stringify({ reviewActionId: 'task-a', timeline: [[20, 29]], tracks: { a: [[20, 29]] }, savedAt: Date.now() });
+  const before = f.store.getSnapshot();
+  f.store.mergeStored('tx-listen-coverage:task-b', incoming);
+  assert.equal(f.store.getSnapshot(), before);
+  f.store.mergeStored('tx-listen-coverage:task-a', incoming);
+  assert.equal(f.store.timeline, timeline);
+  assert.equal(f.store.trackFor('a').heard, heard);
+  assert.equal(f.store.getSnapshot().speakers[0].percent, 100);
+  assertNativeSnapshot(f);
+  f.store.flush();
+  const native = createStore(f.environment); native.setDuration(6); native.load('task-a');
+  assert.deepEqual([...native.timeline].sort((a, b) => a - b), [...timeline].sort((a, b) => a - b));
+  assert.deepEqual([...native.trackFor('a').heard].sort((a, b) => a - b), [...heard].sort((a, b) => a - b));
+});
+
+test('multi-second and high-rate listening intentionally exceed the current native strict rejection', t => {
+  const f = fixture(t);
+  const native = createStore(f.environment); native.setDuration(30); native.setTrackDuration('a', 30);
+  f.attach(); f.media.play(); f.advance(6.2); f.media.pause();
+  native.recordTime('a', 6.2, 30, true, 6200);
+  assert.equal(native.timeline.size, 0, 'Current native rejects a real interval above two seconds');
+  assert.ok(f.store.timeline.has(61), 'The explicitly more-lax helper retains actual multi-second progress');
+  f.media.currentTime = 10; f.media.playbackRate = 3; f.media.play(); f.advance(0.5); f.media.pause();
+  native.recordTime('a', 10, 30, false, 6200);
+  native.recordTime('a', 11.5, 30, true, 6700);
+  assert.equal(native.timeline.size, 0, 'Current native’s fixed 1.25x wall-clock bound also rejects 3x');
+  assert.ok(f.store.timeline.has(114), 'The helper bounds credit at the actual selected playback rate');
+  assertNativeSnapshot(f);
+});
 
 test('advancing native media credits a multi-second UI stall including the endpoint before pause', t => {
   const f = fixture(t); f.attach(); f.media.play();
@@ -402,4 +500,18 @@ test('Fiber discovery requires the same real store in editor state and coverage 
   release(); release = null;
   assert.equal(f.commits.size, 0);
   assert.equal(f.store.recordTime, f.originalRecord);
+});
+
+test('coverage discovery never owns a gate-free view or a store whose task has not loaded', t => {
+  const f = fixture(t), document = new EventTarget();
+  f.editor = { memoizedProps: { reviewActionId: 'task-a' }, memoizedState: { memoizedState: f.store }, child: null };
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'coverageFixture');
+  globalThis.coverageFixture = f;
+  t.after(() => { if (saved) Object.defineProperty(globalThis, 'coverageFixture', saved); else delete globalThis.coverageFixture; });
+  assert.equal(readNativeCoverageBinding(document), null, 'Native read-only/admin/annotation views omit coverage props');
+  f.editor.child = { memoizedProps: { coverage: f.store, onJumpToNextGap() {} } };
+  f.store.load(null);
+  assert.equal(readNativeCoverageBinding(document), null, 'The native passive load owns task activation');
+  assert.equal(f.store.recordTime, f.originalRecord);
+  assert.equal(f.media.paused, true);
 });

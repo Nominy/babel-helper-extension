@@ -5,6 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'babel-native-merge-'));
 await build({ entryPoints: {
@@ -25,16 +27,18 @@ function fixture() {
     turn('other', 'b', 59.529341, 110.976875, 'Other speaker'),
     turn('segment05', 'a', 64.962875, 65.317, 'Now'),
     turn('next', 'a', 73.046, 73.565875, 'Later')];
+  const unresolvedWords = new Map();
   const binding = { reviewActionId: 'task', annotations, pendingTextById: {},
-    panel: { mode: 'transcription' }, transcript: {}, readOnly: false };
-  const undo = [], redo = [], cleared = [];
+    panel: { mode: 'transcription' }, transcript: {
+      lowConfidence: { getLowConfidenceIndices: id => unresolvedWords.get(id) || [] }
+    }, readOnly: false };
+  const undo = [], redo = [];
   let regionWrites = 0;
   const capability = {
-    clearSegment: id => cleared.push(id),
     writeAnnotations(update) { binding.annotations = update(binding.annotations); regionWrites++; },
     execute(command) { command.do(); undo.push(command); }
   };
-  return { binding, capability, undo, redo, cleared, annotations, get regionWrites() { return regionWrites; } };
+  return { binding, capability, undo, redo, annotations, unresolvedWords, get regionWrites() { return regionWrites; } };
 }
 
 for (const direction of ['above', 'below']) {
@@ -57,6 +61,64 @@ for (const direction of ['above', 'below']) {
     f.undo[0].do();
     assert.equal(f.binding.annotations.find(turn => turn.id === 'segment05'), merged);
   });
+}
+
+const nativeMergeCapture = nativeCapture();
+const nativeDirectionalMerge = nativeMergeCapture.one(node => ts.isArrowFunction(node) && node.parameters.length === 2 &&
+  nativeMergeCapture.hasMembers(node, 'min', 'max') &&
+  nativeMergeCapture.hasProperties(node, 'lowConfidenceResolved', 'do', 'undo'));
+const nativeJoin = nativeMergeCapture.evaluate(nativeMergeCapture.one(node => ts.isFunctionExpression(node) &&
+  node.parameters.length === 2 && nativeMergeCapture.hasMembers(node, 'trim', 'concat'), nativeDirectionalMerge));
+for (const direction of ['above', 'below']) {
+  for (const [left, right, expected] of [
+    ['你', '好', '你好'], ['𠀀', '界', '𠀀界'], ['foo', '你', 'foo 你'], ['你', 'foo', '你 foo'],
+    ['  first  ', '  second  ', 'first second'], ['你。', '好', '你。好'],
+    ['[laugh]', '你', '[laugh] 你'], ['<style>你</style>', '好', '<style>你</style> 好']
+  ]) test(`${direction} gap merge matches current native joining at ${JSON.stringify([left, right])}`, () => {
+    const f = fixture();
+    const pair = policy.readSameLaneMerge(f.binding, 'segment05', direction);
+    (direction === 'above' ? pair.neighbor : pair.turn).content = left;
+    (direction === 'above' ? pair.turn : pair.neighbor).content = right;
+    assert.equal(nativeJoin(left, right), expected);
+    policy.executeSameLaneMerge(f.binding, pair, f.capability);
+    assert.equal(f.binding.annotations.find(annotation => annotation.id === pair.turn.id).content, expected);
+    f.undo[0].undo();
+    assert.equal(f.binding.annotations.find(annotation => annotation.id === pair.turn.id), pair.turn);
+    assert.equal(f.binding.annotations.find(annotation => annotation.id === pair.neighbor.id), pair.neighbor);
+  });
+}
+
+for (const direction of ['above', 'below']) {
+  for (const source of ['turn', 'neighbor']) {
+    for (const [label, metadata, indices, expected] of [
+      ['unresolved words', { lowConfidenceResolved: false }, [0, 2], false],
+      ['unflagged unresolved words', {}, [1], false],
+      ['acknowledged words', { lowConfidenceResolved: true }, [0], true],
+      ['no unresolved words', { lowConfidenceResolved: false }, [], true]
+    ]) {
+      test(`${direction} merge preserves ${source} confidence: ${label}`, () => {
+        const f = fixture();
+        const pair = policy.readSameLaneMerge(f.binding, 'segment05', direction);
+        pair.turn.metadata = { preserved: 'target' };
+        pair.neighbor.metadata = { preserved: 'neighbor' };
+        Object.assign(pair[source].metadata, metadata);
+        f.unresolvedWords.set(pair[source].id, indices);
+        const originals = f.annotations.map(row => structuredClone(row));
+        policy.executeSameLaneMerge(f.binding, pair, f.capability);
+        const merged = f.binding.annotations.find(row => row.id === 'segment05');
+        assert.deepEqual(merged.metadata, { preserved: 'target', lowConfidenceResolved: expected });
+        assert.deepEqual(f.annotations, originals, 'merge must not change either source row metadata');
+        assert.equal(f.undo.length, 1);
+        f.undo[0].undo();
+        assert.deepEqual(f.binding.annotations, originals);
+        for (let index = 0; index < f.annotations.length; index++) {
+          assert.equal(f.binding.annotations[index], f.annotations[index]);
+        }
+        f.undo[0].do();
+        assert.equal(f.binding.annotations.find(row => row.id === 'segment05'), merged);
+      });
+    }
+  }
 }
 
 test('true lane edges, readOnly, locks and unsupported modes remain ineligible', () => {
@@ -126,7 +188,6 @@ test('unknown native callback identity fails before any annotation or history wr
 
 function nativeFixture() {
   const f = fixture();
-  const confidence = { clearSegment: f.capability.clearSegment };
   const history = { executeAndPush: f.capability.execute, undoStack: [] };
   const execute = command => { history.executeAndPush(command); };
   const state = { isSyncingAnnotationsToWaveSurferRef: { current: false } };
@@ -136,15 +197,13 @@ function nativeFixture() {
     }
   };
   const nativeMerge = (id, direction) => ({ content: direction === "above" ? 'previous current' : 'current next',
-    start: Math.min(1, 2), end: Math.max(3, 4), lowConfidenceResolved: true, undo: () => {} });
-  const wrapper = (id, direction) => { confidence.clearSegment(id); nativeMerge(id, direction); };
-  f.binding.panel.onMergeAnnotations = wrapper;
-  f.binding.panel.onClearLowConfidence = () => assert.fail('only the verified current transaction owns confidence mutation');
+    start: Math.min(1, 2), end: Math.max(3, 4), lowConfidenceResolved: true, do: () => {}, undo: () => {} });
+  f.binding.panel.onMergeAnnotations = nativeMerge;
   f.binding.history = history;
-  f.binding.controller = { mergeUp(id) { wrapper(id, 'above'); } };
-  const hooks = [[wrapper, [confidence, nativeMerge]],
-    [nativeMerge, [f.binding.annotations, execute, writer]], [execute, [history]],
-    [f.binding.controller, [wrapper]]];
+  f.binding.controller = { editTurn() {}, updateText() {}, split() {}, remove() {},
+    mergeUp(id) { nativeMerge(id, 'above'); } };
+  const hooks = [[nativeMerge, [f.binding.annotations, execute, writer]], [execute, [history]],
+    [f.binding.controller, [f.binding.controller.updateText, nativeMerge, f.binding.controller.split, f.binding.controller.remove]]];
   const editor = { memoizedState: hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null) };
   const items = ['Above', 'Below'].map(suffix => ({ props: { disabled: true,
     onClick() { assert.fail('gap-limited native command must not be called'); },
@@ -162,7 +221,7 @@ function nativeFixture() {
   editor.child = { memoizedProps: f.binding.panel, child: menu, memoizedState: {
     memoizedState: [eligibility, [f.binding.annotations, false]], next: null
   } };
-  return { ...f, editor, items, menuProps, hooks, eligibility };
+  return { ...f, editor, items, menuProps, hooks, eligibility, nativeMerge };
 }
 
 test('owned native menu JSX enables only gap-restricted items and restores its leases', () => {
@@ -201,7 +260,7 @@ test('native keyboard handler uses its proven controller dependency and restores
   const handlers = { onMergeUp: callback };
   f.binding.transcript.handlers = handlers;
   f.binding.controller = controller;
-  f.hooks.push([handlers, [controller]], [controller, [f.binding.panel.onMergeAnnotations]]);
+  f.hooks.push([handlers, [controller]], [controller, [f.nativeMerge]]);
   f.editor.memoizedState = f.hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null);
   const failures = [];
   const installed = policy.installNativeMergePolicy({ isEnabled: () => enabled,
@@ -239,7 +298,7 @@ test('menu merge waits on native text commits without changing raw tags or selec
     assert.equal(typeof listener, 'function');
     f.binding.annotations = f.binding.annotations.map(turn => turn.id === 'segment05'
       ? { ...turn, content: '[noise] Pending' } : turn);
-    f.hooks[1][1][0] = f.binding.annotations;
+    f.hooks[0][1][0] = f.binding.annotations;
     f.editor.child.memoizedState.memoizedState[1][0] = f.binding.annotations;
     f.binding.pendingTextById = {};
     listener();
@@ -305,7 +364,6 @@ test('the transaction capability is available independently of the gap-policy se
     assert.equal(f.menuProps.canMergeAbove, false);
     installed.merge('segment05', 'above', 'task');
     assert.equal(f.undo.length, 0);
-    assert.deepEqual(f.cleared, ['segment05'], 'native callback still runs when override is disabled');
   } finally {
     installed.dispose();
     globalThis.location = originalLocation;
@@ -438,7 +496,7 @@ test('replaced bundle owners cannot dispose a newer shared MAIN policy lease', (
   }
 });
 
-test('a panel callback older than both render slots still permits a guarded same-lane merge', () => {
+test('direct-controller gap merge avoids native-annotation-command-unsupported and restores exact source rows on Undo', () => {
   const f = nativeFixture();
   const previousLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -449,10 +507,15 @@ test('a panel callback older than both render slots still permits a guarded same
   try {
     f.items[0].props.onClick();
     assert.equal(f.binding.annotations.find(turn => turn.id === 'segment05').content, 'Earlier [laugh] Now');
+    const merged = f.binding.annotations.find(turn => turn.id === 'segment05');
+    assert.equal(merged.startTimeInSeconds, 0.682875);
+    assert.equal(merged.endTimeInSeconds, 65.317);
+    assert.equal(f.binding.annotations.some(turn => turn.id === 'previous'), false);
     assert.equal(f.binding.annotations.find(turn => turn.id === 'other'), f.annotations[1]);
     assert.equal(f.undo.length, 1);
     f.undo[0].undo();
     assert.deepEqual(f.binding.annotations, f.annotations);
+    for (let index = 0; index < f.annotations.length; index++) assert.equal(f.binding.annotations[index], f.annotations[index]);
   } finally { installed.dispose(); globalThis.location = previousLocation; }
 });
 
@@ -466,7 +529,7 @@ test('retained keyboard entrypoints dispatch through the current controller with
   const controller = { mergeUp: createMergeUp(currentCalls) };
   f.binding.transcript.handlers = handlers;
   f.binding.controller = controller;
-  f.hooks.push([controller, [f.binding.panel.onMergeAnnotations]]);
+  f.hooks.push([controller, [f.nativeMerge]]);
   f.binding.panel.onMergeAnnotations = () => assert.fail('retired panel closure must not execute');
   f.editor.memoizedState = f.hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null);
   const installed = policy.installNativeMergePolicy({ onFailure(error) { throw error; },
@@ -492,7 +555,7 @@ test('retained keyboard callbacks cannot mutate a replacement root on the same t
   const handlers = { onMergeUp: mergeUp };
   f.binding.controller = controller;
   f.binding.transcript.handlers = handlers;
-  f.hooks.push([controller, [f.binding.panel.onMergeAnnotations]]);
+  f.hooks.push([controller, [f.nativeMerge]]);
   f.editor.memoizedState = f.hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null);
   let currentRoot = f.editor;
   const installed = policy.installNativeMergePolicy({ onFailure: error => failures.push(error.message),

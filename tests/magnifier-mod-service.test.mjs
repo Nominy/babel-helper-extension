@@ -445,6 +445,7 @@ test('zoom ready waits for the visible wave only and settles without Promise.wit
   );
   const withResolvers = Promise.withResolvers;
   t.after(() => {
+    pageWindow.__babelHelperMagnifierBridge?.dispose();
     Promise.withResolvers = withResolvers;
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -476,7 +477,9 @@ test('zoom ready waits for the visible wave only and settles without Promise.wit
   const root = { stateNode: { current: null } };
   const editor = {
     return: root,
-    memoizedProps: { reviewActionId: 'task-one', transcriptionChunkProcessedRecordings: [] },
+    memoizedProps: { reviewActionId: 'task-one', transcriptionChunkProcessedRecordings: [
+      { processedRecordingId: 'primary' }, { processedRecordingId: 'collapsed' }
+    ] },
     memoizedState: { memoizedState: { current: registry } }
   };
   root.stateNode.current = editor;
@@ -511,7 +514,7 @@ test('zoom ready waits for the visible wave only and settles without Promise.wit
   const makeWave = (container, decoded) => {
     const listeners = new Map();
     return {
-      container,
+      renderer: { container },
       decoded,
       listeners,
       getDuration: () => 1,
@@ -535,7 +538,6 @@ test('zoom ready waits for the visible wave only and settles without Promise.wit
     responses.push(event.detail);
   });
   await loadBridge();
-  t.after(() => pageWindow.__babelHelperMagnifierBridge?.dispose());
 
   const request = (id) => {
     pageWindow.dispatchEvent(
@@ -548,7 +550,6 @@ test('zoom ready waits for the visible wave only and settles without Promise.wit
 
   await request('pending');
   assert.equal(responses.find((entry) => entry.id === 'pending'), undefined);
-  assert.equal(typeof visible.listeners.get('ready'), 'function');
 
   // The visible wave decoding is enough; the collapsed track never decodes.
   visible.decoded = true;
@@ -561,13 +562,13 @@ test('zoom ready waits for the visible wave only and settles without Promise.wit
 
   // With every track hidden, any decoded wave is enough to zoom.
   visible.decoded = false;
-  visible.container.visible = false;
+  visible.renderer.container.visible = false;
   collapsed.decoded = true;
   await request('all-hidden');
   assert.deepEqual(responses.find((entry) => entry.id === 'all-hidden')?.result, { ok: true });
 
   // A visible wave that is not yet decoded still gates readiness.
-  visible.container.visible = true;
+  visible.renderer.container.visible = true;
   await request('gated');
   assert.equal(responses.find((entry) => entry.id === 'gated'), undefined);
   visible.decoded = true;
@@ -589,7 +590,7 @@ test('native minimap includes every committed turn and scale targets recording i
     getAttribute(name) { return this.attrs.get(name) ?? null; }
     setAttribute(name, value) { this.attrs.set(name, value); }
     removeAttribute(name) { this.attrs.delete(name); }
-    getRootNode() { return document; }
+    getRootNode() { return this.root ?? document; }
     getBoundingClientRect() { return { left: 0, top: 0, width: 320, height: 80 }; }
     querySelector() { return null; }
     closest(selector) { return selector.includes('[role="slider"]') ? this : null; }
@@ -657,6 +658,7 @@ test('native minimap includes every committed turn and scale targets recording i
     scroll.clientWidth = 320;
     scroll.scrollLeft = 0;
     host.shadowRoot = new NativeShadowRoot(host, wrapper, scroll);
+    wrapper.root = host.shadowRoot;
     const fiber = {
       return: editor,
       memoizedProps: {
@@ -674,8 +676,9 @@ test('native minimap includes every committed turn and scale targets recording i
     slider.__reactFiber$native = { return: fiber, memoizedProps: { min: 0.3, max: 20, step: 0.001 } };
     const wave = {
       ...eventSource(),
-      container: host, options: { minPxPerSec: 10, waveColor: 'blue' }, plugins: {},
-      renderer: { wrapper },
+      options: { minPxPerSec: 10, waveColor: 'blue' }, plugins: {},
+      renderer: { container: host, wrapper },
+      getWrapper: () => wrapper,
       decodedData: audio,
       getDuration: () => 1000, getCurrentTime: () => 0,
       getDecodedData() { return this.decodedData; },
@@ -688,9 +691,10 @@ test('native minimap includes every committed turn and scale targets recording i
           scroll.clientWidth = 180;
           scroll.scrollLeft = 0;
           mount.shadowRoot = new NativeShadowRoot(mount, wrapper, scroll);
+          wrapper.root = mount.shadowRoot;
           const lens = {
             options, renderer: {
-              wrapper,
+              container: mount, wrapper,
               reRender() {
                 wrapper.scrollWidth = 1000 * lens.options.minPxPerSec;
                 lensRenders.push(this.audioData);
@@ -702,6 +706,7 @@ test('native minimap includes every committed turn and scale targets recording i
               this.renderer.reRender();
             },
             getDuration: () => 1000,
+            getWrapper: () => wrapper,
             destroy() {}
           };
           return lens;
@@ -740,6 +745,7 @@ test('native minimap includes every committed turn and scale targets recording i
   pageDocument.querySelectorAll = selector => selector.includes('main,') ? [seed] : selector.includes('[role="slider"]') ? [lanes[1].slider, lanes[0].slider] : [];
   pageDocument.querySelector = selector => selector.includes('="first-host"') ? lanes[0].host
     : selector.includes('="lens-mount"') ? mount : null;
+  t.after(() => pageWindow.__babelHelperMagnifierBridge?.dispose());
   for (const [name, value] of Object.entries({
     window: pageWindow, document: pageDocument, HTMLElement: NativeElement,
     HTMLCanvasElement: class {}, ShadowRoot: NativeShadowRoot, CustomEvent: TestCustomEvent,
@@ -750,7 +756,6 @@ test('native minimap includes every committed turn and scale targets recording i
     t.after(() => old ? Object.defineProperty(globalThis, name, old) : delete globalThis[name]);
   }
   await loadBridge();
-  t.after(() => pageWindow.__babelHelperMagnifierBridge?.dispose());
   const native = services.providedService;
   const minimap = native.getMinimapData('first-host', { peakBins: 64 });
   assert.equal(minimap.ok, true);

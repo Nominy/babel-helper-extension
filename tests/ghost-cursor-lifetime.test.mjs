@@ -24,6 +24,7 @@ const splitWorkflow = await loadEntry('src/features/speaker-workflow.ts', {
       build.onLoad({ filter: /.*/, namespace: 'split-workflow' }, () => ({ contents: `
         export const readBabelTrackBindings = () => document.splitWorkflowFixture.readBindings();
         export const flushBabelClassicInputs = () => document.splitWorkflowFixture.flushInputs();
+        export const subscribeBabelEditorCommits = callback => document.splitWorkflowFixture.subscribe(callback);
         export const readAudioEnhancementState = () => null;
       ` }));
     }
@@ -391,15 +392,15 @@ test('Split speaker workflow flushes native input before any filter, collapse or
     return track;
   });
   const bindings = {
-    reviewActionId: 'task-one', filterValue: 'all', tracks,
+    reviewActionId: 'task-one', filterValue: 'all', tracks, isCurrent: () => true,
     setFilter(value) { effects.push(`filter:${value}`); bindings.filterValue = value; }
   };
   let composing = true;
   document.splitWorkflowFixture = {
     flushInputs() { effects.push('flush'); return !composing; },
-    readBindings() { effects.push('read'); return bindings; }
+    readBindings() { effects.push('read'); return bindings; },
+    subscribe() { return () => {}; }
   };
-  h.window.setTimeout = callback => { callback(); return 1; };
   assert.deepEqual(await splitWorkflow.setSpeakerWorkflow('Speaker 1'), { ok: false, reason: 'native-input-pending' });
   assert.deepEqual(effects, ['flush'], 'composition refusal causes no binding reads or workflow mutations');
   composing = false;

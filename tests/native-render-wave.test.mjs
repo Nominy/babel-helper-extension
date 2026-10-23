@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
 import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/native-render-wave.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
 const { createNativeWaveAdapters } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
@@ -22,12 +23,25 @@ function nativeNode(id, accepts) {
   assert.ok(matches.length, 'Captured native boundary exists');
   return matches.sort((left, right) => left.length - right.length)[0];
 }
-const createSource = nativeNode(59327, (node, text) => ts.isArrowFunction(node) && text.includes('onTimeUpdate') && text.includes('onReady') && text.includes('wavesurfer:') && text.includes('regions:'));
-const timeSource = nativeNode(59327, (node, text) => ts.isArrowFunction(node) && text.includes('recordTime') && text.includes('getRegions'));
-const styleSource = nativeNode(59327, (node, text) => ts.isArrowFunction(node) && text.includes('getRegions') && text.includes('brightness(0.8)'));
+const editorCapture = nativeCapture();
+const createNode = editorCapture.one(node => ts.isArrowFunction(node) && editorCapture.hasMembers(node, 'onTimeUpdate', 'onReady') && editorCapture.hasProperties(node, 'wavesurfer', 'regions'));
+const timeNode = editorCapture.one(node => ts.isArrowFunction(node) && ts.isPropertyAssignment(node.parent) && node.parent.name.text === 'onTimeUpdate' && editorCapture.hasMembers(node, 'recordTime', 'getRegions'));
+const currentTimeSource = timeNode.getText(editorCapture.ast);
+function transformCurrent(visitor, printOptions = {}) {
+  const ast = ts.createSourceFile('current-time.js', `(${currentTimeSource})`, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const transformed = ts.transform(ast, [context => root => {
+    const visit = node => visitor(node, child => ts.visitEachChild(child, visit, context));
+    return ts.visitNode(root, visit);
+  }]);
+  try {
+    return ts.createPrinter(printOptions).printNode(ts.EmitHint.Expression, transformed.transformed[0].statements[0].expression.expression, ast);
+  } finally { transformed.dispose(); }
+}
 const scrollSource = nativeNode(99407, node => ts.isMethodDeclaration(node) && node.name.getText() === 'scrollIntoView');
 const nativeScroll = new Function(`return ({${scrollSource}}).scrollIntoView`)();
-const nativeSignal = evaluate(nativeNode(99407, node => ts.isFunctionDeclaration(node) && node.name?.text === 'h'), {});
+const waveCapture = nativeCapture(99407);
+const signalNode = waveCapture.one(node => ts.isFunctionDeclaration(node) && waveCapture.hasProperties(node, 'subscribe') && waveCapture.hasMembers(node, 'is', 'forEach', 'set', 'add', 'delete'));
+const nativeSignal = waveCapture.evaluate(signalNode);
 function evaluate(source, scope) { return new Function(...Object.keys(scope), `return (${source})`)(...Object.values(scope)); }
 
 class Emitter {
@@ -74,7 +88,7 @@ function waveFixture() {
   return Object.assign(wave, { left: 0, width: 100, duration: 100,
     getWrapper: () => wrapper, getDuration() { return this.duration; }, getWidth() { return this.width; }, getScroll() { return this.left; },
     getDecodedData: () => ({ numberOfChannels: 1 }), getCurrentTime: () => 0, play() {},
-    getVolume: () => 1, isPlaying: () => true
+    getVolume: () => 1, isPlaying: () => true, getPlaybackRate: () => 1
   });
 }
 function addRegion(plugin, id, start, end) { return plugin.addRegion({ id, start, end, drag: false, resize: false }); }
@@ -96,24 +110,62 @@ class WaveHarness extends Emitter {
   getWrapper() { return this.wrapper; }
   destroy() { for (const plugin of this.options.plugins) plugin.destroy?.(); this.emit('destroy'); }
 }
-function editorFixture(adapter, timeOverride, Wave = WaveHarness) {
+function editorFixture(adapter, timeOverride, Wave = WaveHarness, options = {}) {
   const Regions = nativeClass(94846), Timeline = nativeClass(60039), tracks = { current: {} }, effects = [];
-  const scope = { e11: tracks, n11: updater => effects.push(['state', typeof updater]),
-    t6: adapter.adaptImport({ Z: Regions }), t7: adapter.adaptImport({ Z: Timeline }), t4: adapter.adaptImport({ Z: Wave }),
-    ne: { Z: { create: () => ({}) } }, t8: { Z: { create: () => ({}) } }, t9: { Z: { create: () => ({}) } },
-    y: () => () => {}, nt: () => ({}), nn: track => ({ id: track.id }) };
-  const nativeCreate = evaluate(createSource, scope), create = adapter.adaptCallback(nativeCreate);
-  const excluded = { id: 'loop', prefix: 'overlay-' };
-  const nativeTime = timeOverride || evaluate(timeSource, { e11: { id: 'track' }, ng2: tracks.current, $2: ['track'],
-    tF2: { update: time => effects.push(['clock', time]) }, tC2: { recordTime: (...args) => effects.push(['coverage', ...args]) },
-    _: 'loop', t5: id => id.startsWith(excluded.prefix), eA2: (...args) => effects.push(['active', ...args]),
-    ev2: time => effects.push(['loop', time]), tb2: { seekAllTracksToTime() {} } });
+  const trackId = options.trackId ?? 'track', trackIds = options.trackIds ?? [trackId];
+  const playback = Object.fromEntries(trackIds.map(id => [id, { playing: true, volume: 1, rate: 1, duration: 100 }]));
+  const player = id => ({
+    isPlaying: () => playback[id].playing, getVolume: () => playback[id].volume,
+    getPlaybackRate: () => playback[id].rate, getDuration: () => playback[id].duration
+  });
+  for (const id of trackIds) tracks.current[id] = { wavesurfer: player(id) };
+  const adaptImport = value => options.optimized === false ? value : adapter.adaptImport(value);
+  const adaptCallback = value => options.optimized === false ? value : adapter.adaptCallback(value);
+  const imported = (id, value) => {
+    const declaration = editorCapture.one(node => ts.isVariableDeclaration(node) && node.initializer && ts.isCallExpression(node.initializer) && node.initializer.arguments[0] && ts.isNumericLiteral(node.initializer.arguments[0]) && Number(node.initializer.arguments[0].text) === id);
+    return [declaration.name, value];
+  };
+  const trackWrite = editorCapture.one(node => ts.isElementAccessExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'current' && ts.isBinaryExpression(node.parent) && node.parent.left === node && node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken, createNode);
+  const setterCall = editorCapture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments.length === 1 && ts.isArrowFunction(node.arguments[0]), createNode);
+  const wheelSetter = editorCapture.one(node => ts.isCallExpression(node) && node.arguments[1] && ts.isStringLiteral(node.arguments[1]) && node.arguments[1].text === 'onWheel', createNode);
+  const wheelFactory = editorCapture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression), wheelSetter);
+  const nativeCreate = editorCapture.evaluate(createNode, editorCapture.bindings([
+    [trackWrite.expression.expression, tracks], [setterCall.expression, updater => effects.push(['state', typeof updater])],
+    imported(94846, adaptImport({ Z: Regions })), imported(60039, adaptImport({ Z: Timeline })), imported(99407, adaptImport({ Z: Wave })),
+    imported(33466, { Z: { create: () => ({}) } }), imported(34156, { Z: { create: () => ({}) } }), imported(88832, { Z: { create: () => ({}) } }),
+    [wheelFactory.expression, () => () => {}]
+  ])), create = adaptCallback(nativeCreate);
+  const excluded = { id: 'loop', prefix: 'overlay-' }, playFromTime = () => {};
+  const clock = { update: time => effects.push(['clock', time]) };
+  const coverage = {
+    recordTime: (...args) => effects.push(['coverage', ...args]),
+    recordEligible: regions => effects.push(['eligible', ...regions.map(region => region.id)])
+  };
+  const active = (...args) => effects.push(['active', ...args]), loop = (...args) => effects.push(['loop', ...args]);
+  const excludes = id => id.startsWith(excluded.prefix);
+  const recordCall = editorCapture.member(timeNode, 'recordTime').parent;
+  const leader = editorCapture.one(node => ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'find' && editorCapture.hasMembers(node, 'isPlaying'), timeNode);
+  const trackTable = editorCapture.one(node => ts.isElementAccessExpression(node) && ts.isIdentifier(node.expression) && ts.isIdentifier(node.argumentExpression), leader).expression;
+  const excludedId = editorCapture.one(node => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken && ts.isPropertyAccessExpression(node.left) && node.left.name.text === 'id', timeNode);
+  const exclusionCall = editorCapture.one(node => ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken && ts.isCallExpression(node.operand) && ts.isIdentifier(node.operand.expression), timeNode).operand;
+  const activeCall = editorCapture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments.length === 2 && ts.isPropertyAccessExpression(node.arguments[0]) && node.arguments[0].name.text === 'id', timeNode);
+  const loopCall = editorCapture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments.length === 5 && ts.isPropertyAccessExpression(node.arguments[4]) && node.arguments[4].name.text === 'playFromTime', timeNode);
+  const timeBindings = [
+    [recordCall.arguments[0].expression, { id: trackId }], [leader.expression.expression, trackIds],
+    [trackTable, tracks.current],
+    [editorCapture.member(timeNode, 'update').expression, clock], [recordCall.expression.expression, coverage],
+    [excludedId.right, 'loop'], [exclusionCall.expression, excludes], [activeCall.expression, active], [loopCall.expression, loop],
+    [editorCapture.member(timeNode, 'alignPlayingTracks').expression, { alignPlayingTracks: id => effects.push(['align', id]), playFromTime }]
+  ];
+  const nativeTime = timeOverride || (options.source
+    ? evaluate(options.source, Object.fromEntries(timeBindings.map(([reference, value]) => [reference.getText(editorCapture.ast), value])))
+    : editorCapture.evaluate(timeNode, editorCapture.bindings(timeBindings)));
   const handlers = { onReady() { effects.push(['ready', this === handlers]); }, onTimeUpdate: nativeTime };
-  const track = { id: 'track', colors: { wave: 'blue', progress: 'red', region: 'gray' }, audioUrl: '/native.wav' };
+  const track = { id: trackId, colors: { wave: 'blue', progress: 'red', region: 'gray' }, audioUrl: '/native.wav' };
   const result = create(track, new Element(), handlers, null, 150, true, 150);
-  const nativeStyle = evaluate(styleSource, { a11: (...args) => effects.push(['setter', ...args]), r10: () => tracks.current });
+  if (Wave === WaveHarness) Object.assign(result.wavesurfer, player(trackId));
   return { result, plugin: result.plugins.regions, wave: result.wavesurfer, create, nativeCreate, handlers, nativeTime,
-    style: adapter.adaptCallback(nativeStyle), nativeStyle, effects, excluded, tracks };
+    effects, excluded, tracks, playback, playFromTime };
 }
 
 function clockMedia() {
@@ -312,7 +364,6 @@ test('indexed native callbacks retain coverage, clock, loop, active setter and c
   const notices = [], adapter = createNativeWaveAdapters(value => notices.push(value)), fixture = editorFixture(adapter);
   const { plugin, wave, handlers, nativeTime, effects } = fixture;
   assert.equal(adapter.adaptCallback(fixture.nativeCreate), fixture.create);
-  assert.equal(adapter.adaptCallback(fixture.nativeStyle), fixture.style);
   assert.equal(fixture.tracks.current.track, fixture.result);
   wave.emit('ready', 100);
   for (const values of [['first', 2, 8], ['second', 0, 4], ['loop', 0, 100], ['overlay-a', 0, 100], ['last', 4, 6], ['overlay-tail', 50, 60]]) addRegion(plugin, ...values);
@@ -330,29 +381,163 @@ test('indexed native callbacks retain coverage, clock, loop, active setter and c
   plugin.regions[0].setOptions({ start: 20, end: 24, id: 'changed' });
   wave.emit('timeupdate', 21);
   assert.deepEqual(effects.findLast(value => value[0] === 'active'), ['active', 'track', 'changed']);
-  let writes = 0;
-  for (const region of plugin.regions) {
-    let filter = '';
-    Object.defineProperty(region.element.style, 'filter', { configurable: true, get: () => filter, set(value) { writes++; filter = value; } });
-  }
-  for (let index = 0; index < 20; index++) fixture.style('track', 'changed');
-  assert.equal(writes, 1);
-  fixture.style('track', 'second');
-  assert.equal(writes, 3);
-  assert.equal(effects.filter(value => value[0] === 'setter').length, 21);
   assert.equal(effects.filter(value => value[0] === 'clock').length, 9);
   assert.equal(effects.filter(value => value[0] === 'coverage').length, 9);
   assert.equal(effects.filter(value => value[0] === 'loop').length, 9);
   assert.ok(effects.some(value => value[0] === 'ready' && value[1]));
   assert.ok(notice(notices, 'wave-active-query', 'installed'));
-  assert.ok(notice(notices, 'wave-active-style', 'installed'));
   adapter.release();
   assert.equal(adapter.adaptCallback(fixture.nativeCreate), fixture.create, 'Teardown must not retrigger native player-creation effects');
-  assert.equal(adapter.adaptCallback(fixture.nativeStyle), fixture.style);
   assert.equal(handlers.onTimeUpdate, nativeTime);
   wave.emit('timeupdate', 2);
   assert.equal(effects.filter(value => value[0] === 'coverage').length, 10);
   await defer(); wave.destroy();
+});
+
+async function currentQueryScenario({ optimized, source = currentTimeSource, trackId = 'track', trackIds = ['track'] }) {
+  const notices = [], adapter = createNativeWaveAdapters(value => notices.push(value));
+  const fixture = editorFixture(adapter, undefined, WaveHarness, { optimized, source, trackId, trackIds });
+  const { plugin, wave, effects, playback } = fixture, snapshots = [];
+  const step = (label, time) => {
+    effects.length = 0;
+    wave.emit('timeupdate', time);
+    const loop = effects.find(value => value[0] === 'loop');
+    assert.equal(loop?.at(-1), fixture.playFromTime, 'Native loop receives the original synchronization function');
+    snapshots.push({ label, effects: effects.map(values => values.map(value => typeof value === 'function' ? 'playFromTime' : value)) });
+  };
+  try {
+    for (const values of [['first', 2, 8], ['second', 0, 4], ['loop', 0, 100], ['overlay-a', 0, 1], ['last', 9, 10], ['overlay-tail', 50, 60]]) addRegion(plugin, ...values);
+    for (const [label, time] of [['start', 0], ['overlap', 3], ['half-open-end', 8], ['gap', 8.5], ['eligible-tail-end', 10], ['excluded-tail-end', 60], ['backwards', 1]]) step(label, time);
+    fixture.excluded.prefix = 'different-';
+    step('changed-exclusion', 60);
+    fixture.excluded.prefix = 'overlay-';
+    plugin.regions.find(region => region.id === 'last').setOptions({ id: 'moved', start: 11, end: 12 });
+    step('mutated-region', 11.5);
+    step('mutated-tail-end', 12);
+    addRegion(plugin, 'added', 14, 15);
+    step('added-tail', 15);
+    plugin.regions.find(region => region.id === 'added').remove();
+    step('removed-tail', 15);
+    playback[trackId].volume = 0; playback[trackId].rate = 1.75;
+    step('muted-playing', 3);
+    playback[trackId].playing = false;
+    step('not-playing', 3);
+    for (const state of Object.values(playback)) state.playing = false;
+    step('all-paused-fallback', 100);
+    adapter.release();
+    assert.equal(fixture.handlers.onTimeUpdate, fixture.nativeTime);
+    step('released', 3);
+    assert.equal(Object.hasOwn(plugin.regions, 'filter'), false);
+    assert.equal(Object.hasOwn(plugin.regions, 'find'), false);
+    return { snapshots, notices };
+  } finally {
+    adapter.release();
+    for (const release of fixture.result.cleanup.listeners) release();
+    await defer(); wave.destroy();
+    assert.equal(wave.count('timeupdate'), 0);
+  }
+}
+
+test('current native active query preserves leadership, coverage, loop and tail semantics with an unrelated third find', async () => {
+  for (const trackId of ['track', 'peer']) {
+    const options = { trackId, trackIds: ['peer', 'track'] };
+    const native = await currentQueryScenario({ ...options, optimized: false });
+    const adapted = await currentQueryScenario({ ...options, optimized: true });
+    assert.deepEqual(adapted.snapshots, native.snapshots, `${trackId}: native callback side effects must remain unchanged`);
+    assert.ok(notice(adapted.notices, 'wave-active-query', 'installed'), 'The unrelated leadership find must not disable active indexing');
+    const snapshot = label => adapted.snapshots.find(value => value.label === label).effects;
+    const active = label => snapshot(label).find(value => value[0] === 'active');
+    for (const [label, id] of [['start', 'second'], ['overlap', 'first'], ['half-open-end', null], ['gap', null], ['eligible-tail-end', 'last'], ['excluded-tail-end', null], ['backwards', 'second'], ['changed-exclusion', 'overlay-tail'], ['mutated-region', 'moved'], ['mutated-tail-end', 'moved'], ['added-tail', 'added'], ['removed-tail', null]]) {
+      assert.deepEqual(active(label), ['active', trackId, id], label);
+    }
+    assert.deepEqual(snapshot('start').find(value => value[0] === 'coverage'), ['coverage', trackId, 0, 100, true]);
+    assert.deepEqual(snapshot('muted-playing').find(value => value[0] === 'coverage'), ['coverage', trackId, 3, 100, false]);
+    assert.deepEqual(snapshot('muted-playing').find(value => value[0] === 'loop'), ['loop', trackId, 3, true, 1.75, 'playFromTime']);
+    assert.deepEqual(snapshot('not-playing').find(value => value[0] === 'loop'), ['loop', trackId, 3, false, 1.75, 'playFromTime']);
+    assert.deepEqual(snapshot('all-paused-fallback').find(value => value[0] === 'loop'), ['loop', trackId, 100, true, 1.75, 'playFromTime']);
+    assert.equal(snapshot('start').some(value => value[0] === 'clock'), trackId === 'peer');
+    assert.equal(snapshot('start').some(value => value[0] === 'align'), trackId === 'peer');
+    assert.equal(snapshot('all-paused-fallback').some(value => value[0] === 'clock'), trackId === 'peer');
+    assert.equal(snapshot('all-paused-fallback').some(value => value[0] === 'align'), trackId === 'peer');
+  }
+});
+
+test('current native active query supports AST-equivalent names, formatting, comments and function callbacks', async () => {
+  const eligible = editorCapture.one(node => ts.isVariableDeclaration(node) && node.initializer && ts.isCallExpression(node.initializer) && ts.isPropertyAccessExpression(node.initializer.expression) && node.initializer.expression.name.text === 'filter' && editorCapture.hasMembers(node, 'getRegions'), timeNode);
+  const selection = editorCapture.one(node => ts.isVariableDeclaration(node) && node.initializer && ts.isBinaryExpression(node.initializer) && editorCapture.hasMembers(node, 'find', 'start', 'end'), timeNode);
+  const plugin = editorCapture.one(node => ts.isVariableDeclaration(node) && node.initializer && editorCapture.hasMembers(node.initializer, 'plugins', 'regions'), timeNode);
+  const rename = new Map([[timeNode.parameters[0].name.text, 'seconds'], [eligible.name.text, 'eligibleRegions'], [selection.name.text, 'activeRegion'], [plugin.name.text, 'regionPlugin']]);
+  const renamed = transformCurrent((node, children) => ts.isIdentifier(node) && rename.has(node.text) ? ts.factory.createIdentifier(rename.get(node.text)) : children(node));
+  const formatted = transformCurrent((node, children) => {
+    if (ts.isVariableStatement(node) && node.declarationList.declarations.some(value => value.initializer && editorCapture.hasMembers(value.initializer, 'find', 'isPlaying'))) {
+      ts.addSyntheticLeadingComment(node, ts.SyntaxKind.MultiLineCommentTrivia, ' Leadership .find() is unrelated to the active-region query. ', true);
+    }
+    return children(node);
+  });
+  const functions = transformCurrent((node, children) => {
+    const next = children(node);
+    if (!ts.isArrowFunction(next)) return next;
+    return ts.factory.createFunctionExpression(undefined, undefined, undefined, undefined, next.parameters, undefined,
+      ts.isBlock(next.body) ? next.body : ts.factory.createBlock([ts.factory.createReturnStatement(next.body)], true));
+  });
+  for (const [name, source] of [['renamed', renamed], ['formatted-comments', formatted], ['function-equivalent', functions]]) {
+    const native = await currentQueryScenario({ source, optimized: false });
+    const adapted = await currentQueryScenario({ source, optimized: true });
+    assert.deepEqual(adapted.snapshots, native.snapshots, name);
+    assert.ok(notice(adapted.notices, 'wave-active-query', 'installed'), name);
+  }
+});
+
+test('current native active query rejects changed endpoints, shadowed bindings and escaping or mutated eligible arrays', async () => {
+  const endpoint = (operator, replacement) => transformCurrent((node, children) => {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === operator && ts.isPropertyAccessExpression(node.right) && node.right.name.text === 'end') {
+      return ts.factory.updateBinaryExpression(node, node.left, ts.factory.createToken(replacement), node.right);
+    }
+    return children(node);
+  });
+  const beforeSelection = expression => transformCurrent((node, children) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isBinaryExpression(node.initializer) && editorCapture.hasMembers(node.initializer, 'find', 'start', 'end')) {
+      return ts.factory.updateVariableDeclaration(node, node.name, node.exclamationToken, node.type,
+        ts.factory.createCommaListExpression([expression, node.initializer]));
+    }
+    return children(node);
+  });
+  const eligibleCall = editorCapture.member(timeNode, 'filter').parent;
+  const eligibleName = eligibleCall.parent.name.text;
+  const coverageName = editorCapture.member(timeNode, 'recordTime').expression.getText(editorCapture.ast);
+  const escaping = beforeSelection(ts.factory.createCallExpression(
+    ts.factory.createPropertyAccessExpression(ts.factory.createIdentifier(coverageName), 'recordEligible'), undefined, [ts.factory.createIdentifier(eligibleName)]));
+  const mutated = beforeSelection(ts.factory.createCallExpression(
+    ts.factory.createPropertyAccessExpression(ts.factory.createIdentifier(eligibleName), 'reverse'), undefined, []));
+  const shadowed = transformCurrent((node, children) => {
+    if (ts.isArrowFunction(node) && ts.isBinaryExpression(node.body) && ts.isBinaryExpression(node.body.right) && ts.isElementAccessExpression(node.body.right.right)) {
+      return ts.factory.updateArrowFunction(node, node.modifiers, node.typeParameters, node.parameters, node.type, node.equalsGreaterThanToken,
+        ts.factory.createBlock([
+          ts.factory.createVariableStatement(undefined, ts.factory.createVariableDeclarationList([
+            ts.factory.createVariableDeclaration(eligibleName, undefined, undefined, ts.factory.createArrayLiteralExpression([ts.factory.createIdentifier(node.parameters[0].name.text)]))
+          ], ts.NodeFlags.Let)),
+          ts.factory.createReturnStatement(node.body)
+        ], true));
+    }
+    return children(node);
+  });
+  const cases = [
+    ['inclusive-primary-end', endpoint(ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken), 'half-open-end', 'first'],
+    ['exclusive-tail-end', endpoint(ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.LessThanToken), 'eligible-tail-end', null],
+    ['shadowed-eligible-binding', shadowed, 'half-open-end', 'first'],
+    ['escaping-eligible-array', escaping, 'overlap', 'first'],
+    ['mutated-eligible-array', mutated, 'overlap', 'second']
+  ];
+  for (const [name, source, label, expected] of cases) {
+    const native = await currentQueryScenario({ source, optimized: false });
+    const adapted = await currentQueryScenario({ source, optimized: true });
+    assert.deepEqual(adapted.snapshots, native.snapshots, `${name}: declined callback must still execute unchanged`);
+    assert.ok(notice(adapted.notices, 'wave-active-query', 'unsupported'), name);
+    assert.equal(notice(adapted.notices, 'wave-active-query', 'installed'), false, name);
+    const effects = adapted.snapshots.find(value => value.label === label).effects;
+    assert.deepEqual(effects.find(value => value[0] === 'active'), ['active', 'track', expected], name);
+    if (name === 'escaping-eligible-array') assert.deepEqual(effects.find(value => value[0] === 'eligible'), ['eligible', 'first', 'second', 'last']);
+  }
 });
 
 test('native renderer clamping and drag rules use a single write without shared prototype changes', () => {
@@ -419,8 +604,6 @@ test('unknown query and event shapes leave native side effects intact and disabl
   plugin._init(wave); wave.emit('timeupdate', 5); wave.emit('timeupdate', 6);
   assert.deepEqual(calls.slice(-2), [['changed', 5], ['changed', 6]]);
   assert.equal(notices.filter(value => value.boundary === 'wave-regions-events' && value.state === 'unsupported').length, 1);
-  const unknownStyle = (trackId, regionId) => { fixture.plugin.getRegions().forEach(region => { calls.push(regionId); if (region.id === regionId) region.element.style.filter = 'brightness(0.8)'; }); };
-  assert.equal(adapter.adaptCallback(unknownStyle), unknownStyle);
   adapter.release(); await defer(); fixture.wave.destroy(); plugin.destroy();
 });
 

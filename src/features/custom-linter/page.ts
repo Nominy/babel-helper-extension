@@ -2603,7 +2603,9 @@ export function initLinterBridge() {
       }
 
       const key = getLintIssueKey(issue);
-      if (!key || seen.has(key)) {
+      // Native signal prompts are per occurrence: repeated words can share the
+      // same reason/severity but retain distinct signals, ranges and fix edits.
+      if (!key) {
         continue;
       }
 

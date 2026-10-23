@@ -3,7 +3,7 @@ import { matchesShortcut } from '../core/shortcuts';
 import type { RowModules } from '../services/row-service';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
-import { readBabelTrackBindings, flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
+import { readBabelTrackBindings, flushBabelClassicInputs, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
 import { requestSplitPaneSwap } from '../core/split-layout';
 
@@ -204,7 +204,7 @@ export async function setSpeakerWorkflow(targetLabel) {
     return { ok: false, reason: 'native-input-pending' };
   }
   const bindings = readBabelTrackBindings();
-  if (!bindings?.setFilter) return { ok: false, reason: 'track-controls-unavailable' };
+  if (!bindings?.setFilter || !bindings.isCurrent()) return { ok: false, reason: 'track-controls-unavailable' };
   const lanes = ['Speaker 1', 'Speaker 2'].map(label => bindings.tracks.find(track => track.label === label));
   if (lanes.some(lane => !lane) || (targetLabel !== null && !lanes.some(lane => lane.label === targetLabel))) {
     return { ok: false, reason: 'speaker-unavailable' };
@@ -215,22 +215,53 @@ export async function setSpeakerWorkflow(targetLabel) {
     muted: targetLabel !== null && lane.label !== targetLabel
   }));
   const filterValue = targetLabel === null ? 'all' : lanes.find(lane => lane.label === targetLabel).id;
-  // Call each toggle at most once using committed state. Collapsed tracks
-  // retain the mute callback, so no temporary expansion is necessary.
-  lanes.forEach((lane, index) => {
-    if (lane.collapsed !== desired[index].collapsed) lane.toggleCollapsed();
-    if (lane.muted !== desired[index].muted) lane.toggleMuted();
-  });
-  if (bindings.filterValue !== filterValue) bindings.setFilter(filterValue);
-  const deadline = Date.now() + 350;
-  do {
-    await new Promise(resolve => window.setTimeout(resolve, 16));
+  const { promise, resolve } = Promise.withResolvers();
+  let unsubscribe = null;
+  let timer = null;
+  let settled = false;
+  const finish = result => {
+    if (settled) return;
+    settled = true;
+    unsubscribe?.();
+    if (timer !== null) window.clearTimeout(timer);
+    window.removeEventListener('babel-helper-bridge-teardown', teardown, true);
+    resolve(result);
+  };
+  const teardown = () => finish({ ok: false, reason: 'stale-task' });
+  const inspect = () => {
     const current = readBabelTrackBindings();
-    if (current?.reviewActionId !== bindings.reviewActionId) return { ok: false, reason: 'stale-task' };
+    if (current?.reviewActionId !== bindings.reviewActionId) {
+      finish({ ok: false, reason: 'stale-task' });
+      return;
+    }
+    if (!bindings.isCurrent()) {
+      finish({ ok: false, reason: 'stale-source' });
+      return;
+    }
     if (current.filterValue === filterValue && desired.every(expected => {
       const lane = current.tracks.find(track => track.id === expected.id);
       return lane?.collapsed === expected.collapsed && lane?.muted === expected.muted;
-    })) return { ok: true };
-  } while (Date.now() < deadline);
-  return { ok: false, reason: 'track-state-unsettled' };
+    })) finish({ ok: true });
+  };
+  try {
+    // Acquire the committed-state boundary before any native mutation.
+    unsubscribe = subscribeBabelEditorCommits(inspect);
+  } catch (error) {
+    finish({ ok: false, reason: 'native-commit-subscription-failed', message: String(error) });
+    return promise;
+  }
+  window.addEventListener('babel-helper-bridge-teardown', teardown, true);
+  timer = window.setTimeout(() => finish({ ok: false, reason: 'track-state-unsettled' }), 350);
+  try {
+    // Call each toggle at most once. Collapsed tracks retain mute callbacks.
+    lanes.forEach((lane, index) => {
+      if (lane.collapsed !== desired[index].collapsed) lane.toggleCollapsed();
+      if (lane.muted !== desired[index].muted) lane.toggleMuted();
+    });
+    if (bindings.filterValue !== filterValue) bindings.setFilter(filterValue);
+    inspect();
+  } catch (error) {
+    finish({ ok: false, reason: 'native-track-control-failed', message: String(error) });
+  }
+  return promise;
 }

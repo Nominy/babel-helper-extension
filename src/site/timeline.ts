@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { parseTimeValue } from '../hooks/parsing';
+import { readBabelPlaybackBindings, readBabelTrackBindings } from '@nominy/babel-babel-runtime';
 
 export function createTimelineSiteApi(helper: any) {
   const BRIDGE_REQUEST_EVENT = 'babel-helper-magnifier-request';
@@ -652,102 +653,16 @@ export function createTimelineSiteApi(helper: any) {
   }
 
 
-  function getTrackDetailsForHost(host) {
-    if (!(host instanceof HTMLElement)) {
-      return null;
-    }
-
-    let fiber = getReactFiber(host);
-    if (!fiber && host.parentElement instanceof HTMLElement) {
-      fiber = getReactFiber(host.parentElement);
-    }
-
-    let owner = fiber;
-    let ownerDepth = 0;
-    while (owner && typeof owner === 'object' && ownerDepth < 20) {
-      const props = owner.memoizedProps;
-      const track =
-        props && typeof props === 'object' && props.track && typeof props.track === 'object'
-          ? props.track
-          : null;
-      if (track) {
-        return track;
-      }
-
-      owner = owner.return;
-      ownerDepth += 1;
-    }
-
-    return null;
-  }
-
-
-  function getWaveformRegistryFromHost(host) {
-    let fiber = getReactFiber(host);
-    if (!fiber && host instanceof HTMLElement) {
-      fiber = getReactFiber(host.parentElement);
-    }
-
-    let owner = fiber;
-    let ownerDepth = 0;
-    while (owner && typeof owner === 'object' && ownerDepth < 16) {
-      let hook = owner.memoizedState;
-      let hookIndex = 0;
-      while (hook && typeof hook === 'object' && hookIndex < 24) {
-        const value = hook.memoizedState;
-        const current =
-          value && typeof value === 'object' && !Array.isArray(value) && value.current
-            ? value.current
-            : null;
-        if (current && typeof current === 'object' && !Array.isArray(current)) {
-          const keys = Object.keys(current);
-          const hasWaveEntry = keys.some((key) => {
-            const entry = current[key];
-            return entry && typeof entry === 'object' && entry.wavesurfer;
-          });
-          if (hasWaveEntry) {
-            return current;
-          }
-        }
-
-        hook = hook.next;
-        hookIndex += 1;
-      }
-
-      owner = owner.return;
-      ownerDepth += 1;
-    }
-
-    return null;
-  }
-
-
-  function getTrackIdForHost(host) {
-    const track = getTrackDetailsForHost(host);
-    if (!track || typeof track !== 'object') {
-      return null;
-    }
-
-    if (track.processedRecordingId != null) {
-      return String(track.processedRecordingId);
-    }
-
-    return track.id != null ? String(track.id) : null;
-  }
-
-
   function getSpeakerKeyForContainer(container) {
-    const host = getWaveformHostFromContainer(container);
-    if (!(host instanceof HTMLElement)) {
-      return '';
-    }
-
-    const track = getTrackDetailsForHost(host);
+    const entry = getWaveformEntryForContainer(container);
+    if (!entry) return '';
+    const playback = readBabelPlaybackBindings();
+    const track = playback?.recordingTracks.find(track => track.id === entry.trackId);
     if (track && typeof track.label === 'string' && track.label.trim()) {
       return track.label.trim();
     }
 
-    return getTrackIdForHost(host) || '';
+    return track?.id || '';
   }
 
 
@@ -760,43 +675,9 @@ export function createTimelineSiteApi(helper: any) {
 
   function getSpeakerLaneVisibilityForLabel(label) {
     const normalizedTarget = normalizeSpeakerLaneLabel(label);
-    if (!normalizedTarget) {
-      return '';
-    }
-
-    const targetLower = normalizedTarget.toLowerCase();
-    for (const heading of Array.from(document.querySelectorAll('h3'))) {
-      if (!(heading instanceof HTMLElement)) {
-        continue;
-      }
-
-      if (helper.normalizeText(heading).toLowerCase() !== targetLower) {
-        continue;
-      }
-
-      const header = heading.parentElement;
-      if (!(header instanceof HTMLElement)) {
-        continue;
-      }
-
-      const visibilityButton = header.querySelector(
-        'button[aria-label="Show track"], button[aria-label="Hide track"]'
-      );
-      if (!(visibilityButton instanceof HTMLElement)) {
-        continue;
-      }
-
-      const semantic = (visibilityButton.getAttribute('aria-label') || '').trim().toLowerCase();
-      const text = helper.normalizeText(visibilityButton).toLowerCase();
-      if (semantic === 'show track' || text === 'show track') {
-        return 'hidden';
-      }
-      if (semantic === 'hide track' || text === 'hide track') {
-        return 'visible';
-      }
-    }
-
-    return '';
+    if (!normalizedTarget) return '';
+    const lane = readBabelTrackBindings()?.tracks.find(track => track.label === normalizedTarget);
+    return lane ? (lane.collapsed ? 'hidden' : 'visible') : '';
   }
 
 
@@ -829,53 +710,21 @@ export function createTimelineSiteApi(helper: any) {
 
   function getWaveformEntryForContainer(container) {
     const host = getWaveformHostFromContainer(container);
-    if (!(host instanceof HTMLElement)) {
-      return null;
+    if (!(host instanceof HTMLElement)) return null;
+    const playback = readBabelPlaybackBindings();
+    if (!playback?.isCurrent()) return null;
+    let match = null;
+    for (const { wave, trackId } of playback.waveTracks) {
+      if (!playback.recordingTracks.some(track => track.id === trackId) ||
+          typeof wave.getWrapper !== 'function') continue;
+      const wrapper = wave.getWrapper();
+      if (!(wrapper instanceof HTMLElement) || wrapper.getRootNode()?.host !== host) continue;
+      // A host belongs to one current native recording, never a track-ID-only
+      // or nearest-wrapper candidate retained from another render.
+      if (match) return null;
+      match = { wavesurfer: wave, trackId };
     }
-
-    const registry = getWaveformRegistryFromHost(host);
-    if (!registry || typeof registry !== 'object') {
-      return null;
-    }
-
-    const trackId = getTrackIdForHost(host);
-    let wrapperMatch = null;
-    let trackMatch = null;
-    for (const key of Object.keys(registry)) {
-      const entry = registry[key];
-      const wavesurfer =
-        entry && typeof entry === 'object' && entry.wavesurfer ? entry.wavesurfer : null;
-      if (!wavesurfer || typeof wavesurfer !== 'object') {
-        continue;
-      }
-
-      const wrapper =
-        typeof wavesurfer.getWrapper === 'function' ? wavesurfer.getWrapper() : null;
-      const wrapperHost =
-        wrapper && typeof wrapper.getRootNode === 'function'
-          ? wrapper.getRootNode().host
-          : null;
-      const containerMatches =
-        wavesurfer.container === host ||
-        wavesurfer.container === container ||
-        wrapper === container ||
-        wrapperHost === host;
-      const keyMatchesTrack = trackId && String(key) === trackId;
-
-      if (containerMatches && keyMatchesTrack) {
-        return entry;
-      }
-
-      if (containerMatches && !wrapperMatch) {
-        wrapperMatch = entry;
-      }
-
-      if (keyMatchesTrack && !trackMatch) {
-        trackMatch = entry;
-      }
-    }
-
-    return wrapperMatch || trackMatch || null;
+    return match;
   }
 
 

@@ -133,10 +133,9 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       if (!current || current.processedRecordingId !== state.turn.processedRecordingId) return fail('Classic annotation no longer belongs to this recording');
       return state;
     };
-    const mutation = (key, collection = 'handlers') => (...args) => {
+    const mutation = key => (...args) => {
       const state = owned();
-      const source = collection === 'handlers' ? state.handlers : state.context.panelProps;
-      const fn = source[key];
+      const fn = state.handlers[key];
       if (typeof fn !== 'function') return fail(`Classic requires the current ${key} handler`);
       return fn(...args);
     };
@@ -193,7 +192,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       },
       diffMode: Boolean(transcript.diffMap), annotationDiffMap: transcript.diffMap,
       lowConfidenceIndices, acknowledgedIndices,
-      onAcknowledgeWord: mutation('onKeepWord'), onClearLowConfidence: mutation('onClearLowConfidence', 'panel'),
+      onAcknowledgeWord: mutation('onKeepWord'),
       projectId: context.workbenchProps.projectId, settingsProjectId: context.workbenchProps.settingsProjectId,
       showReviewers: panel.showReviewers, reviewer,
       reviewerColorMap: panel.reviewerColorMap, isTtsProject: panel.isTtsProject,

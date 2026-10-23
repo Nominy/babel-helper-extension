@@ -25,7 +25,6 @@ const bundled = await build({
         const f = globalThis.bulkFixture;
         if (f.unsupported) throw new Error('native-annotation-transaction-unsupported');
         return {
-          clearSegment(id) { f.cleared.push(id); },
           execute(command) { f.commands.push(command); command.do(); },
           writeAnnotations(update) {
             f.writes++;
@@ -60,7 +59,7 @@ function fixture(t) {
   class NativeElement {
     closest(selector) { return selector.includes('[data-slate-editor="true"]') ? this : null; }
   }
-  const f = { root: { fibers: [] }, enabled: true, writes: 0, commands: [], cleared: [], states: {}, turns: {},
+  const f = { root: { fibers: [] }, enabled: true, writes: 0, commands: [], states: {}, turns: {},
     binding: { reviewActionId: 'task-one', readOnly: false, panel: { mode: 'transcription' }, transcript: {}, pendingTextById: {},
       annotations: [annotation('one', 'ab <ab> ab </ab> {ab} [ab]'), annotation('two', 'AB', 'lane-b'),
         annotation('untouched', 'other'), { ...annotation('not-transcription', 'ab'), type: 'annotation' }] },
@@ -110,11 +109,10 @@ const recover = id => api.recoverNativeReplacementRules({ sessionId: id });
 
 function assertNoMutation(f, action) {
   const annotations = structuredClone(f.binding.annotations);
-  const writes = f.writes, commands = f.commands.length, cleared = [...f.cleared];
+  const writes = f.writes, commands = f.commands.length;
   assert.throws(action);
   assert.equal(f.writes, writes);
   assert.equal(f.commands.length, commands);
-  assert.deepEqual(f.cleared, cleared);
   assert.deepEqual(f.binding.annotations, annotations);
 }
 
@@ -129,7 +127,6 @@ test('status counts all transcription records without writes; ordered rules repl
   assert.equal(f.binding.annotations[1].content, 'done');
   assert.equal(f.commands.length, 1);
   assert.equal(f.writes, 1);
-  assert.deepEqual(f.cleared, ['one', 'two']);
 });
 
 test('one native command preserves identity/time/speaker/irrelevant records and restores all original fields on Undo', t => {
@@ -143,7 +140,7 @@ test('one native command preserves identity/time/speaker/irrelevant records and 
     for (const key of ['id', 'type', 'processedRecordingId', 'startTimeInSeconds', 'endTimeInSeconds']) {
       assert.equal(row[key], original[key]);
     }
-    assert.deepEqual(row.metadata, { mood: 'calm', lowConfidenceResolved: true });
+    assert.deepEqual(row.metadata, original.metadata, 'native text changes do not acknowledge unresolved confidence');
     assert.notEqual(row.updatedAt, original.updatedAt);
   }
   const output = structuredClone(f.binding.annotations);
@@ -160,6 +157,8 @@ test('Recover survives popup status reads, preserves subsequent unrelated edits,
   const f = fixture(t), id = sessionId(), originalText = f.binding.annotations.map(row => row.content);
   run(id);
   f.binding.annotations[0].metadata.mood = 'excited';
+  f.binding.annotations[0].metadata.assertedWarnings = ['native-warning'];
+  f.binding.annotations[0].metadata.lowConfidenceResolved = true;
   f.binding.annotations[2].content = 'independent edit';
   f.binding.annotations[3].content = 'independent non-transcription edit';
   const output = structuredClone(f.binding.annotations);
@@ -170,6 +169,8 @@ test('Recover survives popup status reads, preserves subsequent unrelated edits,
   assert.equal(f.binding.annotations[0].content, originalText[0]);
   assert.equal(f.binding.annotations[1].content, originalText[1]);
   assert.equal(f.binding.annotations[0].metadata.mood, 'excited');
+  assert.deepEqual(f.binding.annotations[0].metadata, output[0].metadata,
+    'Recover changes only text and timestamp, preserving subsequent native acknowledgements and warnings');
   assert.equal(f.binding.annotations[2].content, 'independent edit');
   assert.equal(f.binding.annotations[3].content, 'independent non-transcription edit');
   assert.equal(f.commands.length, 2);
@@ -181,6 +182,30 @@ test('Recover survives popup status reads, preserves subsequent unrelated edits,
   assert.deepEqual(f.binding.annotations, recovered);
   assertNoMutation(f, () => recover(id));
 });
+for (const metadata of [undefined, null, {}, { lowConfidenceResolved: false }, { lowConfidenceResolved: true }]) {
+  test(`replacement, Recover and native Undo preserve confidence metadata ${JSON.stringify(metadata)}`, t => {
+    const f = fixture(t), id = sessionId();
+    for (const annotation of f.binding.annotations) {
+      if (metadata === undefined) delete annotation.metadata;
+      else annotation.metadata = structuredClone(metadata);
+    }
+    const before = structuredClone(f.binding.annotations);
+    run(id);
+    for (const annotation of f.binding.annotations) {
+      assert.deepEqual(annotation.metadata, metadata);
+      assert.equal(Object.hasOwn(annotation, 'metadata'), metadata !== undefined);
+    }
+    recover(id);
+    for (let index = 0; index < before.length; index++) {
+      assert.equal(f.binding.annotations[index].content, before[index].content);
+      assert.deepEqual(f.binding.annotations[index].metadata, before[index].metadata);
+      assert.equal(Object.hasOwn(f.binding.annotations[index], 'metadata'), Object.hasOwn(before[index], 'metadata'));
+    }
+    f.commands[1].undo();
+    f.commands[0].undo();
+    assert.deepEqual(f.binding.annotations, before);
+  });
+}
 
 test('Recover targets only the latest successful non-noop run', t => {
   const f = fixture(t), id = sessionId();

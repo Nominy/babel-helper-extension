@@ -122,8 +122,48 @@ function stripTagPanelPositioning(source) {
   return patches(file.text, edits);
 }
 
+/** Current text commands own history and confidence projection. The captured
+ * row's separate clear callback predates that contract and must not run before
+ * its debounced native text command (or create a second metadata Undo step). */
+function migrateRowEditing(source) {
+  const { file, names } = parse(source), row = names.get('nX');
+  if (!row) throw new Error('Captured Classic row is unavailable');
+  let binding = 0, calls = 0, dependencies = 0;
+  const legacyClear = node => ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+    node.left.getText(file) === 'null == $2' &&
+    ts.isCallExpression(node.right) && node.right.expression.getText(file) === '$2' &&
+    node.right.arguments.length === 1 && node.right.arguments[0].getText(file) === 'g2.id';
+  const transformed = ts.transform(row, [context => {
+    const visit = node => {
+      if (ts.isObjectBindingPattern(node)) {
+        const elements = node.elements.filter(element => {
+          if (element.propertyName?.getText(file) !== 'onClearLowConfidence') return true;
+          if (element.name.getText(file) !== '$2') throw new Error('Captured confidence binding changed');
+          binding++; return false;
+        });
+        return ts.factory.updateObjectBindingPattern(node, elements);
+      }
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken && legacyClear(node.right)) {
+        calls++; return ts.visitNode(node.left, visit);
+      }
+      if (ts.isArrayLiteralExpression(node) && node.elements.some(element => element.getText(file) === '$2')) {
+        dependencies++;
+        return ts.factory.updateArrayLiteralExpression(node, node.elements.filter(element => element.getText(file) !== '$2'));
+      }
+      return ts.visitEachChild(node, visit, context);
+    };
+    return root => ts.visitNode(root, visit);
+  }]);
+  try {
+    if (binding !== 1 || calls !== 2 || dependencies !== 2) throw new Error('Captured confidence edit contract changed');
+    return patches(file.text, [[row.getStart(file), row.end, print(transformed.transformed[0], file)]]);
+  } finally { transformed.dispose(); }
+}
+
+
 function instrumentRow(source) {
-  const { file, names } = parse(stripTagPanelPositioning(source)), edits = [];
+  const { file, names } = parse(stripTagPanelPositioning(migrateRowEditing(source))), edits = [];
   const replace = (node, value) => edits.push([node.getStart(file), node.end, value]);
   for (const name of ['nX', 'nZ', 'nS', 'nN', 'nD', 'nj', 'tf', 'nq', 'nY', 'nL']) {
     const fn = names.get(name);

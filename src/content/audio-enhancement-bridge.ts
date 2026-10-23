@@ -61,6 +61,7 @@ interface NativeWave {
   setScroll?(scroll: number): void;
   on?(event: string, listener: (...args: unknown[]) => void): (() => void) | void;
   once?(event: string, listener: (...args: unknown[]) => void): (() => void) | void;
+  stopAtPosition?: number | null;
   abortController?: AbortController;
 }
 interface NativeEditorHook {
@@ -436,6 +437,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       const plugins = (wave.getActivePlugins?.() || []).filter(isRegionsPlugin);
       return {
         playing: wave.isPlaying(),
+        end: wave.stopAtPosition ?? null,
         pendingPlay: undefined as Promise<void> | void,
         // Native ready callbacks rebuild annotation regions. Let those callbacks
         // register real DOM/editing listeners, but retain the current annotation
@@ -454,22 +456,39 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     }
     let ownPlaybackCommand = false;
     const playbackCleanups = entries.map(({ wave }, index) => {
-      const play = wave.play, pause = wave.pause;
+      const play = wave.play, pause = wave.pause, setTime = wave.setTime;
+      let playInvocation = 0;
       const wrappedPlay: NativeWave['play'] = function(this: NativeWave, start, end) {
-        if (!ownPlaybackCommand) transport[index].playing = true;
-        const pending = play.call(this, start, end);
+        if (!ownPlaybackCommand) {
+          transport[index].playing = true;
+          if (start != null) transport[index].end = null;
+          if (end != null) transport[index].end = end;
+        }
+        let pending: Promise<void> | void;
+        playInvocation++;
+        try { pending = play.call(this, start, end); }
+        finally { playInvocation--; }
         transport[index].pendingPlay = pending;
         return pending;
       };
       const wrappedPause: NativeWave['pause'] = function(this: NativeWave) {
-        if (!ownPlaybackCommand) transport[index].playing = false;
+        if (!ownPlaybackCommand) {
+          transport[index].playing = false;
+          transport[index].end = null;
+        }
         return pause.call(this);
+      };
+      const wrappedSetTime: NativeWave['setTime'] = function(this: NativeWave, seconds) {
+        if (!ownPlaybackCommand && !playInvocation) transport[index].end = null;
+        return setTime.call(this, seconds);
       };
       wave.play = wrappedPlay;
       wave.pause = wrappedPause;
+      wave.setTime = wrappedSetTime;
       return () => {
         if (wave.play === wrappedPlay) wave.play = play;
         if (wave.pause === wrappedPause) wave.pause = pause;
+        if (wave.setTime === wrappedSetTime) wave.setTime = setTime;
       };
     });
     function pauseForSwitch(): void {
@@ -573,9 +592,9 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     }
     async function restoreTransport(): Promise<void> {
       if (!stillSameWaves()) return;
-      // Pitch-preserving media retains time, gain, mute, rate and
-      // selection. Replaying a pre-decode snapshot overwrites newer user intent.
-      // Only region DOM was recreated, and only our temporary pause needs undoing.
+      // Pitch-preserving media retains current seek, gain, mute and rate intent;
+      // replaying a pre-decode position would overwrite newer user input.
+      // Restore only region DOM styles and our temporary playback interruption.
       // A user may have started the previous source during decoding. Rebind
       // playback to the newly decoded pair without changing the latest intent.
       pauseForSwitch();
@@ -592,7 +611,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       try {
         for (let index = 0; index < entries.length; index += 1) {
           if (transport[index].playing) {
-            if (!entries[index].wave.isPlaying()) entries[index].wave.play();
+            if (!entries[index].wave.isPlaying()) entries[index].wave.play(undefined, transport[index].end ?? undefined);
             const pending = transport[index].pendingPlay;
             if (pending) playing.push(pending);
           }

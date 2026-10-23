@@ -81,6 +81,7 @@ function context(expectedReviewActionId) {
   if (!root || !binding || !expectedReviewActionId || binding.reviewActionId !== expectedReviewActionId ||
       root.memoizedProps.reviewActionId !== expectedReviewActionId || !Array.isArray(binding.annotations)) fail('baseline-task-changed');
   if (binding.readOnly || binding.panel?.readOnly || binding.transcript?.readOnly) fail('baseline-read-only');
+  if (binding.panel?.lockSegments || binding.transcript?.lockSegments) fail('baseline-segments-locked');
   if (root.memoizedProps.mode !== 'transcription' || binding.panel?.mode !== 'transcription') fail('baseline-mode-unsupported');
   if (root.memoizedProps.onboarding !== undefined || binding.panel?.assessment?.phase != null ||
       binding.panel?.assessment?.answerReviewActionId != null) fail('baseline-assessment-unsupported');
@@ -125,7 +126,6 @@ function source(context) {
       if (live !== (annotation.content ?? '')) {
         pending = true;
         copy.content = live;
-        copy.metadata = { ...annotation.metadata, lowConfidenceResolved: true };
       }
     }
     // Genuine native text flush changes this audit field, not the editable source.
@@ -305,7 +305,9 @@ export async function applyBaselineReset(request) {
     const initial = current();
     if (source(initial).pending) {
       await waitForCommit(() => !source(current()).pending, () => {
+        current();
         if (!flushBabelClassicInputs()) fail('baseline-pending-input-unavailable');
+        current();
         const focused = document.activeElement;
         if (focused instanceof HTMLElement && focused.matches(TRANSCRIPT_EDITOR_SELECTOR)) focused.blur();
       });

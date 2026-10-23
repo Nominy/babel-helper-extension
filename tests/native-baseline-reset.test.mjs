@@ -52,7 +52,7 @@ function fixture(t) {
       if (f.flushBlocked) return false;
       for (const row of f.binding.annotations) {
         const text = f.classic[row.id]?.input.read().text ?? f.binding.pendingTextById[row.id];
-        if (text !== undefined) { row.content = text; row.updatedAt = 'flushed'; row.metadata = { ...row.metadata, lowConfidenceResolved: true }; }
+        if (text !== undefined) { row.content = text; row.updatedAt = 'flushed'; }
       }
       f.binding.pendingTextById = {};
       f.onFlush?.();
@@ -170,9 +170,12 @@ test('cancel, intervening text, metadata, task, route, read-only and recording c
 
 test('Classic pending genuine text is flushed only after confirmation and preserved by reset Undo', async t => {
   const f = fixture(t); f.classic.existing = { readOnly: false, input: { read: () => ({ text: 'genuine draft', composing: false }) } };
+  f.binding.annotations[0].metadata.lowConfidenceResolved = false;
+  const metadata = structuredClone(f.binding.annotations[0].metadata);
   const plan = await prepare(); assert.equal(f.flushes, 0); assert.equal(f.writes, 0);
   const result = await apply(plan); assert.equal(result.ok, true, result.reason); assert.equal(f.flushes, 1);
   f.binding.history.undoStack.at(-1).undo(); assert.equal(f.binding.annotations[0].content, 'genuine draft');
+  assert.deepEqual(f.binding.annotations[0].metadata, metadata, 'reset Undo restores typed text without fabricated confidence acknowledgement');
 });
 
 test('Slate pending source settles through native blur and remains in Undo', async t => {
@@ -181,6 +184,7 @@ test('Slate pending source settles through native blur and remains in Undo', asy
   document.activeElement = new HTMLElement(); document.activeElement.blur = () => { f.blurred = true; };
   const result = await apply(await prepare()); assert.equal(result.ok, true, result.reason); assert.equal(f.blurred, true);
   f.binding.history.undoStack.at(-1).undo(); assert.equal(f.binding.annotations[0].content, 'slate draft');
+  assert.equal(Object.hasOwn(f.binding.annotations[0].metadata, 'lowConfidenceResolved'), false);
 });
 
 test('IME, failed pending flush and cancellation during settling cannot reset', async t => {
@@ -243,3 +247,26 @@ test('commit success is not published until native model, history and regions ar
   deferred(); const result = await pending;
   assert.equal(result.ok, true, result.reason); assert.equal(f.writes, 1);
 });
+
+for (const transition of ['root', 'read-only', 'panel-read-only', 'transcript-read-only', 'source', 'lock', 'panel-lock']) {
+  test(`pending baseline flush rejects ${transition} transitions before reset history or annotation writes`, async t => {
+    const f = fixture(t);
+    f.classic.existing = { readOnly: false, input: { read: () => ({ text: 'pending text', composing: false }) } };
+    const plan = await prepare();
+    f.onFlush = () => {
+      if (transition === 'root') f.root = { ...f.root };
+      if (transition === 'read-only') f.binding.readOnly = true;
+      if (transition === 'panel-read-only') f.binding.panel.readOnly = true;
+      if (transition === 'transcript-read-only') f.binding.transcript.readOnly = true;
+      if (transition === 'lock') f.binding.transcript.lockSegments = true;
+      if (transition === 'panel-lock') f.binding.panel.lockSegments = true;
+      if (transition === 'source') f.binding.annotations[0].metadata.assertedWarnings = ['new-native-warning'];
+    };
+    const result = await apply(plan);
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /baseline-(task-changed|read-only|source-changed|segments-locked)/);
+    assert.equal(f.binding.annotations[0].content, 'pending text', 'completed native typing remains committed');
+    assert.equal(f.writes, 0);
+    assert.equal(f.binding.history.undoStack.length, 0);
+  });
+}

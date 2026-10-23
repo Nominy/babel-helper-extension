@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { build } from 'esbuild';
+import ts from 'typescript';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 const bridgePath = path.resolve('src/content/linter-bridge.ts');
 
@@ -241,6 +243,56 @@ test('native lint publishes without controller memo state and repairs retained n
   bridge.tickTimeouts(1750);
   assert.deepEqual(fixture.issues, [], 'disabled rules stay disabled');
   assert.equal(bridge.window.__babelHelperLinterBridge.applyAllFixes('Да — нет.'), 'Да — нет.');
+});
+
+test('current native per-occurrence signal prompts survive retained setter repair and dispatch augmentation', async () => {
+  const capture = nativeCapture();
+  const method = capture.one(node => ts.isMethodDeclaration(node) && node.name.text === 'checkForeignTagDictionary');
+  const signalNode = capture.one(node => ts.isArrowFunction(node) &&
+    capture.hasProperties(node, 'signalType', 'buildId', 'key', 'verdict', 'occurrenceStart', 'denyLabel'), method);
+  const projectNode = capture.one(node => ts.isArrowFunction(node) &&
+    capture.hasProperties(node, 'annotationId', 'reason', 'highlights', 'signal', 'fix'), method);
+  const projectIssue = capture.evaluate(projectNode);
+  const nativeIssues = [0, 6].map(start => {
+    const signal = capture.evaluate(signalNode, capture.bindings([
+      [capture.member(signalNode, 'buildId').expression, { buildId: 'capture-regression' }],
+      [capture.member(signalNode, 'key').expression, { key: 'hello', start }],
+    ]))('high', 'Dismiss');
+    return { ...projectIssue({
+      annotationId: 'turn',
+      reason: '"hello" is highly likely to be tagged foreign. Keep it untagged?',
+      highlights: [{ start, end: start + 5 }],
+      signal,
+      fixLabel: 'Add',
+      edits: [{ start, end: start + 5, text: '<foreign> hello </foreign>', expected: 'hello' }],
+    }), severity: 'warning' };
+  });
+  assert.deepEqual(nativeIssues.map(issue => issue.signal.occurrenceStart), [0, 6]);
+  const fixture = nativeLintFixture();
+  fixture.setText('hello hello —');
+  const bridge = await bootLinterBridgeOverNativeFetch(fixture);
+  const rule = bridge.linter.getRules().find(item => item.id === 'unicode-dashes');
+  bridge.linter.configure({ disabledCustomLinterRuleIds: bridge.linter.getRules().filter(item => item.id !== rule.id).map(item => item.id) });
+  bridge.linter.setEnabled(true);
+  await Promise.resolve();
+  const annotations = fixture.annotations;
+  const assertPreserved = () => {
+    assert.equal(fixture.issues.length, 3);
+    nativeIssues.forEach((issue, index) => {
+      assert.equal(fixture.issues[index], issue, 'native occurrence order and object identity must survive');
+      assert.equal(fixture.issues[index].signal, issue.signal);
+      assert.equal(fixture.issues[index].fix, issue.fix, 'each prompt keeps its own actionable fix');
+    });
+    assert.equal(fixture.issues[2].reason, rule.reason);
+    assert.equal(fixture.annotations, annotations, 'publishing diagnostics must not edit native text');
+  };
+  fixture.renderIssues(nativeIssues);
+  bridge.tickLatestTimeout();
+  assertPreserved();
+  fixture.lintHook.queue.dispatch(nativeIssues);
+  assertPreserved();
+  fixture.lintHook.queue.dispatch(() => nativeIssues);
+  assertPreserved();
 });
 
 test('unrelated playback DOM does not repaint lint highlights when no transcript row is hovered', async () => {

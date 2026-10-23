@@ -15,6 +15,7 @@ const bundled = await build({
     export * from './src/features/editor-input';
     export * from './src/hooks/dom';
     export * from './src/core/lifecycle';
+    export { BABEL_EDITOR_CONTRACT_VERSION } from './src/core/babel-editor-contract';
   `, resolveDir: process.cwd(), loader: 'ts' },
   bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent',
   plugins: [{
@@ -500,7 +501,7 @@ test('snapshot refresh rejects a reply from a replaced task even on the same rou
   nativeTask = 'task-two';
   listeners.get('babel-helper-recovered-editor-response')({ detail: {
     id: request.id, result: { ok: true, snapshot: {
-      contractVersion: 'native-59327-2026-10-15', capturedAt: Date.now(),
+      contractVersion: api.BABEL_EDITOR_CONTRACT_VERSION, capturedAt: Date.now(),
       routeKey: '/transcription/job', reviewActionId: 'task-one', readOnly: false, rows: []
     } }
   } });
@@ -510,7 +511,7 @@ test('snapshot refresh rejects a reply from a replaced task even on the same rou
   await Promise.resolve();
   const currentRequest = requests.at(-1);
   const currentSnapshot = {
-    contractVersion: 'native-59327-2026-10-15', capturedAt: Date.now(),
+    contractVersion: api.BABEL_EDITOR_CONTRACT_VERSION, capturedAt: Date.now(),
     routeKey: '/transcription/job', reviewActionId: 'task-two', readOnly: false, rows: []
   };
   listeners.get('babel-helper-recovered-editor-response')({ detail: {

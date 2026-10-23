@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
-import { createNativeSource } from './fixtures/native-source.mjs';
+import ts from 'typescript';
+import { nativeEditorModuleId, nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 async function load(entry) {
   const result = await build({
@@ -23,6 +24,33 @@ async function load(entry) {
 }
 const { subscribeNativePlayback } = await load('src/content/native-playback-events.ts');
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+
+// Execute the current WaveSurfer export with isolated media, timer and renderer seams.
+const NativeWave = new Function('AudioBuffer', `
+  const exports = {};
+  (${nativeFactorySource(99407)})({}, exports, {
+    d(target, definitions) {
+      for (const [name, get] of Object.entries(definitions)) Object.defineProperty(target, name, { get });
+    }
+  });
+  return exports.Z;
+`)({ prototype: {} });
+
+function capturedWave(t) {
+  const media = Object.assign(new EventTarget(), {
+    currentTime: 0, duration: 30, playbackRate: 1, volume: 1, muted: false,
+    paused: true, ended: false, seeking: false, src: '', currentSrc: ''
+  });
+  const native = Object.assign(Object.create(NativeWave.prototype), {
+    listeners: {}, media, mediaSubscriptions: [], decodedData: { duration: 30 },
+    options: { media }, stopAtPosition: null, abortController: null,
+    timer: { start() {}, stop() {} },
+    renderer: { zooms: [], renderProgress() {}, render() {}, zoom(value) { this.zooms.push(value); } }
+  });
+  native.initPlayerEvents();
+  t.after(() => native.unsubscribePlayerEvents());
+  return native;
+}
 
 function wave() {
   const events = new Map();
@@ -312,30 +340,37 @@ test('clock event bursts have a 66ms event-only cadence and ordinary commits pub
   release();
 });
 
-const nativeEditorSource = nativeFactorySource(59327);
+const capture = nativeCapture(nativeEditorModuleId);
+const hooks = capture.nodes(node => ts.isFunctionExpression(node) && node.body.statements.some(statement =>
+  ts.isReturnStatement(statement) && statement.expression && ts.isObjectLiteralExpression(statement.expression) &&
+  ['seekAllTracksToTime', 'playRegionOnce', 'togglePlayPause'].every(name =>
+    statement.expression.properties.some(property => property.name?.getText(capture.ast) === name))));
+assert.equal(hooks.length, 1, 'The current native transport hook must be uniquely identifiable');
 
-function boundedPlaybackFixture(f, source) {
-  const native = createNativeSource(source);
-  const waves = [f.wave, wave()];
+function boundedPlaybackFixture(f) {
+  const waves = [f.wave, wave()], cleanups = [];
   for (const player of waves) {
     player.play = () => { player.paused = false; player.emit('play'); };
     player.pause = () => { player.paused = true; player.emit('pause'); };
     player.rate = 2;
   }
-  const scope = {
-    p3: Object.fromEntries(waves.map((player, index) => [index, { wavesurfer: player }])),
-    k3: { current: null }, g2: { current: false }, h2: { current: false },
-    window: f.window, performance: { now: () => f.now }
+  const react = {
+    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useRef: current => ({ current }), useCallback: callback => callback, useMemo: callback => callback(),
+    useEffect(callback) { const cleanup = callback(); if (cleanup) cleanups.push(cleanup); }
   };
-  // Execute the captured native transport without replacing its implementation.
-  for (const name of ['S3', 'j3', 'N2', 'T3', 'I2', 'A2', 'E2', 'D2', 'M2', 'L2', 'P3']) {
-    scope[name] = native.callback(name, scope, 'seekAllTracksToTime');
-  }
-  return { waves, scope, playRegion: scope.M2, seek: scope.N2, toggle: scope.E2, cancel: scope.S3 };
+  const transport = capture.evaluate(hooks[0],
+    capture.bindings([[capture.member(hooks[0], 'useCallback').expression, react]]),
+    { window: f.window, performance: { now: () => f.now } })({
+    getTracksRef: () => Object.fromEntries(waves.map((player, index) => [index, { wavesurfer: player }])),
+    tracks: {}, localAnnotations: [], getTimelineIntervals: () => ({}), updateActiveRegion() {}, onTracksScrolled() {}
+  });
+  return { waves, playRegion: transport.playRegionOnce, seek: transport.seekAllTracksToTime,
+    toggle: transport.togglePlayPause, cancel: () => { for (const cleanup of cleanups) cleanup(); } };
 }
 
   test('native bounded playback uses rate-aware deadline and removes its listener at end crossing', t => {
-    const f = fixture(t), playback = boundedPlaybackFixture(f, nativeEditorSource);
+    const f = fixture(t), playback = boundedPlaybackFixture(f);
     playback.playRegion(1, 3);
     assert.equal([...f.timers.values()][0].delay, 2000, '2 audio seconds at 2x plus the native one-second grace');
     assert.ok(playback.waves.every(player => !player.paused));
@@ -345,11 +380,10 @@ function boundedPlaybackFixture(f, source) {
     assert.ok(playback.waves.every(player => player.paused && player.time === 3));
     assert.equal(f.timers.size, 0);
     assert.equal(f.wave.listenerCount(), 0);
-    assert.equal(playback.scope.k3.current, null);
   });
 
   test('native bounded playback cancels on external seek, explicit seek and toggle without stale stops', t => {
-    const f = fixture(t), playback = boundedPlaybackFixture(f, nativeEditorSource);
+    const f = fixture(t), playback = boundedPlaybackFixture(f);
     playback.playRegion(1, 3);
     f.wave.time = 20; f.wave.emit('timeupdate', 20);
     assert.equal(f.timers.size, 0);
@@ -376,7 +410,7 @@ function boundedPlaybackFixture(f, source) {
   });
 
   test('native bounded playback deadline detects a seek even without a timeupdate', t => {
-    const f = fixture(t), playback = boundedPlaybackFixture(f, nativeEditorSource);
+    const f = fixture(t), playback = boundedPlaybackFixture(f);
     playback.playRegion(1, 3);
     const deadline = [...f.timers.values()][0];
     f.now = 2000; f.wave.time = 20;
@@ -386,3 +420,61 @@ function boundedPlaybackFixture(f, source) {
     assert.equal(f.timers.size, 0);
     assert.equal(f.wave.listenerCount(), 0);
   });
+
+test('current captured WaveSurfer forwards media clock metadata and owns actual emitter unsubscription', async t => {
+  const f = fixture(t), native = capturedWave(t), samples = [], times = [];
+  f.bindings = { ...f.bindings, waves: [native] };
+  const releaseTime = native.on('timeupdate', value => times.push(value));
+  const release = subscribeNativePlayback(sample => samples.push(sample));
+  t.after(release);
+  await flush();
+  assert.equal(samples.at(-1).paused, true);
+  native.media.currentTime = 7.25; native.media.paused = false;
+  native.media.dispatchEvent(new Event('play'));
+  native.media.dispatchEvent(new Event('timeupdate'));
+  await flush();
+  assert.deepEqual(times, [7.25]);
+  assert.equal(samples.at(-1).currentTime, 7.25);
+  assert.equal(samples.at(-1).paused, false);
+  native.media.playbackRate = 1.75; native.media.dispatchEvent(new Event('ratechange'));
+  await flush();
+  assert.equal(samples.at(-1).playbackRate, 1.75);
+  assert.equal(samples.at(-1).currentTime, 7.25);
+  native.media.currentTime = 30; native.media.paused = true; native.media.ended = true;
+  native.media.dispatchEvent(new Event('ended'));
+  await flush();
+  assert.equal(times.at(-1), 30, 'The native ended callback supplies the duration endpoint');
+  assert.equal(samples.at(-1).event, 'finish');
+  assert.equal(samples.at(-1).paused, true);
+  releaseTime(); releaseTime(); release();
+  assert.equal(Object.values(native.listeners).reduce((sum, listeners) => sum + listeners.size, 0), 0);
+  assert.equal(f.commits.size, 0);
+});
+
+test('current captured load decodes before ready and releases the decoder-owned zoom lease', async t => {
+  const f = fixture(t), native = capturedWave(t), events = [], samples = [];
+  native.decodedData = null;
+  f.bindings = { ...f.bindings, waves: [native] };
+  const releases = ['load', 'decode', 'ready'].map(name => native.on(name, value =>
+    events.push({ name, value, decoded: Boolean(native.getDecodedData()) })));
+  const originalZoom = native.zoom;
+  const release = subscribeNativePlayback(sample => samples.push(sample));
+  t.after(release);
+  native.zoom(450);
+  assert.deepEqual(native.renderer.zooms, [], 'A real undecoded wave cannot be zoomed yet');
+  await native.loadAudio('', undefined, [[0, 0.5, -0.5]], 30);
+  await flush();
+  assert.deepEqual(events, [
+    { name: 'load', value: '', decoded: false },
+    { name: 'decode', value: 30, decoded: true },
+    { name: 'ready', value: 30, decoded: true }
+  ]);
+  assert.deepEqual(native.renderer.zooms, [450]);
+  assert.equal(native.getDecodedData().duration, 30);
+  assert.equal(samples.at(-1).ok, true);
+  assert.equal(samples.at(-1).event, 'ready');
+  for (const cleanup of releases) cleanup();
+  release();
+  assert.equal(native.zoom, originalZoom);
+  assert.equal(Object.values(native.listeners).reduce((sum, listeners) => sum + listeners.size, 0), 0);
+});

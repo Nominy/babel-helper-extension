@@ -470,9 +470,9 @@ test('empty-segment Backspace excludes repeated, composing, readonly, locked and
   input.setSelectionRange(0, 0, 'none');
   const binding = { annotation: { id: 'turn', content: '' }, text: '', readOnly: false,
     rootRef: { current: row }, inputRef: { current: input }, cancel() {} };
-  const deleted = [];
+  const deleted = [], locked = [];
   const context = { reviewActionId: 'task', flushSync: callback => callback(),
-    transcriptProps: { handlers: { onDelete: id => deleted.push(id) } } };
+    transcriptProps: { handlers: { onDelete: id => deleted.push(id), onSegmentsLocked: () => locked.push(true) } } };
   const controls = api.createClassicControls(react.React, () => context);
   f.cleanups.push(() => { react.unmount(); controls.release(); });
   react.render(() => controls.useRow(binding));
@@ -492,4 +492,34 @@ test('empty-segment Backspace excludes repeated, composing, readonly, locked and
   assert.deepEqual(deleted, []);
   press();
   assert.deepEqual(deleted, ['turn']);
+  assert.deepEqual(locked, [true], 'locked deletion delegates the current native notification');
+});
+
+test('Classic controls resolve current activation, blur and deletion handlers through the committed row context', t => {
+  const f = fixture(t), react = hooks(), input = f.input(''), row = f.doc.createElement('tr'), calls = [];
+  f.doc.body.appendChild(row); row.appendChild(input); f.doc.activeElement = input;
+  input.setSelectionRange(0, 0, 'none');
+  let transcript = { handlers: { onActivate() { throw new Error('stale activation'); } } };
+  const context = { reviewActionId: 'task', flushSync: callback => callback(),
+    get transcriptProps() { return transcript; } };
+  const binding = { annotation: { id: 'turn', content: '' }, text: '', readOnly: false,
+    rootRef: { current: row }, inputRef: { current: input }, cancel() {}, enterEdit() {} };
+  const controls = api.createClassicControls(react.React, () => context);
+  f.cleanups.push(() => { react.unmount(); controls.release(); });
+  react.render(() => controls.useRow(binding));
+  transcript = { handlers: { onActivate: id => calls.push(['activate', id]),
+    onDeactivate: id => calls.push(['deactivate', id]), onDelete: id => calls.push(['delete', id]) } };
+  for (const handler of row.listeners.get('focusin')) handler({ target: input });
+  for (const handler of row.listeners.get('focusout')) handler({ target: input });
+  for (const handler of row.listeners.get('keydown')) handler({ key: 'Backspace', target: input,
+    preventDefault() {}, stopPropagation() {} });
+  assert.deepEqual(calls, [['activate', 'turn'], ['deactivate', 'turn'], ['delete', 'turn']]);
+  transcript = { handlers: {} };
+  assert.throws(() => {
+    for (const handler of row.listeners.get('focusin')) handler({ target: input });
+  }, /current onActivate handler/);
+  assert.throws(() => {
+    for (const handler of row.listeners.get('keydown')) handler({ key: 'Backspace', target: input,
+      preventDefault() {}, stopPropagation() {} });
+  }, /current onDelete handler/);
 });

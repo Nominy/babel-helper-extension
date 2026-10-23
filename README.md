@@ -75,7 +75,7 @@ identified by the native comparison mapping, including deleted turns.
 
 ## Current Babel editor
 
-Helper targets the turn/Slate editor captured on 2026-10-15 (module `59327`), not the archived
+Helper targets the turn/Slate editor captured on 2026-10-23 (module `20584`), not the archived
 table editor. Transcript operations use native model callbacks and an explicit
 editor control for raw text, selections and geometry; they do not create hidden
 textareas or replace Slate DOM. Native Ctrl/Meta+A updates the model and browser
@@ -94,6 +94,19 @@ verified history authority rejects the replacement before changing text or selec
 The native `beforeinput` handler keeps a stable identity while invoking the latest
 committed controller. Unrelated row commits therefore do not detach the focused
 Slate editor's DOM mapping during input or blur.
+
+Classic and Split delegate to the current native handlers; they do not require the
+removed `onClearLowConfidence` callback. Typing and replacement preserve annotation
+metadata. Confidence acknowledgement remains a native word-level action, including
+native remapping after edits. Split forwards the original source text to native
+history, and across-gap merge retains native text joining and one-step Undo.
+Row visuals do not rebuild solely because playback changes the native handlers
+object; input operations still resolve the latest committed owner.
+
+Wave active-region queries are recognized from a scoped AST and retain native
+half-open intervals and the final eligible endpoint. Recognition is cached by
+callback identity, not repeated on playback. Native active-region styling keeps
+its current previous-ID/delta behavior rather than an obsolete Helper override.
 
 Focused PageUp/PageDown move the caret by a transcript viewport; Shift extends
 the native selection. Paging and Escape restoration scroll only that viewport.
@@ -134,6 +147,14 @@ Playback clocks remain live; concurrent explicit command reads share only their
 in-flight request. Recording metadata does not trigger full transcript snapshots.
 Hidden tabs and owned source switches suspend drawing until native visibility or
 ready notifications, without a watchdog timer.
+
+The native active-region query is recognized with Acorn and lexical binding
+analysis, not source-fragment or global method-count matching. Only the owned
+region filter and half-open/last-eligible-end searches may use the interval
+index; shadowed bindings, changed endpoints and escaping arrays are rejected.
+Inspection is cached by callback identity. Playback ticks do not parse ASTs or
+rewrite the native callback, and unrelated native lookups retain their behavior.
+
 Speaker filtering is a presentation change, not a playback-source replacement.
 Its committed lane reuses the latest native subscription clock and same-row
 offset floor immediately, including gaps and row remounts; an absent projection
@@ -168,7 +189,9 @@ the native release/commit workflow.
 
 Custom-linter diagnostics bind to the committed annotation/lint-state owner,
 without depending on incidental controller memo storage. Issue cards reconcile
-after native lint updates; existing native issues and disabled rules are preserved.
+after native lint updates; native issue order, exact occurrence objects, and disabled
+rules are preserved. Repeated signal prompts remain separately actionable even
+when their annotation, reason and severity match.
 Initial lint publication waits for native commit/session notifications rather than
 retrying on a timer; an unsupported mounted lint owner is reported visibly.
 Highlight observation runs only while a transcript row is hovered. Publishing
@@ -221,15 +244,18 @@ coordinates. Changing speed does not seek, and source replacement retains positi
 rate, volume and mute. Queued media events retain Babel's play-all/pause-all guard.
 
 Listening coverage follows real HTML media advancement, bounded by monotonic
-elapsed time at the selected speed. Unready, buffering, seeking and inaudible
+elapsed time at the selected speed. Delayed callbacks and quantized clocks retain
+their elapsed budget without granting stationary or paused time. Unready,
+buffering, seeking and inaudible
 media earns no credit. Explicit seek, pause,
 mute, speed, source and loop boundaries prevent skipped or inaudible intervals
 from becoming credit. Native speaker obligations, 100ms bins and final-half-second
 coverage semantics remain intact; the native store and submission gate remain
 authoritative. Missing coverage is maintained incrementally. UI notifications are
-coalesced to 200ms, and native-format storage checkpoints to two seconds during
-playback, with pause/task/page-lifecycle/submission flushes. A browser/process crash
-can still lose the uncheckpointed interval; this does not bypass listening checks.
+coalesced to 200ms, and native task-scoped storage checkpoints to two seconds during
+playback, with pause/task/page-lifecycle/submission flushes. Native cross-tab merges
+remain authoritative. A browser/process crash can still lose the uncheckpointed
+interval; this does not bypass listening checks.
 
 Minimap viewport movement reads geometry only; waveform/annotation/style changes
 invalidate content separately. Hidden lane candidates remain discoverable on
@@ -269,8 +295,11 @@ even after the toolbar disappears. A failed restoration retains its error and
 Original resources for an explicit retry; elapsed time is not a successful
 disposal acknowledgement, and an old owner cannot clear its successor's state.
 Transport changes made during decoding remain authoritative: completing a switch
-does not replay old mute, seek, rate, scroll or selection values. New play/pause
-intent is preserved while playback is rebound to the committed decoded pair.
+does not replay old mute, seek, rate, scroll or selection values. The current native
+default HTML-audio backend receives the same owned source-intent handling as explicit
+backends. Raw seeks—including zero—survive the metadata-empty interval rather than
+being clamped into a restart; new play/pause and bounded-play intent remain
+authoritative while playback is rebound to the committed decoded pair.
 
 ZipEnhancer sits in the transcript action toolbar alongside the theme button and
 Gold Drafting magic wand, not in the waveform zoom controls.
@@ -315,11 +344,13 @@ commands. First/last boundaries, speaker identity, locked segments, readonly
 tasks, pending-text checks and stale-task protection remain enforced. A merge
 uses Babel's annotation writer and history, preserving other speakers and native
 Undo. Disabling the feature restores the original gap restriction.
-Transactions resolve the unique directional merge command from the current
-native controller's owned dependencies, never from a retained panel callback.
-Panel/keyboard closures can outlive both React render slots. Keyboard entrypoints
-retain their native role but dispatch through the current controller. Ambiguous
-commands, foreign history, stale annotation arrays and raw setters are rejected.
+Transactions resolve the unique directional merge command directly from the
+current native controller's owned dependencies, never from a retained panel
+callback. Panel/keyboard closures can outlive both React render slots. Keyboard
+entrypoints retain their native role but dispatch through the current controller.
+Ambiguous commands, foreign history, stale annotation arrays and raw setters are
+rejected. Confidence resolution is native annotation metadata inside the same
+Undo command; gap merges preserve unresolved words from either source row.
 
 Click Helper's **Chrome toolbar icon** to open **Advanced replacement**. Settings
 remain available through Chrome's extension options and the popup's **Settings**

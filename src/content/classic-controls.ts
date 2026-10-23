@@ -93,6 +93,11 @@ export function createClassicControls(React, useContext) {
         const owned = readBabelClassicInput(id, row.ownerDocument);
         return owned?.input === lease && (!write || (!owned.readOnly && !conflict.current)) ? owned : null;
       }
+      function currentHandler(key) {
+        const handler = committed.current.context.transcriptProps.handlers[key];
+        if (typeof handler !== 'function') throw new Error(`Classic requires the current ${key} handler`);
+        return handler;
+      }
       function sync(callback) {
         committed.current.context.flushSync(callback);
       }
@@ -104,7 +109,7 @@ export function createClassicControls(React, useContext) {
         end = Math.max(start, Math.min(end, value.length));
         if (focus) {
           sync(() => {
-            committed.current.context.transcriptProps.handlers.onActivate(id);
+            currentHandler('onActivate')(id);
             committed.current.binding.enterEdit();
           });
         }
@@ -280,12 +285,12 @@ export function createClassicControls(React, useContext) {
         const element = lease.element;
         if (!element || !(event.target === element || element.contains(event.target)) || !authorize(true)) return;
         const current = committed.current.context.transcriptProps;
-        if (current.editingId !== id) current.handlers.onActivate(id);
+        if (current.editingId !== id) currentHandler('onActivate')(id);
       };
       const onNativeBlur = event => {
         const element = lease.element;
         if (!element || !(event.target === element || element.contains(event.target)) || !authorize(true)) return;
-        if (lease.flush()) committed.current.context.transcriptProps.handlers.onDeactivate(id);
+        if (lease.flush()) currentHandler('onDeactivate')(id);
       };
       const onEmptyBackspace = event => {
         if (event.key !== 'Backspace' || event.defaultPrevented || event.isComposing || !authorize(true)) return;
@@ -295,15 +300,15 @@ export function createClassicControls(React, useContext) {
         if (state.composing || state.text.length !== 0 || state.start !== 0 || state.end !== 0) return;
         if (textarea() && element.value !== '') return;
         const current = committed.current.context.transcriptProps;
-        if (typeof current.handlers.onDelete !== 'function') return;
+        const remove = currentHandler('onDelete');
         event.preventDefault();
         event.stopPropagation();
         if (event.repeat) return;
-        if (current.lockSegments) { current.handlers.onSegmentsLocked?.(); return; }
+        if (current.lockSegments) { currentHandler('onSegmentsLocked')(); return; }
         // Match native delete-empty: discard the empty draft, then remove once.
         // Do not add a separate empty-text command to native Undo history.
         committed.current.binding.cancel();
-        sync(() => current.handlers.onDelete(id));
+        sync(() => remove(id));
       };
       row.addEventListener('compositionstart', onCompositionStart, true);
       row.addEventListener('compositionend', onCompositionEnd, true);

@@ -10,7 +10,7 @@ const moduleUrl = `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[
 const { readNativeTurn, replaceNativeTurn, bindNativeSlateHistory, useNativeSlateBeforeInput } = await import(moduleUrl);
 
 function nativeLeaveTurn(setEditing) {
-  const source = ts.createSourceFile('native-editor.js', `(${nativeFactorySource(59327)})`, ts.ScriptTarget.Latest, true);
+  const source = ts.createSourceFile('native-editor.js', `(${nativeFactorySource(20584)})`, ts.ScriptTarget.Latest, true);
   const controllers = [];
   function visit(node) {
     if (ts.isObjectLiteralExpression(node)) {
@@ -27,7 +27,7 @@ function nativeLeaveTurn(setEditing) {
   return new Function(setter.text, `return (${properties.get('leaveTurn').initializer.getText(source)});`)(setEditing);
 }
 
-test('captured Oct15 leaveTurn cannot deactivate a newer row', () => {
+test('current captured leaveTurn cannot deactivate a newer row', () => {
   let editingId = 'first';
   const leave = nativeLeaveTurn(update => { editingId = update(editingId); });
   editingId = 'second';
@@ -83,6 +83,20 @@ test('static text replacement uses the current native writer and its global Undo
   delete current.handlers.onChangeText;
   assert.equal(replaceNativeTurn('turn', 'Unsupported'), false);
   assert.equal(f.commands.length, 1, 'missing native handler must not fall back to the panel writer');
+});
+
+test('current turn permission changes block static text writes without discarding the native source', t => {
+  const f = fixture(t), before = structuredClone(f.annotation);
+  const turn = { memoizedProps: { turn: f.annotation, handlers: f.transcript.memoizedProps.handlers, readOnly: true } };
+  f.transcript.child = turn;
+  assert.equal(readNativeTurn('turn').readOnly, true);
+  assert.equal(replaceNativeTurn('turn', 'Forbidden'), false);
+  assert.deepEqual(f.annotation, before);
+  assert.deepEqual(f.writes, []);
+  turn.memoizedProps.readOnly = false;
+  assert.equal(replaceNativeTurn('turn', 'Writable again'), true);
+  f.commands[0].undo();
+  assert.deepEqual(f.annotation, before);
 });
 
 test('pending Slate text and local Undo remain readable without granting read-only localEdits write authority', t => {

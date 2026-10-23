@@ -9,6 +9,7 @@ import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
 import { createNativeSource } from './fixtures/native-source.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const currentNativeEditor = createNativeSource(nativeFactorySource(20584));
 
 async function importBundledTs(relativePath, label) {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `babel-helper-${label}-`));
@@ -267,10 +268,12 @@ function installNativeTranscriptModel(pageWindow, initial = []) {
     }
   }, memoizedState: { memoizedState: history, queue: { getSnapshot: () => history } } };
   const controller = { editTurn() {}, leaveTurn() {}, selectTurn() {}, seekTurn() {}, updateText() {}, updateTime() {},
-    split(id, time, texts) {
+    split(id, time, texts, sourceText) {
+      state.splitArguments = [id, time, texts, sourceText];
       const original = state.annotations.find(turn => turn.id === id);
-      const left = { ...original, id: `${id}-left`, content: texts ? texts[0] : original.content, endTimeInSeconds: time - 0.05 };
-      const right = { ...original, id: `${id}-right`, content: texts ? texts[1] : original.content, startTimeInSeconds: time + 0.05 };
+      const source = { ...original, content: sourceText ?? original.content };
+      const left = { ...source, id: `${id}-left`, content: texts ? texts[0] : source.content, endTimeInSeconds: time - 0.05 };
+      const right = { ...source, id: `${id}-right`, content: texts ? texts[1] : source.content, startTimeInSeconds: time + 0.05 };
       change('split', [...state.annotations.filter(turn => turn.id !== id), left, right]);
       return [left.id, right.id];
     },
@@ -705,6 +708,107 @@ test('pending transcript snapshot rejects further typing and navigation without 
   assert.equal(editor.children[0].children[0].text, 'Further user typing');
 });
 
+test('timestamp pending flush cannot cross a same-task same-route editor remount', async t => {
+  const pageWindow = await loadTimestampBridge(t, 'timestamp-same-task-remount');
+  const original = { id: 'remounted', type: 'transcription', processedRecordingId: 'recording-a',
+    startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Saved source' };
+  const model = installNativeTranscriptModel(pageWindow, [original]);
+  const editor = { children: [{ children: [{ text: 'Pending source' }] }], apply() {}, insertData() {} };
+  model.transcript.child = { memoizedProps: { turn: original, handlers: {} }, child: { memoizedProps: { editor } } };
+  const pending = pageWindow.__babelHelperTimestampBridge.deleteSegment({ annotationId: original.id });
+  const replacement = installNativeTranscriptModel(pageWindow, [{ ...original, content: 'Pending source' }]);
+  model.root.stateNode.current = replacement.root;
+  const result = await pending;
+  assert.equal(result.reason, 'stale-task');
+  assert.equal(result.commandInvoked, false);
+  assert.equal(result.historyToken, null, 'a replacement mount cannot authorize an old operation receipt');
+  assert.deepEqual(model.state.mutations, []);
+  assert.deepEqual(replacement.state.mutations, []);
+  assert.equal(replacement.state.annotations.length, 1);
+});
+
+for (const [method, options] of [
+  ['deleteSegment', {}], ['setBoundaryTime', { side: 'right', targetSeconds: 6 }],
+  ['splitSegmentAtTime', { splitSeconds: 3 }], ['mergeSegment', { direction: 'below' }],
+  ['createSegment', { processedRecordingId: 'recording-a', startSeconds: 7, endSeconds: 8 }]
+]) {
+  for (const transition of ['read-only', 'panel-read-only', 'transcript-read-only', 'source', 'recording', 'time', 'lock', 'panel-lock']) {
+    if (transition.endsWith('lock') && method === 'setBoundaryTime') continue;
+    test(`${method} rejects ${transition} changes after native text flush before invoking a command`, async t => {
+      const pageWindow = await loadTimestampBridge(t, `timestamp-final-${method}-${transition}`);
+      const original = { id: 'guarded-source', type: 'transcription', processedRecordingId: 'recording-a',
+        startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Saved source' };
+      const adjacent = { ...original, id: 'next-source', startTimeInSeconds: 5.5, endTimeInSeconds: 6 };
+      const model = installNativeTranscriptModel(pageWindow, [original, adjacent]);
+      const pending = pageWindow.__babelHelperTimestampBridge[method]({
+        annotationId: method === 'createSegment' ? 'new-guarded-source' : original.id, ...options
+      });
+      queueMicrotask(() => {
+        if (transition === 'read-only') model.workbench.memoizedProps.readOnly = true;
+        if (transition === 'panel-read-only') model.panel.memoizedProps.readOnly = true;
+        if (transition === 'transcript-read-only') model.transcript.memoizedProps.readOnly = true;
+        if (transition === 'lock') model.transcript.memoizedProps.lockSegments = true;
+        if (transition === 'panel-lock') model.panel.memoizedProps.lockSegments = true;
+        if (transition === 'source') model.state.annotations = [{ ...original, content: 'Newer native text' }, adjacent];
+        if (transition === 'recording') model.state.annotations = [{ ...original, processedRecordingId: 'recording-b' }, adjacent];
+        if (transition === 'time') model.state.annotations = [{ ...original, endTimeInSeconds: 4 }, adjacent];
+        // Do not use commit() for panel permission: that fixture explicitly
+        // projects state.readOnly back onto panel.readOnly.
+        model.panel.memoizedProps.annotations = model.state.annotations;
+        model.transcript.memoizedProps.turns = model.state.annotations;
+      });
+      const result = await pending;
+      assert.equal(result.ok, false);
+      assert.equal(result.reason, transition.endsWith('lock') ? 'segments-locked'
+        : transition.includes('read-only') ? 'stale-task' : 'stale-transcript');
+      assert.equal(result.commandInvoked, false);
+      assert.equal(model.history.undoStack.length, 0);
+      assert.deepEqual(model.state.mutations, []);
+      assert.equal(model.state.annotations.length, 2);
+    });
+  }
+}
+
+test('native merge rejects a newly inserted adjacent turn instead of merging the wrong source', async t => {
+  const pageWindow = await loadTimestampBridge(t, 'timestamp-merge-neighbor-change');
+  const original = { id: 'merge-source', type: 'transcription', processedRecordingId: 'recording-a',
+    startTimeInSeconds: 1, endTimeInSeconds: 2, content: 'Source text' };
+  const adjacent = { ...original, id: 'previous-neighbor', startTimeInSeconds: 4, endTimeInSeconds: 5 };
+  const inserted = { ...original, id: 'new-neighbor', startTimeInSeconds: 2.5, endTimeInSeconds: 3 };
+  const model = installNativeTranscriptModel(pageWindow, [original, adjacent]);
+  const pending = pageWindow.__babelHelperTimestampBridge.mergeSegment({ annotationId: original.id, direction: 'below' });
+  queueMicrotask(() => { model.state.annotations = [original, inserted, adjacent]; model.commit(); });
+  assert.equal((await pending).reason, 'stale-transcript');
+  assert.deepEqual(model.state.annotations, [original, inserted, adjacent]);
+  assert.deepEqual(model.state.mutations, []);
+  assert.equal(model.history.undoStack.length, 0);
+});
+
+test('native segment locking blocks structural changes but retains timestamp editing and exact Undo', async t => {
+  const pageWindow = await loadTimestampBridge(t, 'timestamp-lock-scope');
+  const original = { id: 'locked-source', type: 'transcription', processedRecordingId: 'recording-a',
+    startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Native text', metadata: { lowConfidenceResolved: false } };
+  const adjacent = { ...original, id: 'locked-next', startTimeInSeconds: 5.5, endTimeInSeconds: 6 };
+  const model = installNativeTranscriptModel(pageWindow, [original, adjacent]);
+  model.transcript.memoizedProps.lockSegments = true;
+  const bridge = pageWindow.__babelHelperTimestampBridge;
+  for (const [method, options] of [
+    ['deleteSegment', {}], ['mergeSegment', { direction: 'below' }],
+    ['splitSegmentAtTime', { splitSeconds: 3 }],
+    ['createSegment', { processedRecordingId: 'recording-a', startSeconds: 7, endSeconds: 8 }]
+  ]) {
+    assert.equal((await bridge[method]({ annotationId: original.id, ...options })).reason, 'segments-locked');
+  }
+  assert.deepEqual(model.state.mutations, []);
+  const changed = await bridge.setBoundaryTime({ annotationId: original.id, side: 'right', targetSeconds: 4 });
+  assert.equal(changed.ok, true, changed.reason);
+  assert.equal(model.state.annotations[0].endTimeInSeconds, 4);
+  assert.deepEqual(model.state.annotations[0].metadata, original.metadata);
+  assert.equal((await bridge.undoTranscript({ expectedHistoryRevision: changed.historyRevision,
+    expectedHistoryToken: changed.historyToken })).ok, true);
+  assert.deepEqual(model.state.annotations, [original, adjacent]);
+});
+
 test('native undo rejects depth-only, same-depth forks, and local-only Slate edits', async t => {
   const pageWindow = await loadTimestampBridge(t, 'native-history-identity');
   const original = { id: 'guarded', type: 'transcription', processedRecordingId: 'recording-a',
@@ -801,6 +905,15 @@ test('native controller without private refs splits exact pending text atomicall
   const original = { id: 'split', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Saved text', metadata: { preserve: true } };
   const model = installNativeTranscriptModel(pageWindow, [original]);
+  const nativeSplit = currentNativeEditor.callback('X', {
+    b: { get current() { return model.state.annotations; } },
+    P(command) { model.state.mutations.push('split'); model.history.executeAndPush(command); },
+    E(update) { model.state.annotations = update(model.state.annotations); model.commit(); }
+  }, 'splitAnnotation');
+  model.workbench.memoizedState.memoizedState[0].split = (...args) => {
+    model.state.splitArguments = args;
+    return nativeSplit(...args);
+  };
   const bridge = pageWindow.__babelHelperTimestampBridge;
   const sourceText = '<soft>Pending raw text</soft>';
   const editor = { children: [{ children: [{ raw: '<soft>' }, { text: 'Pending raw text' }, { raw: '</soft>' }] }],
@@ -813,6 +926,7 @@ test('native controller without private refs splits exact pending text atomicall
   model.state.annotations = [committed];
   model.commit();
   const receipt = await split;
+  assert.equal(model.state.splitArguments[3], sourceText, 'the native sourceText argument must not be dropped');
   assert.equal(receipt.ok, true);
   assert.deepEqual(model.state.mutations, ['split']);
   assert.equal(receipt.historyRevision, 1, 'both text parts belong to one native split command');
@@ -822,7 +936,18 @@ test('native controller without private refs splits exact pending text atomicall
   const undone = await bridge.undoTranscript({ expectedHistoryRevision: receipt.historyRevision,
     expectedHistoryToken: receipt.historyToken });
   assert.equal(undone.ok, true);
-  assert.equal(model.state.annotations[0], committed, 'exact native undo retains the committed source and metadata');
+  assert.deepEqual(model.state.annotations[0], committed, 'exact native undo retains the committed source and metadata');
+  for (const nativeSource of [undefined, sourceText]) {
+    const duplicated = await bridge.splitSegmentAtTime({ annotationId: original.id, splitSeconds: 3, sourceText: nativeSource });
+    assert.equal(duplicated.ok, true);
+    assert.equal(model.state.splitArguments[2], undefined, 'omitting parts retains native duplicate-text semantics');
+    assert.equal(model.state.splitArguments[3], nativeSource);
+    assert.deepEqual(model.state.annotations.map(turn => turn.content), [sourceText, sourceText]);
+    assert.deepEqual(model.state.annotations.map(turn => turn.metadata), [committed.metadata, committed.metadata]);
+    assert.equal((await bridge.undoTranscript({ expectedHistoryRevision: duplicated.historyRevision,
+      expectedHistoryToken: duplicated.historyToken })).ok, true);
+    assert.deepEqual(model.state.annotations, [committed]);
+  }
 });
 
 test('native split refuses malformed text parts and stale raw plans before native mutation', async t => {
@@ -899,7 +1024,7 @@ test('native seek preserves the exact partially-playing lane subset while synchr
   const { createServiceRegistry } = await importBundledTs('src/mod-platform/service-registry.ts', 'partial-play-seek-registry');
   const pageWindow = installPageGlobals(createServiceRegistry());
   const model = installNativeTranscriptModel(pageWindow);
-  const native = createNativeSource(nativeFactorySource(59327));
+  const native = currentNativeEditor;
   const seekCalls = [];
   const waves = [false, true].map((paused, index) => ({
     paused, time: 3.25,
@@ -913,12 +1038,12 @@ test('native seek preserves the exact partially-playing lane subset while synchr
   const seekSyncRef = { current: false };
   let boundedCancellations = 0;
   const boundedCleanup = { current: () => { boundedCancellations++; } };
-  const cancelBounded = native.callback('S3', { k3: boundedCleanup }, 'seekAllTracksToTime');
-  const seekClocks = native.callback('j3', { g2: seekSyncRef, p3: registry }, 'seekAllTracksToTime');
-  const nativeSeek = native.callback('N2', { S3: cancelBounded, j3: seekClocks }, 'seekAllTracksToTime');
-  model.panel.memoizedProps.onSeekToAnnotation = native.callback('ra2', {
-    tb2: { seekAllTracksToTime: nativeSeek },
-    eA2() { assert.fail('Pure clock seek must preserve the active annotation'); }
+  const cancelBounded = native.callback('D', { R: boundedCleanup }, 'seekAllTracksToTime');
+  const seekClocks = native.callback('M', { f: seekSyncRef, b: registry }, 'seekAllTracksToTime');
+  const nativeSeek = native.callback('L', { D: cancelBounded, M: seekClocks }, 'seekAllTracksToTime');
+  model.panel.memoizedProps.onSeekToAnnotation = native.callback('rW', {
+    tM: { seekAllTracksToTime: nativeSeek },
+    eO() { assert.fail('Pure clock seek must preserve the active annotation'); }
   });
   model.panel.memoizedProps.onPlayPause = () => assert.fail('Pure seek must not toggle the transport');
   model.workbench.memoizedState.next = { memoizedState: { current: registry } };
@@ -1056,7 +1181,8 @@ test('native selection targets bind one host and recording and reject source cha
     __reactFiber$selection: { memoizedProps: { track }, return: model.workbench }
   }));
   const makeWave = (host, index) => ({
-    container: host, options: { minPxPerSec: 100, url: `lane-${index}.wav` },
+    renderer: { container: host }, options: { minPxPerSec: 100, url: `lane-${index}.wav` },
+    getWrapper() { return { getRootNode: () => ({ host }) }; },
     getCurrentTime() { return 0; }, getDuration() { return 12; },
     setOptions(options) { Object.assign(this.options, options); }
   });

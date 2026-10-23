@@ -3,145 +3,12 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
 import { createNativeSource } from './fixtures/native-source.mjs';
+import { Clock, BrowserAudio, NativeWave, createNativeWave } from './fixtures/pitch-preserving-audio.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/pitch-preserving-media.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
 const { createPitchPreservingMedia } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
-const exports = {};
-const require = () => { throw new Error('Unexpected captured native dependency'); };
-require.d = (target, entries) => { for (const [key, get] of Object.entries(entries)) Object.defineProperty(target, key, { get }); };
-new Function(`return (${nativeFactorySource(99407)})`)()({}, exports, require);
-const NativeWave = exports.Z, NativePlayer = Object.getPrototypeOf(NativeWave);
-
-class Clock {
-  now = 0;
-  next = 0;
-  timers = new Map();
-  setTimeout(callback, delay) { const id = ++this.next; this.timers.set(id, { at: this.now + delay, callback }); return id; }
-  clearTimeout(id) { this.timers.delete(id); }
-  advance(milliseconds) {
-    this.now += milliseconds;
-    for (const [id, timer] of [...this.timers]) if (timer.at <= this.now && this.timers.delete(id)) timer.callback();
-  }
-  get deadline() { return this.timers.size ? Math.min(...[...this.timers.values()].map(timer => timer.at)) : null; }
-}
-
-// The test seam models browser source selection and an independently advancing
-// media clock, not the helper's retention algorithm. Captured WaveSurfer Player,
-// source selection, async play(start,end), events and destroy all execute intact.
-class BrowserAudio extends EventTarget {
-  #src = '';
-  #position = 0;
-  #at = 0;
-  #rate = 1;
-  #volume = 1;
-  #muted = false;
-  #paused = true;
-  #duration = NaN;
-  #ready = 0;
-  #seeking = false;
-  pendingSeek = null;
-  rejectEmptySeek = false;
-  removed = false;
-  loadCalls = 0;
-  deferTransport = false;
-  activeListeners = new Map();
-  constructor(clock) { super(); this.clock = clock; }
-  addEventListener(name, callback, options) {
-    super.addEventListener(name, callback, options);
-    if (!this.activeListeners.has(name)) this.activeListeners.set(name, new Set());
-    this.activeListeners.get(name).add(callback);
-  }
-  removeEventListener(name, callback, options) { super.removeEventListener(name, callback, options); this.activeListeners.get(name)?.delete(callback); }
-  emit(name) {
-    const dispatch = () => this.dispatchEvent(new Event(name));
-    if (this.deferTransport && ['play', 'pause', 'playing'].includes(name)) queueMicrotask(dispatch);
-    else dispatch();
-  }
-  get src() { return this.#src; }
-  set src(value) { this.#src = String(value); this.selectResource(); }
-  get currentSrc() { return this.#ready ? this.#src : ''; }
-  get currentTime() {
-    return this.#position + (!this.#paused && !this.#seeking && this.#ready >= 3 ? (this.clock.now - this.#at) * this.#rate / 1000 : 0);
-  }
-  set currentTime(value) {
-    if (!Number.isFinite(value)) throw new TypeError('Non-finite seek');
-    if (!this.#ready) {
-      if (this.rejectEmptySeek) throw new DOMException('Metadata unavailable', 'InvalidStateError');
-      this.#position = value;
-      return;
-    }
-    this.#position = value;
-    this.#at = this.clock.now;
-    this.pendingSeek = value;
-    this.#seeking = true;
-    this.emit('seeking');
-  }
-  get playbackRate() { return this.#rate; }
-  set playbackRate(value) {
-    if (!Number.isFinite(value) || value <= 0) throw new DOMException('Unsupported rate', 'NotSupportedError');
-    this.#position = this.currentTime;
-    this.#at = this.clock.now;
-    this.#rate = value;
-    this.emit('ratechange');
-  }
-  get volume() { return this.#volume; }
-  set volume(value) { this.#volume = value; this.emit('volumechange'); }
-  get muted() { return this.#muted; }
-  set muted(value) { this.#muted = Boolean(value); this.emit('volumechange'); }
-  get paused() { return this.#paused; }
-  get seeking() { return this.#seeking; }
-  get ended() { return false; }
-  get duration() { return this.#duration; }
-  get readyState() { return this.#ready; }
-  canPlayType() { return 'probably'; }
-  removeAttribute(name) { if (name.toLowerCase() === 'src') { this.#src = ''; this.selectResource(); } }
-  setAttribute(name, value) { if (name.toLowerCase() === 'src') { this.#src = value; this.selectResource(); } }
-  selectResource() {
-    this.#position = 0; this.#at = this.clock.now; this.#paused = true;
-    this.#ready = 0; this.#duration = NaN; this.#seeking = false; this.pendingSeek = null;
-    this.#rate = 1; this.#volume = 1; this.#muted = false;
-    this.emit('emptied');
-  }
-  metadata(duration = 90) {
-    this.#position = 0; this.#duration = duration; this.#ready = 1;
-    this.#rate = 1; this.#volume = 1; this.#muted = false;
-    this.emit('durationchange'); this.emit('loadedmetadata');
-  }
-  completeSeek(position = this.pendingSeek, notify = true) {
-    assert.notEqual(position, null, 'Browser has an outstanding seek');
-    this.pendingSeek = null; this.#position = position; this.#at = this.clock.now;
-    this.#seeking = false; this.#ready = 4;
-    if (notify) this.emit('seeked');
-  }
-  play() {
-    if (this.#paused) {
-      this.#paused = false; this.#at = this.clock.now;
-      this.emit('play'); if (this.#ready >= 3) this.emit('playing');
-    }
-    return Promise.resolve();
-  }
-  pause() {
-    const wasPaused = this.#paused;
-    this.#position = this.currentTime; this.#at = this.clock.now; this.#paused = true;
-    if (!wasPaused) this.emit('pause');
-  }
-  waitForData() { this.#position = this.currentTime; this.#at = this.clock.now; this.#ready = 2; this.emit('waiting'); }
-  resume() { this.#at = this.clock.now; this.#ready = 4; this.emit('playing'); }
-  canPlay() { this.#ready = 4; this.emit('canplay'); }
-  load() { this.loadCalls++; this.selectResource(); }
-  remove() { this.removed = true; }
-}
-
-function createNativeWave(media) {
-  const wave = new NativePlayer({ media });
-  Object.setPrototypeOf(wave, NativeWave.prototype);
-  Object.assign(wave, {
-    subscriptions: [], mediaSubscriptions: [], reactiveCleanups: [], plugins: [], decodedData: null, stopAtPosition: null,
-    timer: { start() {}, stop() {}, destroy() {} }, renderer: { renderProgress() {}, destroy() {} }
-  });
-  wave.initPlayerEvents();
-  return wave;
-}
+const adapterBundle = await build({ entryPoints: ['src/content/native-render-wave.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
+const { createNativeWaveAdapters } = await import(`data:text/javascript;base64,${Buffer.from(adapterBundle.outputFiles[0].contents).toString('base64')}`);
 
 function fixture(shared = {}) {
   const clock = shared.clock || new Clock(), revoked = [], audio = new BrowserAudio(clock);
@@ -152,7 +19,7 @@ function fixture(shared = {}) {
   };
   const helper = createPitchPreservingMedia(documentRef);
   const wave = createNativeWave(helper.element);
-  const originals = { play: wave.play, pause: wave.pause, setSrc: wave.setSrc };
+  const originals = { play: wave.play, pause: wave.pause, setSrc: wave.setSrc, setTime: wave.setTime };
   helper.bind(wave);
   function ready(url = '/original.wav') {
     wave.setSrc(url); audio.metadata();
@@ -170,12 +37,16 @@ function pairedNativeTransport(t) {
   };
   const players = [fixture(shared), fixture(shared)];
   for (const f of players) { f.ready(); f.audio.deferTransport = true; }
-  const native = createNativeSource(nativeFactorySource(59327));
-  const scope = { p3: Object.fromEntries(players.map((f, key) => [key, { wavesurfer: f.wave }])), h2: { current: false } };
-  for (const name of ['T3', 'C3', 'I2', 'A2']) scope[name] = native.callback(name, scope, 'seekAllTracksToTime');
+  const native = createNativeSource(nativeFactorySource(20584));
+  const scope = {
+    b: Object.fromEntries(players.map((f, key) => [key, { wavesurfer: f.wave }])),
+    p: { current: false }, f: { current: false },
+    t0: new Function(`return (${native.declaration('t0')});`)()
+  };
+  for (const name of ['M', 'P', 'O', 'B', 'F']) scope[name] = native.callback(name, scope, 'seekAllTracksToTime');
   for (const [key, f] of players.entries()) {
     for (const kind of ['play', 'pause']) f.wave.on(kind, () => queueMicrotask(() => {
-      if (!scope.h2.current && !f.helper.isGroupedTransport(kind)) scope.C3(key, kind === 'play');
+      if (!scope.p.current && !f.helper.isGroupedTransport(kind)) scope.O(key, kind === 'play');
     }));
   }
   t.after(() => { for (const f of players) f.wave.destroy(); });
@@ -188,12 +59,12 @@ test('native play-all and pause-all keep their multi-track guard through queued 
   await new Promise(resolve => setImmediate(resolve));
   const seeks = [0, 0];
   for (const [key, f] of players.entries()) f.wave.on('seeking', () => seeks[key]++);
-  scope.I2();
+  scope.B();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(seeks, [1, 1], 'Only the native initial alignment seeks; queued play events must not seek the peer again');
   for (const f of players) f.audio.completeSeek();
   clock.advance(200);
-  scope.A2();
+  scope.F();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(seeks, [1, 1], 'Queued pause-all events must not asynchronously reseek paused peers');
   assert.deepEqual(players.map(f => [f.wave.getCurrentTime(), f.audio.paused]), [[5.2, true], [5.2, true]]);
@@ -210,6 +81,39 @@ test('an individual native play or pause still synchronizes the other speaker', 
   players[0].wave.pause();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(players.map(f => [f.wave.getCurrentTime(), f.audio.paused]), [[3, true], [3, true]]);
+});
+
+test('backend-omitted native factories retain source position and bind native seek intent', t => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const documentRef = {
+    createElement(name) { assert.equal(name, 'audio'); return new BrowserAudio(new Clock()); },
+    defaultView: { setTimeout, clearTimeout, URL }
+  };
+  Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: documentRef });
+  t.after(() => previousDocument ? Object.defineProperty(globalThis, 'document', previousDocument) : delete globalThis.document);
+  // Isolate only renderer construction; the captured Player selects the native
+  // default audio when options.media is absent, exactly as WaveSurfer does.
+  class NativeFactory extends NativeWave {
+    static create(options) { return createNativeWave(options.media); }
+  }
+  const options = { container: { ownerDocument: documentRef } };
+  const native = NativeFactory.create(options);
+  assert.equal(native.isExternalMedia, false, 'Omitted backend/media use the captured native audio default');
+  native.destroy();
+  const adapter = createNativeWaveAdapters(() => {});
+  const wave = adapter.adaptImport({ NativeFactory }).NativeFactory.create(options);
+  t.after(() => { wave.destroy(); adapter.release(); });
+  const audio = wave.getMediaElement();
+  wave.setSrc('/original.wav'); audio.metadata(); audio.canPlay();
+  wave.setTime(9); audio.completeSeek();
+  wave.setSrc('/enhanced.wav'); audio.metadata();
+  if (audio.pendingSeek !== null) audio.completeSeek();
+  assert.equal(wave.getCurrentTime(), 9, 'The current native creator must not restart paused playback when its backend is omitted');
+  assert.equal(audio.paused, true);
+  assert.equal(Object.hasOwn(wave, 'setSrc'), true);
+  assert.equal(Object.hasOwn(wave, 'setTime'), true);
+  assert.equal(Object.hasOwn(options, 'backend'), false, 'The native caller options remain untouched');
+  assert.equal(Object.hasOwn(options, 'media'), false);
 });
 
 test('uses native browser accessors without invented WebAudio or readiness state', () => {
@@ -270,6 +174,25 @@ test('loading seeks supersede retained position and stale seek notifications can
   assert.equal(f.audio.currentTime, 31);
   f.audio.emit('loadedmetadata'); f.audio.emit('seeked');
   assert.equal(f.audio.currentTime, 31, 'Settled intent is not replayed on later events');
+  f.wave.destroy();
+});
+
+test('native seeks before metadata retain requested seconds instead of the zero-duration clamp', () => {
+  const f = fixture(); f.ready();
+  f.wave.setTime(7); f.audio.completeSeek();
+  f.wave.setSrc('/replacement.wav');
+  assert.equal(f.wave.getDuration(), 0);
+  f.wave.setTime(19);
+  f.wave.setTime(23);
+  assert.equal(f.wave.getCurrentTime(), 0, 'The live clock still reflects the unloaded native element');
+  f.audio.metadata();
+  assert.equal(f.audio.pendingSeek, 23, 'The latest native request survives its temporary clamp to zero');
+  f.audio.completeSeek();
+  assert.equal(f.wave.getCurrentTime(), 23);
+  f.wave.setSrc('/original.wav');
+  f.wave.setTime(0);
+  f.audio.metadata();
+  assert.equal(f.wave.getCurrentTime(), 0, 'An explicit newer seek to zero is never mistaken for a source reset');
   f.wave.destroy();
 });
 
@@ -373,6 +296,7 @@ test('destroy aborts pending source/seek intent, frees external media and restor
     assert.equal(f.audio.loadCalls, 1);
     assert.equal(f.wave.play, f.originals.play);
     assert.equal(f.wave.setSrc, f.originals.setSrc);
+    assert.equal(f.wave.setTime, f.originals.setTime);
     for (const key of ['src', 'currentTime', 'playbackRate', 'volume', 'muted', 'load', 'setAttribute', 'removeAttribute']) assert.equal(Object.hasOwn(f.audio, key), false, key);
     assert.equal([...f.audio.activeListeners.values()].reduce((sum, set) => sum + set.size, 0), 0);
     f.audio.metadata();

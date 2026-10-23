@@ -3,6 +3,7 @@ interface NativeWave {
   play(start?: number, end?: number): Promise<void>;
   pause(): void;
   setSrc(url: string, blob?: Blob): void;
+  setTime(seconds: number): void;
   on(event: string, callback: () => void): () => void;
 }
 
@@ -63,7 +64,7 @@ export function createPitchPreservingMedia(documentRef: Document = document): Pi
   let pendingTime: number | null = null, seekIntent = 0, changingSource = false;
   let deadline: number | null = null, waiting = false;
   let selectedRate = element.playbackRate, selectedVolume = element.volume, selectedMuted = element.muted;
-  let ownedBlob: string | null = null, settingSource = false;
+  let ownedBlob: string | null = null, settingSource = false, requestedTime: number | null = null;
 
   function beginTransport(kind: TransportKind) {
     const request = requestTransport(documentRef, element, kind);
@@ -160,7 +161,11 @@ export function createPitchPreservingMedia(documentRef: Document = document): Pi
       if (disposed) { time.set!.call(this, value); return; }
       const previous = pendingTime;
       const intent = ++seekIntent;
-      pendingTime = Number.isFinite(value) && value >= 0 ? value : null;
+      // Player.setTime clamps to getDuration(), which is zero before metadata.
+      // Retain the caller's seconds, not that temporary native clamp. Browser
+      // source resets do not call this setter; a genuine seek to zero still wins.
+      const target = changingSource && element.readyState === 0 && requestedTime !== null ? requestedTime : value;
+      pendingTime = Number.isFinite(target) && target >= 0 ? target : null;
       try { time.set!.call(this, value); }
       catch (error) {
         if ((error as DOMException).name === 'InvalidStateError' && pendingTime !== null && element.readyState === 0) return;
@@ -282,7 +287,7 @@ export function createPitchPreservingMedia(documentRef: Document = document): Pi
       if (wave === instance) return;
       if (wave) throw new Error('Pitch-preserving media is already bound');
       wave = instance;
-      const play = instance.play, pause = instance.pause, setSrc = instance.setSrc;
+      const play = instance.play, pause = instance.pause, setSrc = instance.setSrc, setTime = instance.setTime;
       own(instance, 'play', { writable: true, value: function(this: NativeWave, start?: number, end?: number) {
         const request = element.paused ? beginTransport('play') : null;
         clearDeadline();
@@ -296,6 +301,12 @@ export function createPitchPreservingMedia(documentRef: Document = document): Pi
         const request = !element.paused ? beginTransport('pause') : null;
         try { return pause.call(this); }
         catch (error) { finishTransport(request); throw error; }
+      } });
+      own(instance, 'setTime', { writable: true, value: function(this: NativeWave, seconds: number) {
+        const previous = requestedTime;
+        requestedTime = seconds;
+        try { return setTime.call(this, seconds); }
+        finally { requestedTime = previous; }
       } });
       own(instance, 'setSrc', { writable: true, value: function(this: NativeWave, url: string, blob?: Blob) {
         const before = element.src;

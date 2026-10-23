@@ -148,7 +148,8 @@ export function readNativeTurn(annotationId, bindings = readBabelTranscriptBindi
       isActive: bindings.transcript.activeIds?.has(annotationId) === true,
       isEditing: bindings.transcript.editingId === annotationId, readOnly: classic.readOnly };
   }
-  const host = findNativeDescendant(findNativeTurnFiber(annotationId), fiber => {
+  const turnFiber = findNativeTurnFiber(annotationId);
+  const host = findNativeDescendant(turnFiber, fiber => {
     if (fiber.memoizedProps?.['data-babel-classic-row'] === 'true') return true;
     const editor = fiber.memoizedProps?.editor;
     return editor && Array.isArray(editor.children) && typeof editor.apply === 'function' && typeof editor.insertData === 'function';
@@ -174,7 +175,7 @@ export function readNativeTurn(annotationId, bindings = readBabelTranscriptBindi
     direction: anchor == null || anchor === focus ? 'none' : anchor > focus ? 'backward' : 'forward',
     isActive: bindings.transcript.activeIds?.has(annotationId) === true,
     isEditing: bindings.transcript.editingId === annotationId,
-    readOnly: bindings.readOnly };
+    readOnly: bindings.readOnly || turnFiber?.memoizedProps?.readOnly === true };
 }
 
 export function replaceNativeTurn(annotationId, text, options = {}) {
@@ -219,41 +220,46 @@ export function replaceNativeTurn(annotationId, text, options = {}) {
 /** Classic cross-row edits use one real native command, with no partial local writes. */
 export function replaceClassicTurns(request) {
   if (!Array.isArray(request.changes) || !request.changes.length) return false;
-  const ids = new Set();
+  const initialRoot = findBabelEditorFiber();
+  const initialBinding = readBabelTranscriptBindings();
+  if (!initialRoot || !initialBinding || initialBinding.readOnly ||
+      initialBinding.reviewActionId !== request.reviewActionId) return false;
+  const inputs = new Map();
   let first = null;
   for (const change of request.changes) {
-    if (!change || typeof change.annotationId !== 'string' || ids.has(change.annotationId) ||
+    if (!change || typeof change.annotationId !== 'string' || inputs.has(change.annotationId) ||
         typeof change.text !== 'string' || typeof change.before !== 'string') return false;
-    ids.add(change.annotationId);
     const owned = readBabelClassicInput(change.annotationId);
     if (!owned || owned.readOnly || owned.input.reviewActionId !== request.reviewActionId ||
         owned.annotation.type !== 'transcription' ||
         owned.annotation.processedRecordingId !== change.processedRecordingId ||
         owned.annotation.startTimeInSeconds !== change.startSeconds || owned.annotation.endTimeInSeconds !== change.endSeconds ||
         owned.input.read().composing || owned.input.read().text !== change.before) return false;
+    inputs.set(change.annotationId, owned.input);
     first ||= owned.input;
   }
   if (!flushBabelClassicInputs()) return false;
   const binding = readBabelTranscriptBindings(), root = findBabelEditorFiber();
-  if (!root || !binding || binding.readOnly || binding.reviewActionId !== request.reviewActionId) return false;
+  if (!root || (root !== initialRoot && root.alternate !== initialRoot && initialRoot.alternate !== root) ||
+      !binding || binding.readOnly || binding.reviewActionId !== request.reviewActionId) return false;
   const before = new Map(), after = new Map(), selections = [];
   const updatedAt = new Date().toISOString();
   for (const change of request.changes) {
     const owned = readBabelClassicInput(change.annotationId);
     const annotation = binding.annotations.find(turn => turn.id === change.annotationId);
-    if (!owned || owned.readOnly || !annotation || (annotation.content ?? '') !== change.before ||
+    if (!owned || owned.input !== inputs.get(change.annotationId) || owned.readOnly || owned.input.reviewActionId !== request.reviewActionId ||
+        owned.input.read().composing || owned.input.read().text !== change.before ||
+        !annotation || (annotation.content ?? '') !== change.before ||
         annotation.processedRecordingId !== change.processedRecordingId ||
         annotation.startTimeInSeconds !== change.startSeconds || annotation.endTimeInSeconds !== change.endSeconds) return false;
     if (change.text === change.before) continue;
     before.set(annotation.id, annotation);
-    after.set(annotation.id, { ...annotation, content: change.text, updatedAt,
-      metadata: { ...annotation.metadata, lowConfidenceResolved: true } });
+    after.set(annotation.id, { ...annotation, content: change.text, updatedAt });
     selections.push({ input: owned.input, state: owned.input.read(), length: change.text.length });
   }
   if (!after.size) return true;
   const capability = resolveNativeAnnotationTransaction(root, binding);
   first.batchNative(() => {
-    for (const id of after.keys()) capability.clearSegment(id);
     capability.execute({
       do() { capability.writeAnnotations(annotations => annotations.map(annotation => after.get(annotation.id) || annotation)); },
       undo() { capability.writeAnnotations(annotations => annotations.map(annotation => before.get(annotation.id) || annotation)); }

@@ -70,13 +70,30 @@ export class NativeCoverageIndex {
     for (const [id, required] of store.required) {
       const heard = store.tracks.get(id)?.heard;
       const missing = new BinRuns();
+      let previous = -Infinity, ordered = true;
       for (const bin of required) {
         if (heard?.has(bin)) continue;
+        if (bin < previous) ordered = false;
+        previous = bin;
         missing.add(bin, bin);
         if (bin >= 0 && bin < this.total) this.deficits[bin]++;
         else this.outsideDeficits.set(bin, (this.outsideDeficits.get(bin) || 0) + 1);
       }
-      this.speakers.set(id, { required, missing });
+      // Native speaker gaps follow required Set insertion order, even when annotation spans are unsorted.
+      let order = null;
+      if (!ordered) {
+        order = { bins: new Map(), gaps: 0 };
+        let tail = null;
+        for (const bin of required) {
+          if (heard?.has(bin)) continue;
+          const entry = { bin, previous: tail, next: null };
+          if (!tail || tail.bin + 1 !== bin) order.gaps++;
+          if (tail) tail.next = entry;
+          order.bins.set(bin, entry);
+          tail = entry;
+        }
+      }
+      this.speakers.set(id, { required, missing, order });
     }
     for (let bin = 0; bin < this.total; bin++) if (this.deficits[bin]) this.missing.add(bin, bin);
     for (const bin of this.outsideDeficits.keys()) this.missing.add(bin, bin);
@@ -115,7 +132,20 @@ export class NativeCoverageIndex {
     if (!heard) { heard = new BinRuns(track.heard); this.heard.set(id, heard); }
     const speaker = this.speakers.get(id);
     const trackChanged = this.addTo(track.heard, heard, start, end, duration, bin => {
-      if (speaker?.missing.remove(bin)) { this.resolve(bin); this.dirty = true; }
+      if (speaker?.missing.remove(bin)) {
+        if (speaker.order) {
+          const entry = speaker.order.bins.get(bin), { previous, next } = entry;
+          if (!previous || previous.bin + 1 !== bin) speaker.order.gaps--;
+          if (next) {
+            if (bin + 1 !== next.bin) speaker.order.gaps--;
+            if (!previous || previous.bin + 1 !== next.bin) speaker.order.gaps++;
+            next.previous = previous;
+          }
+          if (previous) previous.next = next;
+          speaker.order.bins.delete(bin);
+        }
+        this.resolve(bin); this.dirty = true;
+      }
     });
     const timelineChanged = this.addTo(this.store.timeline, this.timelineHeard, start, end, this.duration, bin => {
       if (this.timelineMissing.remove(bin)) { this.resolve(bin); this.dirty = true; }
@@ -127,8 +157,8 @@ export class NativeCoverageIndex {
     if (!this.dirty) return this.cached;
     this.dirty = false;
     const speakers = [];
-    if (this.duration > 0) for (const [trackId, { required, missing }] of this.speakers) {
-      if (required.size) speakers.push({ trackId, percent: Math.floor((required.size - missing.size) / required.size * 100), gapCount: missing.runs.length });
+    if (this.duration > 0) for (const [trackId, { required, missing, order }] of this.speakers) {
+      if (required.size) speakers.push({ trackId, percent: Math.floor((required.size - missing.size) / required.size * 100), gapCount: order ? order.gaps : missing.runs.length });
     }
     this.cached = this.duration <= 0
       ? { duration: 0, gaps: [], timelineGapCount: 0, speakers: [], percent: 0 }

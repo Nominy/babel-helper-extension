@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { AUDIO_ENHANCEMENT_STATE_EVENT, readAudioEnhancementState, readBabelAnnotationBindings, readBabelPlaybackBindings, readBabelTrackBindings, readBabelTranscriptBindings, sleep, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
+import { AUDIO_ENHANCEMENT_STATE_EVENT, readAudioEnhancementState, readBabelAnnotationBindings, readBabelPlaybackBindings, readBabelTrackBindings, readBabelTranscriptBindings, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 
 export function initMagnifierBridge() {
   const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
@@ -475,35 +475,23 @@ export function initMagnifierBridge() {
   function collectRegistryCandidates(host) {
     if (!(host instanceof HTMLElement)) return [];
     const bindings = readBabelPlaybackBindings();
-    return (bindings?.waves || []).map((wave, index) => ({
+    if (!bindings?.isCurrent()) return [];
+    return bindings.waveTracks.filter(({ trackId }) =>
+      bindings.recordingTracks.some(track => track.id === trackId)
+    ).map(({ wave, trackId }) => ({
       value: wave,
-      path: 'native.tracks[' + index + '].wavesurfer',
+      trackId,
+      path: 'native.tracks[' + JSON.stringify(trackId) + '].wavesurfer',
       depth: 0,
       score: scoreCandidate(wave) + 10
     }));
   }
 
   function getCandidateContainer(value) {
-    if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
-      return null;
-    }
-
-    const direct = safe(() => value.container, null);
-    if (direct instanceof HTMLElement) {
-      return direct;
-    }
-
-    const rendererContainer = safe(() => value.renderer.container, null);
-    if (rendererContainer instanceof HTMLElement) {
-      return rendererContainer;
-    }
-
-    const optionContainer = safe(() => value.options.container, null);
-    if (optionContainer instanceof HTMLElement) {
-      return optionContainer;
-    }
-
-    return null;
+    // Native 99407 renders its shadow tree on renderer.container, not on
+    // options.container (the outer React ref that may contain another lane).
+    const container = value?.renderer?.container;
+    return container instanceof HTMLElement ? container : null;
   }
 
   function elementsOverlapContext(host, element) {
@@ -540,22 +528,11 @@ export function initMagnifierBridge() {
       return false;
     }
 
-    if (typeof value.getDuration !== 'function') {
-      return false;
-    }
-
-    if (
-      !(
-        typeof value.setOptions === 'function' ||
-        typeof value.zoom === 'function' ||
-        typeof value.constructor?.create === 'function'
-      )
-    ) {
-      return false;
-    }
+    if (typeof value.getDuration !== 'function' || typeof value.setOptions !== 'function' ||
+        typeof value.getWrapper !== 'function') return false;
 
     const container = getCandidateContainer(value);
-    if (container && !elementsOverlapContext(host, container)) {
+    if (container !== host) {
       return false;
     }
 
@@ -595,11 +572,7 @@ export function initMagnifierBridge() {
   }
 
   function findWaveCandidate(host) {
-    const records = collectRegistryCandidates(host);
-    const candidate = records.find(record =>
-      getCandidateContainer(record.value) && isUsableWaveCandidate(record.value, host)
-    ) || null;
-    return { candidate, fallback: null };
+    return { candidate: findExactWaveCandidate(host), fallback: null };
   }
 
   function describeHost(host) {
@@ -1142,7 +1115,6 @@ export function initMagnifierBridge() {
     const duration = getDuration(record.sourceWave);
     record.wave.decodedData = decodedData;
     record.wave.renderer.audioData = decodedData;
-    record.wave._duration = duration;
     record.wave.options.duration = duration;
     // WaveSurfer.setOptions already calls renderer.reRender. Never follow it
     // with render/reRender again, and leave an unchanged drag frame alone.
@@ -1182,7 +1154,8 @@ export function initMagnifierBridge() {
   function visualSourceIsCurrent(record) {
     return visualSources.get(record.wave) === record && record.host.isConnected &&
       record.route === location.href && record.playback.isCurrent() &&
-      getCandidateContainer(record.wave) === record.container;
+      getCandidateContainer(record.wave) === record.container &&
+      record.wave.getWrapper()?.getRootNode()?.host === record.host;
   }
 
   function getVisualSource(host, wave) {
@@ -1190,9 +1163,12 @@ export function initMagnifierBridge() {
     if (record && visualSourceIsCurrent(record)) return record;
     if (record) releaseVisualSource(record);
     const playback = readBabelPlaybackBindings();
-    if (!playback?.isCurrent || !playback.waves.includes(wave)) return null;
+    const entry = playback?.waveTracks.find(entry => entry.wave === wave);
+    if (!playback?.isCurrent() || !entry ||
+        !playback.recordingTracks.some(track => track.id === entry.trackId) ||
+        wave.getWrapper()?.getRootNode()?.host !== host) return null;
     record = {
-      host, wave, container: getCandidateContainer(wave), playback, route: location.href,
+      host, wave, trackId: entry.trackId, container: getCandidateContainer(wave), playback, route: location.href,
       dirty: true, renderRevision: 0, regions: [], regionsById: new Map(), nativeRegions: new Map(),
       annotations: null, disposers: []
     };
@@ -3830,7 +3806,8 @@ export function initMagnifierBridge() {
     }
 
     const playback = readBabelPlaybackBindings();
-    if (!playback?.seekToTime || !Number.isFinite(Number(time))) return { ok: false, reason: 'playback-unavailable' };
+    if (!playback?.isCurrent() || !playback.waves.includes(wave) ||
+        !playback.seekToTime || !Number.isFinite(Number(time))) return { ok: false, reason: 'playback-unavailable' };
     playback.seekToTime(Number(time));
     return { ok: true };
   }
@@ -3851,7 +3828,8 @@ export function initMagnifierBridge() {
     const viewport = getViewportMetrics(host, wave);
     const pixelsPerSecond = getSourcePixelsPerSecond(wave);
     const playback = readBabelPlaybackBindings();
-    if (!playback?.seekToTime) return { ok: false, reason: 'playback-unavailable' };
+    if (!playback?.isCurrent() || !playback.waves.includes(wave) ||
+        !playback.seekToTime) return { ok: false, reason: 'playback-unavailable' };
     playback.seekToTime(targetTime);
     const scrollLeft = centerViewportOnTime(viewport, targetTime, pixelsPerSecond);
 
@@ -3860,7 +3838,7 @@ export function initMagnifierBridge() {
     safe(() => {
       window.requestAnimationFrame(() => {
         if (minimapNavigationTokens.get(wave) !== nextToken || !host.isConnected ||
-            readBabelPlaybackBindings()?.reviewActionId !== playback.reviewActionId) {
+            !playback.isCurrent() || findExactWaveCandidate(host)?.value !== wave) {
           return;
         }
         const nextViewport = getViewportMetrics(host, wave);
@@ -3892,58 +3870,16 @@ export function initMagnifierBridge() {
   }
 
   function findExactWaveCandidate(host) {
-    if (!(host instanceof HTMLElement)) {
-      return null;
-    }
-
-    const trackProps = getTrackPropsForHost(host);
-    const trackId =
-      trackProps && trackProps.track && typeof trackProps.track === 'object'
-        ? getTrackIdFromTrack(trackProps.track)
-        : null;
-    const registryMatches = collectRegistryCandidates(host);
-    let wrapperMatch = null;
-    let trackMatch = null;
-
-    for (const record of registryMatches) {
-      if (!record || !record.value || !isUsableWaveCandidate(record.value, host)) {
-        continue;
-      }
-
+    if (!(host instanceof HTMLElement)) return null;
+    let match = null;
+    for (const record of collectRegistryCandidates(host)) {
       const wave = record.value;
-      const container = getCandidateContainer(wave);
-      const wrapper = safe(() => (typeof wave.getWrapper === 'function' ? wave.getWrapper() : null), null);
-      const wrapperRoot = wrapper && typeof wrapper.getRootNode === 'function' ? wrapper.getRootNode() : null;
-      const wrapperHost = wrapperRoot instanceof ShadowRoot ? wrapperRoot.host : null;
-      const containerMatches = container instanceof HTMLElement && elementsOverlapContext(host, container);
-      const wrapperMatches =
-        wrapper instanceof HTMLElement
-          ? elementsOverlapContext(host, wrapper)
-          : wrapperHost instanceof HTMLElement && elementsOverlapContext(host, wrapperHost);
-      const pathMatchesTrack =
-        trackId && typeof record.path === 'string'
-          ? record.path.indexOf('.' + trackId + '.wavesurfer') !== -1
-          : false;
-
-      if ((containerMatches || wrapperMatches) && pathMatchesTrack) {
-        return record;
-      }
-
-      if ((containerMatches || wrapperMatches) && !wrapperMatch) {
-        wrapperMatch = record;
-      }
-
-      if (pathMatchesTrack && !trackMatch) {
-        trackMatch = record;
-      }
+      if (!isUsableWaveCandidate(wave, host) || typeof wave.getWrapper !== 'function' ||
+          wave.getWrapper()?.getRootNode()?.host !== host) continue;
+      if (match) return null;
+      match = record;
     }
-
-    if (wrapperMatch || trackMatch) {
-      return wrapperMatch || trackMatch;
-    }
-
-    const broader = findWaveCandidate(host);
-    return broader && broader.candidate ? broader.candidate : null;
+    return match;
   }
 
   function getVisibleWaveHosts() {
@@ -3957,24 +3893,19 @@ export function initMagnifierBridge() {
       return null;
     }
 
-    const seen = new Set();
-    const orderedHosts = [host, ...getVisibleWaveHosts().filter((candidate) => candidate !== host)];
-    const waves = [];
-
-    for (const candidateHost of orderedHosts) {
+    const anchor = findExactWaveCandidate(host);
+    if (!anchor) return null;
+    const seen = new Set([anchor.value]);
+    const waves = [anchor.value];
+    for (const candidateHost of getVisibleWaveHosts()) {
+      if (candidateHost === host) continue;
       const record = findExactWaveCandidate(candidateHost);
-      const wave = record ? record.value : null;
-      if (!wave || typeof wave !== 'object' || seen.has(wave)) {
-        continue;
-      }
-
+      const wave = record?.value;
+      if (!wave || seen.has(wave)) continue;
       seen.add(wave);
       waves.push(wave);
     }
 
-    if (!waves.length) {
-      return null;
-    }
 
     return {
       host,
@@ -4011,25 +3942,6 @@ export function initMagnifierBridge() {
     return slider instanceof HTMLElement ? slider : null;
   }
 
-  function getZoomValueCallback(slider) {
-    if (!(slider instanceof HTMLElement)) {
-      return null;
-    }
-
-    let node = getReactFiber(slider);
-    let depth = 0;
-    while (node && typeof node === 'object' && depth < 40) {
-      const props = safe(() => node.memoizedProps, null);
-      if (props && typeof props === 'object' && typeof props.onValueChange === 'function') {
-        return props.onValueChange;
-      }
-
-      node = safe(() => node.return, null);
-      depth += 1;
-    }
-
-    return null;
-  }
 
   function getSliderNumericProp(slider, propName, fallbackValue) {
     if (!(slider instanceof HTMLElement)) {
@@ -4222,6 +4134,7 @@ export function initMagnifierBridge() {
       track,
       trackId,
       reviewActionId: bindings.reviewActionId,
+      isCurrent: bindings.isCurrent,
       min: getSliderNumericProp(slider, 'min', Number(slider.getAttribute('aria-valuemin')) || WAVEFORM_SCALE_DEFAULT_MIN),
       max: Math.max(
         Number(waveformScaleState.max) || 1000,
@@ -4252,6 +4165,7 @@ export function initMagnifierBridge() {
     if (!bindings || bindings.reviewActionId !== control.reviewActionId) {
       return { ok: false, reason: 'stale-task' };
     }
+    if (!control.isCurrent()) return { ok: false, reason: 'stale-source' };
     const lane = bindings.tracks.find(candidate => candidate.id === control.trackId);
     if (!lane || typeof lane.adjustVerticalZoom !== 'function') {
       return { ok: false, reason: 'missing-control' };
@@ -4485,6 +4399,7 @@ export function initMagnifierBridge() {
     if (!bindings || !reviewActionId || bindings.reviewActionId !== reviewActionId) {
       return { ok: false, reason: 'stale-task' };
     }
+    if (!bindings.isCurrent()) return { ok: false, reason: 'stale-source' };
     const numericMax = Number(max);
     if (Number.isFinite(numericMax) && numericMax > WAVEFORM_SCALE_DEFAULT_MAX) {
       waveformScaleState.max = numericMax;
@@ -4502,19 +4417,51 @@ export function initMagnifierBridge() {
       return { ok: false, reason: 'missing-control' };
     }
 
-    const result = setWaveformScaleValue(control, value);
-    if (!result.ok) return result;
-    const deadline = Date.now() + 400;
-    do {
+    const { promise, resolve } = Promise.withResolvers();
+    let unsubscribe = null;
+    let timer = null;
+    let settled = false;
+    let result = null;
+    const finish = value => {
+      if (settled) return;
+      settled = true;
+      unsubscribe?.();
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener(TEARDOWN_EVENT, teardown, true);
+      resolve(value);
+    };
+    const teardown = () => finish({ ok: false, reason: 'stale-task' });
+    const inspect = () => {
       const current = readBabelTrackBindings();
-      if (current?.reviewActionId !== reviewActionId) return { ok: false, reason: 'stale-task' };
-      const lane = current.tracks.find(track => track.id === trackId);
-      if (lane && Math.abs(lane.verticalZoom - result.target) < 0.001) {
-        return { ...result, current: lane.verticalZoom };
+      if (current?.reviewActionId !== reviewActionId) {
+        finish({ ok: false, reason: 'stale-task' });
+        return;
       }
-      await sleep(16);
-    } while (Date.now() < deadline);
-    return { ok: false, reason: 'scale-unsettled', trackId };
+      if (!bindings.isCurrent()) {
+        finish({ ok: false, reason: 'stale-source' });
+        return;
+      }
+      const lane = current.tracks.find(track => track.id === trackId);
+      if (result?.ok && lane && Math.abs(lane.verticalZoom - result.target) < 0.001) {
+        finish({ ...result, current: lane.verticalZoom });
+      }
+    };
+    try {
+      unsubscribe = subscribeBabelEditorCommits(inspect);
+    } catch (error) {
+      finish({ ok: false, reason: 'native-commit-subscription-failed', message: String(error) });
+      return promise;
+    }
+    window.addEventListener(TEARDOWN_EVENT, teardown, true);
+    timer = window.setTimeout(() => finish({ ok: false, reason: 'scale-unsettled', trackId }), 400);
+    try {
+      result = setWaveformScaleValue(control, value);
+      if (!result.ok) finish(result);
+      else inspect();
+    } catch (error) {
+      finish({ ok: false, reason: 'native-track-control-failed', message: String(error) });
+    }
+    return promise;
   }
 
   function waitForZoomReady(timeoutMs) {
@@ -4611,13 +4558,13 @@ export function initMagnifierBridge() {
     }
 
     const target = clamp(numeric, min, max);
-    const callback = getZoomValueCallback(slider);
-    if (!callback) {
-      return { ok: false, reason: 'missing-onValueChange' };
+    const bindings = readBabelPlaybackBindings();
+    if (!bindings?.isCurrent() || typeof bindings.setZoom !== 'function') {
+      return { ok: false, reason: 'native-zoom-control-unavailable' };
     }
 
     try {
-      callback([target]);
+      bindings.setZoom([target]);
     } catch (error) {
       return { ok: false, reason: 'zoom-callback-failed', message: String(error) };
     }
@@ -4625,13 +4572,14 @@ export function initMagnifierBridge() {
     return {
       ok: true,
       target,
-      current: Number(slider.getAttribute('aria-valuenow')) || null
+      current: bindings.zoomValue
     };
   }
 
   async function startLoop(hostMarker, start, end) {
-    const reviewActionId = readBabelPlaybackBindings()?.reviewActionId;
-    if (!reviewActionId) return { ok: false, reason: 'missing-task' };
+    const playback = readBabelPlaybackBindings();
+    const reviewActionId = playback?.reviewActionId;
+    if (!reviewActionId || !playback.isCurrent()) return { ok: false, reason: 'missing-task' };
     const audioVariantKey = readAudioEnhancementState()?.variantKey || '';
     const startSeconds = Number(start);
     const endSeconds = Number(end);
@@ -4661,6 +4609,10 @@ export function initMagnifierBridge() {
           cancel('task-changed');
           return;
         }
+        if (!playback.isCurrent()) {
+          cancel('membership-changed');
+          return;
+        }
         if ((readAudioEnhancementState()?.variantKey || '') !== audioVariantKey) {
           cancel('source-changed');
           return;
@@ -4674,6 +4626,7 @@ export function initMagnifierBridge() {
       }
     };
     const restart = async () => {
+      if (!playback.isCurrent()) { cancel('membership-changed'); return; }
       if (!active() || loop.restarting) return;
       loop.restarting = true;
       try {

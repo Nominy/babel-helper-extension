@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
-async function loadEntry(entryPoint) {
-  const result = await build({ entryPoints: [entryPoint], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
+async function loadEntry(entryPoint, plugins = []) {
+  const result = await build({ entryPoints: [entryPoint], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent', plugins });
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`);
 }
 
@@ -15,6 +15,15 @@ const { registerSegmentTranscription } = await loadEntry('src/features/segment-t
 
 const { registerAutoSegmentation } = await loadEntry('src/features/auto-segmentation.ts');
 const { registerTimelineEdgeAdjustment } = await loadEntry('src/features/timeline-edge-adjustment.ts');
+const committedTimeline = await loadEntry('src/site/timeline.ts', [{
+  name: 'committed-timeline-bindings', setup(build) {
+    build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'timeline' }));
+    build.onLoad({ filter: /.*/, namespace: 'timeline' }, () => ({ contents: `
+      export const readBabelPlaybackBindings = () => globalThis.timelineFixture.playback;
+      export const readBabelTrackBindings = () => globalThis.timelineFixture.controls;
+    ` }));
+  }
+}]);
 class Section {
   constructor(annotationId, speakerKey, startSeconds, endSeconds) {
     this.isConnected = true;
@@ -163,4 +172,40 @@ test('Alt-click timing response cannot move a boundary after task navigation', a
     await helper.adjustNearestTimelineSegmentEdgeFromAltClick({ container }, { clientX: 20 }),
     { ok: false, reason: 'stale-task' }
   );
+});
+
+test('timeline uses committed recording and wrapper ownership instead of stale ancestor registries', t => {
+  class Element {
+    constructor(root = null) { this.root = root; this.isConnected = true; }
+    getRootNode() { return this.root; }
+  }
+  class Root { constructor(host) { this.host = host; } }
+  const host = new Element(), otherHost = new Element();
+  const root = new Root(host), otherRoot = new Root(otherHost);
+  const container = new Element(root), otherContainer = new Element(otherRoot);
+  const wave = { getWrapper: () => new Element(root) };
+  const otherWave = { getWrapper: () => new Element(otherRoot) };
+  const playback = { recordingTracks: [{ id: 'one', label: 'Speaker 1' }, { id: 'two', label: 'Speaker 2' }],
+    waveTracks: [{ trackId: 'one', wave }, { trackId: 'two', wave: otherWave }], isCurrent: () => true };
+  const controls = { tracks: [{ id: 'one', label: 'Speaker 1', collapsed: true }, { id: 'two', label: 'Speaker 2', collapsed: false }] };
+  for (const [name, value] of Object.entries({ HTMLElement: Element, ShadowRoot: Root, timelineFixture: { playback, controls } })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : delete globalThis[name]);
+  }
+  const timeline = committedTimeline.createTimelineSiteApi({ state: {} });
+  assert.equal(timeline.getWaveformEntryForContainer(container).wavesurfer, wave);
+  assert.equal(timeline.getWaveformEntryForContainer(otherContainer).wavesurfer, otherWave);
+  assert.equal(timeline.getSpeakerKeyForContainer(container), 'Speaker 1');
+  assert.equal(timeline.isAutoInsertLaneSemanticallyVisible({ trackLabel: 'Speaker 1' }), false);
+  assert.equal(timeline.isAutoInsertLaneSemanticallyVisible({ trackLabel: 'Speaker 2' }), true);
+  playback.waveTracks = [{ trackId: 'one', wave: otherWave }];
+  assert.equal(timeline.getWaveformEntryForContainer(container), null, 'an ID match cannot cross to another host');
+  playback.waveTracks = [{ trackId: 'retired-recording', wave }];
+  assert.equal(timeline.getWaveformEntryForContainer(container), null, 'a wrapper match cannot admit a retired recording');
+  playback.waveTracks = [{ trackId: 'one', wave }, { trackId: 'two', wave }];
+  assert.equal(timeline.getWaveformEntryForContainer(container), null, 'ambiguous lane ownership must not choose the first match');
+  playback.waveTracks = [{ trackId: 'one', wave }];
+  playback.isCurrent = () => false;
+  assert.equal(timeline.getWaveformEntryForContainer(container), null, 'a retired same-task membership cannot drive timeline gestures');
 });

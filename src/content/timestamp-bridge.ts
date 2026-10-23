@@ -1,7 +1,7 @@
 // @ts-nocheck
-import { readBabelTranscriptBindings, subscribeBabelEditorCommits, flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
+import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits, flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
 import { parseTimeValue } from '../hooks/parsing';
-import { invokeNativeSameLaneMerge } from './native-merge-policy';
+import { invokeNativeSameLaneMerge, readSameLaneMerge } from './native-merge-policy';
 
 export function initTimestampBridge() {
   const REQUEST_EVENT = 'babel-helper-timestamp-request';
@@ -11,6 +11,7 @@ export function initTimestampBridge() {
   window.__babelHelperTimestampBridge?.dispose();
   let disposed = false;
   const routeKey = () => `${location.pathname}${location.search}`;
+  const sameRoot = (a, b) => a && b && (a === b || a.alternate === b || b.alternate === a);
   const timeText = value => Number.isFinite(value)
     ? `${String(Math.floor(value / 60)).padStart(2, '0')}:${(value % 60).toFixed(2).padStart(5, '0')}` : '';
   const turns = binding => binding.annotations.filter(turn => turn.type === 'transcription')
@@ -72,6 +73,29 @@ export function initTimestampBridge() {
     if (!binding) return { error: failure(context.backend, 'stale-task') };
     const selectionError = validateSelection(context, binding);
     if (selectionError) return { error: selectionError };
+    if (context.requiresUnlocked && (binding.transcript?.lockSegments || binding.panel?.lockSegments)) {
+      return { error: failure(context.backend, 'segments-locked') };
+    }
+    for (const source of context.sources || []) {
+      const turn = binding.annotations.find(item => item.id === source.id);
+      if (!turn || turn.type !== source.type || turn.processedRecordingId !== source.processedRecordingId ||
+          turn.startTimeInSeconds !== source.startTimeInSeconds || turn.endTimeInSeconds !== source.endTimeInSeconds ||
+          (turn.content ?? '') !== source.text ||
+          (binding.pendingTextById?.[source.id] !== undefined && binding.pendingTextById[source.id] !== source.text)) {
+        return { error: failure(context.backend, 'stale-transcript') };
+      }
+    }
+    if (context.merge) {
+      const pair = readSameLaneMerge(binding, context.merge.id, context.merge.direction);
+      if (pair.reason) return { error: failure(context.backend, pair.reason) };
+      if (pair.neighbor.id !== context.merge.neighborId) return { error: failure(context.backend, 'stale-transcript') };
+    }
+    if (context.createTrackId !== undefined && !binding.tracks.some(track => track.id === context.createTrackId)) {
+      return { error: failure(context.backend, 'stale-transcript') };
+    }
+    if (context.createAnnotationId !== undefined && binding.annotations.some(turn => turn.id === context.createAnnotationId)) {
+      return { error: failure(context.backend, 'duplicate-annotation') };
+    }
     if ((context.guarded && !matchesExpectedHistory(binding, context.payload)) ||
         ((context.guarded || context.payload?.selectionTarget !== undefined) &&
           Object.keys(binding.pendingTextById || {}).length)) {
@@ -118,9 +142,9 @@ export function initTimestampBridge() {
   }
 
   function begin(payload, backend, execution) {
-    const binding = readBabelTranscriptBindings();
-    if (!binding || disposed) return { error: failure(backend, 'binding-not-found') };
-    if (binding.readOnly) return { error: failure(backend, 'read-only') };
+    const binding = readBabelTranscriptBindings(), root = findBabelEditorFiber();
+    if (!root || !binding || disposed) return { error: failure(backend, 'binding-not-found') };
+    if (binding.readOnly || binding.panel?.readOnly || binding.transcript?.readOnly) return { error: failure(backend, 'read-only') };
     const taskId = payload?.expectedReviewActionId || payload?.reviewActionId || payload?.rowIdentity?.reviewActionId;
     if ((taskId && taskId !== binding.reviewActionId) || (payload?.routeKey && payload.routeKey !== routeKey())) {
       return { error: failure(backend, 'stale-task') };
@@ -129,16 +153,17 @@ export function initTimestampBridge() {
     if (guarded && (!matchesExpectedHistory(binding, payload) || Object.keys(binding.pendingTextById || {}).length)) {
       return { error: failure(backend, 'history-conflict') };
     }
-    const context = { binding, taskId: binding.reviewActionId, route: routeKey(), backend, guarded, payload, execution,
+    const context = { binding, root, href: location.href, taskId: binding.reviewActionId, route: routeKey(), backend, guarded, payload, execution,
       deadline: Date.now() + 1600 };
     const selectionError = validateSelection(context, binding);
     return selectionError ? { error: selectionError } : context;
   }
 
   function current(context) {
-    const binding = readBabelTranscriptBindings();
-    return !disposed && routeKey() === context.route && binding?.reviewActionId === context.taskId && !binding.readOnly
-      ? binding : null;
+    const binding = readBabelTranscriptBindings(), root = findBabelEditorFiber();
+    return !disposed && sameRoot(root, context.root) && location.href === context.href &&
+      routeKey() === context.route && binding?.reviewActionId === context.taskId &&
+      !binding.readOnly && !binding.panel?.readOnly && !binding.transcript?.readOnly ? binding : null;
   }
 
   function settle(context, predicate, command = null) {
@@ -220,8 +245,12 @@ export function initTimestampBridge() {
 
   async function flushEdits(context, annotations) {
     const expected = annotations.map(turn => ({
-      id: turn.id, committedText: turn.content ?? '', text: context.binding.pendingTextById?.[turn.id] ?? turn.content ?? ''
+      id: turn.id, type: turn.type, processedRecordingId: turn.processedRecordingId,
+      startTimeInSeconds: turn.startTimeInSeconds, endTimeInSeconds: turn.endTimeInSeconds,
+      committedText: turn.content ?? '', text: context.binding.pendingTextById?.[turn.id] ?? turn.content ?? ''
     }));
+    context.sources = expected;
+    if (!current(context)) return failure(context.backend, 'stale-task');
     if (!flushBabelClassicInputs()) return failure(context.backend, 'native-input-pending');
     let changed = false;
     const result = await settle(context, latest => {
@@ -230,12 +259,14 @@ export function initTimestampBridge() {
       for (const turn of expected) {
         const annotation = byId.get(turn.id);
         const pending = latest.pendingTextById?.[turn.id];
-        if (!annotation || (pending !== undefined && pending !== turn.text) ||
-            (annotation.content !== turn.committedText && annotation.content !== turn.text)) {
+        if (!annotation || annotation.type !== turn.type || annotation.processedRecordingId !== turn.processedRecordingId ||
+            annotation.startTimeInSeconds !== turn.startTimeInSeconds || annotation.endTimeInSeconds !== turn.endTimeInSeconds ||
+            (pending !== undefined && pending !== turn.text) ||
+            ((annotation.content ?? '') !== turn.committedText && (annotation.content ?? '') !== turn.text)) {
           changed = true;
           return true;
         }
-        if (annotation.content !== turn.text) committed = false;
+        if ((annotation.content ?? '') !== turn.text) committed = false;
       }
       return committed;
     });
@@ -255,12 +286,16 @@ export function initTimestampBridge() {
     const backend = 'page-react-create-annotation';
     const context = begin(payload, backend, execution);
     if (context.error) return context.error;
+    context.requiresUnlocked = true;
+    if (context.binding.transcript?.lockSegments || context.binding.panel?.lockSegments) return failure(backend, 'segments-locked');
     const start = Number(payload?.startSeconds), end = Number(payload?.endSeconds);
     const trackId = payload?.processedRecordingId;
     if (!context.binding.tracks.some(track => track.id === trackId) || !Number.isFinite(start) ||
         !Number.isFinite(end) || start < 0 || end <= start) return failure(backend, 'invalid-segment');
     const annotationId = payload?.annotationId || crypto.randomUUID();
     if (context.binding.annotations.some(turn => turn.id === annotationId)) return failure(backend, 'duplicate-annotation');
+    context.createTrackId = trackId;
+    context.createAnnotationId = annotationId;
     if (typeof context.binding.panel.onCreateAnnotation !== 'function') return failure(backend, 'binding-not-found');
     // A fresh Classic draft is a separate native history command. Commit it
     // before creation so verification cannot mistake it for a competing edit
@@ -285,7 +320,8 @@ export function initTimestampBridge() {
     const turn = resolveTurn(context.binding, payload);
     if (!turn) return failure(backend, 'row-not-found');
     context.selectionTurn = turn;
-    if (context.binding.transcript?.lockSegments) return failure(backend, 'segments-locked');
+    context.requiresUnlocked = true;
+    if (context.binding.transcript?.lockSegments || context.binding.panel?.lockSegments) return failure(backend, 'segments-locked');
     const flushed = await flushEdits(context, [turn]);
     if (flushed) return flushed;
     const binding = current(context);
@@ -306,10 +342,12 @@ export function initTimestampBridge() {
     const direction = payload?.direction === 'below' ? 'below' : 'above';
     const turn = resolveTurn(context.binding, payload);
     if (!turn) return failure(backend, 'row-not-found');
-    if (context.binding.transcript?.lockSegments) return failure(backend, 'segments-locked');
+    context.requiresUnlocked = true;
+    if (context.binding.transcript?.lockSegments || context.binding.panel?.lockSegments) return failure(backend, 'segments-locked');
     const lane = turns(context.binding).filter(item => item.processedRecordingId === turn.processedRecordingId);
     const adjacent = lane[lane.findIndex(item => item.id === turn.id) + (direction === 'below' ? 1 : -1)];
     if (!adjacent) return failure(backend, 'merge-disabled');
+    context.merge = { id: turn.id, direction, neighborId: adjacent.id };
     const flushed = await flushEdits(context, [turn, adjacent]);
     if (flushed) return flushed;
     const binding = current(context);
@@ -367,6 +405,7 @@ export function initTimestampBridge() {
     if (context.error) return context.error;
     const turn = resolveTurn(context.binding, payload);
     if (!turn) return failure(backend, 'row-not-found');
+    context.requiresUnlocked = true;
     context.selectionTurn = turn;
     const expectedTrack = payload?.processedRecordingId || payload?.rowIdentity?.processedRecordingId;
     const expectedStart = payload?.startSeconds ?? payload?.rowIdentity?.startSeconds;
@@ -376,7 +415,7 @@ export function initTimestampBridge() {
         (expectedEnd !== undefined && turn.endTimeInSeconds !== expectedEnd)) {
       return failure(backend, 'stale-transcript');
     }
-    if (context.binding.transcript?.lockSegments) return failure(backend, 'segments-locked');
+    if (context.binding.transcript?.lockSegments || context.binding.panel?.lockSegments) return failure(backend, 'segments-locked');
     if (!Number.isFinite(turn.startTimeInSeconds) || !Number.isFinite(turn.endTimeInSeconds) ||
         time <= turn.startTimeInSeconds + 0.1 || time >= turn.endTimeInSeconds - 0.1) {
       return failure(backend, 'split-out-of-range');
@@ -397,7 +436,7 @@ export function initTimestampBridge() {
       return failure(backend, 'stale-transcript');
     }
     if (typeof binding.controller?.split !== 'function') return failure(backend, 'binding-not-found');
-    const command = invokeNativeCommand(context, latest => latest.controller.split(turn.id, time, texts));
+    const command = invokeNativeCommand(context, latest => latest.controller.split(turn.id, time, texts, payload.sourceText));
     if (command.error) return command.error;
     const ids = command.value;
     if (!Array.isArray(ids) || ids.length !== 2 ||
@@ -456,6 +495,7 @@ export function initTimestampBridge() {
     setBoundaryTime, splitSegmentAtTime, undoTranscript, flushTranscript })) {
     nativeService[name] = async payload => {
       const before = readBabelTranscriptBindings();
+      const beforeRoot = findBabelEditorFiber();
       const execution = { receipt: null };
       const previousHistoryRevision = before?.history?.undoStack.length ?? null;
       const previousHistoryToken = historyToken(before);
@@ -463,7 +503,7 @@ export function initTimestampBridge() {
       try { result = await operation(payload, execution); }
       catch (error) { result = { ok: false, reason: 'apply-threw', message: String(error) }; }
       const after = readBabelTranscriptBindings();
-      const sameTask = before && after?.reviewActionId === before.reviewActionId;
+      const sameTask = before && after?.reviewActionId === before.reviewActionId && sameRoot(findBabelEditorFiber(), beforeRoot);
       const receipt = execution.receipt || { previousHistoryRevision, previousHistoryToken,
         historyRevision: sameTask ? after.history?.undoStack.length ?? null : null,
         historyToken: sameTask ? historyToken(after) : null };

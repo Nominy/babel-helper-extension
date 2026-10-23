@@ -206,11 +206,11 @@ function changedAnnotation(annotation: BabelNativeAnnotation, content: string | 
   if (metadata !== undefined && metadata !== null && (typeof metadata !== 'object' || Array.isArray(metadata))) {
     throw new Error('native-find-replace-metadata-unsupported');
   }
-  return { ...annotation, content, metadata: { ...metadata, lowConfidenceResolved: true }, updatedAt };
+  return { ...annotation, content, updatedAt };
 }
 
-/** All validation completes before native confidence/history/writer mutation.
- * The native writer, not a raw setter, owns region sync and save/dirty state. */
+/** All validation completes before native history/writer mutation.
+ * Like native onChangeText, text replacement does not acknowledge confidence. */
 function commitChanges(context: ReplacementContext, owned: ReplacementSession, changes: ReplacementChange[],
   receipt: RecoveryReceipt | null): void {
   const before = new Map<string, BabelNativeAnnotation>(), after = new Map<string, BabelNativeAnnotation>();
@@ -225,7 +225,6 @@ function commitChanges(context: ReplacementContext, owned: ReplacementSession, c
     after.set(change.id, changedAnnotation(annotation, change.after, updatedAt));
   }
   const capability = resolveNativeAnnotationTransaction(context.root, context.binding);
-  for (const id of after.keys()) capability.clearSegment(id);
   capability.execute({
     do() {
       capability.writeAnnotations((annotations: BabelNativeAnnotation[]) => annotations.map(annotation => after.get(annotation.id) || annotation));

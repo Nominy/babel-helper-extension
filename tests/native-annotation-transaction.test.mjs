@@ -10,7 +10,7 @@ const hooks = entries => entries.reduceRight((next, memoizedState) => ({ memoize
 function fixture() {
   let annotations = [{ id: 'one', content: 'before' }];
   const initial = annotations;
-  const commands = [], cleared = [];
+  const commands = [];
   const history = { executeAndPush(command) { command.do(); commands.push(command); } };
   const execute = command => history.executeAndPush(command);
   const writer = update => {
@@ -19,31 +19,27 @@ function fixture() {
       annotations = "function" == typeof update ? update(annotations) : update;
     }
   };
-  const confidence = { clearSegment(id) { cleared.push(id); } };
   const makeMerge = () => (id, direction) => ({
     content: direction === "above" ? 'previous current' : 'current next',
-    start: Math.min(1, 2), end: Math.max(3, 4), lowConfidenceResolved: true, undo: () => {}
+    start: Math.min(1, 2), end: Math.max(3, 4), lowConfidenceResolved: true, do: () => {}, undo: () => {}
   });
   const merge = makeMerge();
   const retainedWrapper = () => { throw new Error('The old panel callback must never choose or execute the transaction'); };
-  const currentWrapper = (id, direction) => { confidence.clearSegment(id); merge(id, direction); };
-  const controller = { mergeUp(id) { currentWrapper(id, 'above'); } };
-  const dependencies = [currentWrapper];
-  const entries = [[currentWrapper, [confidence, merge]], [merge, [initial, execute, writer]],
-    [execute, [history]], [controller, dependencies]];
+  const controller = { editTurn() {}, updateText() {}, split() {}, remove() {}, mergeUp(id) { merge(id, 'above'); } };
+  const dependencies = [controller.editTurn, controller.updateText, merge, controller.split, controller.remove];
+  const entries = [[merge, [initial, execute, writer]], [execute, [history]], [controller, dependencies]];
   const alternate = { memoizedState: hooks([[() => {}, []]]) };
   const current = { alternate, memoizedState: hooks(entries) };
   alternate.alternate = current;
   const binding = { annotations: initial, panel: { onMergeAnnotations: retainedWrapper }, controller, history };
-  return { current, binding, commands, cleared, entries, dependencies, makeMerge, confidence, execute, writer,
+  return { current, binding, commands, entries, dependencies, makeMerge, merge, execute, writer,
     refresh() { current.memoizedState = hooks(entries); }, annotations: () => annotations };
 }
 
-test('a panel callback older than both render slots cannot block a current native transaction or Undo', () => {
+test('direct native merge dependencies authorize a current transaction and Undo despite an obsolete panel callback', () => {
   const f = fixture();
   const capability = resolveNativeAnnotationTransaction(f.current, f.binding);
   const before = f.annotations();
-  capability.clearSegment('one');
   capability.execute({
     do() { capability.writeAnnotations(rows => rows.map(row => ({ ...row, content: 'after' }))); },
     undo() { capability.writeAnnotations(before); }
@@ -63,17 +59,27 @@ for (const drift of ['annotations', 'history', 'foreign-controller', 'alternate-
       f.current.alternate.memoizedState = f.current.memoizedState;
       f.current.memoizedState = null;
     }
-    if (drift === 'raw-setter') f.entries[1][1][2] = () => { throw new Error('raw setter'); };
+    if (drift === 'raw-setter') f.entries[0][1][2] = () => { throw new Error('raw setter'); };
     if (drift === 'ambiguous-command') {
-      const merge = f.makeMerge(), confidence = f.confidence;
-      const wrapper = (id, direction) => { confidence.clearSegment(id); merge(id, direction); };
-      f.dependencies.push(wrapper);
-      f.entries.push([wrapper, [confidence, merge]], [merge, [f.binding.annotations, f.execute, f.writer]]);
+      const merge = f.makeMerge();
+      f.dependencies.push(merge);
+      f.entries.push([merge, [f.binding.annotations, f.execute, f.writer]]);
       f.refresh();
     }
     assert.throws(() => resolveNativeAnnotationTransaction(f.current, f.binding));
     assert.deepEqual(f.annotations(), [{ id: 'one', content: 'before' }]);
     assert.equal(f.commands.length, 0);
-    assert.deepEqual(f.cleared, []);
   });
 }
+
+test('a legacy wrapper cannot authorize an otherwise valid merge command', () => {
+  const f = fixture();
+  const confidence = { clearSegment() { assert.fail('retired confidence callback must not run'); } };
+  const wrapper = (id, direction) => { confidence.clearSegment(id); f.merge(id, direction); };
+  f.dependencies.splice(0, f.dependencies.length, wrapper);
+  f.entries.push([wrapper, [confidence, f.merge]]);
+  f.refresh();
+  assert.throws(() => resolveNativeAnnotationTransaction(f.current, f.binding));
+  assert.equal(f.commands.length, 0);
+  assert.deepEqual(f.annotations(), [{ id: 'one', content: 'before' }]);
+});

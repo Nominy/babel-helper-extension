@@ -14,12 +14,10 @@ function source(callback) {
 }
 
 /**
- * Read the current controller's unique native merge dependency chain. A cached
- * panel may retain onMergeAnnotations longer than BOTH React render slots, so
- * panel callback identity must not select a native writer or history owner.
- *
- * No hook indices, old-render callbacks, cached capabilities or raw setters.
- * Callers recheck task/access/source immediately before executing this command.
+ * The current controller directly owns the native directional merge command.
+ * Its dependencies identify the authoritative annotations, history and region
+ * writer; a retained panel callback cannot select an old render's capability.
+ * Callers recheck task/access/source immediately before executing the command.
  */
 export function resolveNativeAnnotationTransaction(editor, binding) {
   const dependencies = currentMemoDependencies(editor, binding.controller);
@@ -27,11 +25,7 @@ export function resolveNativeAnnotationTransaction(editor, binding) {
     throw new Error('native-annotation-controller-unsupported');
   }
   let candidate = null;
-  for (const wrapper of dependencies) {
-    if (typeof wrapper !== 'function' || !/\.clearSegment\(/.test(source(wrapper))) continue;
-    const wrapperDeps = currentMemoDependencies(editor, wrapper);
-    if (wrapperDeps?.length !== 2 || typeof wrapperDeps[0]?.clearSegment !== 'function') continue;
-    const nativeMerge = wrapperDeps[1];
+  for (const nativeMerge of dependencies) {
     const mergeSource = source(nativeMerge);
     // Text/track/time changes and splits are other controller dependencies.
     // Require the observed native two-argument directional union command.
@@ -45,13 +39,13 @@ export function resolveNativeAnnotationTransaction(editor, binding) {
       throw new Error('native-annotation-command-unsupported');
     }
     if (candidate) {
-      if (candidate.nativeMerge === nativeMerge && candidate.confidence === wrapperDeps[0]) continue;
+      if (candidate.nativeMerge === nativeMerge) continue;
       throw new Error('native-annotation-command-ambiguous');
     }
-    candidate = { nativeMerge, confidence: wrapperDeps[0], execute: deps[1], writeAnnotations: deps[2] };
+    candidate = { nativeMerge, execute: deps[1], writeAnnotations: deps[2] };
   }
   if (!candidate) throw new Error('native-annotation-command-unsupported');
-  const { execute, writeAnnotations, confidence } = candidate;
+  const { execute, writeAnnotations } = candidate;
   const historyDeps = currentMemoDependencies(editor, execute);
   if (typeof binding.history?.executeAndPush !== 'function' ||
       !/\.executeAndPush\(/.test(source(execute)) || !historyDeps?.some(value =>
@@ -62,5 +56,5 @@ export function resolveNativeAnnotationTransaction(editor, binding) {
       !/["']function["']\s*==\s*typeof/.test(source(writeAnnotations))) {
     throw new Error('native-annotation-region-writer-unsupported');
   }
-  return { execute, writeAnnotations, clearSegment: confidence.clearSegment.bind(confidence) };
+  return { execute, writeAnnotations };
 }

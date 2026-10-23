@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
 import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 async function load(entry) {
   const result = await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
@@ -57,21 +58,6 @@ test('word subscriptions notify only changed snapshots, including backwards seek
   releases.forEach(release => release());
   clock.update(10);
   assert.deepEqual(calls, expected);
-});
-
-
-test('unchanged active highlighting does not rewrite every region style', () => {
-  let writes = 0;
-  const regions = Array.from({ length: 500 }, (_, index) => {
-    let filter = '';
-    return { id: String(index), start: index, end: index + 1, element: { style: { get filter() { return filter; }, set filter(value) { writes++; filter = value; } } } };
-  });
-  const plugin = { ...emitter(), regions };
-  algorithms.highlightRegion(plugin, '200');
-  for (let index = 0; index < 100; index++) algorithms.highlightRegion(plugin, '200');
-  assert.equal(writes, 1);
-  algorithms.highlightRegion(plugin, '201');
-  assert.equal(writes, 3);
 });
 
 
@@ -158,7 +144,7 @@ test('auto-center uses one clamped write with the captured renderer final positi
   const source = ts.createSourceFile('renderer.js', `(${original})`, ts.ScriptTarget.Latest, true);
   let method;
   const visit = node => {
-    if (ts.isClassDeclaration(node) && node.name?.text === 'b') method = node.members.find(member => member.name?.getText(source) === 'scrollIntoView');
+    if (ts.isMethodDeclaration(node) && node.name?.getText(source) === 'scrollIntoView') method = node;
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -198,31 +184,30 @@ test('late installation fails closed and teardown never overwrites a newer push 
   assert.equal(windowRef.webpackChunk_N_E.push, newer);
 });
 
-function capturedFunctions(optimized, names, bindings) {
-  const source = ts.createSourceFile('editor.js', `(${nativeFactorySource(59327)})`, ts.ScriptTarget.Latest, true);
-  const declarations = [];
-  const visit = node => {
-    if (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) declarations.push(node.getText(source));
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  assert.equal(declarations.length, names.length);
+const editorCapture = nativeCapture();
+const transcriptNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasMembers(node, 'getLowConfidenceIndices', 'getAcknowledgedIndices') && editorCapture.hasProperties(node, 'history', 'ghost'));
+const rowNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasProperties(node, 'data-annotation-id', 'onDraftTag') && editorCapture.hasMembers(node, 'onActivate', 'onChangeText'));
+const copyNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasMembers(node, 'getSelection', 'createTreeWalker', 'clipboardData'));
+function capturedFunction(optimized, node, React, bindings = [], globals = {}) {
   let scopedJsx = jsx;
-  if (optimized && bindings.i) {
-    const adapter = createNativeEditorAdapter();
-    bindings = { ...bindings, i: adapter.adaptImport(bindings.i), r: adapter.adaptImport(jsx) };
-    scopedJsx = bindings.r;
+  if (React) {
+    if (optimized) {
+      const adapter = createNativeEditorAdapter();
+      React = adapter.adaptImport(React);
+      scopedJsx = adapter.adaptImport(jsx);
+    }
+    bindings = [...bindings,
+      [editorCapture.member(node, 'useState').expression, React],
+      [editorCapture.member(node, 'jsxs').expression, scopedJsx]
+    ];
   }
-  const functions = new Function(...Object.keys(bindings), `${declarations.join('\n')};return {${names.join(',')}};`)(...Object.values(bindings));
-  if (optimized && bindings.i) {
-    const original = functions[names[0]];
-    functions[names[0]] = props => {
-      let element = scopedJsx.jsx(original, props);
-      if (element.type === 'div' && element.props.className === 'babel-helper-native-turn') element = element.props.children;
-      return element.type(element.props);
-    };
-  }
-  return functions;
+  const original = editorCapture.evaluate(node, editorCapture.bindings(bindings), globals);
+  if (!optimized || !React) return original;
+  return props => {
+    let element = scopedJsx.jsx(original, props);
+    if (element.type === 'div' && element.props.className === 'babel-helper-native-turn') element = element.props.children;
+    return element.type(element.props);
+  };
 }
 const jsx = { jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) };
 function hookState() {
@@ -253,14 +238,17 @@ const transcriptPlayhead = new algorithms.NativeRenderPlayhead();
 function transcriptScenario(optimized) {
   const React = hookState(), NativeTurn = () => {}, NativeGhost = () => {};
   const copy = () => {};
-  const { ok: NativeTranscript } = capturedFunctions(optimized, ['ok', 'ow', 'or', 'aM', 'aD', 't2'], {
-    i: React, r: jsx, ob: NativeTurn, af: NativeGhost, ag: copy,
-    aw: { xv: { isText: node => typeof node.text === 'string' } }, oy: []
-  });
+  const serializeLeaf = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasMembers(node, 'isText') && editorCapture.hasProperties(node, 'kind', 'raw', 'name'));
+  const NativeTranscript = capturedFunction(optimized, transcriptNode, React, [
+    [editorCapture.jsxType(transcriptNode, 'turn', 'number', 'history'), NativeTurn],
+    [editorCapture.jsxType(transcriptNode, 'segment', 'showAsAdded'), NativeGhost],
+    [editorCapture.property(transcriptNode, 'onCopy'), copy],
+    [editorCapture.member(serializeLeaf, 'isText').expression.expression, { xv: { isText: node => typeof node.text === 'string' } }]
+  ]);
   const props = {
     turns: [{ id: 'late', content: 'late \t word', startTimeInSeconds: 3, endTimeInSeconds: 7 }, { id: 'early', content: 'first second', startTimeInSeconds: 0, endTimeInSeconds: 4 }],
     ghosts: [{ segmentInfo: { annotationId: 'deleted', startTimeInSeconds: 2 } }], ghostsAsAdded: false,
-    activeIds: new Set(['late']), editingId: 'early', tracks: [], vocabulary: [], tagOptions: [],
+    activeIds: new Set(['late']), editingId: 'early', tracks: [], vocabulary: { styleTags: new Set(), bracketTypes: [], tags: new Set() }, tagOptions: [],
     lintIssues: [{ annotationId: 'early', reason: 'one' }, { annotationId: 'late', reason: 'two' }, { annotationId: 'early', reason: 'three' }],
     machineWords: [{ word: 'overlap', start: 3, end: 4 }, { word: 'before', start: 0, end: 1 }, { word: 'last-end', start: 7, end: 7 }],
     lowConfidence: { getLowConfidenceIndices: () => [0, 1], getAcknowledgedIndices: () => [0] },
@@ -271,7 +259,7 @@ function transcriptScenario(optimized) {
     React.begin();
     const panel = NativeTranscript(props);
     assert.equal(panel.props.onCopy, copy);
-    assert.equal(panel.props.children[0].props.children, 'Read-only: edits are not saved');
+    assert.equal(panel.props.children[2], false);
     return panel.props.children[1].map(element => element.type === 'div' ? element.props.children : element);
   };
   return { props, render, NativeTurn };
@@ -289,7 +277,7 @@ test('native panel keeps rows mounted, current editing props, midpoint boundarie
   assert.equal(late.isEditing, false);
   assert.deepEqual(early.machineWords.map(word => word.word), ['overlap', 'before']);
   assert.deepEqual(late.machineWords.map(word => word.word), ['overlap']);
-  const snapshot = { value: [{ type: 'paragraph', children: [{ text: 'first second' }] }], undo: ['first'], redo: [] };
+  const snapshot = { value: [{ type: 'paragraph', children: [{ text: 'first second' }] }], history: { undos: [{ operations: ['first'] }], redos: [] } };
   early.history.save('early', snapshot);
   optimized.props.editingId = 'late';
   optimized.props.handlers = { onDeactivate() {} };
@@ -300,6 +288,13 @@ test('native panel keeps rows mounted, current editing props, midpoint boundarie
   assert.equal(nextLate.isEditing, true);
   assert.equal(nextEarly.history, early.history);
   assert.equal(nextEarly.history.restore('early', 'first second'), snapshot);
+  assert.equal(nextEarly.history.restore('early', 'first second').history, snapshot.history);
+  const commit = { id: 'early', content: 'first second' };
+  nextEarly.history.recordCommit('early', commit);
+  assert.equal(nextEarly.history.isOwnCommit('early', commit), true);
+  assert.equal(nextEarly.history.isOwnCommit('late', commit), false);
+  nextEarly.history.forgetCommits('early');
+  assert.equal(nextEarly.history.isOwnCommit('early', commit), false);
   assert.equal(nextLate.history.restore('late', 'first second'), null);
   assert.equal(nextEarly.history.restore('early', 'changed outside editor'), null);
   assert.equal(nextEarly.history.restore('early', 'first second'), null);
@@ -327,14 +322,23 @@ function elementOf(tree, type) {
 test('native row keeps local editing, draft suppression, history and current callbacks after optimization', () => {
   for (const optimized of [false, true]) {
     const React = hookState(), calls = [];
-    const { ob: NativeTurn } = capturedFunctions(optimized, ['ob', 'ox', 'ax', 'ap', 'av', 'oi'], {
-      i: React, r: jsx, np: { cn: (...values) => values.filter(Boolean).join(' ') },
-      on: () => [], aU: new Set(['draft-warning']), a4: () => false,
-      oo: 'timestamp', iW: { Z: 'play-icon' }, op: 'status', ry: 'diff', rf: 'text', a6: 'editor', ov: 'issues',
-    });
+    const playButton = editorCapture.one(node => ts.isObjectLiteralExpression(node) && node.properties.some(property => ts.isPropertyAssignment(property) && property.name.text === 'aria-label' && ts.isStringLiteral(property.initializer) && property.initializer.text === 'Play segment'), rowNode);
+    const icon = editorCapture.property(playButton, 'children').arguments[0];
+    const NativeTurn = capturedFunction(optimized, rowNode, React, [
+      [editorCapture.member(rowNode, 'cn').expression, { cn: (...values) => values.filter(Boolean).join(' ') }],
+      [editorCapture.jsxType(rowNode, 'turnId', 'field', 'start', 'end'), 'timestamp'],
+      [icon.expression, { Z: 'play-icon' }],
+      [editorCapture.jsxType(rowNode, 'issues', 'assertedReasons', 'hasLowConfidence'), 'status'],
+      [editorCapture.jsxType(rowNode, 'diffInfo', 'otherSideStatus'), 'diff'],
+      [editorCapture.jsxType(rowNode, 'onStartEdit', 'readOnly'), 'text'],
+      [editorCapture.jsxType(rowNode, 'history', 'initialSelection'), 'editor'],
+      [editorCapture.jsxType(rowNode, 'onKeepWord', 'onConfirmWarnings'), 'issues']
+    ], { document: { hasFocus: () => true } });
+    const reasonsNode = editorCapture.one(node => ts.isObjectLiteralExpression(node) && editorCapture.hasProperties(node, 'STYLE_TAG_EMPTY', 'DOUBLE_SPACES'));
+    const draftReason = editorCapture.evaluate(reasonsNode).STYLE_TAG_EMPTY;
     const history = { save() {}, restore() {} };
     const props = {
-      turn: { id: 'row', content: '[draft] text', startTimeInSeconds: 0, endTimeInSeconds: 1 },
+      turn: { id: 'row', content: '<soft></soft> text', startTimeInSeconds: 0, endTimeInSeconds: 1 },
       number: 1, handlers: {
         onDeactivate: id => calls.push(['deactivate', id]),
         onActivate: id => calls.push(['activate', id]),
@@ -342,10 +346,10 @@ test('native row keeps local editing, draft suppression, history and current cal
         onDelete: id => calls.push(['delete', id])
       },
       tracks: [], issues: [
-        { reason: 'draft-warning', severity: 'warning', highlights: [{ start: 0, end: 7 }] },
-        { reason: 'unrelated', severity: 'error', highlights: [{ start: 8, end: 12 }] }
+        { reason: draftReason, severity: 'warning', highlights: [{ start: 0, end: 13 }] },
+        { reason: 'unrelated', severity: 'error', highlights: [{ start: 14, end: 18 }] }
       ],
-      lowConfidenceWords: [], machineWords: [], playhead: new algorithms.NativeRenderPlayhead(),
+      lowConfidenceWords: [], machineWords: [], vocabulary: { styleTags: new Set(['soft']), bracketTypes: [], tags: new Set() }, tagOptions: [], playhead: new algorithms.NativeRenderPlayhead(),
       readOnly: true, localEdits: true, isEditing: true, highlightCjkSpaces: true, diffMap: null, lintVersion: 1, history
     };
     const render = () => { React.begin(); return NativeTurn(props); };
@@ -359,14 +363,15 @@ test('native row keeps local editing, draft suppression, history and current cal
     editor.onFocus();
     editor.onChange('local edit');
     assert.deepEqual(calls, [['activate', 'row'], ['change', 'row', 'local edit']]);
-    assert.equal(editor.onDeleteEmpty(), false);
-    editor.onDraftTag({ start: 0, end: 7, text: '[draft]' });
+    assert.equal(editor.onDeleteEmpty(), true, 'Local edits retain the native delete callback');
+    assert.deepEqual(calls.at(-1), ['delete', 'row']);
+    editor.onDraftTag({ start: 0, end: 13, text: '<soft></soft>' });
     tree = render();
     assert.deepEqual(elementOf(tree, 'issues').props.issues.map(issue => issue.reason), ['unrelated']);
-    assert.deepEqual(elementOf(tree, 'editor').props.lintSpans, [{ start: 8, end: 12, severity: 'error' }]);
+    assert.deepEqual(elementOf(tree, 'editor').props.lintSpans, [{ start: 14, end: 18, severity: 'error' }]);
     elementOf(tree, 'editor').props.onDraftTag(null);
     tree = render();
-    assert.deepEqual(elementOf(tree, 'issues').props.issues.map(issue => issue.reason), ['draft-warning', 'unrelated']);
+    assert.deepEqual(elementOf(tree, 'issues').props.issues.map(issue => issue.reason), [draftReason, 'unrelated']);
     props.handlers = { ...props.handlers, onChangeText: (id, text) => calls.push(['current-change', id, text]) };
     tree = render();
     elementOf(tree, 'editor').props.onChange('latest edit');
@@ -384,6 +389,42 @@ test('native row keeps local editing, draft suppression, history and current cal
   }
 });
 
+test('captured native Undo and Redo route locally before flushing to transcript history', () => {
+  const routeNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasProperties(node, 'stepTranscriptHistory'));
+  const calls = [], ownsCommit = () => true;
+  const transcriptHistory = {
+    dropTrailing: predicate => calls.push(['drop-trailing', predicate]),
+    undo: () => calls.push(['undo']), redo: () => calls.push(['redo'])
+  };
+  const nativeContext = capturedFunction(false, routeNode, null, [
+    [editorCapture.member(routeNode, 'getState').expression, { getState: () => transcriptHistory }],
+    [editorCapture.member(routeNode, 'blur').expression.expression, { F3: { blur() {} } }]
+  ]);
+  const local = { editor: { history: { undos: [{}], redos: [] } }, localRef: { current: 'text' }, ownsCommit,
+    flush: () => calls.push(['flush']) };
+  const picker = { tags: { query: null } };
+  const context = nativeContext(local, picker, { current: {} });
+  assert.equal(context.stepTranscriptHistory('undo'), false);
+  assert.deepEqual(calls, []);
+  local.editor.history = { undos: [], redos: [{}] };
+  assert.equal(context.stepTranscriptHistory('redo'), false);
+  assert.deepEqual(calls, []);
+  picker.tags.query = {};
+  local.editor.history = { undos: [], redos: [] };
+  assert.equal(context.stepTranscriptHistory('undo'), false);
+  assert.deepEqual(calls, []);
+  picker.tags.query = null;
+  const redoHistory = local.editor.history;
+  assert.equal(context.stepTranscriptHistory('redo'), true);
+  assert.equal(local.editor.history, redoHistory);
+  assert.deepEqual(calls, [['flush'], ['redo']]);
+  calls.length = 0;
+  assert.equal(context.stepTranscriptHistory('undo'), true);
+  assert.notEqual(local.editor.history, redoHistory);
+  assert.deepEqual(local.editor.history, { undos: [], redos: [] });
+  assert.deepEqual(calls, [['flush'], ['drop-trailing', ownsCommit], ['undo']]);
+});
+
 test('native copy preserves raw tags, partial selections and row boundaries without copying CJK decorations', () => {
   class TextNode {
     constructor(data, raw = null) {
@@ -396,7 +437,7 @@ test('native copy preserves raw tags, partial selections and row boundaries with
   const rows = [{ nodes: nodes.slice(0, 4) }, { nodes: nodes.slice(4) }];
   const range = { startContainer: nodes[0], startOffset: 7, endContainer: nodes[4], endOffset: 6, intersectsNode: () => true };
   const selection = { isCollapsed: false, rangeCount: 1, getRangeAt: () => range };
-  const { ag: copyNativeSelection } = capturedFunctions(false, ['ag'], {
+  const copyNativeSelection = capturedFunction(false, copyNode, null, [], {
     window: { getSelection: () => selection }, Text: TextNode, NodeFilter: { SHOW_TEXT: 4 },
     document: { createTreeWalker: row => { let index = 0; return { nextNode: () => row.nodes[index++] }; } }
   });

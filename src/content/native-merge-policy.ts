@@ -8,6 +8,29 @@ const gapHints = {
   below: "This speaker's next turn is more than 2s away"
 };
 
+// Current native joining omits the inserted space only between these CJK
+// code-point ranges. Keep supplementary-plane characters intact at the seam.
+const nativeCjkRanges = [
+  [12289, 12303], [12306, 12351], [12352, 12447], [12448, 12543],
+  [13312, 19903], [19968, 40959], [63744, 64255], [65281, 65295],
+  [65306, 65312], [65340, 65340], [65342, 65344], [65371, 65439],
+  [131072, 196607], [196608, 262143]
+];
+
+function joinNativeMergeText(left, right) {
+  left = String(left ?? '').trim();
+  right = String(right ?? '').trim();
+  let previous = left.codePointAt(left.length - 1);
+  if (previous >= 56320 && previous <= 57343) {
+    const pair = left.codePointAt(left.length - 2);
+    if (pair >= 65536) previous = pair;
+  }
+  const next = right.codePointAt(0);
+  const previousCjk = nativeCjkRanges.some(([start, end]) => previous >= start && previous <= end);
+  const nextCjk = nativeCjkRanges.some(([start, end]) => next >= start && next <= end);
+  return left && right && previousCjk && nextCjk ? left + right : `${left} ${right}`.trim();
+}
+
 export function readSameLaneMerge(binding, annotationId, direction) {
   if (!binding || binding.readOnly || binding.panel?.readOnly || binding.transcript?.readOnly) return { reason: 'read-only' };
   if (binding.panel?.lockSegments || binding.transcript?.lockSegments) return { reason: 'segments-locked' };
@@ -36,15 +59,22 @@ export function executeSameLaneMerge(binding, pair, capability) {
       Object.hasOwn(binding.pendingTextById || {}, neighbor.id)) {
     throw new Error('native-merge-pending-text');
   }
+  const lowConfidence = binding.transcript?.lowConfidence;
+  if (typeof lowConfidence?.getLowConfidenceIndices !== 'function') {
+    throw new Error('native-merge-confidence-unsupported');
+  }
+  // Current native merge preserves unresolved words from either source row.
+  // This metadata is part of the native reversible annotation write.
+  const lowConfidenceResolved = [turn, neighbor].every(annotation =>
+    annotation.metadata?.lowConfidenceResolved === true ||
+    lowConfidence.getLowConfidenceIndices(annotation.id).length === 0);
   const above = pair.direction === 'above';
   const merged = { ...turn,
-    content: (above ? `${neighbor.content ?? ''} ${turn.content ?? ''}`
-      : `${turn.content ?? ''} ${neighbor.content ?? ''}`).trim(),
+    content: above ? joinNativeMergeText(neighbor.content, turn.content) : joinNativeMergeText(turn.content, neighbor.content),
     startTimeInSeconds: Math.min(turn.startTimeInSeconds, neighbor.startTimeInSeconds),
     endTimeInSeconds: Math.max(turn.endTimeInSeconds, neighbor.endTimeInSeconds),
-    metadata: { ...turn.metadata, lowConfidenceResolved: true }, updatedAt: new Date().toISOString() };
+    metadata: { ...turn.metadata, lowConfidenceResolved }, updatedAt: new Date().toISOString() };
   const neighborIndex = binding.annotations.indexOf(neighbor);
-  capability.clearSegment(turn.id);
   capability.execute({
     do() {
       capability.writeAnnotations(annotations => {

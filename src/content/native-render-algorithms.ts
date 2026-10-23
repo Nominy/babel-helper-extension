@@ -86,13 +86,12 @@ const regionOwners = new WeakMap();
 function regionState(plugin) {
   let state = regions.get(plugin);
   if (state) return state;
-  state = { plugin, dirty: true, highlighted: new Set(), disposers: [] };
+  state = { plugin, dirty: true, disposers: [] };
   regions.set(plugin, state);
   const mark = region => {
     state.dirty = true;
     if (region) {
       regionOwners.set(region, state);
-      if (region.element?.style?.filter) state.highlighted.add(region);
     }
   };
   for (const region of plugin.regions) regionOwners.set(region, state);
@@ -100,7 +99,6 @@ function regionState(plugin) {
   state.disposers.push(plugin.on('region-removed', region => {
     state.dirty = true;
     if (regionOwners.get(region) === state) regionOwners.delete(region);
-    state.highlighted.delete(region);
   }));
   state.disposers.push(plugin.on('destroy', () => releaseNativeRegionState(plugin)));
   return state;
@@ -117,29 +115,10 @@ export function readNativeRegionState(plugin) {
   if (state.dirty) {
     state.index = new NativeIntervalIndex(plugin.regions, region => region.start, region => region.end);
     state.eventIndex = new NativeIntervalIndex(plugin.regions, region => region.start, region => region.end === region.start ? region.start + 0.05 : region.end);
-    state.ids = new Map();
-    for (const region of plugin.regions) {
-      regionOwners.set(region, state);
-      let values = state.ids.get(region.id);
-      if (!values) state.ids.set(region.id, values = []);
-      values.push(region);
-    }
+    for (const region of plugin.regions) regionOwners.set(region, state);
     state.dirty = false;
   }
   return state;
-}
-export function highlightRegion(plugin, id) {
-  if (!plugin) return;
-  const state = readNativeRegionState(plugin);
-  const next = new Set(state.ids.get(id) || []);
-  // Establish exclusive visual ownership once; subsequent updates touch only the delta.
-  if (!state.initialized) {
-    for (const region of plugin.regions) if (region.element?.style.filter) state.highlighted.add(region);
-    state.initialized = true;
-  }
-  for (const region of state.highlighted) if (!next.has(region) && region.element?.style.filter) region.element.style.filter = '';
-  for (const region of next) if (region.element && region.element.style.filter !== 'brightness(0.8)') region.element.style.filter = 'brightness(0.8)';
-  state.highlighted = next;
 }
 
 export function releaseNativeRegionState(plugin) {
