@@ -250,9 +250,10 @@ test('current native per-occurrence signal prompts survive retained setter repai
   const method = capture.one(node => ts.isMethodDeclaration(node) && node.name.text === 'checkForeignTagDictionary');
   const signalNode = capture.one(node => ts.isArrowFunction(node) &&
     capture.hasProperties(node, 'signalType', 'buildId', 'key', 'verdict', 'occurrenceStart', 'denyLabel'), method);
-  const projectNode = capture.one(node => ts.isArrowFunction(node) &&
-    capture.hasProperties(node, 'annotationId', 'reason', 'highlights', 'signal', 'fix'), method);
-  const projectIssue = capture.evaluate(projectNode);
+  const projectCall = capture.one(node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'map' &&
+    node.arguments[0] && ts.isIdentifier(node.arguments[0]), method);
+  const projectIssue = capture.evaluate(capture.declaration(projectCall.arguments[0]));
   const nativeIssues = [0, 6].map(start => {
     const signal = capture.evaluate(signalNode, capture.bindings([
       [capture.member(signalNode, 'buildId').expression, { buildId: 'capture-regression' }],

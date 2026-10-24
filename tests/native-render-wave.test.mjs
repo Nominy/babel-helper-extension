@@ -129,12 +129,21 @@ function editorFixture(adapter, timeOverride, Wave = WaveHarness, options = {}) 
   const setterCall = editorCapture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments.length === 1 && ts.isArrowFunction(node.arguments[0]), createNode);
   const wheelSetter = editorCapture.one(node => ts.isCallExpression(node) && node.arguments[1] && ts.isStringLiteral(node.arguments[1]) && node.arguments[1].text === 'onWheel', createNode);
   const wheelFactory = editorCapture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression), wheelSetter);
+  const soundTouch = editorCapture.one(node => ts.isClassDeclaration(node) &&
+    node.members.some(member => ts.isMethodDeclaration(member) && member.name.getText(editorCapture.ast) === 'applyPlaybackRate'));
+  const soundTouchConstructor = soundTouch.members.find(ts.isConstructorDeclaration);
   const nativeCreate = editorCapture.evaluate(createNode, editorCapture.bindings([
     [trackWrite.expression.expression, tracks], [setterCall.expression, updater => effects.push(['state', typeof updater])],
     imported(94846, adaptImport({ Z: Regions })), imported(60039, adaptImport({ Z: Timeline })), imported(99407, adaptImport({ Z: Wave })),
     imported(33466, { Z: { create: () => ({}) } }), imported(34156, { Z: { create: () => ({}) } }), imported(88832, { Z: { create: () => ({}) } }),
+    // This oracle isolates browser/media construction, not native wave callbacks.
+    // SoundTouch playback itself is exercised by the current-native browser smoke.
+    imported(9852, { Z: class { constructor() { return clockMedia(); } } }),
+    [soundTouch.name, class {}], [soundTouchConstructor.parameters[2].initializer, () => {
+      throw new Error('SoundTouch loading is outside the isolated wave-callback oracle');
+    }],
     [wheelFactory.expression, () => () => {}]
-  ])), create = adaptCallback(nativeCreate);
+  ]), { AudioContext: class { state = 'running'; }, window: { addEventListener() {} } }), create = adaptCallback(nativeCreate);
   const excluded = { id: 'loop', prefix: 'overlay-' }, playFromTime = () => {};
   const clock = { update: time => effects.push(['clock', time]) };
   const coverage = {
@@ -155,7 +164,7 @@ function editorFixture(adapter, timeOverride, Wave = WaveHarness, options = {}) 
     [trackTable, tracks.current],
     [editorCapture.member(timeNode, 'update').expression, clock], [recordCall.expression.expression, coverage],
     [excludedId.right, 'loop'], [exclusionCall.expression, excludes], [activeCall.expression, active], [loopCall.expression, loop],
-    [editorCapture.member(timeNode, 'alignPlayingTracks').expression, { alignPlayingTracks: id => effects.push(['align', id]), playFromTime }]
+    [editorCapture.member(timeNode, 'playFromTime').expression, { playFromTime }]
   ];
   const nativeTime = timeOverride || (options.source
     ? evaluate(options.source, Object.fromEntries(timeBindings.map(([reference, value]) => [reference.getText(editorCapture.ast), value])))
@@ -456,9 +465,7 @@ test('current native active query preserves leadership, coverage, loop and tail 
     assert.deepEqual(snapshot('not-playing').find(value => value[0] === 'loop'), ['loop', trackId, 3, false, 1.75, 'playFromTime']);
     assert.deepEqual(snapshot('all-paused-fallback').find(value => value[0] === 'loop'), ['loop', trackId, 100, true, 1.75, 'playFromTime']);
     assert.equal(snapshot('start').some(value => value[0] === 'clock'), trackId === 'peer');
-    assert.equal(snapshot('start').some(value => value[0] === 'align'), trackId === 'peer');
     assert.equal(snapshot('all-paused-fallback').some(value => value[0] === 'clock'), trackId === 'peer');
-    assert.equal(snapshot('all-paused-fallback').some(value => value[0] === 'align'), trackId === 'peer');
   }
 });
 
