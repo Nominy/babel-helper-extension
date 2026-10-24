@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "build": "npm run build:core && npm run sync:unpacked",
+    "build": "npm run build:core -- --dev && npm run sync:unpacked",
     "build:reload": "npm run build",
     "build:core": "node esbuild.config.mjs",
     "build:watch": "node esbuild.config.mjs --watch",

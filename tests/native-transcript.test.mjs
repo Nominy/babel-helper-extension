@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/native-transcript.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
@@ -10,7 +10,7 @@ const moduleUrl = `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[
 const { readNativeTurn, replaceNativeTurn, bindNativeSlateHistory, useNativeSlateBeforeInput } = await import(moduleUrl);
 
 function nativeLeaveTurn(setEditing) {
-  const source = ts.createSourceFile('native-editor.js', `(${nativeFactorySource(20584)})`, ts.ScriptTarget.Latest, true);
+  const source = ts.createSourceFile('native-editor.js', `(${nativeFactorySource(nativeEditorModuleId)})`, ts.ScriptTarget.Latest, true);
   const controllers = [];
   function visit(node) {
     if (ts.isObjectLiteralExpression(node)) {

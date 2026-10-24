@@ -83,11 +83,20 @@ type MutationResult = {
   verification?: Record<string, unknown> | null;
 };
 
+type ReplacementCommand = MutationResult & {
+  kind: 'delete' | 'create';
+  annotationId: string;
+};
+
+type BatchMutationResult = MutationResult & {
+  commandInvoked?: boolean;
+  commands?: ReplacementCommand[];
+};
+
 type TranscriptReplacementHelper = {
   snapshotTranscriptWithNativeBridge: () => Promise<unknown>;
   undoTranscriptWithNativeBridge: (options: Record<string, unknown>) => Promise<MutationResult>;
-  createSegmentWithNativeAction: (options: Record<string, unknown>) => Promise<MutationResult>;
-  deleteSegmentWithNativeAction: (options: Record<string, unknown>) => Promise<MutationResult>;
+  replaceTranscriptWithNativeBridge: (options: Record<string, unknown>) => Promise<BatchMutationResult>;
 };
 
 function hasReplacementCapabilities(value: unknown): value is TranscriptReplacementHelper {
@@ -96,8 +105,7 @@ function hasReplacementCapabilities(value: unknown): value is TranscriptReplacem
   return (
     typeof candidate.snapshotTranscriptWithNativeBridge === 'function' &&
     typeof candidate.undoTranscriptWithNativeBridge === 'function' &&
-    typeof candidate.createSegmentWithNativeAction === 'function' &&
-    typeof candidate.deleteSegmentWithNativeAction === 'function'
+    typeof candidate.replaceTranscriptWithNativeBridge === 'function'
   );
 }
 
@@ -357,26 +365,6 @@ function prepareRows(rows: ReplacementRow[], snapshot: TranscriptSnapshot):
   return { ok: true, rows: prepared };
 }
 
-function deleteOptions(row: SnapshotRow | (PreparedRow & { annotationId?: string })) {
-  return {
-    annotationId: 'annotationId' in row ? row.annotationId || '' : '',
-    rowIdentity: 'rowIdentity' in row ? row.rowIdentity : undefined,
-    processedRecordingId: row.processedRecordingId,
-    speakerKey: row.speakerKey,
-    startText: 'startText' in row ? row.startText : undefined,
-    endText: 'endText' in row ? row.endText : undefined,
-    startSeconds: row.startSeconds,
-    endSeconds: row.endSeconds
-  };
-}
-
-function annotationIdFrom(result: MutationResult): string {
-  const verification = result.verification;
-  return verification && typeof verification.annotationId === 'string'
-    ? verification.annotationId
-    : '';
-}
-
 async function rollback(
   helper: TranscriptReplacementHelper,
   original: TranscriptSnapshot,
@@ -474,9 +462,8 @@ export async function replaceTranscriptSegmentation(
   let historyRevision = original.historyRevision;
   let historyToken = original.historyToken;
   let historyConflict = false;
-  const recordMutation = (result: MutationResult) => {
-    const receipt = result?.verification || result;
-    if (result?.reason === 'history-conflict' || result?.reason === 'stale-transcript' ||
+  const recordMutation = (receipt: ReplacementCommand, requirePush: boolean) => {
+    if (receipt.reason === 'history-conflict' || receipt.reason === 'stale-transcript' ||
         receipt?.previousHistoryRevision !== historyRevision || receipt?.previousHistoryToken !== historyToken ||
         !Number.isInteger(receipt?.historyRevision) ||
         typeof receipt.historyToken !== 'string' || !receipt.historyToken ||
@@ -484,7 +471,7 @@ export async function replaceTranscriptSegmentation(
         Number(receipt.historyRevision) > historyRevision + 1 ||
         (receipt.historyRevision === historyRevision && receipt.historyToken !== historyToken) ||
         (receipt.historyRevision === historyRevision + 1 && receipt.historyToken === historyToken) ||
-        (result?.ok === true && receipt.historyRevision !== historyRevision + 1)) {
+        (requirePush && receipt.historyRevision !== historyRevision + 1)) {
       historyConflict = true;
       return;
     }
@@ -492,64 +479,64 @@ export async function replaceTranscriptSegmentation(
     historyToken = receipt.historyToken;
   };
 
-  for (let index = original.length - 1; index >= 0 && !staleTask; index -= 1) {
-    let result: MutationResult;
-    try {
-      result = await helper.deleteSegmentWithNativeAction({
-        ...deleteOptions(original[index]),
-        expectedReviewActionId: original.reviewActionId,
-        expectedHistoryRevision: historyRevision,
-        expectedHistoryToken: historyToken
-      });
-    } catch (error) {
-      result = { ok: false, message: error instanceof Error ? error.message : String(error) };
-    }
-    recordMutation(result);
-    if (result?.ok) deletedOriginalIds.add(original[index].annotationId);
-    staleTask = !isCurrentTask();
-    if (!result?.ok || historyConflict) {
-      mutationReason = 'delete-failed';
-      mutationMessage = failureMessage(
-        `Could not delete original annotation ${original[index].annotationId}`,
-        result
-      );
+  const deleteIds = original.map(row => row.annotationId).reverse();
+  let result: BatchMutationResult;
+  try {
+    result = await helper.replaceTranscriptWithNativeBridge({
+      expectedReviewActionId: original.reviewActionId,
+      expectedHistoryRevision: historyRevision,
+      expectedHistoryToken: historyToken,
+      deleteAnnotationIds: deleteIds,
+      creates: prepared.rows.map(row => ({
+        processedRecordingId: row.processedRecordingId,
+        startSeconds: row.startSeconds,
+        endSeconds: row.endSeconds,
+        text: row.text
+      }))
+    });
+  } catch (error) {
+    result = { ok: false, message: error instanceof Error ? error.message : String(error) };
+  }
+  const receipt = (result.verification || result) as BatchMutationResult;
+  const commands = receipt.commands || [];
+  const createdIds = new Set<string>();
+  for (let index = 0; index < commands.length; index++) {
+    const command = commands[index];
+    const deleting = index < deleteIds.length;
+    const row = prepared.rows[index - deleteIds.length];
+    if (command.kind !== (deleting ? 'delete' : 'create') ||
+        (deleting ? command.annotationId !== deleteIds[index] : !row || !command.annotationId ||
+          createdIds.has(command.annotationId) || expectedById.has(command.annotationId))) {
+      historyConflict = true;
       break;
     }
-  }
-
-  if (!mutationReason && !staleTask) {
-    for (const row of prepared.rows) {
-      let result: MutationResult;
-      try {
-        result = await helper.createSegmentWithNativeAction({
-          expectedReviewActionId: original.reviewActionId,
-          expectedHistoryRevision: historyRevision,
-          expectedHistoryToken: historyToken,
-          processedRecordingId: row.processedRecordingId,
-          speakerKey: row.speakerKey,
-          startSeconds: row.startSeconds,
-          endSeconds: row.endSeconds,
-          text: row.text
-        });
-      } catch (error) {
-        result = { ok: false, message: error instanceof Error ? error.message : String(error) };
+    // A final failed callback may reject without pushing a command, or throw
+    // after pushing one. Both receipts retain the exact rollback boundary.
+    recordMutation(command, result.ok === true || index < commands.length - 1);
+    if (historyConflict) break;
+    if (command.historyRevision === command.previousHistoryRevision! + 1) {
+      if (deleting) deletedOriginalIds.add(command.annotationId);
+      else {
+        createdIds.add(command.annotationId);
+        created.push({ ...row, annotationId: command.annotationId });
       }
-      recordMutation(result);
-      const annotationId = result?.ok ? annotationIdFrom(result) : '';
-      if (annotationId) created.push({ ...row, annotationId });
-      staleTask = !isCurrentTask();
-      if (!result?.ok || !annotationId || historyConflict) {
-        mutationReason = 'create-failed';
-        mutationMessage = !result?.ok
-          ? failureMessage(`Could not create requested row ${row.id}`, result)
-          : `Created row ${row.id} did not return an annotation identity.`;
-        break;
-      }
-      if (staleTask) break;
     }
   }
+  if (receipt.previousHistoryRevision !== original.historyRevision ||
+      receipt.previousHistoryToken !== original.historyToken ||
+      receipt.historyRevision !== historyRevision || receipt.historyToken !== historyToken ||
+      (!commands.length && receipt.commandInvoked !== false) ||
+      (result.ok && commands.length !== deleteIds.length + prepared.rows.length)) {
+    historyConflict = true;
+  }
+  staleTask = !isCurrentTask();
+  if (!result.ok || historyConflict) {
+    const failedKind = commands[commands.length - 1]?.kind || (deleteIds.length ? 'delete' : 'create');
+    mutationReason = failedKind === 'delete' ? 'delete-failed' : 'create-failed';
+    mutationMessage = failureMessage('Could not replace transcript segmentation', result);
+  }
 
-  if (staleTask && !deletedOriginalIds.size && !created.length) {
+  if (staleTask && !deletedOriginalIds.size && !created.length && !historyConflict && receipt.commandInvoked === false) {
     return untouchedStaleTaskResponse();
   }
 

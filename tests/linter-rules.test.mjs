@@ -1,24 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
+import { importBundleFile } from './fixtures/bundle.mjs';
 
-async function importBundledTs(entryPoint) {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'babel-helper-linter-rules-'));
-  const outfile = path.join(tempDir, path.basename(entryPoint).replace(/\.ts$/, '.mjs'));
-  await build({
+function importBundledTs(entryPoint) {
+  return importBundleFile({
     entryPoints: [entryPoint],
-    outfile,
     bundle: true,
     platform: 'node',
     format: 'esm',
     target: 'node20',
     logLevel: 'silent'
-  });
-  return import(pathToFileURL(outfile).href);
+  }, { fresh: true });
 }
 
 test('transcript text context tokenizes inline tags and answers range queries', async () => {

@@ -4,10 +4,11 @@ import { build } from 'esbuild';
 import { resolveObjectURL } from 'node:buffer';
 import { AudioWorkerFixture } from './fixtures/audio-enhancement-worker.mjs';
 
-const bundle = await build({ entryPoints: ['src/content/audio-enhancement-worker-client.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
-const { AudioEnhancementWorkerClient } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
-const mixBundle = await build({ entryPoints: ['src/content/audio-enhancement-mix.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
-const { mixEnhancementWav, readSourceWavHeader } = await import(`data:text/javascript;base64,${Buffer.from(mixBundle.outputFiles[0].contents).toString('base64')}`);
+const bundle = await build({ entryPoints: { client: 'src/content/audio-enhancement-worker-client.ts', mix: 'src/content/audio-enhancement-mix.ts' },
+  outdir: 'bundle', bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
+const importOutput = name => import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles.find(file => file.path.endsWith(name)).contents).toString('base64')}`);
+const { AudioEnhancementWorkerClient } = await importOutput('client.js');
+const { mixEnhancementWav, readSourceWavHeader } = await importOutput('mix.js');
 
 function pcm16(samples) {
   const bytes = new ArrayBuffer(44 + samples.length * 2), view = new DataView(bytes);

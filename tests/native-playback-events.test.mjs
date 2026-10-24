@@ -1,26 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
 import ts from 'typescript';
+import { importBundle } from './fixtures/bundle.mjs';
 import { nativeEditorModuleId, nativeFactorySource } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
-async function load(entry) {
-  const result = await build({
+const nativeFixturePlugin = { name: 'native-fixture', setup(build) {
+  build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'fixture' }));
+  build.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `
+    export const AUDIO_ENHANCEMENT_STATE_EVENT = 'babel-audio-enhancement-state';
+    export const readAudioEnhancementState = () => globalThis.nativePlaybackFixture.source || null;
+    export const readBabelPlaybackBindings = () => globalThis.nativePlaybackFixture.read();
+    export const subscribeBabelEditorCommits = listener => globalThis.nativePlaybackFixture.subscribe(listener);
+  ` }));
+  build.onResolve({ filter: /features\/speaker-workflow$/ }, () => ({ path: 'speaker', namespace: 'speaker-fixture' }));
+  build.onLoad({ filter: /.*/, namespace: 'speaker-fixture' }, () => ({ contents: 'export const setSpeakerWorkflow = () => { throw new Error("not part of playback test"); };' }));
+} };
+
+function load(entry) {
+  return importBundle({
     entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent',
-    plugins: [{ name: 'native-fixture', setup(build) {
-      build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'fixture' }));
-      build.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `
-        export const AUDIO_ENHANCEMENT_STATE_EVENT = 'babel-audio-enhancement-state';
-        export const readAudioEnhancementState = () => globalThis.nativePlaybackFixture.source || null;
-        export const readBabelPlaybackBindings = () => globalThis.nativePlaybackFixture.read();
-        export const subscribeBabelEditorCommits = listener => globalThis.nativePlaybackFixture.subscribe(listener);
-      ` }));
-      build.onResolve({ filter: /features\/speaker-workflow$/ }, () => ({ path: 'speaker', namespace: 'speaker-fixture' }));
-      build.onLoad({ filter: /.*/, namespace: 'speaker-fixture' }, () => ({ contents: 'export const setSpeakerWorkflow = () => { throw new Error("not part of playback test"); };' }));
-    } }]
-  });
-  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`);
+    plugins: [nativeFixturePlugin]
+  }, { key: nativeFixturePlugin.name });
 }
 const { subscribeNativePlayback } = await load('src/content/native-playback-events.ts');
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
@@ -477,4 +478,72 @@ test('current captured load decodes before ready and releases the decoder-owned 
   release();
   assert.equal(native.zoom, originalZoom);
   assert.equal(Object.values(native.listeners).reduce((sum, listeners) => sum + listeners.size, 0), 0);
+});
+
+test('asynchronous native speed waits for committed intent and both players without ratechange notifications', async t => {
+  const f = fixture(t), peer = wave();
+  f.bindings.waves.push(peer);
+  f.bindings.speedValue = 1;
+  const calls = [];
+  // Both deployed toolbar wrappers intentionally return undefined.
+  f.bindings.setSpeed = speed => { calls.push(speed); };
+  const api = await bridge(f);
+  let settled = false;
+  const pending = api.setPlaybackSpeed(1.5).then(result => { settled = true; return result; });
+  await flush();
+  assert.deepEqual(calls, ['1.5']);
+  assert.equal(settled, false);
+  f.bindings.speedValue = 1.5; f.commit();
+  await flush();
+  assert.equal(settled, false, 'optimistic toolbar intent is not applied audio');
+  f.wave.rate = 1.5; f.wave.time = 4; f.wave.emit('seeking');
+  await flush();
+  assert.equal(settled, false, 'the first completed player cannot acknowledge its peer');
+  peer.rate = 1.5; peer.emit('seeking');
+  const result = await pending;
+  assert.equal(result.ok, true);
+  assert.equal(result.playbackRate, 1.5);
+  assert.equal(result.currentTime, 4);
+  assert.equal(result.reactUpdated, true);
+  assert.deepEqual(calls, ['1.5'], 'no retry or direct media speed write');
+  assert.equal(f.wave.listenerCount(), 0);
+  assert.equal(peer.listenerCount(), 0);
+  assert.equal(f.commits.size, 0);
+  assert.equal(f.timers.size, 0);
+});
+
+test('speed replies wait for native completion and reject stale sources, task changes and deadlines', async t => {
+  const f = fixture(t), api = await bridge(f), replies = [];
+  f.window.addEventListener('babel-helper-playback-response', event => replies.push(event.detail));
+  for (const transition of ['complete', 'source', 'task', 'timeout', 'teardown']) {
+    f.bindings = { ...f.bindings, reviewActionId: 'task-one', waves: [wave()], speedValue: 1 };
+    let calls = 0;
+    f.bindings.setSpeed = () => { calls++; };
+    f.window.dispatchEvent(new CustomEvent('babel-helper-playback-request', {
+      detail: { id: transition, operation: 'adjust-speed', payload: { direction: 1, steps: [1, 2] } }
+    }));
+    await flush();
+    assert.equal(replies.some(reply => reply.id === transition), false);
+    if (transition === 'complete') {
+      f.bindings.speedValue = 2; f.bindings.waves[0].rate = 2; f.commit();
+    } else if (transition === 'source') {
+      f.bindings = { ...f.bindings, waves: [wave()] }; f.commit();
+    } else if (transition === 'task') {
+      f.bindings = { ...f.bindings, reviewActionId: 'task-two' }; f.commit();
+    } else if (transition === 'timeout') {
+      assert.equal([...f.timers.values()][0].delay, 10000);
+      [...f.timers.values()][0].callback();
+    } else api.dispose();
+    await flush();
+    const result = replies.find(reply => reply.id === transition)?.result;
+    assert.ok(result, 'the event facade sends a resolved result, never a Promise');
+    assert.equal(result.ok, transition === 'complete');
+    if (transition !== 'complete') assert.equal(result.reason, {
+      source: 'playback-replaced', task: 'stale-task', timeout: 'native-speed-timeout', teardown: 'playback-disposed'
+    }[transition]);
+    assert.equal(calls, 1);
+    assert.equal(f.commits.size, 0);
+    assert.equal(f.timers.size, 0);
+    assert.equal(f.bindings.waves[0].listenerCount(), 0);
+  }
 });

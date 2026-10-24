@@ -120,7 +120,8 @@ export function createPlaybackSiteApi(helper: any) {
         finish(detail.result || null);
       };
 
-      const timeoutId = window.setTimeout(() => finish(null), PLAYBACK_BRIDGE_TIMEOUT_MS);
+      const timeoutId = window.setTimeout(() => finish(null),
+        operation === 'set-speed' || operation === 'adjust-speed' ? 11000 : PLAYBACK_BRIDGE_TIMEOUT_MS);
       window.addEventListener(PLAYBACK_BRIDGE_RESPONSE_EVENT, handleResponse, true);
       window.dispatchEvent(
         new CustomEvent(PLAYBACK_BRIDGE_REQUEST_EVENT, {

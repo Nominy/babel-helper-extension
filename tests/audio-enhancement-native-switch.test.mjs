@@ -1,17 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import ts from 'typescript';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
+import { importBundle } from './fixtures/bundle.mjs';
+import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
 import { AUDIO_ENHANCEMENT_ACTIVE_REQUEST, AUDIO_ENHANCEMENT_PROTOCOL_VERSION, readAudioEnhancementState } from '@nominy/babel-babel-runtime';
 import { AudioWorkerFixture } from './fixtures/audio-enhancement-worker.mjs';
 import { createNativeSource } from './fixtures/native-source.mjs';
 import { BrowserAudio, Clock, NativeWave, createNativeWave } from './fixtures/pitch-preserving-audio.mjs';
 
-const nativeEditor = createNativeSource(nativeFactorySource(20584));
-const createNativeHistory = new Function('i3',
-  ['ol', 'od', 'se'].map(name => nativeEditor.declaration(name)).join('\n') +
-  '; return se;'
-)({ xv: { isText: node => typeof node.text === 'string' } });
+const nativeEditor = createNativeSource(nativeFactorySource(nativeEditorModuleId));
+const createNativeHistory = (() => {
+  const capture = nativeCapture();
+  const owner = capture.one(node => ts.isFunctionDeclaration(node) &&
+    capture.hasProperties(node, 'restore', 'save', 'recordCommit', 'isOwnCommit', 'forgetCommits'));
+  const requireParameter = capture.ast.statements[0].expression.expression.parameters[2];
+  return capture.evaluate(owner, capture.bindings([[requireParameter.name, id => {
+    assert.equal(id, 45335);
+    return { xv: { isText: node => typeof node.text === 'string' } };
+  }]]));
+})();
 
 class NativeElementFixture extends EventTarget {
   constructor(region) { super(); this.region = region; this.style = {}; this.isConnected = true; }
@@ -74,25 +82,25 @@ class NativeEditorFixture {
     this.initial = structuredClone(this.annotations.current);
     // Execute the recovered annotation command, not an imitation split or event echo.
     this.commands = [];
-    this.splitAnnotation = nativeEditor.callback('X', {
-      b: this.annotations, crypto,
-      P: command => { this.commands.push(command); command.do(); },
-      E: update => {
+    this.splitAnnotation = nativeEditor.callbackFor('splitAnnotation', [
+      this.annotations,
+      command => { this.commands.push(command); command.do(); },
+      update => {
         this.annotations.current = update(this.annotations.current);
         this.writes += 1;
         this.rebuild(this.annotations.current);
       }
-    }, 'splitAnnotation');
+    ], { crypto });
   }
   select(trackId, regionId) { this.selected = { ...this.selected, [trackId]: { activeRegionId: regionId } }; this.selectionHook.memoizedState = this.selected; }
   register(wave, region) {
     const refs = { [region.id]: { start: {}, end: {}, text: {}, label: { style: {} } } };
-    const bind = nativeEditor.callback('rE', {
+    const bind = nativeEditor.callback('rq', {
       ed: { current: () => ({ region: '#ccc', regionBorder: '#999' }) },
-      eI: () => {}, eN: { refs: { current: refs } },
-      tM: {}, eO: (id, selected) => this.select(id, selected), nz: { current: new Set() },
-      b: 'transcription', rA: () => false,
-      e4: this.splitAnnotation, nG: { current: false }, a2: { SHORT: 1 }, setTimeout,
+      eE: () => {}, eN: { refs: { current: refs } },
+      tO: {}, eB: (id, selected) => this.select(id, selected), n0: { current: new Set() },
+      b: 'transcription', rY: () => false,
+      e6: this.splitAnnotation, n8: { current: false }, iv: { SHORT: 1 }, setTimeout,
       MouseEvent: NativeMouseEventFixture
     });
     bind({ id: wave.id }, region, false);
@@ -115,9 +123,8 @@ class NativeEditorFixture {
   }
 }
 
-async function loadEntry(entryPoint) {
-  const result = await build({ entryPoints: [entryPoint], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
-  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`);
+function loadEntry(entryPoint) {
+  return importBundle({ entryPoints: [entryPoint], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
 }
 
 function sourceWav(sample) {

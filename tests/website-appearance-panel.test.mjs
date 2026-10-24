@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
+import { importBundle } from './fixtures/bundle.mjs';
 
-async function importEntry(entryPoint) {
-  const result = await build({
+function importEntry(entryPoint) {
+  return importBundle({
     entryPoints: [entryPoint],
     bundle: true,
     write: false,
@@ -11,8 +11,6 @@ async function importEntry(entryPoint) {
     platform: 'node',
     target: 'node20'
   });
-  const source = Buffer.from(result.outputFiles[0].contents).toString('base64');
-  return import(`data:text/javascript;base64,${source}`);
 }
 
 class FakeEvent {

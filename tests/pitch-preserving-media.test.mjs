@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
 import { createNativeSource } from './fixtures/native-source.mjs';
 import { Clock, BrowserAudio, NativeWave, createNativeWave } from './fixtures/pitch-preserving-audio.mjs';
 
@@ -37,20 +37,20 @@ function pairedNativeTransport(t) {
   };
   const players = [fixture(shared), fixture(shared)];
   for (const f of players) { f.ready(); f.audio.deferTransport = true; }
-  const native = createNativeSource(nativeFactorySource(20584));
+  const native = createNativeSource(nativeFactorySource(nativeEditorModuleId));
   const scope = {
-    b: Object.fromEntries(players.map((f, key) => [key, { wavesurfer: f.wave }])),
-    p: { current: false }, f: { current: false },
-    t0: new Function(`return (${native.declaration('t0')});`)()
+    k: Object.fromEntries(players.map((f, key) => [key, { wavesurfer: f.wave }])),
+    f: { current: false }, p: { current: false },
+    nd: new Function(`return (${native.declaration('nd')});`)()
   };
-  for (const name of ['M', 'P', 'O', 'B', 'F']) scope[name] = native.callback(name, scope, 'seekAllTracksToTime');
+  for (const name of ['O', 'B', 'F', 'W', 'U']) scope[name] = native.callback(name, scope, 'seekAllTracksToTime');
   for (const [key, f] of players.entries()) {
     for (const kind of ['play', 'pause']) f.wave.on(kind, () => queueMicrotask(() => {
-      if (!scope.p.current && !f.helper.isGroupedTransport(kind)) scope.O(key, kind === 'play');
+      if (!scope.f.current && !f.helper.isGroupedTransport(kind)) scope.F(key, kind === 'play');
     }));
   }
   t.after(() => { for (const f of players) f.wave.destroy(); });
-  return { players, scope, clock };
+  return { players, scope: { playAll: scope.W, pauseAll: scope.U }, clock };
 }
 
 test('native play-all and pause-all keep their multi-track guard through queued media events', async t => {
@@ -59,12 +59,12 @@ test('native play-all and pause-all keep their multi-track guard through queued 
   await new Promise(resolve => setImmediate(resolve));
   const seeks = [0, 0];
   for (const [key, f] of players.entries()) f.wave.on('seeking', () => seeks[key]++);
-  scope.B();
+  scope.playAll();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(seeks, [1, 1], 'Only the native initial alignment seeks; queued play events must not seek the peer again');
   for (const f of players) f.audio.completeSeek();
   clock.advance(200);
-  scope.F();
+  scope.pauseAll();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(seeks, [1, 1], 'Queued pause-all events must not asynchronously reseek paused peers');
   assert.deepEqual(players.map(f => [f.wave.getCurrentTime(), f.audio.paused]), [[5.2, true], [5.2, true]]);

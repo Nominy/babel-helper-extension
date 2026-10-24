@@ -1,4 +1,4 @@
-export const BABEL_EDITOR_CONTRACT_VERSION = 'native-20584-2026-10-23';
+export const BABEL_EDITOR_CONTRACT_VERSION = 'native-72857-2026-10-24';
 
 export const BABEL_TRANSCRIPT_ROW_SELECTOR = 'section[data-annotation-id], [data-babel-classic-row="true"][data-annotation-id]';
 export const BABEL_ROW_EDITOR_SELECTOR = '[role="textbox"][aria-label="Edit turn text"], [data-slate-editor="true"], textarea[data-babel-classic-input="true"]';

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { importBundle } from './fixtures/bundle.mjs';
 
 async function importRuntime() {
   const result = await build({
@@ -115,7 +116,8 @@ async function importKernelHarness({ realController = false } = {}) {
     ]
   ]);
   if (realController) modules.delete('../content/mod-controller');
-  const result = await build({
+  // The harness modules derive only from realController, so it names the plugin's behavior.
+  return importBundle({
     entryPoints: ['src/core/kernel.ts'],
     bundle: true,
     write: false,
@@ -138,9 +140,7 @@ async function importKernelHarness({ realController = false } = {}) {
         }
       }
     ]
-  });
-  const source = Buffer.from(result.outputFiles[0].contents).toString('base64');
-  return import(`data:text/javascript;base64,${source}`);
+  }, { key: `appearance-kernel-harness:${realController}` });
 }
 
 // Every mutation is logged by name. A write to the real CSSOM invalidates style for the

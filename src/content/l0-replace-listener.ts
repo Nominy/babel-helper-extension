@@ -29,7 +29,7 @@ export function registerL0ReplaceListener(
     if (data.type === READY_REQUEST_TYPE) {
       if (data.version !== 1 || typeof data.requestId !== 'string' || !data.requestId.trim()) return;
       if (!['snapshotTranscriptWithNativeBridge', 'undoTranscriptWithNativeBridge',
-        'createSegmentWithNativeAction', 'deleteSegmentWithNativeAction']
+        'replaceTranscriptWithNativeBridge']
         .every(method => typeof (helper as unknown as Record<string, unknown>)[method] === 'function')) return;
       protocolWindow.postMessage({
         type: READY_RESPONSE_TYPE,

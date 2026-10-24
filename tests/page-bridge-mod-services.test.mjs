@@ -1,10 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
+import { importBundleFile } from './fixtures/bundle.mjs';
 import { registerBabelClassicInput } from '../../shared/babel-extension-platform/packages/babel-babel-runtime/src/index.mjs';
 
 class TestEvent {
@@ -244,23 +241,15 @@ function installPageEnvironment() {
   return { window, document, observers };
 }
 
-async function importBundledBridge(relativeEntry) {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'babel-helper-page-bridge-'));
-  const outfile = path.join(tempDir, `${path.basename(relativeEntry, '.ts')}-${Date.now()}.mjs`);
-  await build({
+function importBundledBridge(relativeEntry) {
+  return importBundleFile({
     entryPoints: [path.resolve(relativeEntry)],
-    outfile,
     bundle: true,
     format: 'esm',
     platform: 'browser',
     target: 'es2020',
     logLevel: 'silent'
-  });
-  try {
-    return await import(`${pathToFileURL(outfile).href}?${Math.random()}`);
-  } finally {
-    await fs.rm(tempDir, { recursive: true, force: true });
-  }
+  }, { fresh: true });
 }
 
 test('recovered editor legacy calls resolve the live mod service and dispose its provider', async () => {

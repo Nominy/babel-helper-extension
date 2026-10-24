@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { findBabelEditorFiber, readBabelPlaybackBindings, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import { NativeCoverageIndex } from './native-coverage-index';
+import { acquireNativeSourceReadiness } from './native-waveform-readiness';
 
 const STORAGE_PREFIX = 'tx-listen-coverage:';
 const PUBLISH_DELAY = 200;
@@ -61,40 +62,44 @@ function descriptorFor(object, key) {
   return null;
 }
 
-/** Observe one verified HTML media instance without replacing its native clock or transport. */
+/** Observe the verified native media clock without replacing playback or transport. */
 function bindAudioTrack(wave, trackId, owner) {
   const media = wave.getMediaElement?.();
-  if (!media || !Number.isFinite(media.readyState) || typeof media.addEventListener !== 'function' ||
+  const webAudio = typeof media?.getGainNode === 'function' && typeof media.getChannelData === 'function';
+  if (!media || (!webAudio && !Number.isFinite(media.readyState)) || typeof media.addEventListener !== 'function' ||
       typeof media.removeEventListener !== 'function' || typeof wave.getDecodedData !== 'function' ||
       typeof wave.on !== 'function' || typeof wave.un !== 'function') {
-    throw new Error(`Native listening requires HTML media playback for ${trackId}`);
+    throw new Error(`Native listening media playback is unavailable for ${trackId}`);
   }
   const setters = ['currentTime', 'playbackRate', 'volume', 'muted', 'src'];
   const descriptors: Record<string, PropertyDescriptor> = {};
   for (const key of setters) {
     const descriptor = descriptorFor(media, key);
     if (!descriptor?.get || !descriptor?.set || Object.getOwnPropertyDescriptor(media, key)?.configurable === false) {
-      throw new Error(`Native listening cannot own HTML media ${key} for ${trackId}`);
+      throw new Error(`Native listening cannot own media ${key} for ${trackId}`);
     }
     descriptors[key] = descriptor;
   }
   for (const key of ['play', 'pause', 'load']) {
-    if (typeof media[key] !== 'function') throw new Error(`Native listening requires HTML media ${key} for ${trackId}`);
+    if (typeof media[key] !== 'function') throw new Error(`Native listening requires media ${key} for ${trackId}`);
   }
-  let active = true, depth = 0, loading = media.readyState < 2 || !wave.getDecodedData();
+  let active = true, depth = 0, loading = (!webAudio && media.readyState < 2) || !wave.getDecodedData();
   let buffering = false, generation = 0, baseline = null, spare = {};
   const cleanups = [];
+  let sourceReadiness = null;
   const valid = () => active && owner.isCurrent() && wave.getMediaElement() === media;
   function readEndpoint(target) {
     target.clock = owner.now();
     target.time = media.currentTime;
     target.rate = media.playbackRate;
     target.buffer = wave.getDecodedData();
+    target.mediaBuffer = webAudio ? media.buffer : null;
     target.src = media.src;
     target.currentSrc = media.currentSrc;
     target.generation = generation;
     target.seeking = media.seeking;
-    target.audible = !loading && !buffering && media.readyState >= 2 && !media.seeking &&
+    target.audible = !loading && !buffering &&
+      (webAudio ? sourceReadiness?.isReady() : media.readyState >= 2) && !media.seeking &&
       !media.paused && !media.ended && !media.muted && media.volume > 0 && Boolean(target.buffer);
     return target;
   }
@@ -112,6 +117,7 @@ function bindAudioTrack(wave, trackId, owner) {
     const closing = boundary || media.paused || media.ended;
     if (!previous?.audible || (!next.audible && !closing) || next.seeking || loading ||
         previous.buffer !== next.buffer || previous.src !== next.src || previous.currentSrc !== next.currentSrc ||
+        previous.mediaBuffer !== next.mediaBuffer ||
         previous.generation !== next.generation || (!closing && previous.rate !== next.rate) ||
         !Number.isFinite(next.time) || !Number.isFinite(previous.rate) || previous.rate <= 0) return;
     const elapsed = (next.clock - previous.clock) / 1000, advanced = next.time - previous.time;
@@ -173,6 +179,8 @@ function bindAudioTrack(wave, trackId, owner) {
     baseline = null;
   };
   try {
+    sourceReadiness = acquireNativeSourceReadiness(wave, reset);
+    if (sourceReadiness) cleanups.push(sourceReadiness.release);
     for (const key of setters) {
       const original = descriptors[key], own = Object.getOwnPropertyDescriptor(media, key);
       const set = function(value) { return boundary(() => original.set.call(this, value), key === 'src'); };
@@ -202,6 +210,9 @@ function bindAudioTrack(wave, trackId, owner) {
     }
     onWave('load', sourceLoading);
     onWave('ready', () => { loading = false; buffering = false; reset(); });
+    // WebAudio advances from AudioContext time and has no periodic media
+    // timeupdate. Observe the existing native WaveSurfer ticks, never a timer.
+    if (webAudio) onWave('timeupdate', () => sample());
     onWave('destroy', () => { sample(true); owner.flush(false); release(); });
     onMedia('loadstart', sourceLoading);
     onMedia('emptied', sourceLoading);

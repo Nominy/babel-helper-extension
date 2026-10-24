@@ -89,3 +89,79 @@ export function acquireNativeZoomReadiness(wave: ZoomWave): (() => void) | null 
     if (!owned.disposed && --owned.owners === 0) owned.dispose();
   };
 }
+
+interface SourceMedia {
+  src: string;
+  duration?: number;
+  buffer?: unknown;
+  getGainNode?: () => unknown;
+  getChannelData?: () => unknown;
+  addEventListener?: (name: string, listener: () => void) => unknown;
+  removeEventListener?: (name: string, listener: () => void) => unknown;
+}
+export interface NativeSourceReadiness {
+  isReady(): boolean;
+  release(): void;
+}
+
+/** The supplied native WebAudio player decodes independently of WaveSurfer.
+ * Its old buffer survives a new src assignment until loadedmetadata/canplay. */
+export function acquireNativeSourceReadiness(
+  wave: { getMediaElement?(): SourceMedia }, onReady: () => void, sourceDuration?: number
+): NativeSourceReadiness | null {
+  const media = wave.getMediaElement?.();
+  // HTML media's play Promise already owns buffering; only the native WebAudio
+  // player's play can resolve immediately against its previous decoded buffer.
+  if (typeof media?.getGainNode !== 'function' || typeof media.getChannelData !== 'function') return null;
+  if (typeof media.addEventListener !== 'function' || typeof media.removeEventListener !== 'function' ||
+      typeof media.src !== 'string' || !('buffer' in media)) {
+    throw new Error('Native WebAudio source readiness notifications are unavailable');
+  }
+  let loadedSource = media.buffer ? media.src : null;
+  let released = false;
+  let restoreDuration: (() => void) | undefined;
+  if (sourceDuration !== undefined) {
+    if (!Number.isFinite(sourceDuration) || sourceDuration <= 0) throw new Error('Native source duration is unavailable');
+    const own = Object.getOwnPropertyDescriptor(media, 'duration');
+    let descriptor = own;
+    for (let owner = Object.getPrototypeOf(media); !descriptor && owner; owner = Object.getPrototypeOf(owner)) {
+      descriptor = Object.getOwnPropertyDescriptor(owner, 'duration');
+    }
+    if (!descriptor?.get || !descriptor.set || own?.configurable === false) {
+      throw new Error('Native WebAudio source duration ownership is unavailable');
+    }
+    const native = descriptor, get = function(this: SourceMedia) {
+      const duration = native.get!.call(this);
+      // Both sources have validated identical frame counts and sample rates.
+      // Keep that actual duration during src='' so native seeking reaches its
+      // own currentTime setter instead of skipping this temporarily empty lane.
+      return this === media && duration === 0 ? sourceDuration : duration;
+    };
+    Object.defineProperty(media, 'duration', { configurable: true, enumerable: descriptor.enumerable, get, set: descriptor.set });
+    restoreDuration = () => {
+      const current = Object.getOwnPropertyDescriptor(media, 'duration');
+      if (current?.get !== get || current.set !== native.set || !current.configurable) return;
+      if (own) Object.defineProperty(media, 'duration', own);
+      else delete media.duration;
+    };
+  }
+  const listener = () => {
+    if (released) return;
+    loadedSource = media.src;
+    onReady();
+  };
+  try { media.addEventListener('canplay', listener); }
+  catch (error) { restoreDuration?.(); throw error; }
+  return {
+    isReady() {
+      if (wave.getMediaElement?.() !== media) throw new Error('Native audio source player was replaced');
+      return !released && Boolean(media.src && media.buffer && loadedSource === media.src);
+    },
+    release() {
+      if (released) return;
+      released = true;
+      media.removeEventListener!('canplay', listener);
+      restoreDuration?.();
+    }
+  };
+}

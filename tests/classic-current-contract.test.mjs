@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { build } from 'esbuild';
-import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
 
 const built = await build({ entryPoints: ['src/classic/classic-editor.generated.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
 const { classicFactories } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`);
 const adapterSource = ts.createSourceFile('classic-editor.ts', readFileSync('src/content/classic-editor.ts', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 const capturedSource = ts.createSourceFile('classic-row.js', `(${classicFactories[73681]})`, ts.ScriptTarget.Latest, true);
-const nativeSource = ts.createSourceFile('native.js', `(${nativeFactorySource(20584)})`, ts.ScriptTarget.Latest, true);
+const nativeSource = ts.createSourceFile('native.js', `(${nativeFactorySource(nativeEditorModuleId)})`, ts.ScriptTarget.Latest, true);
 function declaration(file, name) {
   let found;
   const visit = node => {

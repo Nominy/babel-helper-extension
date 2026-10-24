@@ -214,6 +214,39 @@ function createHelper(options = {}) {
       if (shouldFail) return { ok: false, reason: 'fake-create-failure-after-mutation', previousHistoryRevision, previousHistoryToken, historyRevision: history.length, historyToken: historyToken() };
       return { ok: true, verification: { annotationId, previousHistoryRevision, previousHistoryToken, historyRevision: history.length, historyToken: historyToken() } };
     },
+    async replaceTranscriptWithNativeBridge(call) {
+      const previousHistoryRevision = history.length;
+      const previousHistoryToken = historyToken();
+      const commands = [];
+      const steps = [
+        ...call.deleteAnnotationIds.map(annotationId => ({ kind: 'delete', annotationId })),
+        ...call.creates.map(row => ({ kind: 'create', row }))
+      ];
+      let result = { ok: true, historyRevision: previousHistoryRevision, historyToken: previousHistoryToken };
+      for (const step of steps) {
+        const guard = {
+          expectedReviewActionId: call.expectedReviewActionId,
+          expectedHistoryRevision: result.historyRevision,
+          expectedHistoryToken: result.historyToken
+        };
+        const mutation = step.kind === 'delete'
+          ? await this.deleteSegmentWithNativeAction({ ...guard, annotationId: step.annotationId })
+          : await this.createSegmentWithNativeAction({ ...guard, ...step.row });
+        result = mutation.verification || mutation;
+        const annotationId = step.annotationId || result.annotationId ||
+          (result.historyRevision > result.previousHistoryRevision ? rows.at(-1)?.identity.annotationId : 'rejected-create');
+        commands.push({ ...result, kind: step.kind, annotationId });
+        if (publishedReviewActionId && publishedReviewActionId !== 'task-one') {
+          return { ...result, ok: false, reason: 'stale-task',
+            previousHistoryRevision, previousHistoryToken, commands, commandInvoked: true };
+        }
+        if (!mutation.ok) {
+          return { ...result, ok: false, reason: mutation.reason,
+            previousHistoryRevision, previousHistoryToken, commands, commandInvoked: true };
+        }
+      }
+      return { ...result, ok: true, previousHistoryRevision, previousHistoryToken, commands, commandInvoked: true };
+    },
     async undoTranscriptWithNativeBridge(call) {
       const previousHistoryRevision = history.length;
       const previousHistoryToken = historyToken();
@@ -818,4 +851,40 @@ test('disposing replacement listener cancels queued work without interrupting an
   assert.equal(protocolWindow.responses.find(result => result.requestId === first.requestId)?.ok, true);
   assert.equal(protocolWindow.responses.find(result => result.requestId === 'queued')?.reason, 'service-disposed');
   assert.equal(helper.mutations.filter(([kind]) => kind === 'create').length, 2);
+});
+
+test('replacement uses one batch bridge call and keeps request-order annotation mappings', async () => {
+  const helper = createHelper();
+  const nativeBatch = helper.replaceTranscriptWithNativeBridge.bind(helper);
+  let calls = 0;
+  helper.replaceTranscriptWithNativeBridge = async options => {
+    calls++;
+    assert.deepEqual(options.deleteAnnotationIds, ['original-2', 'original-1']);
+    assert.deepEqual(options.creates.map(row => row.text), ['First text', 'Later text']);
+    return nativeBatch(options);
+  };
+  const result = await runtime.replaceTranscriptSegmentation(helper, request(requestedRows, helper));
+  assert.equal(result.ok, true, result.message);
+  assert.equal(calls, 1);
+  assert.deepEqual(result.created.map(row => [row.id, row.annotationId]), [['later', 'created-2'], ['first', 'created-1']]);
+});
+
+test('batch receipt tampering never authorizes undo of an unowned command', async t => {
+  for (const change of ['missing', 'reordered', 'forked']) {
+    await t.test(change, async () => {
+      const helper = createHelper({ failRequestedCreateNumber: 2 });
+      const nativeBatch = helper.replaceTranscriptWithNativeBridge.bind(helper);
+      helper.replaceTranscriptWithNativeBridge = async options => {
+        const result = await nativeBatch(options);
+        if (change === 'missing') delete result.commands;
+        if (change === 'reordered') result.commands.reverse();
+        if (change === 'forked') result.commands[1].previousHistoryToken = 'foreign-history';
+        return result;
+      };
+      const result = await runtime.replaceTranscriptSegmentation(helper, request(requestedRows, helper));
+      assert.equal(result.ok, false);
+      assert.match(result.message, /Rollback incomplete/);
+      assert.deepEqual(helper.mutations.filter(([kind]) => kind === 'undo'), []);
+    });
+  }
 });

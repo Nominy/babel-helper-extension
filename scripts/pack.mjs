@@ -20,7 +20,7 @@ await packExtension({
   skipBuild,
   buildCommand: {
     command: 'npm',
-    args: ['run', 'build']
+    args: ['run', 'build:core']
   },
   collectPackResult() {
     const manifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf-8').replace(/^\uFEFF/, ''));

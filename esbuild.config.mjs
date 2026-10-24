@@ -1,11 +1,13 @@
 import { watch as watchFileChanges } from 'node:fs';
-import { copyFile, cp, mkdir, readFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, context } from 'esbuild';
 import { buildClassicEditor } from './scripts/build-classic-editor.mjs';
 
 const watch = process.argv.includes('--watch');
+// Development builds (`--dev`, watch) emit source maps; release builds (the default) omit them.
+const dev = watch || process.argv.includes('--dev');
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const manifest = JSON.parse(await readFile(path.join(rootDir, 'manifest.json'), 'utf8'));
 const userscriptDeclarationSource = path.join(rootDir, 'src/userscript/babel-mods.d.ts');
@@ -77,7 +79,7 @@ function watchWebsiteAppearanceStylesheet() {
 const shared = {
   bundle: true,
   minify: false,
-  sourcemap: true,
+  sourcemap: dev,
   target: 'chrome114',
   format: 'iife',
   logLevel: 'info'
@@ -202,6 +204,14 @@ if (watch) {
   await Promise.all([copyUserscriptDeclaration(), enqueueWebsiteAppearanceCopy(), enqueueEditorAssetsCopy()]);
   console.log('Watching extension bundles, website appearance stylesheet and editor assets...');
 } else {
+  // Imported CSS can emit a second map alongside a JavaScript entrypoint.
+  if (!dev) await Promise.all(tasks.map(async (options) => {
+    const output = path.join(rootDir, options.outfile);
+    const extension = path.extname(output);
+    const maps = [`${output}.map`];
+    if (['.js', '.mjs', '.cjs'].includes(extension)) maps.push(`${output.slice(0, -extension.length)}.css.map`);
+    await Promise.all(maps.map((file) => rm(file, { force: true })));
+  }));
   await Promise.all(tasks.map((options) => build(options)));
   await Promise.all([copyUserscriptDeclaration(), copyWebsiteAppearanceStylesheet(), copyEditorAssets()]);
 }

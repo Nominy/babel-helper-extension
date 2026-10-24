@@ -16,6 +16,8 @@ Load `babel-helper-extension/` unpacked in `chrome://extensions`. Run `npm run b
 
 `build` preserves the version. Use `npm run version:patch` explicitly when preparing a new release. The manifest includes the official public identity key so the unpacked Helper can connect to Gold's broker.
 
+`npm run build` emits development source maps and incrementally synchronizes the owned unpacked directory, copying changed files and deleting stale outputs. `npm run build:watch` watches bundles and editor assets but does not synchronize that directory; run `npm run sync:unpacked` after a watch rebuild before reloading it. `npm run build:core` builds release bundles without source maps and removes maps left by development builds. Packaging invokes `build:core` without updating the unpacked installation. Classic editor generation is cached by capture contents, generator source and TypeScript version; cached generated files and assets are checked against their integrity record, and byte-identical outputs are not rewritten. Generation-cache records live in `node_modules/.cache/babel-helper-build/`; removing them forces regeneration when the capture is available.
+
 ## Transcript interface: Native, Classic or Split
 
 Open **Babel Helper Settings → Editor → Transcript interface** and choose **Native**
@@ -75,7 +77,7 @@ identified by the native comparison mapping, including deleted turns.
 
 ## Current Babel editor
 
-Helper targets the turn/Slate editor captured on 2026-10-23 (module `20584`), not the archived
+Helper targets the turn/Slate editor captured on 2026-10-24 (module `72857`), not the archived
 table editor. Transcript operations use native model callbacks and an explicit
 editor control for raw text, selections and geometry; they do not create hidden
 textareas or replace Slate DOM. Native Ctrl/Meta+A updates the model and browser
@@ -94,6 +96,16 @@ verified history authority rejects the replacement before changing text or selec
 The native `beforeinput` handler keeps a stable identity while invoking the latest
 committed controller. Unrelated row commits therefore do not detach the focused
 Slate editor's DOM mapping during input or blur.
+Track bindings use the current `muted` / `onToggleMute` native props; recording IDs
+remain the authority for lane-specific mute, collapse and vertical-scale commands.
+
+
+Gold L0 segmentation replacement sends one guarded MAIN-world batch: flush pending
+input once, invoke the native delete/create history commands synchronously, then
+verify the final committed annotation identities and content. Each command retains
+its exact history receipt, including failures, so rollback cannot undo a later user
+edit or touch a different task. Returned request-ID/annotation-ID mappings retain
+the request's order. Complete ID-bound edits do not scan isolated-world DOM rows.
 
 Classic and Split delegate to the current native handlers; they do not require the
 removed `onClearLowConfidence` callback. Typing and replacement preserve annotation
@@ -238,12 +250,15 @@ use the current viewport parameter order.
 
 Native, Classic and both Split layouts automatically preserve natural pitch at
 the selected playback speed on both tracks, including dropdown and hotkey changes.
-Playback uses native HTML audio; WaveSurfer still owns waveform decoding and
-rendering. Pitch preservation does not alter encoded source bytes or source-time
-coordinates. Changing speed does not seek, and source replacement retains position,
-rate, volume and mute. Queued media events retain Babel's play-all/pause-all guard.
+Current Babel playback supplies its own WebAudio/SoundTouch media; Helper retains
+that native backend rather than injecting HTML audio over it. Speed commands wait
+for the committed native speed and both players' actual rates, because the native
+toolbar discards the asynchronous SoundTouch result. Pitch preservation does not
+alter encoded source bytes or source-time coordinates. Source replacement waits
+for both waveform decoding and the native media's playable source before restoring
+position, rate, volume and mute. Queued media events retain Babel's play-all/pause-all guard.
 
-Listening coverage follows real HTML media advancement, bounded by monotonic
+Listening coverage follows real native media advancement, bounded by monotonic
 elapsed time at the selected speed. Delayed callbacks and quantized clocks retain
 their elapsed budget without granting stationary or paused time. Unready,
 buffering, seeking and inaudible

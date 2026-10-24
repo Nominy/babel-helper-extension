@@ -14,8 +14,23 @@ export function initTimestampBridge() {
   const sameRoot = (a, b) => a && b && (a === b || a.alternate === b || b.alternate === a);
   const timeText = value => Number.isFinite(value)
     ? `${String(Math.floor(value / 60)).padStart(2, '0')}:${(value % 60).toFixed(2).padStart(5, '0')}` : '';
-  const turns = binding => binding.annotations.filter(turn => turn.type === 'transcription')
-    .slice().sort((a, b) => (a.startTimeInSeconds ?? 0) - (b.startTimeInSeconds ?? 0));
+  const isTurn = annotation => annotation.type === 'transcription';
+  const turns = binding => binding.annotations.filter(isTurn)
+    .sort((a, b) => (a.startTimeInSeconds ?? 0) - (b.startTimeInSeconds ?? 0));
+  // Flush and command verification are order-insensitive; only snapshots,
+  // lane adjacency and time-label resolution need start-time order.
+  const unorderedTurns = binding => binding.annotations.filter(isTurn);
+  const countTurns = binding => {
+    let count = 0;
+    for (const annotation of binding.annotations) if (isTurn(annotation)) count++;
+    return count;
+  };
+  // Array.find semantics: a duplicated ID resolves to its first annotation.
+  const firstById = annotations => {
+    const byId = new Map();
+    for (const annotation of annotations) if (!byId.has(annotation.id)) byId.set(annotation.id, annotation);
+    return byId;
+  };
   const failure = (backend, reason) => ({ ok: false, backend, reason });
   const historyEpoch = crypto.randomUUID();
   const commandIds = new WeakMap();
@@ -68,7 +83,7 @@ export function initTimestampBridge() {
     return null;
   }
 
-  function invokeNativeCommand(context, invoke) {
+  function admitNativeCommand(context) {
     const binding = current(context);
     if (!binding) return { error: failure(context.backend, 'stale-task') };
     const selectionError = validateSelection(context, binding);
@@ -76,13 +91,16 @@ export function initTimestampBridge() {
     if (context.requiresUnlocked && (binding.transcript?.lockSegments || binding.panel?.lockSegments)) {
       return { error: failure(context.backend, 'segments-locked') };
     }
-    for (const source of context.sources || []) {
-      const turn = binding.annotations.find(item => item.id === source.id);
-      if (!turn || turn.type !== source.type || turn.processedRecordingId !== source.processedRecordingId ||
-          turn.startTimeInSeconds !== source.startTimeInSeconds || turn.endTimeInSeconds !== source.endTimeInSeconds ||
-          (turn.content ?? '') !== source.text ||
-          (binding.pendingTextById?.[source.id] !== undefined && binding.pendingTextById[source.id] !== source.text)) {
-        return { error: failure(context.backend, 'stale-transcript') };
+    if (context.sources?.length) {
+      const byId = firstById(binding.annotations);
+      for (const source of context.sources) {
+        const turn = byId.get(source.id);
+        if (!turn || turn.type !== source.type || turn.processedRecordingId !== source.processedRecordingId ||
+            turn.startTimeInSeconds !== source.startTimeInSeconds || turn.endTimeInSeconds !== source.endTimeInSeconds ||
+            (turn.content ?? '') !== source.text ||
+            (binding.pendingTextById?.[source.id] !== undefined && binding.pendingTextById[source.id] !== source.text)) {
+          return { error: failure(context.backend, 'stale-transcript') };
+        }
       }
     }
     if (context.merge) {
@@ -101,6 +119,13 @@ export function initTimestampBridge() {
           Object.keys(binding.pendingTextById || {}).length)) {
       return { error: failure(context.backend, 'history-conflict') };
     }
+    return { binding };
+  }
+
+  function invokeNativeCommand(context, invoke) {
+    const admitted = admitNativeCommand(context);
+    if (admitted.error) return admitted;
+    const { binding } = admitted;
     const previousHistoryToken = historyToken(binding);
     if (!previousHistoryToken) return { error: failure(context.backend, 'history-unavailable') };
     const receipt = { previousHistoryRevision: binding.history.undoStack.length, previousHistoryToken,
@@ -278,7 +303,7 @@ export function initTimestampBridge() {
     if (binding?.readOnly) return snapshotTranscript();
     const context = begin(payload, 'page-react-transcript-snapshot', execution);
     if (context.error) return context.error;
-    const error = await flushEdits(context, turns(context.binding));
+    const error = await flushEdits(context, unorderedTurns(context.binding));
     return error || snapshotTranscript();
   }
 
@@ -300,9 +325,9 @@ export function initTimestampBridge() {
     // A fresh Classic draft is a separate native history command. Commit it
     // before creation so verification cannot mistake it for a competing edit
     // after the new segment has already been inserted.
-    const flushed = await flushEdits(context, turns(context.binding));
+    const flushed = await flushEdits(context, unorderedTurns(context.binding));
     if (flushed) return flushed;
-    const rowCountBefore = turns(context.binding).length;
+    const rowCountBefore = countTurns(context.binding);
     const command = invokeNativeCommand(context, latest => latest.panel.onCreateAnnotation({
       id: annotationId, type: 'transcription', content: payload?.text || '',
       processedRecordingId: trackId, startTimeInSeconds: start, endTimeInSeconds: end, intensity: null }));
@@ -310,7 +335,7 @@ export function initTimestampBridge() {
     const result = await settle(context, latest => latest.annotations.find(turn => turn.id === annotationId), command);
     if (result.error) return result.error;
     return { ok: true, backend, ...snapshotRow(result.value, 0, result.binding), rowCountBefore,
-      rowCountAfter: turns(result.binding).length };
+      rowCountAfter: countTurns(result.binding) };
   }
 
   async function deleteSegment(payload, execution) {
@@ -327,12 +352,116 @@ export function initTimestampBridge() {
     const binding = current(context);
     if (!binding) return failure(backend, 'stale-task');
     if (typeof binding.panel.onDeleteAnnotation !== 'function') return failure(backend, 'binding-not-found');
-    const rowCountBefore = turns(binding).length;
+    const rowCountBefore = countTurns(binding);
     const command = invokeNativeCommand(context, latest => latest.panel.onDeleteAnnotation(turn.id));
     if (command.error) return command.error;
     const result = await settle(context, latest => !latest.annotations.some(item => item.id === turn.id), command);
     if (result.error) return result.error;
-    return { ok: true, backend, annotationId: turn.id, rowCountBefore, rowCountAfter: turns(result.binding).length };
+    return { ok: true, backend, annotationId: turn.id, rowCountBefore, rowCountAfter: countTurns(result.binding) };
+  }
+
+  // Gold L0 replacement: one guarded flush, every native delete then create in
+  // one synchronous run, and one commit verification. Each native command is a
+  // separate functional-update history entry; delete resolves its target from
+  // rendered annotations, which keep every untouched original until React
+  // commits. Nothing interleaves a synchronous run, so the per-command receipts
+  // prove exact ownership of every history entry for a later rollback.
+  async function replaceTranscript(payload, execution) {
+    const backend = 'page-react-replace-transcript';
+    const deleteIds = payload?.deleteAnnotationIds, creates = payload?.creates;
+    if (!Array.isArray(deleteIds) || !Array.isArray(creates) || deleteIds.length + creates.length === 0 ||
+        deleteIds.some(id => typeof id !== 'string' || !id) || new Set(deleteIds).size !== deleteIds.length) {
+      return failure(backend, 'invalid-replacement');
+    }
+    const context = begin(payload, backend, execution);
+    if (context.error) return context.error;
+    // Rollback depends on an exact starting history identity.
+    if (!context.guarded) return failure(backend, 'invalid-replacement');
+    context.requiresUnlocked = true;
+    const { binding } = context;
+    if (binding.transcript?.lockSegments || binding.panel?.lockSegments) return failure(backend, 'segments-locked');
+    if (typeof binding.panel.onDeleteAnnotation !== 'function' || typeof binding.panel.onCreateAnnotation !== 'function') {
+      return failure(backend, 'binding-not-found');
+    }
+    const byId = new Map(), duplicated = new Set();
+    for (const annotation of binding.annotations) {
+      if (byId.has(annotation.id)) duplicated.add(annotation.id);
+      else byId.set(annotation.id, annotation);
+    }
+    for (const id of deleteIds) {
+      if (!byId.has(id) || !isTurn(byId.get(id))) return failure(backend, 'row-not-found');
+      if (duplicated.has(id)) return failure(backend, 'duplicate-annotation');
+    }
+    const trackIds = new Set(binding.tracks.map(track => track.id));
+    const planned = [];
+    for (const create of creates) {
+      const start = Number(create?.startSeconds), end = Number(create?.endSeconds);
+      if (!trackIds.has(create?.processedRecordingId) || !Number.isFinite(start) || !Number.isFinite(end) ||
+          start < 0 || end <= start || typeof create.text !== 'string') return failure(backend, 'invalid-segment');
+      const annotation = { id: crypto.randomUUID(), type: 'transcription', content: create.text,
+        processedRecordingId: create.processedRecordingId, startTimeInSeconds: start, endTimeInSeconds: end, intensity: null };
+      if (byId.has(annotation.id)) return failure(backend, 'duplicate-annotation');
+      byId.set(annotation.id, annotation);
+      planned.push(annotation);
+    }
+    const flushed = await flushEdits(context, unorderedTurns(binding));
+    if (flushed) return flushed;
+    const admitted = admitNativeCommand(context);
+    if (admitted.error) return admitted.error;
+    let latest = admitted.binding;
+    const latestTrackIds = new Set(latest.tracks.map(track => track.id));
+    if (planned.some(annotation => !latestTrackIds.has(annotation.processedRecordingId))) {
+      return failure(backend, 'stale-transcript');
+    }
+    const previousHistoryToken = historyToken(latest);
+    if (!previousHistoryToken) return failure(backend, 'history-unavailable');
+    const rowCountBefore = countTurns(latest);
+    const receipt = { previousHistoryRevision: latest.history.undoStack.length, previousHistoryToken,
+      historyRevision: null, historyToken: null };
+    const commands = [];
+    execution.receipt = receipt;
+    execution.commands = commands;
+    const steps = [
+      ...deleteIds.map(id => ({ kind: 'delete', annotationId: id, run: target => target.panel.onDeleteAnnotation(id) })),
+      ...planned.map(annotation => ({ kind: 'create', annotationId: annotation.id,
+        run: target => target.panel.onCreateAnnotation(annotation) }))
+    ];
+    for (const step of steps) {
+      const command = { kind: step.kind, annotationId: step.annotationId,
+        previousHistoryRevision: latest.history.undoStack.length, previousHistoryToken: historyToken(latest),
+        historyRevision: null, historyToken: null };
+      commands.push(command);
+      let after = null;
+      try {
+        step.run(latest);
+      } catch (error) {
+        return { ...failure(backend, 'apply-threw'), message: String(error) };
+      } finally {
+        // Zustand history is synchronous: this head is exactly this command.
+        after = current(context);
+        command.historyRevision = receipt.historyRevision = after?.history?.undoStack.length ?? null;
+        command.historyToken = receipt.historyToken = historyToken(after);
+      }
+      if (!command.historyToken) return failure(backend, 'history-unavailable');
+      if (command.historyRevision !== command.previousHistoryRevision + 1 ||
+          command.historyToken === command.previousHistoryToken) {
+        return failure(backend, 'native-command-rejected');
+      }
+      latest = after;
+    }
+    // One commit window for the whole run, opened once its commands are issued.
+    context.deadline = Date.now() + 1600;
+    const result = await settle(context, verified => {
+      const byId = firstById(verified.annotations);
+      return deleteIds.every(id => !byId.has(id)) && planned.every(annotation => {
+        const actual = byId.get(annotation.id);
+        return actual && actual.type === annotation.type && actual.processedRecordingId === annotation.processedRecordingId &&
+          actual.startTimeInSeconds === annotation.startTimeInSeconds && actual.endTimeInSeconds === annotation.endTimeInSeconds &&
+          (actual.content ?? '') === annotation.content;
+      });
+    }, { receipt, annotationsBefore: admitted.binding.annotations });
+    if (result.error) return result.error;
+    return { ok: true, backend, rowCountBefore, rowCountAfter: countTurns(result.binding) };
   }
 
   async function mergeSegment(payload, execution) {
@@ -356,12 +485,12 @@ export function initTimestampBridge() {
       return failure(backend, 'row-not-found');
     }
     if (typeof binding.panel.onMergeAnnotations !== 'function') return failure(backend, 'binding-not-found');
-    const rowCountBefore = turns(binding).length;
+    const rowCountBefore = countTurns(binding);
     const command = invokeNativeCommand(context, latest => invokeNativeSameLaneMerge(latest, turn.id, direction));
     if (command.error) return command.error;
     const result = await settle(context, latest => !latest.annotations.some(item => item.id === adjacent.id), command);
     if (result.error) return result.error;
-    return { ok: true, backend, annotationId: turn.id, direction, rowCountBefore, rowCountAfter: turns(result.binding).length };
+    return { ok: true, backend, annotationId: turn.id, direction, rowCountBefore, rowCountAfter: countTurns(result.binding) };
   }
 
   async function setBoundaryTime(payload, execution) {
@@ -491,12 +620,12 @@ export function initTimestampBridge() {
   const nativeService = { snapshotTranscript };
   // Include receipts on failures as well: a callback may mutate native history
   // before a later commit timeout. Callers must not recreate approximate rows.
-  for (const [name, operation] of Object.entries({ createSegment, deleteSegment, mergeSegment,
+  for (const [name, operation] of Object.entries({ createSegment, deleteSegment, replaceTranscript, mergeSegment,
     setBoundaryTime, splitSegmentAtTime, undoTranscript, flushTranscript })) {
     nativeService[name] = async payload => {
       const before = readBabelTranscriptBindings();
       const beforeRoot = findBabelEditorFiber();
-      const execution = { receipt: null };
+      const execution = { receipt: null, commands: null };
       const previousHistoryRevision = before?.history?.undoStack.length ?? null;
       const previousHistoryToken = historyToken(before);
       let result;
@@ -514,8 +643,10 @@ export function initTimestampBridge() {
         result = { ...result, ok: false, reason: 'history-conflict' };
       }
       // Observing a changed history while flushing is not ownership of that
-      // typing command. Only invokeNativeCommand can authorize its rollback.
-      return { ...receipt, ...result, commandInvoked: Boolean(execution.receipt) };
+      // typing command. Only an invoked native command's receipt authorizes rollback.
+      // A replacement reports every invoked command, including on failure.
+      return { ...receipt, ...result, ...(execution.commands ? { commands: execution.commands } : {}),
+        commandInvoked: Boolean(execution.receipt) };
     };
   }
   const services = window.BabelMods?.unsafe?.services;
@@ -523,7 +654,8 @@ export function initTimestampBridge() {
   const provider = services.provide(SERVICE_ID, nativeService, { owner: 'builtin:timestamp' });
   const operations = { 'snapshot-transcript': 'snapshotTranscript', 'flush-transcript': 'flushTranscript', 'set-boundary-time': 'setBoundaryTime',
     'split-segment-at-time': 'splitSegmentAtTime', 'merge-segment': 'mergeSegment',
-    'create-segment': 'createSegment', 'delete-segment': 'deleteSegment', 'undo-transcript': 'undoTranscript' };
+    'create-segment': 'createSegment', 'delete-segment': 'deleteSegment', 'replace-transcript': 'replaceTranscript',
+    'undo-transcript': 'undoTranscript' };
   function handleRequest(event) {
     const { id, operation, payload = {} } = event.detail || {};
     if (!id) return;

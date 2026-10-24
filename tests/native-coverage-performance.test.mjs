@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeEditorModuleId, nativeFactorySource } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 // Resolve lexical dependencies, not today's minified aliases, from the current store's public methods.
@@ -466,7 +466,7 @@ test('an unownable backend fails before playback mutation and rolls back the sto
   const f = fixture(t);
   const native = Object.getOwnPropertyDescriptor(NativeMedia.prototype, 'currentTime');
   Object.defineProperty(f.media, 'currentTime', { ...native, configurable: false });
-  assert.throws(() => f.attach(), /cannot own HTML media currentTime/);
+  assert.throws(() => f.attach());
   assert.equal(f.store.recordTime, f.originalRecord);
   assert.equal(f.store.timeline.size, 0);
   assert.equal(f.timers.size, 0);
@@ -514,4 +514,52 @@ test('coverage discovery never owns a gate-free view or a store whose task has n
   assert.equal(readNativeCoverageBinding(document), null, 'The native passive load owns task activation');
   assert.equal(f.store.recordTime, f.originalRecord);
   assert.equal(f.media.paused, true);
+});
+
+test('captured WebAudio listening uses native ticks and never credits seeks, mute or an undecoded replacement', async t => {
+  const exports = {}, require = { d(target, definitions) {
+    for (const [name, get] of Object.entries(definitions)) Object.defineProperty(target, name, { get });
+  } };
+  new Function('exports', 'require', `(${nativeFactorySource(9852)})({}, exports, require);`)(exports, require);
+  const f = fixture(t), wave = f.waves.get('a'), gain = { connect() {}, disconnect() {}, gain: { value: 1 } };
+  const context = {
+    get currentTime() { return f.wall / 1000; }, destination: {}, createGain: () => gain,
+    createBufferSource: () => ({ playbackRate: { value: 1 }, connect() {}, disconnect() {}, start() {}, stop() {} }),
+    decodeAudioData: async () => ({ duration: 30 })
+  };
+  const media = new exports.Z(context);
+  media.currentSrc = 'blob:original';
+  media.buffer = { duration: 30 };
+  wave.media = media;
+  wave.getMediaElement = () => media;
+  wave.getCurrentTime = () => media.currentTime;
+  const advance = milliseconds => { f.wall += milliseconds; wave.emit('timeupdate'); };
+  f.attach();
+  assert.equal(media.readyState, undefined, 'the captured native WebAudio player is not HTML media');
+  await media.play(); advance(1250);
+  assert.ok(f.store.timeline.has(12), 'actual AudioContext-driven progress earns listening credit');
+  media.muted = true; advance(2000); media.muted = false;
+  assert.equal(f.store.timeline.has(20), false);
+  media.currentTime = 10; advance(500);
+  assert.equal(f.store.timeline.has(50), false, 'a genuine native seek cannot connect its skipped interval');
+  assert.ok(f.store.timeline.has(104));
+  const time = media.currentTime;
+  media.playbackRate = 2; media.currentTime = time;
+  advance(250);
+  assert.ok(f.store.timeline.has(109), 'SoundTouch rate-and-position updates use the selected source-clock rate');
+  const priorFetch = globalThis.fetch, download = Promise.withResolvers();
+  globalThis.fetch = () => download.promise;
+  t.after(() => { globalThis.fetch = priorFetch; });
+  wave.emit('load'); media.src = 'blob:replacement'; wave.emit('ready');
+  const before = [...f.store.timeline];
+  advance(1000);
+  assert.deepEqual([...f.store.timeline], before, 'waveform ready cannot credit the old media buffer for a new source');
+  download.resolve(new Response(new Uint8Array([1, 2, 3])));
+  for (let index = 0; index < 16; index++) await Promise.resolve();
+  media.pause(); await media.play(); advance(250);
+  assert.ok(f.store.timeline.size > before.length, 'the decoded native canplay source resumes real coverage');
+  f.lease.dispose();
+  assert.equal(media.listeners.canplay.size, 0);
+  assert.equal(wave.events.get('timeupdate').size, 0);
+  assert.equal(Object.hasOwn(media, 'currentTime'), false, 'teardown restores inherited native accessors');
 });

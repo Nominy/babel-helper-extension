@@ -14,6 +14,10 @@ export function registerTimestampEditService(helper: any) {
   const BRIDGE_SCRIPT_PATH = 'dist/content/timestamp-bridge.js';
   // Let MAIN return its 1600ms operation deadline and exact command receipt.
   const BRIDGE_TIMEOUT_MS = 2000;
+  // A replacement spans MAIN's flush window, a synchronous command run that
+  // scales with the transcript, and one 1600ms commit window. This deadline only
+  // detects a vanished MAIN world; it must never pre-empt the command receipts.
+  const REPLACE_BRIDGE_TIMEOUT_MS = 30000;
 
   let bridgeInjected = false;
   let bridgeLoadPromise = null;
@@ -216,7 +220,7 @@ export function registerTimestampEditService(helper: any) {
     return bridgeLoadPromise;
   }
 
-  async function callTimestampBridge(operation, payload, isCurrentTask) {
+  async function callTimestampBridge(operation, payload, isCurrentTask, timeoutMs = BRIDGE_TIMEOUT_MS) {
     if (isCurrentTask && !isCurrentTask()) return { ok: false, reason: 'stale-task', commandInvoked: false };
     const ready = await injectTimestampBridge();
     if (isCurrentTask && !isCurrentTask()) return { ok: false, reason: 'stale-task', commandInvoked: false };
@@ -241,7 +245,7 @@ export function registerTimestampEditService(helper: any) {
     const handleTeardown = () => { tornDown = true; };
     const timeoutId = window.setTimeout(() => finish({
       ok: false, reason: tornDown ? 'bridge-disposed' : 'bridge-response-timeout'
-    }), BRIDGE_TIMEOUT_MS);
+    }), timeoutMs);
     window.addEventListener(BRIDGE_RESPONSE_EVENT, handleResponse, true);
     window.addEventListener('babel-helper-bridge-teardown', handleTeardown, true);
     window.dispatchEvent(new CustomEvent(BRIDGE_REQUEST_EVENT, {
@@ -250,10 +254,10 @@ export function registerTimestampEditService(helper: any) {
     return promise;
   }
 
-  async function invokeTimestampMutation(operation, backend, buildPayload) {
+  async function invokeTimestampMutation(operation, backend, buildPayload, timeoutMs) {
     const isCurrentTask = captureL0TaskGuard();
     if (!isCurrentTask()) return { ok: false, reason: 'stale-task', commandInvoked: false, backend, verification: null };
-    const result = await callTimestampBridge(operation, buildPayload(), isCurrentTask);
+    const result = await callTimestampBridge(operation, buildPayload(), isCurrentTask, timeoutMs);
     return {
       ...result,
       ...(!isCurrentTask() ? { ok: false, reason: 'stale-task' } : {}),
@@ -262,8 +266,18 @@ export function registerTimestampEditService(helper: any) {
     };
   }
 
+  // MAIN resolves an annotation ID exactly and reads row identity only for an
+  // absent task, ID, recording or range. A payload carrying all of them needs
+  // no DOM row or time-label lookup.
+  function isIdBound(settings) {
+    return typeof settings.annotationId === 'string' && Boolean(settings.annotationId) &&
+      typeof settings.expectedReviewActionId === 'string' && Boolean(settings.expectedReviewActionId) &&
+      typeof settings.processedRecordingId === 'string' && Boolean(settings.processedRecordingId) &&
+      Number.isFinite(settings.startSeconds) && Number.isFinite(settings.endSeconds);
+  }
+
   function resolveRowMutationPayload(settings) {
-    const row = settings.selectionTarget ? null :
+    const row = settings.selectionTarget || isIdBound(settings) ? null :
       (typeof helper.findRowByIdentity === 'function' && settings.rowIdentity
         ? helper.findRowByIdentity(settings.rowIdentity)
         : null) ||
@@ -322,7 +336,7 @@ export function registerTimestampEditService(helper: any) {
       if (settings.selectionTarget) {
         return { ...resolveRowMutationPayload(settings), side, targetSeconds };
       }
-      const row =
+      const row = isIdBound(settings) ? null :
         (typeof helper.findRowByIdentity === 'function' && settings.rowIdentity
           ? helper.findRowByIdentity(settings.rowIdentity)
           : null) ||
@@ -337,6 +351,7 @@ export function registerTimestampEditService(helper: any) {
         expectedReviewActionId: settings.expectedReviewActionId,
         expectedHistoryRevision: settings.expectedHistoryRevision,
         expectedHistoryToken: settings.expectedHistoryToken,
+        processedRecordingId: settings.processedRecordingId,
         side,
         startText: settings.startText,
         endText: settings.endText,
@@ -419,5 +434,16 @@ export function registerTimestampEditService(helper: any) {
     return invokeTimestampMutation('delete-segment', 'page-react-row-action', () =>
       resolveRowMutationPayload(settings)
     );
+  };
+
+  helper.replaceTranscriptWithNativeBridge = async function replaceTranscriptWithNativeBridge(options) {
+    const settings = options || {};
+    return invokeTimestampMutation('replace-transcript', 'page-react-replace-transcript', () => ({
+      expectedReviewActionId: settings.expectedReviewActionId,
+      expectedHistoryRevision: settings.expectedHistoryRevision,
+      expectedHistoryToken: settings.expectedHistoryToken,
+      deleteAnnotationIds: settings.deleteAnnotationIds,
+      creates: settings.creates
+    }), REPLACE_BRIDGE_TIMEOUT_MS);
   };
 }

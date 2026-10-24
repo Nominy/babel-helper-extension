@@ -13,7 +13,7 @@ import {
 } from '../services/audio-enhancement-stream';
 import { readSourceWavHeader } from './audio-enhancement-mix';
 import { AudioEnhancementWorkerClient } from './audio-enhancement-worker-client';
-import { acquireNativeZoomReadiness } from './native-waveform-readiness';
+import { acquireNativeSourceReadiness, acquireNativeZoomReadiness, type NativeSourceReadiness } from './native-waveform-readiness';
 
 interface NativeRegionOptions {
   id: string;
@@ -537,6 +537,8 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
         let settled = false;
         const unbind: (() => void)[] = [];
         let completion: Promise<void> | null = null;
+        let waveReady = false;
+        let sourceReadiness: NativeSourceReadiness | null = null;
         const finish = (error?: unknown) => {
           if (settled) return;
           settled = true;
@@ -545,16 +547,23 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
           patch.activeAbort = null;
           if (error) reject(error); else resolve();
         };
+        const finishWhenPlayable = () => {
+          try {
+            if (waveReady && (!sourceReadiness || sourceReadiness.isReady())) finish();
+          } catch (error) { finish(error); }
+        };
         const timeout = window.setTimeout(() => {
           if (wave.abortController === patch.activeAbort) patch.activeAbort?.abort();
           finish(new Error('Native audio source loading timed out.'));
         }, 120000);
         try {
+          sourceReadiness = acquireNativeSourceReadiness(wave, finishWhenPlayable, track.frameCount / track.sampleRate);
+          if (sourceReadiness) unbind.push(sourceReadiness.release);
           if (typeof wave.once === 'function') {
             // Run synchronously after native ready/rebuild handlers, while their
             // annotation-sync guard is still active. Never suppress region-created:
             // it owns native split, selection, tooltip and edit registration.
-            const ready = wave.once('ready', () => { restoreRegions(); finish(); });
+            const ready = wave.once('ready', () => { restoreRegions(); waveReady = true; finishWhenPlayable(); });
             const failed = wave.once('error', (error: unknown) => finish(error || new Error('Native audio decoding failed.')));
             if (typeof ready === 'function') unbind.push(ready);
             if (typeof failed === 'function') unbind.push(failed);
@@ -570,7 +579,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
           patch.activeAbort = wave.abortController instanceof AbortController ? wave.abortController : null;
           if (pending && typeof pending.then === 'function') {
             completion = pending;
-            pending.then(() => finish(), finish);
+            pending.then(() => { waveReady = true; finishWhenPlayable(); }, finish);
           }
           else if (typeof wave.once !== 'function') finish(new Error('Native audio player does not expose load completion.'));
         } catch (error) { finish(error); }

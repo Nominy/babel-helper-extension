@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { importBundle, importBundleFile } from './fixtures/bundle.mjs';
 
 class TestCustomEvent extends Event {
   constructor(type, init = {}) {
@@ -110,18 +108,14 @@ const operationMethods = new Map([
 ]);
 
 async function loadBridge() {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'babel-helper-magnifier-mod-'));
-  const outfile = path.join(tempDir, 'magnifier-bridge.mjs');
-  await build({
+  await importBundleFile({
     entryPoints: [path.resolve('src/content/magnifier-bridge.ts')],
-    outfile,
     bundle: true,
     format: 'esm',
     platform: 'browser',
     target: 'es2020',
     logLevel: 'silent'
-  });
-  await import(`${pathToFileURL(outfile).href}?test=${Date.now()}`);
+  }, { fresh: true });
 }
 
 test('page.magnifier keeps every legacy operation late-bound, preserves progress, and disposes ownership', async () => {
@@ -243,8 +237,8 @@ test('page.magnifier keeps every legacy operation late-bound, preserves progress
   assert.equal(responses.length, responseCountBeforeDispose);
 });
 
-async function loadClient() {
-  const result = await build({
+function loadClient() {
+  return importBundle({
     entryPoints: [path.resolve('src/services/bridge-client-service.ts')],
     bundle: true,
     write: false,
@@ -252,7 +246,6 @@ async function loadClient() {
     platform: 'browser',
     target: 'es2020'
   });
-  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`);
 }
 
 function clientFixture(t, { loaded = false, invalidContext = false } = {}) {
@@ -663,8 +656,8 @@ test('native minimap includes every committed turn and scale targets recording i
       return: editor,
       memoizedProps: {
         track: { id, processedRecordingId: id, label: id, colors: { region: 'blue' } },
-        collapsed: false, isSolo: false, verticalZoom: 20,
-        onToggleCollapse() {}, onToggleSolo() {},
+        collapsed: false, muted: false, verticalZoom: 20,
+        onToggleCollapse() {}, onToggleMute() {},
         onAdjustVerticalZoom(value) {
           calls.push([id, value]);
           fiber.memoizedProps.verticalZoom = value;

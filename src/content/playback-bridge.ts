@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { readBabelPlaybackBindings } from '@nominy/babel-babel-runtime';
+import { readBabelPlaybackBindings, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import { setSpeakerWorkflow } from '../features/speaker-workflow';
 import { installNativeSpeedFix } from '../features/playback-speed-hotkeys';
 import { readNativePlaybackState, samePlaybackBindings, subscribeNativePlayback } from './native-playback-events';
@@ -93,21 +93,56 @@ export function initPlaybackBridge() {
     return promise;
   }
 
-  function setPlaybackSpeed(speed) {
+  async function setPlaybackSpeed(speed) {
     const targetSpeed = normalizePlaybackSpeed(speed);
     if (targetSpeed == null) return { ok: false, reason: 'invalid-speed' };
     speedFix.patchNativeSpeed();
     const bindings = readBabelPlaybackBindings();
     const before = stateFromBindings(bindings);
     if (!before.ok || !bindings?.setSpeed) return { ok: false, reason: 'playback-unavailable' };
-    bindings.setSpeed(String(targetSpeed));
-    const after = stateFromBindings(bindings);
-    return { ...after, ok: after.ok && Math.abs(after.playbackRate - targetSpeed) < 0.001,
-      previousSpeed: before.playbackRate, nextSpeed: targetSpeed,
-      changed: before.playbackRate !== targetSpeed, reactUpdated: true };
+    const { promise, resolve } = Promise.withResolvers();
+    let release = null, releaseCommit = null, settled = false;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(deadline);
+      release?.();
+      releaseCommit?.();
+      pendingCommands.delete(finish);
+      resolve(result);
+    };
+    const inspect = () => {
+      const current = readBabelPlaybackBindings();
+      if (!bindings.isCurrent()) {
+        finish({ ok: false, reason: current?.reviewActionId !== bindings.reviewActionId ? 'stale-task' : 'playback-replaced' });
+        return;
+      }
+      // Native SoundTouch registration is asynchronous and both toolbar wrappers
+      // discard its Promise. Confirm committed UI intent and every actual player,
+      // never an optimistic dropdown update or the first lane alone.
+      if (current.speedValue !== targetSpeed ||
+          !current.waves.every(wave => Math.abs(wave.getPlaybackRate() - targetSpeed) < 0.001)) return;
+      const after = stateFromBindings(current);
+      if (after.ok) finish({ ...after, previousSpeed: before.playbackRate, nextSpeed: targetSpeed,
+        changed: before.playbackRate !== targetSpeed, reactUpdated: true });
+    };
+    const deadline = window.setTimeout(() => finish({ ok: false, reason: 'native-speed-timeout' }), 10000);
+    pendingCommands.add(finish);
+    try {
+      releaseCommit = subscribeBabelEditorCommits(inspect);
+      release = subscribeNativePlayback(sample => {
+        if (sample.fatal) finish(sample);
+        else inspect();
+      }, speedFix.patchNativeSpeed, { includeHidden: true });
+      bindings.setSpeed(String(targetSpeed));
+      inspect();
+    } catch (error) {
+      finish({ ok: false, reason: 'native-speed-failed', message: String(error) });
+    }
+    return promise;
   }
 
-  function adjustPlaybackSpeed(direction, steps) {
+  async function adjustPlaybackSpeed(direction, steps) {
     const current = getPlaybackState();
     if (!current.ok) return current;
     const values = [...new Set((Array.isArray(steps) && steps.length ? steps : DEFAULT_PLAYBACK_SPEED_STEPS)
@@ -116,7 +151,7 @@ export function initPlaybackBridge() {
     const nextSpeed = Number(direction) > 0
       ? values.find(value => value > current.playbackRate + 0.001) ?? values.at(-1)
       : values.slice().reverse().find(value => value < current.playbackRate - 0.001) ?? values[0];
-    return { ...setPlaybackSpeed(nextSpeed), direction: Number(direction) > 0 ? 1 : -1 };
+    return { ...await setPlaybackSpeed(nextSpeed), direction: Number(direction) > 0 ? 1 : -1 };
   }
 
   const nativeService = {
@@ -195,10 +230,13 @@ export function initPlaybackBridge() {
       return;
     }
 
-    if (operation === 'set-paused' || operation === 'speaker-workflow') {
+    if (operation === 'set-paused' || operation === 'speaker-workflow' ||
+        operation === 'adjust-speed' || operation === 'set-speed') {
       const result = operation === 'set-paused'
         ? invokeService('setPlaybackPaused', payload.paused)
-        : invokeService('setSpeakerWorkflow', payload.targetLabel);
+        : operation === 'speaker-workflow' ? invokeService('setSpeakerWorkflow', payload.targetLabel)
+          : operation === 'adjust-speed' ? invokeService('adjustPlaybackSpeed', payload.direction, payload.steps)
+            : invokeService('setPlaybackSpeed', payload.speed);
       Promise.resolve(result).then(
         result => respond(id, result),
         error => respond(id, { ok: false, reason: 'native-playback-failed', message: String(error) })
@@ -206,14 +244,6 @@ export function initPlaybackBridge() {
       return;
     }
 
-    if (operation === 'adjust-speed') {
-      respond(id, invokeService('adjustPlaybackSpeed', payload.direction, payload.steps));
-      return;
-    }
-    if (operation === 'set-speed') {
-      respond(id, invokeService('setPlaybackSpeed', payload.speed));
-      return;
-    }
     respond(id, { ok: false, reason: 'unknown-operation' });
   }
 

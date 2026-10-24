@@ -1,23 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
+import { importBundleFile } from './fixtures/bundle.mjs';
 
-async function importControllerModule() {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'babel-helper-mod-controller-'));
-  const outfile = path.join(tempDir, 'mod-controller.mjs');
-  await build({
+function importControllerModule() {
+  return importBundleFile({
     entryPoints: [path.resolve('src/content/mod-controller.ts')],
-    outfile,
     bundle: true,
     platform: 'node',
     format: 'esm',
     target: 'node20'
-  });
-  return import(pathToFileURL(outfile).href);
+  }, { fresh: true });
 }
 
 function deferred() {

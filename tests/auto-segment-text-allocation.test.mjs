@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
+import { importBundle } from './fixtures/bundle.mjs';
 
-async function loadAllocatorModule() {
-  const result = await build({
+function loadAllocatorModule() {
+  return importBundle({
     entryPoints: [fileURLToPath(new URL('../src/features/auto-segmentation/text-allocation.ts', import.meta.url))],
     bundle: true,
     write: false,
@@ -12,8 +12,6 @@ async function loadAllocatorModule() {
     platform: 'node',
     logLevel: 'silent'
   });
-  const code = result.outputFiles[0].text;
-  return import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 }
 
 function joinedText(allocations) {
