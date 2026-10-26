@@ -3,6 +3,7 @@ import { NativeIntervalIndex, NativeRenderPlayhead } from './native-render-algor
 import { bindNativeSlateHistory, useNativeSlateBeforeInput } from './native-transcript';
 import { createNativeTranscriptWords, sameNativeWordMap } from './native-render-transcript';
 import { createNativeWaveAdapters } from './native-render-wave';
+import { createNativeErrorFocus } from './native-error-focus';
 
 const objectLike = value => value !== null && (typeof value === 'object' || typeof value === 'function');
 const shallowEqual = (left, right) => {
@@ -50,6 +51,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
     if (!reported.has(key)) { reported.add(key); report({ boundary, state, ...(reason ? { reason } : {}) }); }
   };
   const wave = createNativeWaveAdapters(report);
+  const errorFocus = createNativeErrorFocus(report);
 
   function bridgeFor(playhead) {
     let bridge = bridges.get(playhead);
@@ -148,7 +150,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
     for (const name of ['jsx', 'jsxs', 'jsxDEV']) {
       if (typeof namespace[name] !== 'function') continue;
       const native = namespace[name];
-      overrides[name] = function(type, props, ...rest) {
+      const render = function(type, props, ...rest) {
         if (!React) return native(type, props, ...rest);
         if (objectLike(type) && (editables.has(type) || !released && typeof props?.onDOMBeforeInput === 'function' &&
           typeof props.renderElement === 'function' && typeof props.renderLeaf === 'function')) {
@@ -171,12 +173,14 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
         const child = native(entry.wrapped, props, ...rest);
         return entry.kind === 'turn' ? namespace.jsx('div', { className: 'babel-helper-native-turn', children: child }, rest[0]) : child;
       };
+      overrides[name] = errorFocus.wrap(render);
     }
     return facade(namespace, overrides);
   }
 
   function adaptReact(namespace) {
     React = namespace;
+    errorFocus.setReact(namespace);
     return facade(namespace, {
       useCallback(callback, dependencies) { return wave.adaptCallback(namespace.useCallback(callback, dependencies)); },
       useMemo(calculate, dependencies) {
@@ -273,6 +277,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
       }
       liveBridges.clear();
       wave.release();
+      errorFocus.release();
     }
   };
 }

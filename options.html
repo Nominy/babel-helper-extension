@@ -21,13 +21,14 @@
           <section class="bui-card bui-stack" aria-labelledby="editor-title">
             <h2 id="editor-title" class="bui-title">Editor</h2>
             <label for="editor-mode" class="bui-label">Transcript interface</label>
-            <select id="editor-mode" data-role="editor-mode" class="bui-select" aria-describedby="editor-mode-help editor-mode-refresh">
+            <select id="editor-mode" data-role="editor-mode" class="bui-select" aria-describedby="editor-mode-help editor-mode-project editor-mode-refresh">
               <option value="native">Native — current Babel interface (default)</option>
               <option value="classic">Classic — September 5 table / textarea</option>
               <option value="split-vertical">Split (vertical) — speakers stacked</option>
               <option value="split-horizontal">Split (horizontal) — speakers side by side</option>
             </select>
             <p id="editor-mode-help" class="bui-hint">Classic uses the September 5 table and textarea layout. Split (vertical) stacks speakers top and bottom; Split (horizontal) places speakers side by side. Both use the same editing controls in independently scrolling, resizable panes; use the transcript track dropdown to give one speaker the full editor area or All Tracks to restore the previous split. Babel's current task logic, audio, saving, validation and backend remain live. Login and project pages are unchanged.</p>
+            <p id="editor-mode-project" class="bui-hint">Error-categorization projects always use Babel's Native interface to preserve their comparison highlights and labeling controls. Your selection is kept for other projects.</p>
             <p id="editor-mode-refresh" class="bui-hint">Mode changes apply only when you refresh the dashboard yourself. Your open editor is not switched or reloaded. Finish or save your work before refreshing.</p>
           </section>
           <h2 id="features-title" class="features-title bui-title">Features</h2>

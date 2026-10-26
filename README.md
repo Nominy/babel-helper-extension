@@ -115,6 +115,43 @@ history, and across-gap merge retains native text joining and one-step Undo.
 Row visuals do not rebuild solely because playback changes the native handlers
 object; input operations still resolve the latest committed owner.
 
+Error-categorization workbenches (`projectCategory === 'error-categorization'`)
+retain Babel's entire native transcript panel even when Classic or Split is saved.
+The category comes from the current workbench props, not its URL/name or read-only
+status. That panel owns the Human/Machine `textOverrideFor` highlights used by
+error labeling. The gate precedes custom transcript/scroll/input mounting and is
+reevaluated with the current React context; it never changes the saved editor
+preference or disables custom layouts for ordinary read-only reviews.
+
+Real-audio error tasks use `focusSegmentId`, matched to `playerBar.props.diff.segmentId`
+and the current annotation's recording ID, to focus that native panel on one segment.
+Comparison wrappers must preserve `playerBar.props.diff` at the workbench boundary;
+the pending preview uses ten words per side. Once Gold publishes a jointly aligned
+window, only that window is rendered and the original highlight is rebased within
+it. Original annotations and raw text remain authoritative and unchanged.
+Other waveform refs stay mounted at zero visible height: removing them prevents
+Babel's all-track readiness gate from completing. Once every native decoder is
+ready, Helper solos the target through native mute callbacks. Teardown restores only
+still-owned mute changes on the same native diff/audio, never a new task or a later
+manual mute choice.
+
+Gold Drafting uses a proportional position only for the first bounded ASR sample.
+DP matches Human, Machine and timestamped ASR; a missed sample can continue from
+confirmed word boundaries, with at most three ten-second windows. Cached provider
+results are reused. The final text/audio window is the smallest trustworthy
+container plus up to three available ASR words on each side. Ambiguous evidence
+remains an explicit error, never interpolated timing. Helper seeks/replays from
+that padded window's start and
+loops exactly its interval. The viewport centers the window with visual padding
+only; it does not add audio to the loop or model input.
+While aligned, native WaveSurfer auto-centering is disabled so loop wraps cannot
+push the container off-screen; ordinary auto-scroll remains enabled. Teardown
+restores only live waves whose exact options object/value is still owned by this
+scope, preserving later native option updates and the current zoom.
+Readiness commits must precede Babel's initial seek; scrolling follows the native
+next-frame zoom commit, not playback updates. Releasing the adapter retains the
+native questionnaire and its answers. Other project categories keep their layout.
+
 Wave active-region queries are recognized from a scoped AST and retain native
 half-open intervals and the final eligible endpoint. Recognition is cached by
 callback identity, not repeated on playback. Native active-region styling keeps

@@ -331,6 +331,18 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     }
     return wrapper;
   }
+  function ProjectTranscriptPanel({ nativeType, nativeProps }) {
+    ensureContext();
+    const parent = React.useContext(Context);
+    // Error categorization owns textOverrideFor and its Human/Machine highlights.
+    // Keep the entire native panel, not just read-only Classic rows. A separate
+    // child also lets project transitions unmount Classic's hooks and inputs.
+    if (parent?.workbenchProps.projectCategory === 'error-categorization') {
+      return nativeJsx.jsx(nativeType, nativeProps);
+    }
+    if (!unsupportedReported) report({ boundary, state: 'installed' });
+    return jsx.jsx(panelFor(nativeType), { nativeType, nativeProps });
+  }
   function ClassicTranscriptResult({ nativeElement }) {
     if (!React.isValidElement(nativeElement)) return fail('Current renderTranscript did not return its native transcript element');
     return jsx.jsx(ClassicTranscriptHost, nativeElement.props);
@@ -377,8 +389,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
               return adapted[name](workbenchFor(type), { nativeType: type, nativeProps: props }, key);
             }
             if (Array.isArray(props.annotations) && props.saveState && typeof props.onSave === 'function' && typeof props.renderTranscript === 'function') {
-              if (!unsupportedReported) report({ boundary, state: 'installed' });
-              return adapted[name](panelFor(type), { nativeType: type, nativeProps: props }, key);
+              return adapted[name](ProjectTranscriptPanel, { nativeType: type, nativeProps: props }, key);
             }
           }
           return adapted[name](type, props, key);
