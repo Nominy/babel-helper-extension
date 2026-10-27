@@ -309,6 +309,7 @@ playback, with pause/task/page-lifecycle/submission flushes. Native cross-tab me
 remain authoritative. A browser/process crash can still lose the uncheckpointed
 interval; this does not bypass listening checks.
 
+The minimap mounts alongside the timeline zoom control in the native toolbar.
 Minimap viewport movement reads geometry only; waveform/annotation/style changes
 invalidate content separately. Hidden lane candidates remain discoverable on
 visibility-only restoration. The magnifier reuses its decoded source and overlay

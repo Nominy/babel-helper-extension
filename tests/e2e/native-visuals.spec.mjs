@@ -148,6 +148,15 @@ test(featureScenarios.minimap[0], async ({ page, babel }) => {
     const regions = [...canvas.parentElement.children].find((child) => child.style.zIndex === '2');
     return count + (regions?.childElementCount || 0);
   }, 0))).toBe(annotations.length);
+  // Current native toolbar uses a wrapping flex child instead of w-full.
+  await babel.setExtensionSettings('helper', { features: { minimap: false } });
+  await expect(map).toHaveCount(0);
+  await page.locator('[role="slider"][data-orientation="horizontal"][aria-valuemin="10"][aria-valuemax="2000"]')
+    .evaluate((slider) => {
+      const toolbar = slider.closest('.flex.items-center.justify-start.gap-2');
+      toolbar.classList.remove('w-full');
+      toolbar.classList.add('min-w-0', 'flex-1', 'flex-wrap');
+    });
   for (const enabled of [false, true, false, true]) {
     await babel.setExtensionSettings('helper', { features: { minimap: enabled } });
     await expect(map).toHaveCount(enabled ? 1 : 0);

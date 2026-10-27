@@ -49,7 +49,8 @@ export function registerMinimapService(helper: any) {
   }
 
   function findPlaceholder() {
-    const toolbar = document.querySelector('.flex.w-full.items-center.justify-start.gap-2');
+    const zoomSlider = document.querySelector('[role="slider"][data-orientation="horizontal"][aria-valuemin="10"][aria-valuemax="2000"]');
+    const toolbar = zoomSlider?.closest('.flex.items-center.justify-start.gap-2');
     if (!(toolbar instanceof HTMLElement)) {
       return null;
     }
