@@ -519,7 +519,10 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
       if (!focused && isPlaying) {
         // Preserve the displayed caret before pause notifications tear down the
         // ghost. Restore only after playback has stopped and still owns this task.
-        const ghostTarget = api.cursor.getGhostCursorTarget();
+        const ghostTarget = api.cursor.getGhostCursorTarget(playback);
+        // No committed target yet: keep listening rather than restoring a
+        // remembered/first row and forcing another Escape cycle to recover.
+        if (helper.config.features.proportionalCursorRestore && !ghostTarget) return;
         const activeElement = document.activeElement;
         const targetText = ghostTarget ? helper.getRowTextValue(ghostTarget.row) : null;
         helper.state.restorePlaybackTime = currentTime;

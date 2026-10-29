@@ -74,7 +74,7 @@ export function initLinterBridge() {
     'Segments must end with one of: ?, ..., !, -, --, ", ., or [неразборчиво].';
   const TERMINAL_INDECIPHERABLE_TAG_PATTERN = /\[неразборчиво\]\s*$/u;
   const SEGMENT_START_CAPITALIZATION_RULE_REASON =
-    "Segments must start with uppercase unless they continue the same speaker after --/...; segments starting with ... must continue with lowercase.";
+    "Segments must start with uppercase unless they start with an ellipsis or continue the same speaker after a double dash or ellipsis.";
   const HIGHLIGHTED_WORD_RULE_REASON =
     "Highlighted word requires clearance before use.";
   const RULE_SEVERITY = "error";
@@ -1416,19 +1416,7 @@ export function initLinterBridge() {
 
     const contentStartIndex = getCapitalizationContentStart(trimmed);
     if (trimmed.startsWith("...", contentStartIndex)) {
-      if (startsWithNumericToken(trimmed, contentStartIndex + 3)) {
-        return false;
-      }
-
-      const ellipsisLetterIndex = findFirstLetterIndex(
-        trimmed,
-        getCapitalizationContentStart(trimmed, contentStartIndex + 3),
-      );
-      if (ellipsisLetterIndex === -1) {
-        return false;
-      }
-
-      return isUppercaseLetter(trimmed[ellipsisLetterIndex]);
+      return false;
     }
 
     const firstLetterIndex = findFirstLetterIndex(trimmed, contentStartIndex);
@@ -2019,6 +2007,10 @@ export function initLinterBridge() {
         punctuationStart += 1;
       }
 
+      if (/^\.\.\.\p{L}/u.test(text.slice(punctuationStart))) {
+        continue;
+      }
+
       let punctuationEnd = punctuationStart;
       while (
         punctuationEnd < text.length &&
@@ -2087,6 +2079,10 @@ export function initLinterBridge() {
         punctuationStart += 1;
       }
 
+      if (/^\.\.\.\p{L}/u.test(text.slice(punctuationStart))) {
+        continue;
+      }
+
       let punctuationEnd = punctuationStart;
       while (
         punctuationEnd < text.length &&
@@ -2139,6 +2135,12 @@ export function initLinterBridge() {
         /[ \t]/.test(text[punctuationStart])
       ) {
         punctuationStart += 1;
+      }
+
+      // An ellipsis joined to the next word starts that fragment; it does not
+      // belong to the styled text before the closing tag.
+      if (/^\.\.\.\p{L}/u.test(text.slice(punctuationStart))) {
+        continue;
       }
 
       let punctuationEnd = punctuationStart;
@@ -2273,19 +2275,7 @@ export function initLinterBridge() {
 
     const contentStartIndex = getCapitalizationContentStart(trimmed);
     if (trimmed.startsWith("...", contentStartIndex)) {
-      const localIndex = findFirstLetterIndex(
-        trimmed,
-        getCapitalizationContentStart(trimmed, contentStartIndex + 3),
-      );
-      return compactMatches(
-        [
-          clampTextRange(
-            text,
-            leadingWhitespace + localIndex,
-            leadingWhitespace + localIndex + 1,
-          ),
-        ].filter(Boolean),
-      );
+      return [];
     }
 
     const localIndex = findFirstLetterIndex(trimmed, contentStartIndex);
@@ -5255,24 +5245,7 @@ export function initLinterBridge() {
 
     const contentStartIndex = getCapitalizationContentStart(text);
     if (text.startsWith("...", contentStartIndex)) {
-      const ellipsisContentStartIndex = getCapitalizationContentStart(
-        text,
-        contentStartIndex + 3,
-      );
-      if (startsWithNumericToken(text, ellipsisContentStartIndex)) {
-        return text;
-      }
-
-      const letterIndex = findFirstLetterIndex(text, ellipsisContentStartIndex);
-      if (letterIndex === -1 || !isUppercaseLetter(text[letterIndex])) {
-        return text;
-      }
-
-      return replaceCharAt(
-        text,
-        letterIndex,
-        text[letterIndex].toLocaleLowerCase(),
-      );
+      return text;
     }
 
     const letterIndex = findFirstLetterIndex(text, contentStartIndex);

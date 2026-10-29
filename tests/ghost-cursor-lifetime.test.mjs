@@ -330,6 +330,28 @@ test('Split passive ghost playback switches away from a hidden pane without reve
   h.api.cursor.stopGhostCursor();
 });
 
+test('Split playback starting from a hidden earlier speaker shows the visible speaker ghost', async t => {
+  const h = createHarness(t), split = h.split();
+  Object.assign(h.rows[1].identity, { startSeconds: 5, endSeconds: 15, startText: '0:05', endText: '0:15' });
+  h.helper.invalidateRowTimeCache();
+  h.helper.bindRowTracking();
+  h.playback = { ok: true, paused: true, currentTime: 6 };
+  await h.tick();
+  h.bridge = async (_operation, { targetLabel }) => { split.panes[0].hidden = targetLabel !== null; return { ok: true }; };
+  assert.equal(await h.helper.switchSpeakerWorkflow('Speaker 2'), true);
+  const caretRect = h.rows[0].editor.getCaretRect;
+  h.rows[0].editor.getCaretRect = () => { throw new Error('hidden pane geometry must not be sampled'); };
+  h.playback.paused = false;
+  await h.tick();
+  assert.deepEqual(h.helper.getGhostCursorTarget(), { row: h.rows[1], offset: 0 });
+  assert.equal(h.helper.state.ghostCursorElement.style.display, '');
+  h.rows[0].editor.getCaretRect = caretRect;
+  assert.equal(await h.helper.resetSpeakerWorkflow(), true);
+  h.playback.currentTime = 16;
+  await h.tick();
+  assert.equal(h.helper.getGhostCursorTarget()?.row, h.rows[0], 'An ended visible lane yields to the still-active speaker');
+});
+
 test('Split Tab switches visible lanes and scrolls only the destination pane without changing visibility', async t => {
   const h = createHarness(t), split = h.split();
   await h.start();
@@ -1202,6 +1224,43 @@ test('Classic caret restoration centers when reachable and preserves visible con
   h.api.cursor.scrollToCaret(row, 6);
   assert.equal(h.body.scrollTop, 248, 'an oversized row centers the requested caret instead');
 });
+
+test('Escape without a rendered ghost restores the playback segment, not a stale first-row blur', async t => {
+  const h = createHarness(t), split = h.split();
+  const later = new RowFixture('later-second', 2);
+  Object.assign(later.identity, { startSeconds: 40, endSeconds: 60 });
+  split.panes[1].appendChild(later);
+  h.rows.push(later);
+  h.helper.invalidateRowTimeCache();
+  h.playback.currentTime = 50;
+  h.helper.state.blurRestorePending = true;
+  h.helper.setPlaybackPaused = async () => ({ ok: true, paused: true });
+  await h.helper.switchSpeakerWorkflow('Speaker 2');
+  h.helper.handleEscapeWorkflow();
+  await flush();
+  assert.equal(h.focusedEditor?.row, later);
+});
+
+test('Escape waits for the selected speaker remount instead of focusing the first row', async t => {
+  const h = createHarness(t);
+  h.playback.currentTime = 8;
+  await h.helper.switchSpeakerWorkflow('Speaker 2');
+  h.rows[1].remove();
+  h.helper.invalidateRowTimeCache();
+  let pauses = 0;
+  h.helper.setPlaybackPaused = async () => { pauses++; return { ok: true, paused: true }; };
+  h.helper.state.blurRestorePending = true;
+  h.helper.handleEscapeWorkflow();
+  await flush();
+  assert.equal(pauses, 0);
+  assert.equal(h.focusedEditor, undefined);
+  const replacement = h.replaceRow(h.rows[1]);
+  h.helper.handleEscapeWorkflow();
+  await flush();
+  assert.equal(pauses, 1);
+  assert.equal(h.focusedEditor?.row, replacement);
+});
+
 
 test('Escape waits for pause and restores the captured ghost after pause removes it', async t => {
   const h = createHarness(t);

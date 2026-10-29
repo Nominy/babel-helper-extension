@@ -932,7 +932,9 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     stopGhostCursor(true); // clean up any previous instance
 
     if (!helper.config.features.proportionalCursorRestore) { return; }
-    if (!isVisibleRow(row) || !row.isConnected) { return; }
+    // The seed row may sit in a hidden Split pane (playback/Escape pick it
+    // without lane visibility). The first sample re-resolves to a visible lane.
+    if (!(row instanceof HTMLElement) || !row.isConnected) { return; }
 
     const textarea = helper.getRowEditor(row);
     if (!textarea) { return; }
@@ -1192,19 +1194,32 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
   }
 
 
-  function getGhostCursorTarget() {
+  function getGhostCursorTarget(playback = null) {
     if (!helper.config.features.proportionalCursorRestore || (activeTaskGuard && !activeTaskGuard())) {
       stopGhostCursor(true);
       return null;
     }
-    if (isSourceSwitching() || helper.state.speakerSwitchPending || pendingLaneNavigation) return null;
+    if (isSourceSwitching() || helper.state.speakerSwitchPending) return null;
     const row = api.time.resolveConnectedRow(
       helper.state.ghostCursorRow,
       helper.state.ghostCursorRowIdentity
     );
     const offset = helper.state.ghostCursorOffset;
-    if (!isVisibleRow(row) || typeof offset !== 'number' || offset < 0) {
-      return null;
+    if (pendingLaneNavigation || !isVisibleRow(row) || typeof offset !== 'number' || offset < 0) {
+      // Escape can arrive before the first rendered sample or during a remount.
+      // Resolve against its owned playback clock, never a stale blur/current row.
+      if (!playback?.ok || !Number.isFinite(playback.currentTime)) return null;
+      const entries = getVisiblePlaybackEntries(api.time.getRowTimeEntries());
+      const selectedKey = helper.state.ghostCursorProjectionSource === 'manual'
+        ? helper.state.ghostCursorProjectionSpeakerKey : null;
+      const entry = selectedKey
+        ? api.time.findRowEntryByPlaybackTime(playback.currentTime, { speakerKey: selectedKey }, entries) ||
+          api.time.findLatestRowEntryBeforePlaybackTime(playback.currentTime, { speakerKey: selectedKey }, entries)
+        : findGhostCursorEntryByPlaybackTime(playback.currentTime, entries);
+      const projection = computeGhostCursorProjectionForEntry(
+        entry, playback.currentTime, helper.state.blurPlaybackTime,
+        getCurrentL0PlaybackTimingIndex(helper.state, helper));
+      return projection ? { row: projection.row, offset: projection.offset } : null;
     }
 
     return {

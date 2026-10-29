@@ -1092,6 +1092,46 @@ test('moves punctuation before closing angle tags', async () => {
   assert.equal(fixAngleTagTrailingPunctuation('Да </TAG'), 'Да </TAG');
 });
 
+test('preserves word-leading ellipses after closing angle tags without warnings', async () => {
+  const { window, linter } = await bootLinterBridgeOverNativeFetch();
+  const { applyAllFixes, fixAngleTagTrailingPunctuation } = window.__babelHelperLinterBridge;
+  const rule = linter.getRules().find(rule => rule.id === 'angle-tag-trailing-punctuation');
+  for (const word of ['опки', 'слово', 'word', 'Слово']) {
+    for (const gap of [' ', '\t', '']) {
+      const text = `<искаженная-речь> Мгм, </искаженная-речь>${gap}...${word}.`;
+      assert.deepEqual(rule.getMatches({ annotationId: 'row', text }), [], text);
+      assert.equal(fixAngleTagTrailingPunctuation(text), text);
+      if (gap === ' ') assert.equal(applyAllFixes(text), text);
+    }
+  }
+  for (const suffix of ['...', '... слово', '....слово', '?!слово']) {
+    const text = `Да </TAG>${suffix}`;
+    assert.deepEqual(
+      rule.getMatches({ annotationId: 'row', text }).map(match => match.text),
+      [suffix.match(/^[.?!]+/u)[0]]
+    );
+  }
+});
+
+test('word-leading ellipses allow either case through all enabled rules and autofix', async () => {
+  const { window, linter } = await bootLinterBridgeOverNativeFetch();
+  const { applyAllFixes } = window.__babelHelperLinterBridge;
+  for (const word of ['слово', 'Слово', 'СЛОВО', 'word', 'Word', 'WORD']) {
+    for (const prefix of [
+      '', 'Текст ', '[смех] ', '<шепот> ', 'Текст {СКАЗ: текст} ',
+      'Текст [смех] ', '<искаженная-речь> Мгм, </искаженная-речь> '
+    ]) {
+      const text = `${prefix}...${word}.`;
+      assert.deepEqual(linter.buildIssues([{ annotationId: 'row', text }]), [], text);
+      assert.equal(applyAllFixes(text), text);
+    }
+  }
+  for (const text of ['... Upper.', '... [смех] Upper.', '[смех] ...Upper.']) {
+    assert.deepEqual(linter.buildIssues([{ annotationId: 'row', text }]), [], text);
+    assert.equal(applyAllFixes(text), text);
+  }
+});
+
 test('applyAllFixes moves punctuation before closing angle tags', async () => {
   const { window } = await bootLinterBridgeOverNativeFetch();
   const { applyAllFixes } = window.__babelHelperLinterBridge;
@@ -1191,7 +1231,6 @@ test('fixSegmentStartCapitalization respects same-speaker continuations and elli
   assert.equal(fixSegmentStartCapitalization('\u0432\u044b \u043f\u0440\u0430\u0432\u044b.', 'Previous sentence.'), '\u0412\u044b \u043f\u0440\u0430\u0432\u044b.');
   assert.equal(fixSegmentStartCapitalization('[laughs] \u0432\u0430\u0448\u0430 \u0432\u0435\u0440\u0441\u0438\u044f.', 'Previous sentence.'), '[laughs] \u0412\u0430\u0448\u0430 \u0432\u0435\u0440\u0441\u0438\u044f.');
   assert.equal(fixSegmentStartCapitalization('\u0412\u044b \u043f\u0440\u0430\u0432\u044b.', 'carry on...'), '\u0412\u044b \u043f\u0440\u0430\u0432\u044b.');
-  assert.equal(fixSegmentStartCapitalization('...Upper after ellipsis.', 'Previous sentence.'), '...upper after ellipsis.');
   assert.equal(fixSegmentStartCapitalization('...lower after ellipsis.', 'Previous sentence.'), '...lower after ellipsis.');
   assert.equal(fixSegmentStartCapitalization('... 123 Upper after number.', 'Previous sentence.'), '... 123 Upper after number.');
   assert.equal(
@@ -1200,8 +1239,6 @@ test('fixSegmentStartCapitalization respects same-speaker continuations and elli
   );
   assert.equal(fixSegmentStartCapitalization('[laughs] lowercase start.', 'Previous sentence.'), '[laughs] Lowercase start.');
   assert.equal(fixSegmentStartCapitalization('<i>lowercase start.</i>', 'Previous sentence.'), '<i>Lowercase start.</i>');
-  assert.equal(fixSegmentStartCapitalization('...[laughs] Upper after ellipsis.', 'Previous sentence.'), '...[laughs] upper after ellipsis.');
-  assert.equal(fixSegmentStartCapitalization('[laughs] ...Upper after ellipsis.', 'Previous sentence.'), '[laughs] ...upper after ellipsis.');
 });
 
 

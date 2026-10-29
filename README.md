@@ -246,6 +246,10 @@ retrying on a timer; an unsupported mounted lint owner is reported visibly.
 Highlight observation runs only while a transcript row is hovered. Publishing
 already-merged diagnostics does not run the same rules again; ordinary playback
 DOM updates outside a hovered row do not schedule document-wide highlight passes.
+The tag punctuation matchers distinguish a word-leading `...слово` after a tag
+from punctuation ending the preceding text. Diagnostics and autofix share this
+boundary check so the following word's ellipsis stays outside the tag. Segment
+starts with an ellipsis accept either letter case without case-changing autofix.
 
 Readonly status comes from the current native task, not `displayFeedback` URL
 flags. Writable feedback routes and empty transcripts remain supported; actual
@@ -381,6 +385,11 @@ switching between paused editing and playback. Rows taller than the viewport
 reveal the requested caret instead; near-start visibility and bottom clamping
 remain intact. Only the transcript scrolls, and revealing a ghost destination
 does not focus its textarea.
+
+Escape captures the displayed ghost before pausing. If no ghost has rendered yet,
+it resolves the selected visible lane against the current playback clock instead
+of restoring an old blur or the first transcript row. If that lane is still
+remounting, Escape leaves playback and focus unchanged until a target is available.
 
 Owned strength changes briefly hide/freeze the same ghost cursor instead of treating the native players' temporary pause as a real stop. Stale playback reads cannot stop a newly committed cursor. Same-task row remounts and equal-shaped native speaker filters resolve current DOM rows. A settled real pause, task navigation, or teardown disposes the cursor; the ghost never resumes transport itself.
 
