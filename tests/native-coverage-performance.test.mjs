@@ -4,6 +4,7 @@ import { build } from 'esbuild';
 import ts from 'typescript';
 import { nativeEditorModuleId, nativeFactorySource } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
+import { fixture as streamingFixture } from './fixtures/native-streaming.mjs';
 
 // Resolve lexical dependencies, not today's minified aliases, from the current store's public methods.
 const capture = nativeCapture(nativeEditorModuleId);
@@ -117,6 +118,105 @@ function fixture(t, { duration = 30, ids = ['a'], segments = {} } = {}) {
   t.after(() => f.lease?.dispose());
   return f;
 }
+
+async function streamedCoverage(t, handoff = false) {
+  const f = fixture(t, { duration: 3, ids: ['a', 'b'], segments: {
+    a: [{ start: 0, end: 3 }], b: [{ start: 0, end: 3 }]
+  } });
+  const native = await streamingFixture({ tracks: 2 });
+  native.ctx.state = 'running';
+  const oldMedia = [];
+  for (const [index, wave] of [...f.waves.values()].entries()) {
+    oldMedia.push(wave.media);
+    wave.getMediaElement = () => wave.media;
+    wave.getCurrentTime = () => wave.media.currentTime;
+    wave.setMediaElement = function(media) { this.media = media; return media; };
+    if (!handoff) wave.setMediaElement(native.entries[index].media);
+  }
+  const originalSeek = native.clock.seek, originalRate = native.clock.setRate;
+  f.attach();
+  if (handoff) for (const [index, wave] of [...f.waves.values()].entries()) {
+    const media = native.entries[index].media;
+    media.leaveClock();
+    assert.equal(wave.setMediaElement(media), media);
+    media.joinClock();
+    wave.emit('load'); wave.emit('ready');
+  }
+  f.stream = native;
+  f.oldMedia = oldMedia;
+  f.tick = seconds => {
+    f.wall += seconds * 1000;
+    native.ctx.currentTime += seconds;
+    native.clock.tick();
+    for (const wave of f.waves.values()) wave.emit('timeupdate');
+  };
+  t.after(() => {
+    f.lease.dispose();
+    assert.equal(native.clock.seek, originalSeek);
+    assert.equal(native.clock.setRate, originalRate);
+    native.clock.pause();
+  });
+  return f;
+}
+
+test('native streaming handoff continues listening and persists genuine per-speaker progress', async t => {
+  const f = await streamedCoverage(t, true);
+  const { clock, entries } = f.stream;
+  entries[1].media.muted = true;
+  clock.play(); f.tick(0.55); clock.pause();
+  assert.ok(f.store.trackFor('a').heard.has(4), 'Half a second of actual playback is recorded after media replacement');
+  assert.equal(f.store.trackFor('b').heard.size, 0, 'Muted speaker earns no listening');
+  assert.ok(f.store.timeline.has(4));
+  assert.ok(f.writes.some(write => write.timeline.length), 'Pause flushes genuine progress to native storage');
+  const before = [...f.store.timeline];
+  f.oldMedia[0]._time = 2; f.oldMedia[0].emit('timeupdate');
+  assert.deepEqual([...f.store.timeline], before, 'Retired media cannot write listening credit');
+  assertNativeSnapshot(f);
+});
+
+test('streaming seek, shared rate changes, buffering and paused time cannot manufacture listening', async t => {
+  const f = await streamedCoverage(t);
+  const { clock, entries } = f.stream;
+  clock.play(); f.tick(0.55);
+  const heard = () => [...f.store.trackFor('a').heard];
+  const first = heard();
+  entries[0].media.currentTime = 2;
+  assert.deepEqual(heard(), first, 'Seeking both lanes earns no skipped interval');
+  entries[0].media.playbackRate = 2;
+  f.tick(0.3);
+  assert.ok(f.store.trackFor('a').heard.has(23));
+  assert.deepEqual([...f.store.trackFor('a').heard], [...f.store.trackFor('b').heard], 'A shared rate boundary applies to both lanes');
+  assert.equal(f.store.timeline.has(10), false, 'Unheard seek gap stays unheard');
+  clock.pause();
+  const paused = heard();
+  f.tick(4);
+  assert.deepEqual(heard(), paused);
+  clock.seek(1);
+  for (const { pcm } of entries) { pcm.complete = false; pcm.framesAvailable = 0; pcm.rangeUnsupported = true; }
+  clock.play();
+  assert.equal(clock.stalled, true);
+  f.tick(1);
+  assert.deepEqual(heard(), paused, 'A stalled stream earns no wall-time credit');
+  for (const { pcm } of entries) { pcm.complete = true; pcm.framesAvailable = pcm.totalFrames; }
+  clock.onData(); f.tick(0.3); clock.pause();
+  assert.ok(f.store.timeline.has(12), 'Progress resumes only when native audio resumes');
+  assertNativeSnapshot(f);
+});
+
+test('PCM selection replacement resets listening without losing the streaming transport', async t => {
+  const f = await streamedCoverage(t);
+  const { clock, entries } = f.stream;
+  clock.play(); f.tick(0.55); clock.pause();
+  const before = [...f.store.timeline];
+  entries[0].pcm.channels = [new Float32Array(entries[0].pcm.totalFrames).fill(0.3)];
+  const wave = f.waves.get('a');
+  wave.emit('load'); wave.emit('ready');
+  f.tick(2);
+  assert.deepEqual([...f.store.timeline], before);
+  clock.play(); f.tick(0.35); clock.pause();
+  assert.ok(f.store.trackFor('a').heard.has(7));
+  assert.equal(clock.members.size, 2);
+});
 
 function assertNativeSnapshot(f) { assert.deepEqual(f.store.getSnapshot(), f.nativeSnapshot()); }
 

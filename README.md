@@ -312,6 +312,12 @@ coalesced to 200ms, and native task-scoped storage checkpoints to two seconds du
 playback, with pause/task/page-lifecycle/submission flushes. Native cross-tab merges
 remain authoritative. A browser/process crash can still lose the uncheckpointed
 interval; this does not bypass listening checks.
+The observer follows native `setMediaElement()` handoffs from the initial decoder
+to Babel's streaming PCM player. Shared-clock seek, pause, speed and loop boundaries
+sample/reset both speakers together. Streaming readiness uses the actual audio
+context and stalled state, not HTML `readyState` or whole-file completion; audible
+partial streams count normally. Old media listeners and owned descriptors are
+released at handoff, and PCM selection changes reset the listening baseline.
 
 The minimap mounts alongside the timeline zoom control in the native toolbar.
 Minimap viewport movement reads geometry only; waveform/annotation/style changes

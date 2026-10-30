@@ -66,7 +66,14 @@ function descriptorFor(object, key) {
 function bindAudioTrack(wave, trackId, owner) {
   const media = wave.getMediaElement?.();
   const webAudio = typeof media?.getGainNode === 'function' && typeof media.getChannelData === 'function';
-  if (!media || (!webAudio && !Number.isFinite(media.readyState)) || typeof media.addEventListener !== 'function' ||
+  const streaming = Boolean(media?.pcm);
+  if (streaming && (!media.clock || !(media.clock.members instanceof Set) ||
+      media.context !== media.clock.context || typeof media.onTransportReset !== 'function' ||
+      !Array.isArray(media.pcm.channels) || typeof media.pcm.availableFrom !== 'function' ||
+      !['play', 'pause', 'seek', 'setRate', 'setBounds'].every(key => typeof media.clock[key] === 'function'))) {
+    throw new Error(`Native listening streaming transport is unsupported for ${trackId}`);
+  }
+  if (!media || (!streaming && !webAudio && !Number.isFinite(media.readyState)) || typeof media.addEventListener !== 'function' ||
       typeof media.removeEventListener !== 'function' || typeof wave.getDecodedData !== 'function' ||
       typeof wave.on !== 'function' || typeof wave.un !== 'function') {
     throw new Error(`Native listening media playback is unavailable for ${trackId}`);
@@ -80,10 +87,11 @@ function bindAudioTrack(wave, trackId, owner) {
     }
     descriptors[key] = descriptor;
   }
-  for (const key of ['play', 'pause', 'load']) {
+  const mediaMethods = streaming ? [] : ['play', 'pause', 'load'];
+  for (const key of mediaMethods) {
     if (typeof media[key] !== 'function') throw new Error(`Native listening requires media ${key} for ${trackId}`);
   }
-  let active = true, depth = 0, loading = (!webAudio && media.readyState < 2) || !wave.getDecodedData();
+  let active = true, depth = 0, loading = (!streaming && !webAudio && media.readyState < 2) || !wave.getDecodedData();
   let buffering = false, generation = 0, baseline = null, spare = {};
   const cleanups = [];
   let sourceReadiness = null;
@@ -93,13 +101,15 @@ function bindAudioTrack(wave, trackId, owner) {
     target.time = media.currentTime;
     target.rate = media.playbackRate;
     target.buffer = wave.getDecodedData();
-    target.mediaBuffer = webAudio ? media.buffer : null;
+    target.mediaBuffer = streaming ? media.pcm.channels : webAudio ? media.buffer : null;
     target.src = media.src;
     target.currentSrc = media.currentSrc;
     target.generation = generation;
     target.seeking = media.seeking;
     target.audible = !loading && !buffering &&
-      (webAudio ? sourceReadiness?.isReady() : media.readyState >= 2) && !media.seeking &&
+      (streaming ? !media.released && media.clock.members.has(media) && !media.clock.stalled &&
+        media.context.state === 'running' && !media.error && !media.pcm.error
+        : webAudio ? sourceReadiness?.isReady() : media.readyState >= 2) && !media.seeking &&
       !media.paused && !media.ended && !media.muted && media.volume > 0 && Boolean(target.buffer);
     return target;
   }
@@ -144,6 +154,14 @@ function bindAudioTrack(wave, trackId, owner) {
     }
     if (owner.index.credit(trackId, previous.time, end, duration)) owner.changed();
   }
+  function beginBoundary() {
+    if (!depth) sample(true);
+    depth++;
+  }
+  function endBoundary() {
+    depth--;
+    if (!depth) reset();
+  }
   function boundary(action, sourceChange = false) {
     if (!valid()) return action();
     if (!depth) sample(true);
@@ -182,6 +200,9 @@ function bindAudioTrack(wave, trackId, owner) {
     sourceReadiness = acquireNativeSourceReadiness(wave, reset);
     if (sourceReadiness) cleanups.push(sourceReadiness.release);
     for (const key of setters) {
+      // These setters change every member's clock. Observe their shared native
+      // methods once, including direct SoundTouch and bounded-play callers.
+      if (streaming && (key === 'currentTime' || key === 'playbackRate')) continue;
       const original = descriptors[key], own = Object.getOwnPropertyDescriptor(media, key);
       const set = function(value) { return boundary(() => original.set.call(this, value), key === 'src'); };
       Object.defineProperty(media, key, { configurable: true, enumerable: original.enumerable, get: original.get, set });
@@ -191,7 +212,7 @@ function bindAudioTrack(wave, trackId, owner) {
         else delete media[key];
       });
     }
-    for (const key of ['play', 'pause', 'load']) ownMethod(key);
+    for (const key of mediaMethods) ownMethod(key);
     if (typeof media.fastSeek === 'function') ownMethod('fastSeek');
     function onMedia(name, callback) {
       const guarded = () => { if (valid()) callback(); };
@@ -212,7 +233,7 @@ function bindAudioTrack(wave, trackId, owner) {
     onWave('ready', () => { loading = false; buffering = false; reset(); });
     // WebAudio advances from AudioContext time and has no periodic media
     // timeupdate. Observe the existing native WaveSurfer ticks, never a timer.
-    if (webAudio) onWave('timeupdate', () => sample());
+    if (webAudio || streaming) onWave('timeupdate', () => sample());
     onWave('destroy', () => { sample(true); owner.flush(false); release(); });
     onMedia('loadstart', sourceLoading);
     onMedia('emptied', sourceLoading);
@@ -229,7 +250,7 @@ function bindAudioTrack(wave, trackId, owner) {
       if (!depth) { sample(true); reset(); owner.flush(false); }
     });
     reset();
-    return { trackId, wave, sample, reset, release };
+    return { trackId, wave, media, clock: streaming ? media.clock : null, sample, reset, release, beginBoundary, endBoundary };
   } catch (error) { release(); throw error; }
 }
 
@@ -240,7 +261,7 @@ export function attachNativeCoverage(binding, environment = window) {
   if (storeOwners.has(store)) throw new Error('Native listening store is already owned');
   let active = true, publishTimer = null, saveTimer = null, persistenceDirty = false, published = store.snapshot;
   let recordTimePatch = null;
-  const patches = [], tracks = new Map();
+  const patches = [], tracks = new Map(), clocks = new Map();
   const index = new NativeCoverageIndex(store);
   const owner = { store, index, now: () => environment.performance.now(),
     isCurrent: () => active && store.recordTime === recordTimePatch && binding.isCurrent(), changed, flush };
@@ -295,13 +316,82 @@ export function attachNativeCoverage(binding, environment = window) {
       else delete store[key];
     });
   }
+  function releaseTrack(track) {
+    track.release();
+    const group = clocks.get(track.clock);
+    if (!group) return;
+    group.tracks.delete(track);
+    if (group.tracks.size) return;
+    for (const restore of group.restores.reverse()) restore();
+    clocks.delete(track.clock);
+  }
+  function bindTrack(wave, trackId) {
+    const track = bindAudioTrack(wave, trackId, owner);
+    tracks.set(trackId, track);
+    if (!track.clock) return;
+    let group = clocks.get(track.clock);
+    if (group) { group.tracks.add(track); return; }
+    group = { tracks: new Set([track]), restores: [] };
+    clocks.set(track.clock, group);
+    for (const key of ['play', 'pause', 'seek', 'setRate', 'setBounds']) {
+      const clock = track.clock, original = clock[key];
+      const descriptor = Object.getOwnPropertyDescriptor(clock, key);
+      const wrapped = function(...args) {
+        if (this !== clock || !owner.isCurrent()) return original.apply(this, args);
+        const members = [...group.tracks];
+        for (const member of members) member.beginBoundary();
+        try { return original.apply(this, args); }
+        finally {
+          for (const member of members) member.endBoundary();
+          if (key === 'pause') flush(false);
+        }
+      };
+      Object.defineProperty(clock, key, { configurable: true, writable: true, value: wrapped });
+      group.restores.push(() => {
+        if (clock[key] !== wrapped) return;
+        if (descriptor) Object.defineProperty(clock, key, descriptor);
+        else delete clock[key];
+      });
+    }
+  }
+  function stopObservation(error) {
+    // An unsupported observer must not break Babel's own player handoff.
+    try { dispose(); }
+    catch (cleanupError) { console.error('[Babel Helper] Native listening cleanup failed:', cleanupError); }
+    console.error('[Babel Helper] Native listening coverage stopped:', error);
+  }
+  function observeMediaReplacement(wave, trackId) {
+    const original = wave.setMediaElement;
+    if (typeof original !== 'function') return;
+    const descriptor = Object.getOwnPropertyDescriptor(wave, 'setMediaElement');
+    const wrapped = function(...args) {
+      if (this === wave && owner.isCurrent()) {
+        try { tracks.get(trackId)?.sample(true); } catch (error) { stopObservation(error); }
+      }
+      const result = original.apply(this, args);
+      if (this === wave && owner.isCurrent() && tracks.get(trackId)?.media !== wave.getMediaElement()) {
+        try {
+          releaseTrack(tracks.get(trackId));
+          tracks.delete(trackId);
+          bindTrack(wave, trackId);
+        } catch (error) { stopObservation(error); }
+      }
+      return result;
+    };
+    Object.defineProperty(wave, 'setMediaElement', { configurable: true, writable: true, value: wrapped });
+    patches.push(() => {
+      if (wave.setMediaElement !== wrapped) return;
+      if (descriptor) Object.defineProperty(wave, 'setMediaElement', descriptor);
+      else delete wave.setMediaElement;
+    });
+  }
   function dispose() {
     if (!active) return;
     try { flush(); }
     finally {
       active = false;
       cancelPublish(); cancelSave();
-      for (const track of tracks.values()) track.release();
+      for (const track of tracks.values()) releaseTrack(track);
       for (const restore of patches.reverse()) restore();
       if (storeOwners.get(store) === owner) storeOwners.delete(store);
     }
@@ -342,7 +432,8 @@ export function attachNativeCoverage(binding, environment = window) {
     patch('recordTime', recordTimePatch);
     for (const { wave, trackId } of binding.playback.waveTracks) {
       if (typeof trackId !== 'string' || !trackId || tracks.has(trackId)) throw new Error('Native listening recording identity is ambiguous');
-      tracks.set(trackId, bindAudioTrack(wave, trackId, owner));
+      bindTrack(wave, trackId);
+      observeMediaReplacement(wave, trackId);
     }
     publishNow();
     return { dispose, flush, store, binding };
