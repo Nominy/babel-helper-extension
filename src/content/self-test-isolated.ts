@@ -1,0 +1,318 @@
+// @ts-nocheck
+import { attachNativeCoverage } from './native-coverage-performance';
+import { readNativeStreamingSource } from './native-streaming-source';
+
+/**
+ * Self-test scenarios that run Helper's real streaming integrations against
+ * private instances of the page's live Babel classes. The live task's players,
+ * clock, PCM, listening store, storage and React state are only read for their
+ * constructors; every instance here uses a silent virtual AudioContext that
+ * produces no output and needs no user gesture.
+ */
+const SAMPLE_RATE = 8000;
+const DURATION = 3;
+const FRAMES = SAMPLE_RATE * DURATION;
+const ORIGINAL = 0.25;
+const REPLACEMENT = 0.5;
+const SECOND_LANE = 0.125;
+const STORAGE_PREFIX = 'tx-listen-coverage:';
+
+export class SelfTestFailure extends Error {}
+export class SelfTestCancelled extends Error {}
+
+export function errorText(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function expect(condition, message) {
+  if (!condition) throw new SelfTestFailure(message);
+}
+async function step(label, action) {
+  try { return await action(); }
+  catch (error) {
+    if (error instanceof SelfTestFailure || error instanceof SelfTestCancelled) throw error;
+    throw new SelfTestFailure(`${label}: ${errorText(error)}`);
+  }
+}
+
+/** Constructors of the live streaming player, or null for Babel's non-streaming players. */
+export function readLiveStreamingClasses(wave) {
+  const media = wave?.getMediaElement?.();
+  if (!media || !('pcm' in media || 'onTransportReset' in media)) return null;
+  const classes = { Wave: wave.constructor, Media: media.constructor, Clock: media.clock?.constructor, Pcm: media.pcm?.constructor };
+  const missing = Object.entries(classes).filter(([, value]) => typeof value !== 'function').map(([name]) => name);
+  if (missing.length) {
+    throw new SelfTestFailure(`Babel's streaming player no longer exposes the parts Helper builds on (${missing.join(', ')}).`);
+  }
+  return classes;
+}
+
+function virtualContext() {
+  const node = () => ({ connect() {}, disconnect() {} });
+  const context = {
+    sampleRate: SAMPLE_RATE, currentTime: 0, baseLatency: 0, outputLatency: 0, state: 'running',
+    destination: node(), sources: [],
+    createGain: () => ({ ...node(), gain: { value: 1 } }),
+    createStereoPanner: () => ({ ...node(), pan: { value: 0 } }),
+    createBuffer(count, length, sampleRate) {
+      const channels = Array.from({ length: count }, () => new Float32Array(length));
+      return { sampleRate, length, duration: length / sampleRate, numberOfChannels: count,
+        getChannelData: index => channels[index], copyToChannel(samples, index) { channels[index].set(samples); } };
+    },
+    createBufferSource() {
+      const source = { ...node(), buffer: null, playbackRate: { value: 1 }, onended: null, started: null, stopped: false,
+        start(when, offset) { this.started = { when, offset }; }, stop() { this.stopped = true; } };
+      context.sources.push(source);
+      return source;
+    },
+    // Replacement bytes are raw mono float32 samples prepared by this test.
+    async decodeAudioData(bytes) {
+      const samples = new Float32Array(bytes);
+      return { sampleRate: SAMPLE_RATE, length: samples.length, duration: samples.length / SAMPLE_RATE,
+        numberOfChannels: 1, getChannelData: () => samples };
+    }
+  };
+  return context;
+}
+
+function createScenario(classes, documentRef, run, label) {
+  const context = virtualContext();
+  const clock = new classes.Clock(context);
+  const lanes = [];
+  const scenario = { context, clock, lanes, wall: 0, id: `babel-helper-self-test:${run.requestId}:${label}` };
+  scenario.checkpoint = () => { if (run.cancelled) throw new SelfTestCancelled('Self-test cancelled'); };
+  scenario.addLane = async (value, handoff = true) => {
+    const index = lanes.length;
+    const samples = new Float32Array(FRAMES).fill(value);
+    const reader = { read: () => Promise.resolve({ done: true, value: undefined }), cancel() {} };
+    const pcm = new classes.Pcm(`${scenario.id}/lane-${index}.wav`,
+      { sampleRate: SAMPLE_RATE, channels: 1, bytesPerFrame: 4, encoding: 'float32' },
+      44, FRAMES, new Uint8Array(samples.buffer), reader, new AbortController());
+    const lane = { pcm, media: null, wave: null, initial: null, value };
+    lanes.push(lane);
+    await pcm.pump();
+    scenario.checkpoint();
+    expect(pcm.complete === true && pcm.framesAvailable === FRAMES && pcm.error === null,
+      'Babel\'s streaming audio did not accept a fully downloaded recording.');
+    lane.media = new classes.Media(clock, pcm);
+    lane.wave = new classes.Wave({ container: documentRef.createElement('div') });
+    lane.initial = lane.wave.getMediaElement();
+    // WaveSurfer initializes in a microtask queued by its constructor and loads any
+    // source it finds then. Let it initialize on its empty decoder, as Babel's waves do
+    // long before the streaming handoff; otherwise it would fetch the private URL.
+    await null;
+    scenario.checkpoint();
+    if (handoff) await scenario.handOff(lane);
+    return lane;
+  };
+  // Babel's own handoff: the waveform starts on its initial decoder, then
+  // switches to the streaming player and reloads the same URL with peaks.
+  scenario.handOff = async lane => {
+    lane.wave.setMediaElement(lane.media);
+    lane.media.joinClock();
+    await lane.wave.load(lane.media.src, [new Float32Array(64).fill(lane.value)], lane.pcm.duration);
+    scenario.checkpoint();
+    expect(lane.wave.getDecodedData() && lane.wave.getMediaElement() === lane.media,
+      'Babel\'s waveform did not finish loading the streaming player.');
+  };
+  // The native clock ticks from its own interval and WaveSurfer emits
+  // timeupdate from its animation frame. Drive both for the virtual clock.
+  scenario.advance = seconds => {
+    scenario.wall += seconds * 1000;
+    context.currentTime += seconds;
+    clock.tick();
+    for (const lane of lanes) lane.wave.emit('timeupdate', lane.wave.getCurrentTime());
+  };
+  scenario.dispose = () => {
+    const failures = [];
+    const attempt = action => { try { action(); } catch (error) { failures.push(errorText(error)); } };
+    attempt(() => clock.pause());
+    for (const lane of lanes) {
+      if (lane.wave) {
+        attempt(() => { if (lane.wave.getMediaElement() !== lane.initial) lane.wave.setMediaElement(lane.initial); });
+        attempt(() => lane.wave.destroy());
+      }
+      // Native release leaves the clock, aborts the private reader and disconnects nodes.
+      if (lane.media) attempt(() => { lane.media.src = ''; });
+      else attempt(() => lane.pcm.abort());
+    }
+    if (failures.length) throw new SelfTestFailure(`Helper could not clean up its test player: ${failures.join('; ')}`);
+  };
+  return scenario;
+}
+
+/** Runs one scenario on fresh private instances; resolves `{ status, detail }`, rejects only on cancellation. */
+async function within(classes, documentRef, run, label, body) {
+  const failed = error => ({ status: 'fail',
+    detail: error instanceof SelfTestFailure ? error.message : `Unexpected error: ${errorText(error)}` });
+  let scenario;
+  try { scenario = createScenario(classes, documentRef, run, label); }
+  catch (error) { return failed(new SelfTestFailure(`Babel's streaming player could not be built for the test: ${errorText(error)}`)); }
+  let detail;
+  try { detail = await body(scenario); }
+  catch (error) {
+    // The scenario failure stays primary; a cleanup failure is appended, never dropped.
+    let cleanupFailure = null;
+    try { scenario.dispose(); } catch (cleanup) { cleanupFailure = cleanup; }
+    if (error instanceof SelfTestCancelled) {
+      if (cleanupFailure) console.error('[Babel Helper] Self-test cleanup failed:', cleanupFailure);
+      throw error;
+    }
+    const result = failed(error);
+    if (cleanupFailure) result.detail += ` ${errorText(cleanupFailure)}`;
+    return result;
+  }
+  try { scenario.dispose(); }
+  catch (error) { return failed(error); }
+  return { status: 'pass', detail };
+}
+
+function playsOnly(sources, value) {
+  if (!sources.length) return false;
+  for (const source of sources) {
+    const data = source.buffer?.getChannelData(0);
+    if (!data?.length) return false;
+    for (let index = 0; index < data.length; index++) if (data[index] !== value) return false;
+  }
+  return true;
+}
+function stillOwned(lane, clock) {
+  return lane.media.released === false && clock.members.has(lane.media) && lane.wave.getMediaElement() === lane.media;
+}
+
+/** Helper's enhancement switch: prepare, commit and roll back PCM without releasing the native stream. */
+export function runIsolatedAudioSwitch(classes, documentRef, run) {
+  return within(classes, documentRef, run, 'audio-switch', async scenario => {
+    const lane = await step('Babel\'s streaming player rejected a test recording', () => scenario.addLane(ORIGINAL));
+    const source = await step('Helper cannot read Babel\'s streaming audio', () => readNativeStreamingSource(lane.wave));
+    expect(source, 'Helper no longer recognizes Babel\'s streaming player, so it cannot switch to enhanced audio.');
+    const replacement = new Float32Array(FRAMES).fill(REPLACEMENT);
+    const prepared = await step('Helper could not prepare enhanced audio for Babel\'s player', () => source.prepare(replacement.buffer));
+    scenario.checkpoint();
+    const restore = await step('Helper could not switch Babel\'s player to enhanced audio', () => source.apply(prepared));
+    await step('Babel\'s waveform did not reload after the audio switch',
+      () => lane.wave.load(source.src, prepared.peaks, prepared.duration));
+    scenario.checkpoint();
+    expect(stillOwned(lane, scenario.clock),
+      'Switching to enhanced audio disconnected Babel\'s streaming player from playback.');
+    let from = scenario.context.sources.length;
+    await step('Babel\'s player could not play enhanced audio', () => lane.wave.play());
+    lane.wave.pause();
+    expect(playsOnly(scenario.context.sources.slice(from), REPLACEMENT),
+      'After switching to enhanced audio, Babel\'s player still played the previous audio.');
+    await step('Helper could not switch back to the Original audio', () => restore());
+    expect(source.current === source.original && source.isCurrent(),
+      'Switching back to the Original audio did not restore Babel\'s recording.');
+    from = scenario.context.sources.length;
+    await step('Babel\'s player could not play the Original audio', () => lane.wave.play());
+    lane.wave.pause();
+    expect(playsOnly(scenario.context.sources.slice(from), ORIGINAL),
+      'After switching back, Babel\'s player did not play the Original audio.');
+    expect(stillOwned(lane, scenario.clock),
+      'Switching back to the Original audio disconnected Babel\'s streaming player from playback.');
+    return 'Helper switched a test recording to enhanced audio and back; Babel\'s player played exactly the selected audio without reloading the recording.';
+  });
+}
+
+/** Both speakers share one native clock: Helper's pitch-preserving speed, seek and play/pause stay paired. */
+export function runIsolatedTransport(classes, documentRef, run) {
+  return within(classes, documentRef, run, 'transport', async scenario => {
+    const [first, second] = await step('Babel\'s streaming player rejected the test recordings', async () =>
+      [await scenario.addLane(ORIGINAL), await scenario.addLane(SECOND_LANE)]);
+    const sources = await step('Helper cannot read Babel\'s streaming audio',
+      () => [first, second].map(lane => readNativeStreamingSource(lane.wave)));
+    expect(sources.every(Boolean), 'Helper no longer recognizes Babel\'s streaming player.');
+    expect(sources[0].clock === sources[1].clock && scenario.clock.members.size === 2,
+      'Babel no longer plays both speakers from one shared clock, so Helper cannot keep them in sync.');
+    // Helper's speed commands always request pitch-preserving rate changes.
+    await step('Changing playback speed failed', () => first.wave.setPlaybackRate(1.5, true));
+    expect(first.wave.getPlaybackRate() === 1.5 && second.wave.getPlaybackRate() === 1.5,
+      'Changing the speed on one speaker did not change it on the other.');
+    await step('Seeking failed', () => second.wave.setTime(1));
+    const positions = [first.wave.getCurrentTime(), second.wave.getCurrentTime()];
+    expect(positions.every(position => position === 1),
+      `Seeking did not move both speakers to 1 s (they are at ${positions.map(position => position.toFixed(3)).join(' s and ')} s).`);
+    const from = scenario.context.sources.length;
+    await step('Starting playback failed', () => first.wave.play());
+    expect(first.wave.isPlaying() && second.wave.isPlaying(), 'Starting playback on one speaker did not start the other.');
+    const scheduled = scenario.context.sources.slice(from);
+    const started = [first, second].map(lane => scheduled.find(source => lane.media.sources.includes(source)));
+    expect(started.every(Boolean) && started[0].started && started[1].started &&
+      started[0].started.when === started[1].started.when && started[0].started.offset === started[1].started.offset &&
+      started.every(source => source.playbackRate.value === 1.5),
+    'The two speakers were scheduled to start at different times or speeds.');
+    scenario.advance(0.4);
+    const times = [first.wave.getCurrentTime(), second.wave.getCurrentTime()];
+    expect(times[0] === times[1] && Math.abs(times[0] - (1 + 0.35 * 1.5)) < 1e-6,
+      `The speakers drifted apart during playback (${times[0].toFixed(3)} s vs ${times[1].toFixed(3)} s).`);
+    await step('Pausing playback failed', () => second.wave.pause());
+    expect(!first.wave.isPlaying() && !second.wave.isPlaying() &&
+      first.media.sources.length === 0 && second.media.sources.length === 0,
+    'Pausing one speaker did not stop the other.');
+    expect(first.wave.getCurrentTime() === second.wave.getCurrentTime(), 'The speakers paused at different positions.');
+    return 'Speed, seek, play and pause applied to one speaker kept both test speakers on the same position and speed.';
+  });
+}
+
+/** Helper's listening observer on a private native store, following Babel's streaming handoff. */
+export function runIsolatedListening(classes, Store, documentRef, run) {
+  return within(classes, documentRef, run, 'listening', async scenario => {
+    const [first, second] = await step('Babel\'s streaming player rejected the test recordings', async () =>
+      [await scenario.addLane(ORIGINAL, false), await scenario.addLane(SECOND_LANE, false)]);
+    const storage = new Map();
+    const timers = new Map();
+    let nextTimer = 0;
+    // In-memory storage and timers: nothing reaches the page's localStorage.
+    const environment = {
+      performance: { now: () => scenario.wall },
+      setTimeout(callback, delay) { timers.set(++nextTimer, { callback, delay }); return nextTimer; },
+      clearTimeout(id) { timers.delete(id); },
+      localStorage: {
+        getItem: key => storage.get(key) ?? null, setItem(key, value) { storage.set(key, String(value)); },
+        removeItem: key => storage.delete(key), key: index => [...storage.keys()][index] ?? null,
+        get length() { return storage.size; }
+      }
+    };
+    const store = await step('Babel\'s listening tracker could not be created for the test', () => {
+      const created = new Store();
+      // Never call native load(): it migrates and prunes the page's real storage.
+      created.reviewActionId = scenario.id;
+      created.setDuration(DURATION);
+      created.setSpeakerSegments({ a: [{ start: 0, end: DURATION }], b: [{ start: 0, end: DURATION }] });
+      created.setTrackDuration('a', DURATION);
+      created.setTrackDuration('b', DURATION);
+      return created;
+    });
+    const nativeRecordTime = store.recordTime;
+    const binding = { store, taskId: scenario.id, isCurrent: () => store.reviewActionId === scenario.id,
+      playback: { reviewActionId: scenario.id, isCurrent: () => true,
+        waveTracks: [{ trackId: 'a', wave: first.wave }, { trackId: 'b', wave: second.wave }] } };
+    const lease = await step('Helper could not attach its listening tracker', () => attachNativeCoverage(binding, environment));
+    try {
+      for (const lane of [first, second]) await step('Babel\'s player handoff failed', () => scenario.handOff(lane));
+      const status = lease.status();
+      expect(status.active, `Helper's listening tracker stopped at Babel's player handoff: ${status.error}`);
+      expect(status.tracks.every(track => track.mediaIsCurrent),
+        'Helper\'s listening tracker did not follow Babel\'s switch to the streaming player.');
+      second.media.muted = true;
+      await step('Starting playback failed', () => first.wave.play());
+      scenario.advance(0.55);
+      first.wave.pause();
+      expect(store.trackFor('a').heard.has(4) && store.timeline.has(4),
+        'Half a second of audible playback was not credited as listened.');
+      expect(store.trackFor('b').heard.size === 0, 'A muted speaker was credited as listened.');
+      await step('Seeking failed', () => second.wave.setTime(2));
+      await step('Resuming playback failed', () => first.wave.play());
+      scenario.advance(0.35);
+      first.wave.pause();
+      expect(store.trackFor('a').heard.has(21), 'Playback after a seek was not credited as listened.');
+      expect(!store.timeline.has(10), 'The section skipped by seeking was credited as listened.');
+      const saved = storage.get(STORAGE_PREFIX + scenario.id);
+      expect(saved && JSON.parse(saved).timeline?.length > 0, 'Listening progress was not saved when playback paused.');
+    } finally {
+      lease.dispose();
+    }
+    expect(store.recordTime === nativeRecordTime && !Object.hasOwn(scenario.clock, 'seek') && timers.size === 0,
+      'Helper did not fully release its listening hooks from the test player.');
+    return 'Helper credited audible test playback after Babel\'s streaming handoff, and did not credit a muted speaker or a skipped section.';
+  });
+}

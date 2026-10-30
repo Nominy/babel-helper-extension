@@ -78,7 +78,33 @@ export interface ExtensionSettings {
   disabledCustomLinterRuleIds: string[];
   ghostCursor: GhostCursorSettings;
   zipEnhancer: { autoGenerate: boolean };
+  startupCheck: StartupCheckSettings;
   websiteAppearance: WebsiteAppearanceSettings;
+}
+
+/** Task-start gate: keep Babel covered until the enabled readiness steps finish. */
+export interface StartupCheckSettings {
+  enabled: boolean;
+  waitForTimestamps: boolean;
+  waitForDenoising: boolean;
+  selfTest: boolean;
+}
+
+export const DEFAULT_STARTUP_CHECK_SETTINGS: StartupCheckSettings = {
+  enabled: true,
+  waitForTimestamps: true,
+  waitForDenoising: true,
+  selfTest: true
+};
+
+export function normalizeStartupCheckSettings(source: unknown): StartupCheckSettings {
+  const incoming =
+    source && typeof source === 'object' ? (source as Record<string, unknown>) : {};
+  const normalized = { ...DEFAULT_STARTUP_CHECK_SETTINGS };
+  for (const key of Object.keys(normalized) as (keyof StartupCheckSettings)[]) {
+    if (typeof incoming[key] === 'boolean') normalized[key] = incoming[key] as boolean;
+  }
+  return normalized;
 }
 
 export const DEFAULT_GHOST_CURSOR_SETTINGS: GhostCursorSettings = {
@@ -310,6 +336,7 @@ export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
   disabledCustomLinterRuleIds: [...DEFAULT_DISABLED_CUSTOM_LINTER_RULE_IDS],
   ghostCursor: { ...DEFAULT_GHOST_CURSOR_SETTINGS },
   zipEnhancer: { autoGenerate: false },
+  startupCheck: { ...DEFAULT_STARTUP_CHECK_SETTINGS },
   websiteAppearance: cloneWebsiteAppearanceSettings(DEFAULT_WEBSITE_APPEARANCE_SETTINGS)
 };
 
@@ -996,6 +1023,7 @@ export function normalizeExtensionSettings(source: unknown): ExtensionSettings {
     disabledCustomLinterRuleIds,
     ghostCursor: normalizeGhostCursorSettings(rawGhostCursor),
     zipEnhancer: { autoGenerate: rawZipEnhancer.autoGenerate === true },
+    startupCheck: normalizeStartupCheckSettings(incoming.startupCheck),
     websiteAppearance: normalizeWebsiteAppearanceSettings(rawWebsiteAppearance)
   };
 }

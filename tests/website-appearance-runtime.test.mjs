@@ -73,6 +73,10 @@ async function importKernelHarness({ realController = false } = {}) {
       '../services/recovered-editor-snapshot-service',
       `export const registerRecoveredEditorSnapshotService = () => {};`
     ],
+    [
+      '../content/startup-gate',
+      `export const createStartupGate = () => ({ start() {}, refresh() {}, dispose() {} });`
+    ],
     ['../services/session-service', `export const createSessionService = () => ({});`],
     [
       '../content/mod-controller',

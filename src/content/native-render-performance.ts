@@ -27,8 +27,8 @@ export function installNativeRenderPerformance({ windowRef = window, onStatus = 
   let disposed = false;
   const report = (moduleId, status) => {
     const key = `${moduleId}:${status.boundary}`;
-    if (statuses.get(key) === status.state) return;
-    statuses.set(key, status.state);
+    if (statuses.get(key)?.state === status.state) return;
+    statuses.set(key, status.reason ? { state: status.state, reason: status.reason } : { state: status.state });
     onStatus({ moduleId, ...status });
   };
   const chunk = windowRef.webpackChunk_N_E || (windowRef.webpackChunk_N_E = []);
@@ -109,6 +109,7 @@ export function installNativeRenderPerformance({ windowRef = window, onStatus = 
     if (windowRef[leaseKey] === release) delete windowRef[leaseKey];
     if (failures.length) throw new AggregateError(failures, 'Native rendering hooks could not all be released');
   };
+  /** `{ 'moduleId:boundary': { state, reason? } }`, read by the MAIN self-test. */
   release.status = () => Object.fromEntries(statuses);
   windowRef[leaseKey] = release;
   try {

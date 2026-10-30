@@ -32,6 +32,7 @@ import {
 } from '../content/website-appearance-panel';
 import { registerL0ReplaceListener } from '../content/l0-replace-listener';
 import { registerL0TimingListener } from '../content/l0-timing-listener';
+import { createStartupGate, type StartupGate } from '../content/startup-gate';
 import { registerCustomLinterSettingsForwarding } from '../features/custom-linter/feature';
 
 type LoadedSessionRuntimeModule = typeof SessionRuntimeModule;
@@ -122,6 +123,7 @@ export function createHelperKernel() {
   let startPromise: Promise<void> | null = null;
   let settingsListenerBound = false;
   let kernelViewServicesReady = false;
+  let startupGate: StartupGate | null = null;
 
   const helper: any = {
     config,
@@ -282,6 +284,7 @@ export function createHelperKernel() {
     const nextConfig = createConfig(helper.settings.features, settings.shortcuts);
     Object.assign(helper.config, nextConfig);
     reconcileKernelViewServices();
+    startupGate?.refresh();
     if (reason) {
       modController.updateSettings(helper.settings, reason);
       reconcileFeatureAccess(reason);
@@ -457,10 +460,30 @@ export function createHelperKernel() {
     startPromise = (async () => {
       try {
         kernelScope.defer(registerCustomLinterSettingsForwarding({ helper }));
+        // Created before the settings read so its key guard precedes page listeners.
+        const gate = createStartupGate({
+          getSettings: () => settings,
+          timingState: helper.state,
+          readHelperSessionReviewActionId: () => modController.phase === 'active'
+            ? helper.state.nativeSessionAdmission?.reviewActionId ?? '' : '',
+          preparePlayback: async () => {
+            if (typeof helper.getPlaybackState !== 'function') {
+              throw new Error('Helper\'s playback service is not attached to this task.');
+            }
+            return helper.getPlaybackState();
+          }
+        });
+        startupGate = gate;
+        kernelScope.defer(() => {
+          if (startupGate === gate) startupGate = null;
+          gate.dispose();
+        });
         const loadedSettings = await loadExtensionSettings();
         storedSettingsLoaded = loadedSettings.loaded;
         reconcileStoredSettings(loadedSettings.settings, 'settings-loaded');
         bindSettingsForwarding();
+        // Covers the task before session admission; lifecycle admits underneath it.
+        gate.start();
 
         perf.setPhase('route-ready', { reason: 'kernel-start' });
         registerLifecycle(helper);

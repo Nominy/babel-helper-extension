@@ -10,6 +10,7 @@ import {
   type ExtensionSettings,
   type FeatureSettingKey,
   type GhostCursorSettings,
+  type StartupCheckSettings,
   loadExtensionSettings,
   saveExtensionSettings
 } from '../core/settings';
@@ -35,6 +36,14 @@ type GhostCursorInputMap = {
   thicknessValue: HTMLOutputElement;
   motion: HTMLSelectElement;
 };
+type StartupCheckInputMap = Record<keyof StartupCheckSettings, HTMLInputElement>;
+
+const STARTUP_CHECK_ROLES: Record<keyof StartupCheckSettings, string> = {
+  enabled: 'startup-check-enabled',
+  waitForTimestamps: 'startup-check-wait-timestamps',
+  waitForDenoising: 'startup-check-wait-denoising',
+  selfTest: 'startup-check-self-test'
+};
 
 function requireElement<T extends HTMLElement>(selector: string): T {
   const element = document.querySelector(selector);
@@ -58,6 +67,23 @@ function getFeatureInputs(): InputMap {
   }
 
   return inputs;
+}
+
+function getStartupCheckInputs(): StartupCheckInputMap {
+  const inputs = {} as StartupCheckInputMap;
+  for (const key of Object.keys(STARTUP_CHECK_ROLES) as (keyof StartupCheckSettings)[]) {
+    inputs[key] = requireElement<HTMLInputElement>(`[data-role="${STARTUP_CHECK_ROLES[key]}"]`);
+  }
+  return inputs;
+}
+
+function readStartupCheckInputs(inputs: StartupCheckInputMap): StartupCheckSettings {
+  return {
+    enabled: inputs.enabled.checked,
+    waitForTimestamps: inputs.waitForTimestamps.checked,
+    waitForDenoising: inputs.waitForDenoising.checked,
+    selfTest: inputs.selfTest.checked
+  };
 }
 
 function getGhostCursorInputs(): GhostCursorInputMap {
@@ -356,10 +382,15 @@ function applySettingsToInputs(
   highlightedWordsEnabledInput: HTMLInputElement | undefined,
   ghostCursorInputs: GhostCursorInputMap,
   editorModeInput: HTMLSelectElement,
-  autoGenerateInput: HTMLInputElement
+  autoGenerateInput: HTMLInputElement,
+  startupCheckInputs: StartupCheckInputMap
 ) {
   editorModeInput.value = settings.editorMode;
   autoGenerateInput.checked = settings.zipEnhancer.autoGenerate;
+  for (const key of Object.keys(startupCheckInputs) as (keyof StartupCheckSettings)[]) {
+    startupCheckInputs[key].checked = settings.startupCheck[key];
+    if (key !== 'enabled') startupCheckInputs[key].disabled = !settings.startupCheck.enabled;
+  }
   for (const key of FEATURE_KEYS) {
     inputs[key].checked = Boolean(settings.features[key]);
   }
@@ -393,7 +424,8 @@ function readSettingsFromInputs(
   websiteAppearance: ExtensionSettings['websiteAppearance'],
   shortcuts: ShortcutSettings,
   editorMode: EditorMode,
-  autoGenerate: boolean
+  autoGenerate: boolean,
+  startupCheck: StartupCheckSettings
 ): ExtensionSettings {
   const features = {} as ExtensionSettings['features'];
   for (const key of FEATURE_KEYS) {
@@ -403,6 +435,7 @@ function readSettingsFromInputs(
   return {
     editorMode,
     zipEnhancer: { autoGenerate },
+    startupCheck,
     features,
     highlightedWordsEnabled: highlightedWordsEnabledInput.checked,
     highlightedWords: normalizeHighlightedWords(highlightedWordsInput.value),
@@ -451,6 +484,7 @@ async function boot() {
   const statusElement = requireElement<HTMLElement>('[data-role="status"]');
   const editorModeInput = requireElement<HTMLSelectElement>('[data-role="editor-mode"]');
   const autoGenerateInput = requireElement<HTMLInputElement>('[data-role="zipenhancer-auto-generate"]');
+  const startupCheckInputs = getStartupCheckInputs();
   const zipEnhancerPage = requireElement<HTMLElement>('[data-role="zipenhancer-page"]');
   const backFromZipEnhancerButton = requireElement<HTMLButtonElement>('[data-role="back-from-zipenhancer"]');
   const resetButton = requireElement<HTMLButtonElement>('[data-role="reset"]');
@@ -498,7 +532,8 @@ async function boot() {
       highlightedWordsEnabledInput,
       ghostCursorInputs,
       editorModeInput,
-      autoGenerateInput
+      autoGenerateInput,
+      startupCheckInputs
     );
     refreshGhostCursorShare(settings.ghostCursor);
     if (!loaded) throw new Error('Could not load settings.');
@@ -512,7 +547,8 @@ async function boot() {
   const save = (
     websiteAppearanceOverride?: ExtensionSettings['websiteAppearance'],
     editorModeOverride?: EditorMode,
-    zipEnhancerOverride?: ExtensionSettings['zipEnhancer']
+    zipEnhancerOverride?: ExtensionSettings['zipEnhancer'],
+    startupCheckOverride?: StartupCheckSettings
   ) => {
     const formSettings = readSettingsFromInputs(
       inputs,
@@ -523,7 +559,8 @@ async function boot() {
       retainedWebsiteAppearance,
       shortcutEditor.getSettings(),
       normalizeEditorMode(editorModeInput.value),
-      autoGenerateInput.checked
+      autoGenerateInput.checked,
+      readStartupCheckInputs(startupCheckInputs)
     );
     const run = async () => {
       setStatus(statusElement, 'Saving...');
@@ -537,6 +574,7 @@ async function boot() {
           ...formSettings,
           editorMode: editorModeOverride ?? latest.settings.editorMode,
           zipEnhancer: zipEnhancerOverride ?? latest.settings.zipEnhancer,
+          startupCheck: startupCheckOverride ?? latest.settings.startupCheck,
           websiteAppearance: retainedWebsiteAppearance
         });
         retainedWebsiteAppearance = persisted.websiteAppearance;
@@ -548,7 +586,8 @@ async function boot() {
           highlightedWordsEnabledInput,
           ghostCursorInputs,
           editorModeInput,
-          autoGenerateInput
+          autoGenerateInput,
+          startupCheckInputs
         );
         refreshGhostCursorShare(persisted.ghostCursor);
         if (editorModeOverride !== undefined) {
@@ -574,6 +613,11 @@ async function boot() {
   autoGenerateInput.addEventListener('change', () => {
     void save(undefined, undefined, { autoGenerate: autoGenerateInput.checked });
   });
+  for (const input of Object.values(startupCheckInputs)) {
+    input.addEventListener('change', () => {
+      void save(undefined, undefined, undefined, readStartupCheckInputs(startupCheckInputs));
+    });
+  }
 
   for (const key of FEATURE_KEYS) {
     inputs[key].addEventListener('change', () => {
@@ -623,9 +667,11 @@ async function boot() {
       highlightedWordsEnabledInput,
       ghostCursorInputs,
       editorModeInput,
-      autoGenerateInput
+      autoGenerateInput,
+      startupCheckInputs
     );
-    void save(DEFAULT_EXTENSION_SETTINGS.websiteAppearance, DEFAULT_EXTENSION_SETTINGS.editorMode, DEFAULT_EXTENSION_SETTINGS.zipEnhancer);
+    void save(DEFAULT_EXTENSION_SETTINGS.websiteAppearance, DEFAULT_EXTENSION_SETTINGS.editorMode,
+      DEFAULT_EXTENSION_SETTINGS.zipEnhancer, DEFAULT_EXTENSION_SETTINGS.startupCheck);
   });
 
   manageShortcutsButton.addEventListener('click', () => {

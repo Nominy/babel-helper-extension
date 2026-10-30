@@ -1,6 +1,7 @@
 import { confirmDialog, UI_STYLES, themeRoot } from '@nominy/babel-extension-frontend';
 import { isAudioEnhancementProgress, isAudioEnhancementStrength, type AudioEnhancementState } from '@nominy/babel-babel-runtime';
 import type { FeatureContext, FeatureModule } from '../core/types';
+import type { ExtensionSettings } from '../core/settings';
 import { requestGoldDraftingAiBroker } from '../services/gold-drafting-ai-broker';
 import { BABEL_MOD_CONTROLLER_EVENT, isControllerTransition } from '../mod-platform/protocol';
 import {
@@ -27,6 +28,14 @@ interface EnhancementPageMessage {
 }
 interface HelperChromeWindow extends Window {
   chrome?: { runtime?: { getURL?: (path: string) => string } };
+}
+
+/** The startup check waiting for denoising starts it, exactly like the autoGenerate opt-in. */
+export function shouldAutoGenerateAudioEnhancement(
+  settings: Partial<Pick<ExtensionSettings, 'zipEnhancer' | 'startupCheck'>>
+): boolean {
+  return settings.zipEnhancer?.autoGenerate === true ||
+    (settings.startupCheck?.enabled === true && settings.startupCheck.waitForDenoising === true);
 }
 
 export function createAudioEnhancementFeature(): FeatureModule {
@@ -334,7 +343,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
     if (!active || !started || !ctx.helper.settings.features.audioEnhancement ||
         !currentSession || !currentTask || generationQueued || !state || state.taskId !== currentTask) return;
     if (automatic) {
-      if (ctx.helper.settings.zipEnhancer?.autoGenerate !== true || generationRequested || state.status !== 'idle') return;
+      if (!shouldAutoGenerateAudioEnhancement(ctx.helper.settings) || generationRequested || state.status !== 'idle') return;
     } else if (state.status !== 'idle' && state.status !== 'error') return;
     cancelStream();
     cancelStrengthSelection();

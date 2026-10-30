@@ -1,4 +1,9 @@
-import { readAudioEnhancementState } from '@nominy/babel-babel-runtime';
+import {
+  L0_TIMING_REPLAY_REQUEST,
+  readAudioEnhancementState,
+  type L0TimingReplayRequest,
+  type L0TimingStatus
+} from '@nominy/babel-babel-runtime';
 import { themeRoot, applyComponent } from '@nominy/babel-extension-frontend';
 import type {
   L0TimingIndex,
@@ -12,7 +17,7 @@ export { buildL0TimingTaskId } from '../services/l0-timing-identity';
 
 const UPDATE_TYPE = 'babel-gold-drafting:l0-timing-update';
 
-type TimingState = {
+export type TimingState = {
   l0TimingIndex: L0TimingIndex | null;
   l0TimingPairKey?: string | null;
   l0TimingCache?: {
@@ -189,6 +194,32 @@ export function getCurrentL0PlaybackTimingIndex(
     cache.playback = Object.freeze({ taskId, tracks: donor.tracks });
   }
   return cache.playback;
+}
+
+function holdsL0Timing(state: TimingState, taskId: string): boolean {
+  const cache = state.l0TimingCache;
+  return state.l0TimingIndex?.taskId === taskId || cache?.original?.taskId === taskId ||
+    cache?.enhanced?.taskId === taskId;
+}
+
+/**
+ * Gold reposts a playback timing update it already completed only on request; Helper asks
+ * when Gold reports availability for a timing identity it never received (for example a
+ * result published before this listener existed). Returns whether a request was posted.
+ */
+export function requestL0TimingReplay(
+  state: TimingState,
+  status: Pick<L0TimingStatus, 'status' | 'taskId' | 'reviewActionId'>,
+  target: Pick<Window, 'postMessage'> & { location: Pick<Location, 'origin'> }
+): boolean {
+  if (status.status !== 'available' || holdsL0Timing(state, status.taskId)) return false;
+  const request: L0TimingReplayRequest = {
+    type: L0_TIMING_REPLAY_REQUEST,
+    version: 1,
+    reviewActionId: status.reviewActionId
+  };
+  target.postMessage(request, target.location.origin);
+  return true;
 }
 
 export function showL0TimingReadyNotification(

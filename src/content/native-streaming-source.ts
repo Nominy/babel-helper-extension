@@ -145,11 +145,6 @@ export function readNativeStreamingSource(wave: { getMediaElement?(): unknown })
     if (pcm.complete !== true || pcm.framesAvailable !== frames) {
       unsupported('wait for the original recording to finish downloading before changing enhancement');
     }
-    // A range read already awaiting bytes can still append after the main pump
-    // completes. Do not let that writer overwrite a newly committed channel array.
-    if (pcm.ahead && pcm.ahead.filled < frames && !pcm.ahead.controller.signal.aborted) {
-      unsupported('an original audio range download is still active; finish downloading or reload the recording');
-    }
     if (pcm.format !== format || format.sampleRate !== sampleRate || format.channels !== channelCount ||
         format.bytesPerFrame !== bytesPerFrame || format.encoding !== encoding || context.sampleRate !== sampleRate ||
         pcm.totalFrames !== frames || pcm.duration !== duration || pcm.channels !== committedChannels ||
@@ -175,6 +170,10 @@ export function readNativeStreamingSource(wave: { getMediaElement?(): unknown })
     if (!preparedSources.has(source) || !validChannels(source.channels, channelCount, frames)) {
       unsupported('replacement was not prepared for this native source');
     }
+    // Babel keeps the last seek-ahead range reader after the main download
+    // completes. A read still awaiting bytes would append Original samples into
+    // the newly committed channels; the complete stream no longer needs it.
+    if (pcm.ahead && !pcm.ahead.controller.signal.aborted) pcm.ahead.controller.abort();
     const previous = current;
     pcm.channels = source.channels;
     committedChannels = source.channels;

@@ -89,7 +89,7 @@ function harness({ status = 'ready', observeFailure = false, read, fetch: fetchO
     applyRecoveredEditorDiffState: async state => { calls.push(state); return { ok: true }; },
     clearRecoveredEditorDiffState: async () => { clears++; return { ok: true }; }
   };
-  const context = { window, document, console, URL, URLSearchParams, queueMicrotask, MutationObserver, PerformanceObserver,
+  const context = { window, document, console, URL, URLSearchParams, queueMicrotask, MutationObserver, PerformanceObserver, CustomEvent,
     Element, HTMLElement: Element, HTMLDivElement: Element, ShadowRoot: class {},
     fetch: async url => { fetches.push(url); if (!fetchOverride) throw new Error('Unexpected network request'); return fetchOverride(url); }
   };

@@ -7,6 +7,8 @@ const STORAGE_PREFIX = 'tx-listen-coverage:';
 const PUBLISH_DELAY = 200;
 const SAVE_DELAY = 2000;
 const storeOwners = new WeakMap();
+// Read by the MAIN self-test: { read(): { status: 'attached'|'idle'|'stopped', error?, reviewActionId?, tracks } }.
+const STATUS_KEY = Symbol.for('babel-helper/native-coverage');
 const STORE_METHODS = ['recordTime', 'buildSnapshot', 'publish', 'save', 'flush', 'load', 'mergeSaved', 'mergeStored', 'getSnapshot', 'nextGapStart', 'rebuildRequired', 'trackFor', 'playableDuration', 'setTrackDuration'];
 
 function coverageStore(value) {
@@ -260,7 +262,7 @@ export function attachNativeCoverage(binding, environment = window) {
   if (!coverageStore(store) || store.reviewActionId !== taskId) throw new Error('Native listening store/task contract is unavailable');
   if (storeOwners.has(store)) throw new Error('Native listening store is already owned');
   let active = true, publishTimer = null, saveTimer = null, persistenceDirty = false, published = store.snapshot;
-  let recordTimePatch = null;
+  let recordTimePatch = null, stopError = null;
   const patches = [], tracks = new Map(), clocks = new Map();
   const index = new NativeCoverageIndex(store);
   const owner = { store, index, now: () => environment.performance.now(),
@@ -355,6 +357,7 @@ export function attachNativeCoverage(binding, environment = window) {
     }
   }
   function stopObservation(error) {
+    stopError = error;
     // An unsupported observer must not break Babel's own player handoff.
     try { dispose(); }
     catch (cleanupError) { console.error('[Babel Helper] Native listening cleanup failed:', cleanupError); }
@@ -436,14 +439,27 @@ export function attachNativeCoverage(binding, environment = window) {
       observeMediaReplacement(wave, trackId);
     }
     publishNow();
-    return { dispose, flush, store, binding };
+    return { dispose, flush, store, binding, status() {
+      return { active, error: stopError instanceof Error ? stopError.message : stopError === null ? null : String(stopError),
+        tracks: [...tracks].map(([trackId, track]) => ({ trackId, mediaIsCurrent: active && track.wave.getMediaElement() === track.media })) };
+    } };
   } catch (error) { dispose(); throw error; }
 }
 
 /** Install once on a mounted editor. Root commits are the only rediscovery signal. */
 export function installNativeCoveragePerformance() {
   const documentRef = document, windowRef = window;
-  let disposed = false, current = null, releaseCommit = null;
+  let disposed = false, current = null, releaseCommit = null, stopError = null;
+  // A stopped observer keeps its failure visible until a new installation replaces it.
+  const statusLease = { read() {
+    if (stopError !== null) return { status: 'stopped', error: stopError, tracks: [] };
+    const attached = current?.status();
+    if (!attached) return { status: 'idle', tracks: [] };
+    if (!attached.active) return { status: 'stopped', error: attached.error ?? 'Listening observation was released', tracks: attached.tracks };
+    return { status: 'attached', reviewActionId: current.binding.taskId, tracks: attached.tracks };
+  } };
+  windowRef[STATUS_KEY] = statusLease;
+  function fail(error) { stopError = error instanceof Error ? error.message : String(error); }
   function reconcile() {
     if (disposed) return;
     if (current?.binding.isCurrent()) return;
@@ -465,11 +481,12 @@ export function installNativeCoveragePerformance() {
     documentRef.removeEventListener('keydown', onKey, true);
     windowRef.removeEventListener('pagehide', flush);
     current?.dispose(); current = null;
+    if (stopError === null && windowRef[STATUS_KEY] === statusLease) delete windowRef[STATUS_KEY];
   }
   function onKey(event) { if (event.key === 'Enter') snapshotBeforeAction(); }
   function onCommit() {
     try { reconcile(); }
-    catch (error) { dispose(); console.error('[Babel Helper] Native listening coverage stopped:', error); }
+    catch (error) { fail(error); dispose(); console.error('[Babel Helper] Native listening coverage stopped:', error); }
   }
   try {
     releaseCommit = subscribeBabelEditorCommits(onCommit, documentRef);
@@ -480,5 +497,5 @@ export function installNativeCoveragePerformance() {
     documentRef.addEventListener('keydown', onKey, true);
     windowRef.addEventListener('pagehide', flush);
     return dispose;
-  } catch (error) { dispose(); throw error; }
+  } catch (error) { fail(error); dispose(); throw error; }
 }

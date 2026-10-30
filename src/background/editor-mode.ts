@@ -19,18 +19,26 @@ type RegisteredScript = {
   allFrames?: boolean;
 };
 type ExtensionManifest = {
+  version?: string;
   content_scripts?: Array<{ matches?: string[]; js?: string[]; world?: string }>;
 };
 type StorageChange = { oldValue?: unknown; newValue?: unknown };
 type ModeResponse = { ok: true; mode: EditorMode } | { ok: false; error: string };
+type UpdateCheckStatus = 'update_available' | 'no_update' | 'throttled';
+type UpdateResponse =
+  | { ok: true; status: UpdateCheckStatus; installedVersion: string; availableVersion?: string }
+  | { ok: true }
+  | { ok: false; error: string };
 type EditorModeChrome = {
   runtime: {
     id: string;
     getManifest(): ExtensionManifest;
+    requestUpdateCheck(): Promise<{ status: UpdateCheckStatus; version?: string }>;
+    reload(): void;
     onInstalled: { addListener(listener: () => void): void };
     onStartup: { addListener(listener: () => void): void };
     onMessage: {
-      addListener(listener: (message: unknown, sender: { id?: string }, respond: (response: ModeResponse) => void) => boolean | undefined): void;
+      addListener(listener: (message: unknown, sender: { id?: string }, respond: (response: ModeResponse | UpdateResponse) => void) => boolean | undefined): void;
     };
   };
   storage: {
@@ -44,6 +52,36 @@ type EditorModeChrome = {
     unregisterContentScripts(filter: { ids: string[] }): Promise<void>;
   };
 };
+
+export const UPDATE_CHECK_MESSAGE = 'babel-helper:update-check';
+export const APPLY_UPDATE_MESSAGE = 'babel-helper:apply-update';
+
+/**
+ * Startup-check update guidance: Chrome's own store check, and its reload that installs a
+ * pending update. Returns null for messages this handler does not own.
+ */
+export function handleUpdateMessage(
+  runtime: Pick<EditorModeChrome['runtime'], 'getManifest' | 'requestUpdateCheck' | 'reload'>,
+  message: object,
+  respond: (response: UpdateResponse) => void
+): true | undefined | null {
+  if (!('type' in message)) return null;
+  if (message.type === APPLY_UPDATE_MESSAGE) {
+    respond({ ok: true });
+    runtime.reload();
+    return undefined;
+  }
+  if (message.type !== UPDATE_CHECK_MESSAGE) return null;
+  const installedVersion = runtime.getManifest().version ?? '';
+  void Promise.resolve().then(() => runtime.requestUpdateCheck()).then(
+    ({ status, version }) => respond({
+      ok: true, status, installedVersion,
+      ...(status === 'update_available' && version ? { availableVersion: version } : {})
+    }),
+    (error: unknown) => respond({ ok: false, error: error instanceof Error ? error.message : String(error) })
+  );
+  return true;
+}
 
 function storedMode(settings: unknown): EditorMode {
   return normalizeEditorMode(settings && typeof settings === 'object' && 'editorMode' in settings ? settings.editorMode : undefined);
@@ -120,8 +158,10 @@ export function installEditorModeBackground(api: EditorModeChrome): void {
     }
   });
   api.runtime.onMessage.addListener((message, sender, respond) => {
-    if (sender.id !== api.runtime.id || !message || typeof message !== 'object' ||
-        !('type' in message) || message.type !== EDITOR_MODE_SYNC_MESSAGE) return;
+    if (sender.id !== api.runtime.id || !message || typeof message !== 'object') return;
+    const update = handleUpdateMessage(api.runtime, message, respond);
+    if (update !== null) return update;
+    if (!('type' in message) || message.type !== EDITOR_MODE_SYNC_MESSAGE) return;
     if (!('mode' in message) || !isEditorMode(message.mode)) {
       respond({ ok: false, error: 'Unknown editor mode.' });
       return;

@@ -34,8 +34,11 @@ test('native failure is accessible, deduplicated and actionable, with feature-sc
   const body = new Element('body');
   const action = (root, name) => root.querySelectorAll('button')
     .find(button => name.test(button.getAttribute('aria-label') || button.textContent));
+  const page = Object.assign(new EventTarget(), { location: { reload() { reloads++; } } });
+  const published = [];
+  page.addEventListener('babel-helper:native-automation-failure', event => published.push(JSON.parse(event.detail)));
   Object.assign(globalThis, {
-    window: { location: { reload() { reloads++; } } },
+    window: page,
     document: {
       getElementById: id => body.children.find(root => root.id === id),
       createElement: tag => new Element(tag),
@@ -67,4 +70,8 @@ test('native failure is accessible, deduplicated and actionable, with feature-sc
   assert.equal(body.children.length, 1, 'dismissal does not suppress other feature notices');
   assert.equal(body.children[0].getAttribute('role'), 'alert');
   assert.match(body.children[0].textContent, /unsupported history hook/);
+  assert.deepEqual(published.map(item => item.feature), ['Playback', 'Playback', 'Playback', 'History'],
+    'every report, including deduplicated and dismissed ones, reaches the other extension world');
+  assert.deepEqual(JSON.parse(body.children[0].getAttribute('data-babel-helper-automation-failure')),
+    { feature: 'History', reason: 'unsupported history hook' });
 });

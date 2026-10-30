@@ -18,6 +18,30 @@ Load `babel-helper-extension/` unpacked in `chrome://extensions`. Run `npm run b
 
 `npm run build` emits development source maps and incrementally synchronizes the owned unpacked directory, copying changed files and deleting stale outputs. `npm run build:watch` watches bundles and editor assets but does not synchronize that directory; run `npm run sync:unpacked` after a watch rebuild before reloading it. `npm run build:core` builds release bundles without source maps and removes maps left by development builds. Packaging invokes `build:core` without updating the unpacked installation. Classic editor generation is cached by capture contents, generator source and TypeScript version; cached generated files and assets are checked against their integrity record, and byte-identical outputs are not rewritten. Generation-cache records live in `node_modules/.cache/babel-helper-build/`; removing them forces regeneration when the capture is available.
 
+## Startup check
+
+**Startup check before tasks** is on by default. On an editable transcription task,
+Helper covers Babel from the start of task loading with a modal check while Babel
+stays mounted underneath. It waits for Babel's task and audio, the self-test, Gold
+Drafting timestamps and ZipEnhancer denoising, then closes by itself. Waiting for
+denoising starts ZipEnhancer automatically with Gold's configured processing choice;
+Remote processing uploads the Original audio. **Continue without waiting** is always
+available. Babel may already have claimed the task and started its clock.
+
+A failed step shows what failed, why, and what stops working. Helper then asks
+Chrome for an update: an available update offers **Update Helper** (then reload the
+page); otherwise the installed Helper and Gold versions are shown with guidance that
+a Babel change is the likely cause. **Continue to task** proceeds at the user's
+discretion and is remembered for that task in this tab. **Copy diagnostics** copies
+versions and check results only, never transcript or audio content. Helper automation
+failures from either page world also fail the check instead of leaving it waiting.
+Read-only tasks are never covered. Options → **Startup check** controls the gate,
+timestamp/denoising waits and the self-test.
+
+Gold Drafting 0.3.10+ publishes its version and the current task's timestamp status
+on `<html>` (`data-babel-gold-drafting-version`, `data-babel-gold-l0-timing`) and
+reposts completed timing on request; older Gold versions are reported as missing.
+
 ## Transcript interface: Native, Classic or Split
 
 Open **Babel Helper Settings → Editor → Transcript interface** and choose **Native**
@@ -318,6 +342,17 @@ sample/reset both speakers together. Streaming readiness uses the actual audio
 context and stalled state, not HTML `readyState` or whole-file completion; audible
 partial streams count normally. Old media listeners and owned descriptors are
 released at handoff, and PCM selection changes reset the listening baseline.
+
+The startup self-test (`dist/content/self-test-bridge.js`, MAIN world) only reads the
+live task: native session, transcript and playback bindings, Helper's render-hook
+statuses and the listening observer's status (`Symbol.for('babel-helper/native-coverage')`).
+Its audio checks construct private instances from the live streaming classes
+(WaveSurfer from a live wave; media, shared clock and PCM from its streaming
+player; the listening store from the coverage prop) on a silent virtual
+AudioContext, then run Helper's real PCM switch, shared-clock transport and
+listening observer on them. The private store gets a non-task review ID and
+in-memory storage; native `load()` is never called because it migrates and
+prunes the page's real listening storage.
 
 The minimap mounts alongside the timeline zoom control in the native toolbar.
 Minimap viewport movement reads geometry only; waveform/annotation/style changes

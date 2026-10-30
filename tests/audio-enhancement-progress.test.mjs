@@ -393,6 +393,25 @@ test('live auto-generation preference starts an idle task and disabling it only 
   await harness.feature.stop();
 });
 
+test('startup check waiting for denoising auto-starts generation without the autoGenerate opt-in', async t => {
+  const harness = await featureHarness(t);
+  const generates = () => harness.posts.filter(post => post.type === 'generate').length;
+  const setStartupCheck = startupCheck => {
+    harness.context.helper.settings.startupCheck = startupCheck;
+    setAutoGenerate(harness, false);
+  };
+  setStartupCheck({ enabled: true, waitForTimestamps: true, waitForDenoising: false, selfTest: true });
+  harness.publish(state({ status: 'idle', desiredStrength: 0 }));
+  assert.equal(generates(), 0, 'A startup check that does not wait for denoising never starts it');
+  setStartupCheck({ enabled: false, waitForTimestamps: true, waitForDenoising: true, selfTest: true });
+  assert.equal(generates(), 0, 'A disabled startup check never starts denoising');
+  setStartupCheck({ enabled: true, waitForTimestamps: true, waitForDenoising: true, selfTest: true });
+  assert.equal(generates(), 1);
+  harness.deliver(sourcePair());
+  assert.equal(harness.ports.length, 1);
+  await harness.feature.stop();
+});
+
 test('auto-generation leaves already processing, ready, and failed sessions alone', async t => {
   const harness = await featureHarness(t);
   setAutoGenerate(harness, true);

@@ -467,3 +467,35 @@ test('options acknowledgement rejects messaging, background and stale-mode failu
   runtime.sendMessage = (_message, respond) => respond({ ok: true, mode: 'classic' });
   await confirmEditorModeRegistration('classic');
 });
+
+test('startup-check update messages report Chrome\'s store check and apply a pending update by reloading', async () => {
+  const worker = await workerFixture({ settings: { editorMode: 'native' } });
+  const { version } = await manifestPromise;
+  let check = { status: 'update_available', version: '9.9.9' };
+  let reloads = 0;
+  worker.api.runtime.requestUpdateCheck = async () => {
+    if (check instanceof Error) throw check;
+    return check;
+  };
+  worker.api.runtime.reload = () => { reloads++; };
+  const send = (type, sender = { id: worker.api.runtime.id }) => new Promise(resolve => {
+    let responded = false;
+    const pending = worker.listeners.message({ type }, sender, response => { responded = true; resolve(structuredClone(response)); });
+    if (pending !== true && !responded) resolve('no-response');
+  });
+  assert.deepEqual(await send('babel-helper:update-check'),
+    { ok: true, status: 'update_available', installedVersion: version, availableVersion: '9.9.9' });
+  for (const status of ['no_update', 'throttled']) {
+    check = { status };
+    assert.deepEqual(await send('babel-helper:update-check'), { ok: true, status, installedVersion: version });
+  }
+  check = new Error('Update checks are unavailable for unpacked extensions');
+  const failed = await send('babel-helper:update-check');
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /Update checks are unavailable for unpacked extensions/);
+  assert.equal(await send('babel-helper:apply-update', { id: 'another-extension' }), 'no-response');
+  assert.equal(reloads, 0, 'Other senders cannot reload Helper');
+  assert.deepEqual(await send('babel-helper:apply-update'), { ok: true });
+  assert.equal(reloads, 1);
+  assert.deepEqual(await worker.send('native'), { ok: true, mode: 'native' }, 'Editor-mode messages still reach their handler');
+});

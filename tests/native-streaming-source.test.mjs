@@ -76,17 +76,70 @@ test('ordinary media and old WebAudio are not streaming, recognizably unsupporte
   assert.throws(() => readNativeStreamingSource({ getMediaElement: () => ({ pcm: {} }) }), /contract is missing/);
 });
 
-test('native offset, partial stream and active range writer reject before PCM mutation', async () => {
-  for (const kind of ['offset', 'partial', 'range']) {
+test('native offset and partial streams reject before PCM mutation', async () => {
+  for (const kind of ['offset', 'partial']) {
     const { entries: [{ wave, media, pcm }] } = await fixture();
     const original = pcm.channels;
     if (kind === 'offset') media.offset = 0.2;
     if (kind === 'partial') { pcm.complete = false; pcm.framesAvailable--; }
-    if (kind === 'range') pcm.ahead = { filled: 1, controller: new AbortController() };
-    assert.throws(() => readNativeStreamingSource(wave), /offset|finish downloading|range download/);
+    assert.throws(() => readNativeStreamingSource(wave), /offset|finish downloading/);
     assert.equal(pcm.channels, original);
     assert.equal(media.released, false);
   }
+});
+
+function rangeServer(t) {
+  const prior = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+  const pending = [];
+  globalThis.fetch = async (_url, { signal }) => {
+    let stream;
+    const body = new ReadableStream({
+      start(controller) { stream = controller; },
+      pull: () => new Promise(resolve => pending.push(bytes => {
+        if (!signal.aborted) stream.enqueue(bytes);
+        resolve();
+      }))
+    }, { highWaterMark: 0 });
+    signal.addEventListener('abort', () => stream.error(new DOMException('aborted', 'AbortError')), { once: true });
+    return new Response(body, { status: 206 });
+  };
+  t.after(() => prior ? Object.defineProperty(globalThis, 'fetch', prior) : delete globalThis.fetch);
+  return pending;
+}
+
+test('a finished seek-ahead reader cannot block enhancement after the full download completes', async t => {
+  rangeServer(t);
+  const { ctx, clock, entries: [{ wave, pcm }] } = await fixture();
+  // Babel leaves this reader in pcm.ahead after its loop exits on a complete stream.
+  await pcm.fetchAhead(32000);
+  assert.ok(pcm.ahead && pcm.ahead.filled < pcm.totalFrames && !pcm.ahead.controller.signal.aborted);
+  const binding = readNativeStreamingSource(wave);
+  const selected = await prepare(binding, ctx, 0.5);
+  binding.apply(selected);
+  assert.equal(pcm.channels, selected.channels);
+  clock.play();
+  assert.equal(binding.media.sources[0].buffer.getChannelData(0)[0], 0.5);
+  clock.pause();
+});
+
+test('a seek-ahead read pending when the download completes cannot overwrite committed audio', async t => {
+  const pending = rangeServer(t);
+  const { ctx, entries: [{ wave, pcm }] } = await fixture();
+  pcm.complete = false;
+  pcm.framesAvailable = 16000;
+  const reader = pcm.fetchAhead(32000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pending.length, 1, 'Babel is awaiting range bytes');
+  pcm.complete = true;
+  pcm.framesAvailable = pcm.totalFrames;
+  const binding = readNativeStreamingSource(wave);
+  const selected = await prepare(binding, ctx, 0.75);
+  binding.apply(selected);
+  assert.equal(pcm.ahead.controller.signal.aborted, true);
+  pending.shift()(new Uint8Array(new Float32Array(4000).fill(0.0625).buffer));
+  await reader;
+  assert.equal(pcm.channels, selected.channels);
+  assert.ok(selected.channels[0].subarray(32000, 36000).every(sample => sample === 0.75), 'Original range bytes were not appended');
 });
 
 test('decode uses the native-rate context and retained byte copy, rejecting every timing mismatch', async () => {

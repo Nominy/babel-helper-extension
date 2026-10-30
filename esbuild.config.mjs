@@ -186,6 +186,11 @@ const tasks = [
   },
   {
     ...shared,
+    entryPoints: ['src/content/self-test-bridge.ts'],
+    outfile: 'dist/content/self-test-bridge.js'
+  },
+  {
+    ...shared,
     entryPoints: ['src/popup/popup.ts'],
     outfile: 'dist/popup/popup.js'
   },
