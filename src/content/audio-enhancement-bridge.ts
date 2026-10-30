@@ -14,6 +14,7 @@ import {
 import { readSourceWavHeader } from './audio-enhancement-mix';
 import { AudioEnhancementWorkerClient } from './audio-enhancement-worker-client';
 import { acquireNativeSourceReadiness, acquireNativeZoomReadiness, type NativeSourceReadiness } from './native-waveform-readiness';
+import { readNativeStreamingSource, type NativeStreamingSource } from './native-streaming-source';
 
 interface NativeRegionOptions {
   id: string;
@@ -135,6 +136,8 @@ type WavePatch = {
   wrappedLoad: NativeWave['load']; wrappedLoadBlob: NativeWave['loadBlob'];
   decoded: AudioBuffer | null; strength: number | null; unbind: (() => void)[];
   activeAbort: AbortController | null;
+  media: HTMLMediaElement | undefined;
+  stream: NativeStreamingSource | null;
 };
 type SourcePair = {
   strength: number; variantKey: string; tracks: { bytes: ArrayBuffer; blob: Blob }[];
@@ -310,19 +313,46 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       if (!enabled || disposing || disposed || !ownsBridge() || !target || !current(target)) return nativeFetch.call(window, input, init);
       if (init?.signal?.aborted || (input instanceof Request && input.signal.aborted)) throw new DOMException('Aborted', 'AbortError');
       const blob = target.selected?.tracks[target.tracks.indexOf(track)]?.blob;
-      if (blob) return new Response(blob, { status: 200, headers: { 'Content-Type': 'audio/wav', 'Content-Length': String(blob.size) } });
+      if (blob) {
+        const headers = new Headers({ 'Content-Type': 'audio/wav', 'Content-Length': String(blob.size), 'Accept-Ranges': 'bytes' });
+        const range = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get('Range');
+        if (!range) return new Response(blob, { status: 200, headers });
+        // The streaming PCM reader seeks with byte ranges, not whole WAVs.
+        const match = /^bytes=(\d+)-(\d*)$/.exec(range);
+        const start = match ? Number(match[1]) : NaN;
+        const end = match?.[2] ? Math.min(Number(match[2]), blob.size - 1) : blob.size - 1;
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= blob.size || end < start) {
+          headers.set('Content-Range', `bytes */${blob.size}`);
+          headers.set('Content-Length', '0');
+          return new Response(null, { status: 416, headers });
+        }
+        headers.set('Content-Range', `bytes ${start}-${end}/${blob.size}`);
+        headers.set('Content-Length', String(end - start + 1));
+        return new Response(blob.slice(start, end + 1), { status: 206, headers });
+      }
     }
     return nativeFetch.call(window, input, init);
   };
 
-  function patchWave(target: Session, track: RetainedTrack, wave: NativeWave): WavePatch {
+  function patchWave(target: Session, track: RetainedTrack, wave: NativeWave,
+    stream?: NativeStreamingSource | null): WavePatch {
     const existing = target.patches.get(wave);
-    if (existing) return existing;
+    if (existing) {
+      const media = wave.getMediaElement?.();
+      if (existing.media !== media) {
+        existing.stream = readNativeStreamingSource(wave);
+        existing.media = media;
+        existing.strength = null;
+        existing.decoded = null;
+      }
+      return existing;
+    }
     if (typeof wave.load !== 'function' || typeof wave.loadBlob !== 'function') throw new Error('Native audio player does not support source replacement.');
     const patch: WavePatch = {
       wave, trackId: track.trackId, load: wave.load, loadBlob: wave.loadBlob,
       wrappedLoad: wave.load, wrappedLoadBlob: wave.loadBlob,
-      decoded: null, strength: null, unbind: [], activeAbort: null
+      decoded: null, strength: null, unbind: [], activeAbort: null, media: wave.getMediaElement?.(),
+      stream: stream === undefined ? readNativeStreamingSource(wave) : stream
     };
     const releaseZoom = acquireNativeZoomReadiness(wave);
     if (releaseZoom) patch.unbind.push(releaseZoom);
@@ -385,6 +415,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       const patch = patchWave(target, track, wave);
       return { track, patch, wave };
     });
+    for (const { patch } of entries) patch.stream?.assertCurrent();
     if (entries.every(entry => entry.patch.strength === strength && entry.patch.decoded === entry.wave.getDecodedData())) {
       if (target.variantKey && state.status === 'processing') publish({
         strength, variantKey: target.selected?.variantKey || '', status: 'ready', message: selectionNotice(target, strength)
@@ -396,6 +427,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     if (!priorPair) return;
     const priorStatus = state.status;
     const priorMessage = state.message || '';
+    const priorStreams = entries.map(({ patch }) => patch.stream?.current ?? null);
     const stillSameWaves = () => {
       const fresh = nativeSnapshot(!enabled);
       return current(target, fresh) && entries.every(entry => fresh?.tracks.find(track => track.id === entry.track.trackId)?.wave === entry.wave);
@@ -455,14 +487,19 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       throw new Error('Native region editing requires ready notifications for audio source replacement.');
     }
     let ownPlaybackCommand = false;
-    const playbackCleanups = entries.map(({ wave }, index) => {
+    const playbackCleanups = entries.map(({ wave, patch }, index) => {
       const play = wave.play, pause = wave.pause, setTime = wave.setTime;
+      const group = patch.stream
+        ? entries.flatMap((entry, lane) => entry.patch.stream?.clock === patch.stream!.clock ? [transport[lane]] : [])
+        : [transport[index]];
       let playInvocation = 0;
       const wrappedPlay: NativeWave['play'] = function(this: NativeWave, start, end) {
         if (!ownPlaybackCommand) {
-          transport[index].playing = true;
-          if (start != null) transport[index].end = null;
-          if (end != null) transport[index].end = end;
+          for (const intent of group) {
+            intent.playing = true;
+            if (start != null) intent.end = null;
+            if (end != null) intent.end = end;
+          }
         }
         let pending: Promise<void> | void;
         playInvocation++;
@@ -473,13 +510,12 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       };
       const wrappedPause: NativeWave['pause'] = function(this: NativeWave) {
         if (!ownPlaybackCommand) {
-          transport[index].playing = false;
-          transport[index].end = null;
+          for (const intent of group) { intent.playing = false; intent.end = null; }
         }
         return pause.call(this);
       };
       const wrappedSetTime: NativeWave['setTime'] = function(this: NativeWave, seconds) {
-        if (!ownPlaybackCommand && !playInvocation) transport[index].end = null;
+        if (!ownPlaybackCommand && !playInvocation) for (const intent of group) intent.end = null;
         return setTime.call(this, seconds);
       };
       wave.play = wrappedPlay;
@@ -525,6 +561,29 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       }
     }
     async function load(pair: SourcePair, followDesired = false): Promise<boolean> {
+      // Streaming players own an immutable URL and a shared native clock.
+      // Decode both lanes before interrupting playback, then commit their PCM
+      // together. Never clear src: that releases a stream and aborts its reader.
+      const streams = await Promise.all(entries.map(async ({ patch }, index) => {
+        const stream = patch.stream;
+        if (!stream) return null;
+        stream.assertCurrent();
+        if (pair === priorPair) return priorStreams[index];
+        return stream.prepare(pair.tracks[index].bytes);
+      }));
+      if (!stillSameWaves()) throw new Error('The native task or audio players changed during source preparation.');
+      if (followDesired && latestStrength() !== pair.strength) return false;
+      for (const { patch } of entries) patch.stream?.assertCurrent();
+      pauseForSwitch();
+      const undo: (() => void)[] = [];
+      try {
+        entries.forEach(({ patch }, index) => {
+          if (patch.stream) undo.push(patch.stream.apply(streams[index]!));
+        });
+      } catch (error) {
+        for (const restore of undo.reverse()) restore();
+        throw error;
+      }
       // Native ready callbacks synchronize zoom across lanes. Keep the other
       // lane decoded until this load finishes; a failed lane is restored first.
       const missingIndex = entries.findIndex(({ wave }) => !wave.getDecodedData());
@@ -573,8 +632,10 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
           let pending: Promise<void> | void;
           ownPlaybackCommand = true;
           try {
-            pending = originalUrl && pair.strength === 0
-              ? patch.load.call(wave, track.audioUrl) : patch.loadBlob.call(wave, blob);
+            pending = patch.stream
+              ? patch.load.call(wave, patch.stream.src, streams[entryIndex]!.peaks, streams[entryIndex]!.duration)
+              : originalUrl && pair.strength === 0
+                ? patch.load.call(wave, track.audioUrl) : patch.loadBlob.call(wave, blob);
           } finally { ownPlaybackCommand = false; }
           patch.activeAbort = wave.abortController instanceof AbortController ? wave.abortController : null;
           if (pending && typeof pending.then === 'function') {
@@ -629,7 +690,6 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       await Promise.all(playing);
     }
     try {
-      pauseForSwitch();
       let appliedPair: SourcePair | undefined = preparedPair;
       preparedPair = undefined;
       while (stillSameWaves()) {
@@ -715,7 +775,11 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     if (!target.requested || target.capturing || target.tracks.length || !snapshot.tracks.every(track => (track.wave?.getDecodedData()?.length || 0) > 0)) return;
     target.capturing = true;
     try {
-      const tracks = await Promise.all(snapshot.tracks.map(async (native): Promise<RetainedTrack> => {
+      // Preflight the complete pair before installing loaders or requesting
+      // enhancement. A native streaming waveform contains preview peaks, not
+      // the full PCM, so it must never become the Original capture fallback.
+      const streams = snapshot.tracks.map(native => readNativeStreamingSource(native.wave!));
+      const tracks = await Promise.all(snapshot.tracks.map(async (native, index): Promise<RetainedTrack> => {
         const audio = native.wave?.getDecodedData();
         if (!audio) throw new Error('The native source audio was replaced during capture.');
         let bytes: ArrayBuffer;
@@ -727,11 +791,17 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
           timing = sourceWavTiming(bytes);
         } catch (error) {
           if (target.captureAbort.signal.aborted || !current(target)) throw error;
+          if (streams[index]) throw error;
           bytes = await worker(target).encode(audio);
           timing = { sampleRate: audio.sampleRate, frameCount: audio.length };
           target.sourceNotice = 'Original source WAV could not be read; preserving the native decoded audio as float32 WAV.';
         }
         if (Math.abs(timing.frameCount / timing.sampleRate - audio.duration) > 1 / audio.sampleRate + 0.000001) {
+          throw new Error('Source WAV duration does not match the loaded native player.');
+        }
+        const stream = streams[index];
+        stream?.assertCurrent();
+        if (stream && (timing.sampleRate !== stream.context.sampleRate || timing.frameCount !== stream.pcm.totalFrames)) {
           throw new Error('Source WAV duration does not match the loaded native player.');
         }
         return {
@@ -746,7 +816,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       for (const track of tracks) {
         const wave = snapshot.tracks.find(item => item.id === track.trackId)?.wave;
         if (!wave) throw new Error('The native source player was replaced during capture.');
-        const patch = patchWave(target, track, wave);
+        const patch = patchWave(target, track, wave, streams[snapshot.tracks.findIndex(item => item.id === track.trackId)]);
         patch.strength = 0; patch.decoded = wave.getDecodedData();
       }
       dispatchSources(target);

@@ -352,11 +352,21 @@ even after the toolbar disappears. A failed restoration retains its error and
 Original resources for an explicit retry; elapsed time is not a successful
 disposal acknowledgement, and an old owner cannot clear its successor's state.
 Transport changes made during decoding remain authoritative: completing a switch
-does not replay old mute, seek, rate, scroll or selection values. The current native
-default HTML-audio backend receives the same owned source-intent handling as explicit
-backends. Raw seeks—including zero—survive the metadata-empty interval rather than
-being clamped into a restart; new play/pause and bounded-play intent remain
-authoritative while playback is rebound to the committed decoded pair.
+does not replay old mute, seek, rate, scroll or selection values. Babel's streaming
+players share one native clock and have immutable source URLs: clearing `src`
+releases the player, removes its clock membership and aborts its PCM download.
+Helper therefore prepares both selected PCM channels before pausing, commits them
+to the completed native streams together, and redraws through `load()` with the
+unchanged URL and independent waveform peaks. Native clock, SoundTouch, gain,
+mute and pan ownership stay intact; pausing either shared-clock lane during
+preparation prevents an unwanted restart. A failed redraw restores the prior pair.
+Partial downloads, active range writers and changed source ownership reject the
+switch before PCM mutation. Native range requests for retained WAVs receive byte
+ranges (`206`) rather than an unrelated whole-file response.
+
+Legacy HTML/WebAudio players retain their source-readiness handling. Raw seeks,
+including zero, survive the metadata-empty interval rather than being clamped
+into a restart; new play/pause and bounded-play intent remain authoritative.
 
 ZipEnhancer sits in the transcript action toolbar alongside the theme button and
 Gold Drafting magic wand, not in the waveform zoom controls.

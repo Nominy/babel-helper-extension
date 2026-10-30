@@ -500,6 +500,20 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.deepEqual(defaultCapture.tracks.map(track => track.bytes), [sourceWav(190), sourceWav(190)]);
     assert.deepEqual(waves.map(wave => wave.loadedBytes), defaultCapture.tracks.map(track => track.bytes));
     assert.deepEqual(await (await window.fetch('https://babel.test/lane-1.wav')).arrayBuffer(), sourceWav(190));
+    if (scenario.name === 'ordinary result') {
+      const bytes = sourceWav(190);
+      const range = await window.fetch(new Request('https://babel.test/lane-1.wav', { headers: { Range: 'bytes=44-99' } }));
+      assert.equal(range.status, 206);
+      assert.equal(range.headers.get('Content-Range'), `bytes 44-99/${bytes.byteLength}`);
+      assert.equal(range.headers.get('Content-Length'), '56');
+      assert.deepEqual(await range.arrayBuffer(), bytes.slice(44, 100));
+      const remaining = await window.fetch('https://babel.test/lane-1.wav', { headers: { Range: 'bytes=100-' } });
+      assert.equal(remaining.status, 206);
+      assert.deepEqual(await remaining.arrayBuffer(), bytes.slice(100));
+      const beyond = await window.fetch('https://babel.test/lane-1.wav', { headers: { Range: `bytes=${bytes.byteLength}-` } });
+      assert.equal(beyond.status, 416);
+      assert.equal(beyond.headers.get('Content-Range'), `bytes */${bytes.byteLength}`);
+    }
     assert.deepEqual(facade.getActiveAudio('default-original', 'task-native', 'original').tracks.map(track => track.bytes),
       [sourceWav(100), sourceWav(100)], 'Default mixing never overwrites byte-exact Original');
     assert.deepEqual(loading.map(value => value.id), ['lane-1', 'lane-2']);
