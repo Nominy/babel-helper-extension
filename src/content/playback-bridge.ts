@@ -82,6 +82,16 @@ export function initPlaybackBridge() {
         } else if (sample.fatal) {
           finish(sample);
         } else if (sample.ok && sample.paused === desired) {
+          // Babel's shared streaming clock reports the audible position while
+          // playing (playhead minus output latency) but pauses at its scheduled
+          // stop time, which is ahead by that latency. Keep the position the
+          // user heard and saw when pausing, so resuming never skips forward.
+          if (desired && sample.currentTime > before.currentTime && bindings.seekToTime) {
+            bindings.seekToTime(before.currentTime);
+            const held = stateFromBindings(bindings);
+            finish({ ...held, changed: true, previousPaused: before.paused, via: 'native-event' });
+            return;
+          }
           finish({ ...sample, changed: true, previousPaused: before.paused, via: 'native-event' });
         }
       }, speedFix.patchNativeSpeed, { includeHidden: true });

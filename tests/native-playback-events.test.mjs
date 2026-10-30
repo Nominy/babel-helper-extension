@@ -229,6 +229,43 @@ test('pause commands settle from native events and retain only an explicit failu
   assert.equal(f.wave.listenerCount(), 0);
 });
 
+test('Escape pause keeps the audible shared-clock position instead of Babel\'s later stop time', async t => {
+  const { fixture: streaming } = await import('./fixtures/native-streaming.mjs');
+  const f = fixture(t);
+  const { ctx, clock, entries } = await streaming({ tracks: 2 });
+  t.after(() => clock.pause());
+  // Babel's captured clock subtracts output latency only while playing.
+  ctx.outputLatency = 0.12;
+  const players = entries.map(({ media }) => {
+    const native = wave();
+    native.getCurrentTime = () => media.currentTime;
+    native.getDuration = () => media.duration;
+    native.isPlaying = () => !media.paused;
+    native.seekTo = ratio => { media.currentTime = media.duration * ratio; native.emit('seeking'); native.emit('timeupdate'); };
+    return native;
+  });
+  f.bindings.waves = players;
+  f.bindings.togglePlayPause = () => {
+    if (players.some(native => native.isPlaying())) clock.pause(); else clock.play();
+    for (const native of players) native.emit(native.isPlaying() ? 'play' : 'pause');
+  };
+  f.bindings.seekToTime = seconds => { for (const native of players) native.seekTo(seconds / native.getDuration()); };
+  const page = await bridge(f);
+  clock.seek(0.5);
+  assert.equal((await page.setPlaybackPaused(false)).paused, false);
+  for (let step = 0; step < 10; step++) { ctx.currentTime += 0.1; clock.tick(); }
+  const audible = clock.currentTime;
+  assert.ok(audible > 1.2 && clock.stopTime - audible > 0.1, 'playing position lags the scheduled stop time by output latency');
+  const paused = await page.setPlaybackPaused(true);
+  assert.equal(paused.paused, true);
+  assert.equal(paused.currentTime, audible);
+  assert.deepEqual(entries.map(({ media }) => media.currentTime), [audible, audible]);
+  assert.equal(clock.members.size, 2);
+  // Repeated Escape cycles never creep forward while paused.
+  assert.equal((await page.setPlaybackPaused(false)).paused, false);
+  assert.equal((await page.setPlaybackPaused(true)).currentTime, audible);
+});
+
 test('native media rate changes publish the new speed without moving the source clock', async t => {
   const f = fixture(t);
   await bridge(f);
