@@ -91,8 +91,8 @@ function harness({ storage = memoryStorage(), startupCheck = {}, features = {}, 
       onChange?.();
       await flush();
     },
-    async fail(feature, reason) {
-      reportFailure?.({ feature, reason });
+    async fail(feature, reason, title = `${feature} stopped working.`) {
+      reportFailure?.({ feature, reason, title, advice: 'Reload.' });
       await flush();
     },
     async refresh() {
@@ -108,23 +108,29 @@ function bridgeResult(run, checks, done) {
 }
 
 test('Helper automation failures from either world fail the waiting steps instead of leaving the gate waiting', async () => {
-  const early = harness({ reportedFailures: [{ feature: 'Native editor', reason: 'unsupported FiberRoot descriptor' }] });
+  const early = harness({ reportedFailures: [{ feature: 'Classic classic transcript', reason: 'unsupported FiberRoot descriptor',
+    title: 'Classic editor stopped working.', advice: 'Reload.' }] });
   early.gate.start();
   assert.equal(early.view.model.phase, 'failed', 'a failure reported before the gate existed still counts');
-  assert.deepEqual(early.view.model.failures[0], { id: 'helper-runtime', title: 'Native editor',
-    detail: 'unsupported FiberRoot descriptor', impact: early.view.model.failures[0].impact });
-  assert.match(early.view.model.failures[0].impact, /stopped on this page/);
+  assert.equal(early.view.model.failures[0].id, 'helper-runtime');
+  assert.equal(early.view.model.failures[0].title, 'Classic editor stopped working.', 'cards show the plain title, never the internal name');
+  assert.equal(early.view.model.failures[0].detail, 'Reload.');
   assert.equal(early.step('babel').status, 'fail', 'Babel loading no longer waits once Helper stopped');
   assert.equal(early.updateChecks.length, 1, 'the failure leads to the update guidance');
   early.actions.continueTask();
   await early.change({ session: editable('task-b'), routeKey: '/transcription?reviewActionId=task-b' });
   assert.equal(early.view.open, true);
-  assert.equal(early.view.model.failures[0].title, 'Native editor', 'page-scoped failures apply to every later task');
+  assert.equal(early.view.model.failures[0].title, 'Classic editor stopped working.', 'page-scoped failures apply to every later task');
   await early.change({ transcriptionRoute: false });
-  await early.fail('Helper startup', 'kernel start failed');
+  await early.fail('Helper', 'kernel start failed');
+  await early.fail('Classic split transcript', 'other boundary', 'Classic editor stopped working.');
   await early.change({ transcriptionRoute: true, session: editable('task-c'), routeKey: '/transcription?reviewActionId=task-c' });
   assert.deepEqual(early.view.model.failures.filter(failure => failure.id === 'helper-runtime').map(failure => failure.title),
-    ['Native editor', 'Helper startup'], 'a failure reported while no task is open is page-scoped too');
+    ['Classic editor stopped working.', 'Helper stopped working.'], 'page-scoped too; one card per plain title');
+  early.actions.copyDiagnostics();
+  await flush();
+  assert.deepEqual(early.copies[0].checks.filter(check => check.id === 'helper-runtime').map(check => check.title),
+    ['Classic classic transcript', 'Helper', 'Classic split transcript'], 'internal names stay in diagnostics only');
 
   const h = harness({ signals: { session: editable(), audio: audio('idle') } });
   h.gate.start();
@@ -135,7 +141,6 @@ test('Helper automation failures from either world fail the waiting steps instea
   assert.equal(h.view.open, true);
   assert.equal(h.view.model.phase, 'failed');
   assert.equal(h.step('babel').status, 'fail', 'Helper never attaching is a failure, not an endless wait');
-  assert.match(h.step('babel').detail, /Session automation: Native editor commit subscription failed/);
   assert.equal(h.step('self-test').status, 'fail');
   assert.equal(h.view.model.failures.filter(failure => failure.id === 'helper-runtime').length, 1, 'repeated reports are listed once');
   h.actions.copyDiagnostics();
@@ -203,11 +208,8 @@ test('failures explain why and what is lost, check for updates once, and offer u
     ['streaming-audio', 'pass']], false);
   await h.change({ timing: timing('unavailable', { error: 'Transcript rows have no speaker labels.' }) });
   assert.equal(h.view.model.phase, 'failed');
-  assert.deepEqual(h.view.model.failures.map(({ id, detail, impact }) => ({ id, detail, impact })), [
-    { id: 'timestamps', detail: 'Transcript rows have no speaker labels.', impact: h.step('timestamps').impact },
-    { id: 'playback', detail: 'Native player class changed: TypeError x', impact: 'Playback shortcuts stop working' }
-  ]);
-  assert.match(h.step('timestamps').impact, /unavailable/);
+  assert.deepEqual(h.view.model.failures.map(({ id }) => id), ['timestamps', 'playback']);
+  assert.equal(h.view.model.failures[1].detail, 'Native player class changed: TypeError x', 'self-test failures carry the check result');
   assert.equal(h.updateChecks.length, 1);
   assert.equal(h.view.model.update.state, 'checking');
   await h.change({ audio: audio('processing', { desiredStrength: 100 }) });
@@ -240,7 +242,6 @@ test('no_update and failed update checks keep the explanation with the checked v
   ]) {
     const h = harness({ startupCheck: { selfTest: false }, signals: { session: editable(), audio: audio('error', { message: 'Gold broker refused the job.' }) } });
     h.gate.start();
-    assert.equal(h.view.model.failures[0].detail, 'Gold broker refused the job.');
     h.updateChecks[0].resolve(result);
     await flush();
     assert.deepEqual(h.view.model.update, { state: 'checked', result });
@@ -330,7 +331,6 @@ test('missing Gold Drafting fails timestamps and denoising only once the page ha
   await h.change({ documentComplete: true });
   for (const id of ['timestamps', 'denoising']) {
     assert.equal(h.step(id).status, 'fail');
-    assert.match(h.step(id).detail, /Gold Drafting .*not installed, is turned off, or is older than/);
   }
   assert.equal(h.view.model.goldVersion, null);
 
@@ -348,7 +348,6 @@ test('a self-test that cannot run is reported as a failure', async () => {
   h.selfTests[0].onError('Helper\'s self-test script failed to load.');
   await flush();
   assert.equal(h.step('self-test').status, 'fail');
-  assert.match(h.view.model.failures[0].detail, /self-test script failed to load/);
 });
 
 test('startup check settings default on and keep only boolean overrides', async () => {

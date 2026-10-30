@@ -25,13 +25,13 @@ export function createNativeFindReplaceFeature(): FeatureModule {
 
   async function execute(message: unknown): Promise<unknown> {
     if (!active || !helper.runtime.isSessionInteractive() || !helper.state.nativeSessionAdmission) {
-      throw new Error('Open a writable Babel transcription task first.');
+      throw new Error('Open an editable task first.');
     }
     if (!message || typeof message !== 'object' || !('operation' in message)) throw new Error('Invalid replacement command.');
     if (message.operation === 'status') return helper.getNativeReplacementStatus();
     if (message.operation !== 'run' && message.operation !== 'recover') throw new Error('Unknown replacement command.');
     if (!('sessionId' in message) || typeof message.sessionId !== 'string' || !message.sessionId) {
-      throw new Error('Reopen the replacement menu for the current task.');
+      throw new Error('Reopen Replace for this task.');
     }
     const sessionId = message.sessionId;
     const rules = message.operation === 'run'
@@ -43,7 +43,7 @@ export function createNativeFindReplaceFeature(): FeatureModule {
     editor?.blur();
     await Promise.resolve();
     if (!active || admission !== helper.state.nativeSessionAdmission || !helper.runtime.isSessionInteractive()) {
-      throw new Error('The native editor session changed before replacement.');
+      throw new Error('The task changed. Try again.');
     }
     return rules ? helper.runNativeReplacementRules({ sessionId, rules })
       : helper.recoverNativeReplacementRules({ sessionId });
@@ -52,10 +52,10 @@ export function createNativeFindReplaceFeature(): FeatureModule {
   const onMessage: MessageListener = (message, sender, respond) => {
     if (!message || typeof message !== 'object' || !('type' in message) || message.type !== REPLACEMENT_MESSAGE_TYPE) return;
     if (sender.id !== chrome.runtime.id || sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('popup.html')) {
-      respond({ ok: false, error: 'Replacement commands must come from the Helper popup.' });
+      respond({ ok: false, error: 'Use Replace in the Helper popup.' });
       return false;
     }
-    if (busy) { respond({ ok: false, error: 'A replacement command is already running.' }); return false; }
+    if (busy) { respond({ ok: false, error: 'Replace is already running.' }); return false; }
     busy = true;
     void execute(message).then(respond, (error: unknown) => {
       respond({ ok: false, error: error instanceof Error ? error.message : String(error) });

@@ -49,8 +49,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'audioEnhancement',
       defaultEnabled: true,
-      label: 'Audio Enhancement',
-      description: 'Show ZipEnhancer controls. Generate manually, or enable Auto generate in ZipEnhancer settings (off by default). Uses Gold Drafting’s configured backend; remote processing uploads Original audio to official GPU services first, then the swarm if needed.'
+      label: 'Denoise audio',
+      description: 'Clean up task audio with ZipEnhancer via Gold Drafting. Remote processing uploads the Original audio.'
     },
     moduleOrder: 5,
     createModule: createAudioEnhancementFeature
@@ -61,7 +61,7 @@ export const FEATURE_REGISTRATIONS = [
       key: 'baselineReset',
       defaultEnabled: true,
       label: 'Reset to L1/L0',
-      description: 'Restore all segments from the highest available L1 or L0 baseline after confirmation. Keeps the current task and supports native Undo; does not save or submit.'
+      description: 'Restore all segments to the L1 or L0 version. Asks first; Undo works.'
     },
     moduleOrder: 6,
     createModule: createBaselineResetFeature
@@ -71,8 +71,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'hotkeysHelp',
       defaultEnabled: true,
-      label: 'Hotkeys Help',
-      description: 'Enhances the keyboard shortcuts dialog with Babel Helper hints.'
+      label: 'Hotkeys help',
+      description: 'Adds Helper shortcuts to Babel\'s shortcuts list.'
     },
     moduleOrder: 10,
     createModule: createHotkeysHelpFeature
@@ -82,8 +82,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'rowActions',
       defaultEnabled: true,
-      label: 'Row Actions',
-      description: 'Enable configurable segment deletion, navigation, merge, and linter warning acknowledgement shortcuts.'
+      label: 'Segment shortcuts',
+      description: 'Delete, move between, and merge segments; accept warnings.'
     },
     moduleOrder: 20,
     createModule: createRowActionsFeature,
@@ -92,24 +92,24 @@ export const FEATURE_REGISTRATIONS = [
       const rows: HotkeysHelpRow[] = [];
       const add = (id: string, description: string) => rows.push([formatShortcut(shortcuts, id), description]);
       if (featureSettings.speakerWorkflowHotkeys) {
-        add('speaker.first', 'Switch to the first speaker workflow lane');
-        add('speaker.second', 'Switch to the second speaker workflow lane');
-        add('speaker.reset', 'Reset lanes: show both, unmute both, select All Tracks');
+        add('speaker.first', 'Switch to Speaker 1');
+        add('speaker.second', 'Switch to Speaker 2');
+        add('speaker.reset', 'Show and unmute both speakers, select All Tracks');
       }
-      add('split.swapPanes', 'Swap speaker pane positions in either Split layout');
-      add('playback.rewind', 'Rewind playback 1000ms');
+      add('split.swapPanes', 'Swap Split panes');
+      add('playback.rewind', 'Rewind 1 second');
       if (featureSettings.playbackSpeedHotkeys) {
         add('playback.faster', 'Increase playback speed');
         add('playback.slower', 'Decrease playback speed');
       }
-      add('row.previous', 'Focus previous segment from start');
-      add('row.next', 'Focus next segment from start');
-      add('ghost.lane', 'Toggle active ghost cursor lane');
-      rows.push(['Alt + Click word', 'Seek playback to the word timestamp']);
+      add('row.previous', 'Go to previous segment');
+      add('row.next', 'Go to next segment');
+      add('ghost.lane', 'Switch ghost cursor lane');
+      rows.push(['Alt + Click word', 'Play from that word']);
       add('row.mergePrevious', 'Merge with previous segment');
       add('row.mergeNext', 'Merge with next segment');
       add('row.delete', 'Delete current segment when not typing');
-      add('warnings.acceptAll', 'Accept all linter warnings without changing transcript text');
+      add('warnings.acceptAll', 'Accept all linter warnings');
       return rows;
     }
   }),
@@ -118,8 +118,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'nativeMergeAcrossGaps',
       defaultEnabled: true,
-      label: 'Merge Across Gaps',
-      description: 'Allow adjacent turns in the same recording to merge across gaps longer than 2 seconds. Keep real lane edges, readonly access and segment locks.'
+      label: 'Merge across gaps',
+      description: 'Merge neighboring segments even across gaps over 2 seconds.'
     },
     moduleOrder: 21,
     createModule: createNativeMergeGapsFeature
@@ -129,8 +129,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'nativeFindReplace',
       defaultEnabled: true,
-      label: 'Replacement Rules',
-      description: 'Run saved replacement rules from the extension toolbar across native transcript text and tags, including hidden speakers. No third-party extension required.'
+      label: 'Replace text',
+      description: 'Run your saved find-and-replace rules from the toolbar button.'
     },
     moduleOrder: 22,
     createModule: createNativeFindReplaceFeature
@@ -140,8 +140,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'hideInlineIssues',
       defaultEnabled: true,
-      label: 'Hide Inline Issues',
-      description: 'Hide issue panels beneath the active segment. Keep status indicators, hover details, text highlights and validation. Turn off to access the inline fix and confirmation buttons.'
+      label: 'Hide inline issues',
+      description: 'Hide the issue panel under the active segment. Highlights stay.'
     },
     moduleOrder: 23,
     createModule: createHideInlineIssuesFeature
@@ -151,8 +151,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'playbackSpeedHotkeys',
       defaultEnabled: true,
-      label: 'Playback Speed Hotkeys',
-      description: 'Enable configurable playback speed shortcuts.'
+      label: 'Playback speed shortcuts',
+      description: 'Speed up or slow down playback from the keyboard.'
     }
   }),
   defineFeature({
@@ -160,8 +160,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'speakerWorkflowHotkeys',
       defaultEnabled: true,
-      label: 'Speaker Workflow Hotkeys',
-      description: 'Enable configurable speaker lane switching and workflow reset shortcuts.'
+      label: 'Speaker shortcuts',
+      description: 'Switch speakers from the keyboard.'
     }
   }),
   defineFeature({
@@ -169,9 +169,9 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'selectedNumberToSkaz',
       defaultEnabled: true,
-      label: 'Selected Number to SKAZ',
+      label: 'Number to SKAZ',
       description:
-        'Enable immediate digit-to-SKAZ conversion (Select text + type digit) and a configurable shortcut to convert selected digits into `digits {СКАЗ: words}`.'
+        'Select a number and type a digit, or use the shortcut, to write `digits {СКАЗ: words}`.'
     },
     hotkeysHelpOrder: 40,
     hotkeysHelp: (_featureSettings, shortcuts) => [
@@ -184,8 +184,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'textMove',
       defaultEnabled: true,
-      label: 'Text Move',
-      description: 'Enable configurable shortcuts to move text between adjacent segments.'
+      label: 'Move text',
+      description: 'Move text between neighboring segments.'
     },
     moduleOrder: 30,
     createModule: createTextMoveFeature,
@@ -200,9 +200,9 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'quickRegionAutocomplete',
       defaultEnabled: true,
-      label: 'Quick Region Autocomplete',
+      label: 'Tag autocomplete everywhere',
       description:
-        'Reuse Babel tag autocomplete in quick region and row editors, including selected-text style tag wrapping.'
+        'Babel\'s tag suggestions in quick region and row editors too.'
     },
     moduleOrder: 80,
     createModule: createQuickRegionAutocompleteFeature
@@ -212,8 +212,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'nativeTagDropdownKeyboard',
       defaultEnabled: true,
-      label: 'Tag Dropdown Keyboard Navigation',
-      description: 'Use Up/Down and Enter in the native selected-text style-tag dropdown without losing the selected words, and keep the highlighted native tag option visible.'
+      label: 'Tag menu keyboard',
+      description: 'Use Up, Down, and Enter in the tag menu without losing your selection.'
     },
     moduleOrder: 85,
     createModule: createNativeTagDropdownKeyboardFeature
@@ -223,8 +223,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'disableNativeArrowSeek',
       defaultEnabled: true,
-      label: 'Disable Native Arrow Seek',
-      description: 'Block Babel’s bare Left/Right Arrow segment-jump hotkeys while keeping normal caret movement.'
+      label: 'Turn off arrow-key jumps',
+      description: 'Left and Right only move the caret.'
     }
   }),
   defineFeature({
@@ -232,8 +232,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'disableNativeSegmentClickSeek',
       defaultEnabled: true,
-      label: 'Disable Native Segment Click Seek',
-      description: 'Select and edit transcript turns without restarting playback at their beginning. Explicit play and word-seek actions remain available.'
+      label: 'Turn off click-to-play',
+      description: 'Clicking a segment doesn\'t restart playback.'
     },
     moduleOrder: 9,
     createModule: createNativeSegmentClickSeekFeature
@@ -243,8 +243,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'disableNativeTimelineDoubleClick',
       defaultEnabled: true,
-      label: 'Disable Native Timeline Double Click',
-      description: 'Block Babel’s native timeline double-click jump to the beginning of a segment.'
+      label: 'Turn off timeline double-click',
+      description: 'Double-clicking the timeline doesn\'t jump to the segment start.'
     }
   }),
   defineFeature({
@@ -252,8 +252,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'focusToggle',
       defaultEnabled: true,
-      label: 'Focus Toggle',
-      description: 'Enable a configurable shortcut to pause and blur the active transcript editor, then resume and restore it.'
+      label: 'Focus toggle',
+      description: 'One key to pause and leave the editor, then come back.'
     },
     moduleOrder: 40,
     createModule: createFocusToggleFeature,
@@ -271,8 +271,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'timelineSelection',
       defaultEnabled: true,
-      label: 'Timeline Selection',
-      description: 'Enable Alt + Drag cut preview and configurable timeline action shortcuts.'
+      label: 'Timeline selection',
+      description: 'Alt + Drag to preview a cut, plus timeline shortcuts.'
     },
     moduleOrder: 50,
     createModule: createTimelineSelectionFeature,
@@ -295,9 +295,9 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'audioTrimOutwardPass',
       defaultEnabled: true,
-      label: 'Audio Trim Outward Pass',
+      label: 'Trim outward',
       description:
-        'When silence trimming cannot move a boundary inward, allow it to extend outward to the next quiet block and then refine inward.'
+        'Let trimming widen a segment when it can\'t shrink.'
     }
   }),
   defineFeature({
@@ -305,8 +305,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'timelineZoomDefaults',
       defaultEnabled: true,
-      label: 'Timeline Zoom Defaults',
-      description: 'Remember last timeline zoom and apply it when a transcription session starts.'
+      label: 'Remember zoom',
+      description: 'Reuse your last timeline zoom on each task.'
     }
   }),
   defineFeature({
@@ -314,9 +314,9 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'waveformScaleUnlock',
       defaultEnabled: true,
-      label: 'Waveform Scale Unlock',
+      label: 'Bigger waveform scale',
       description:
-        'Raise Babel’s per-speaker waveform scale ceiling above 20x and keep the higher range patched after React re-renders.'
+        'Allow waveform scale above 20x.'
     }
   }),
   defineFeature({
@@ -325,7 +325,7 @@ export const FEATURE_REGISTRATIONS = [
       key: 'magnifier',
       defaultEnabled: true,
       label: 'Magnifier',
-      description: 'Show live waveform magnifier while dragging timeline segment edges.'
+      description: 'Zoom in on the waveform while dragging segment edges.'
     },
     moduleOrder: 60,
     createModule: createMagnifierFeature
@@ -336,7 +336,7 @@ export const FEATURE_REGISTRATIONS = [
       key: 'minimap',
       defaultEnabled: true,
       label: 'Minimap',
-      description: 'Show a full-timeline minimap with the current viewing window highlighted.'
+      description: 'A small map of the whole timeline.'
     },
     moduleOrder: 70,
     createModule: createMinimapFeature
@@ -346,8 +346,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'customLinter',
       defaultEnabled: true,
-      label: 'Custom Linter',
-      description: 'Inject helper rules into Babel lintAnnotations results so issues appear in native linter UI.'
+      label: 'Custom linter',
+      description: 'Extra checks shown with Babel\'s own warnings.'
     },
     moduleOrder: 90,
     createModule: createCustomLinterFeature,
@@ -362,9 +362,9 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'proportionalCursorRestore',
       defaultEnabled: true,
-      label: 'Proportional Cursor Restore',
+      label: 'Smart cursor return',
       description:
-        'When restoring focus with the focus-toggle shortcut, advance cursor to the text position proportional to playback progress (never backward from your last edit position).'
+        'After Focus toggle, put the cursor near where playback is.'
     }
   }),
   defineFeature({
@@ -372,9 +372,9 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'wavesurferTooltipEllipsis',
       defaultEnabled: true,
-      label: 'Wavesurfer Tooltip Ellipsis',
+      label: 'Short timeline labels',
       description:
-        'Truncate long Wavesurfer region tooltip labels with an ellipsis. Edit the template in src/features/wavesurfer-tooltip-ellipsis-feature.ts.'
+        'Cut long labels on the timeline with an ellipsis.'
     },
     moduleOrder: 100,
     createModule: createWavesurferTooltipEllipsisFeature
@@ -384,9 +384,9 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'extendedDiffView',
       defaultEnabled: true,
-      label: 'Extended Diff View',
+      label: 'Detailed feedback',
       description:
-        'Extend read-only feedback turns in place with extra text, punctuation, tag, segmentation, and timestamp details from Babel diff payloads.'
+        'Show more detail in feedback: text, punctuation, tags, segments, and timing.'
     }
   }),
   defineFeature({
@@ -394,9 +394,9 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'feedbackDraftRestore',
       defaultEnabled: true,
-      label: 'Feedback Draft Restore',
+      label: 'Keep feedback drafts',
       description:
-        'Hold the L2 feedback draft response until Babel has committed the form input definitions, so persisted ratings and comments survive a cold reload.'
+        'Keep your L2 ratings and comments after a reload.'
     }
   })
 ] as const;

@@ -18,14 +18,14 @@ test(featureScenarios.startupCheck[0], async ({ page, babel }, testInfo) => {
   const host = page.locator('[data-babel-helper-startup-gate]');
   const gate = host.getByRole('dialog');
   await expect(gate).toBeVisible();
-  await expect(gate.getByRole('button', { name: 'Continue without waiting', exact: true })).toBeVisible();
+  await expect(gate.getByRole('button', { name: 'Continue now', exact: true })).toBeVisible();
   // The native editor keeps loading under the modal instead of being withheld.
   await expect(editors(page)).toHaveCount(4);
 
-  const proceed = gate.getByRole('button', { name: 'Continue to task', exact: true });
+  const proceed = gate.getByRole('button', { name: 'Continue anyway', exact: true });
   await expect(proceed).toBeVisible({ timeout: 120_000 });
   await expect(gate).toContainText('Gold Drafting');
-  await expect(gate).toContainText(/update/i);
+  await expect(gate).toContainText(/update|up to date/i);
   await page.screenshot({ path: `${testInfo.project.outputDir}/startup-check-failure.png` });
 
   // The modal top layer keeps Babel inert until the user decides.

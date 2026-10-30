@@ -19,33 +19,33 @@ const EDITOR_DEADLINE = 30_000;
 const PLAYER_DEADLINE = 60_000;
 const DOWNLOAD_DEADLINE = 180_000;
 const LISTENING_DEADLINE = 30_000;
-const REPLACED = 'Babel replaced this task\'s audio players during the check (the task was reloaded or switched). Run the check again.';
+const REPLACED = 'The task reloaded during the check. Run it again.';
 
 const CHECKS = [
-  ['native-editor', 'Babel editor connection',
-    'Helper cannot work with this task\'s editor: its transcript tools, shortcuts and editor layouts may not work.'],
+  ['native-editor', 'Editor',
+    'Helper’s editing tools and shortcuts may not work.'],
   ['transcript', 'Transcript editing',
-    'Helper\'s transcript tools (find and replace, linting, timestamp edits, split/merge and Undo) may not work.'],
-  ['playback', 'Playback controls',
-    'Helper\'s play/pause, seek and speed shortcuts may not work.'],
-  ['streaming-audio', 'Task audio download',
-    'Audio enhancement (denoising) cannot switch this task\'s audio.'],
-  ['listening-progress', 'Listening progress tracking',
-    'Helper does not track what you listen to; Babel\'s own listening tracker stays in charge, which can be slower on long tasks.'],
-  ['helper-bridges', 'Helper page connections',
-    'Helper features that work inside the Babel page (playback shortcuts, transcript tools, audio enhancement) may not respond.'],
-  ['isolated-audio-switch', 'Audio enhancement switching (test player)',
-    'Switching between Original and enhanced (denoised) audio may fail or play the wrong audio.'],
-  ['isolated-transport', 'Two-speaker playback sync (test player)',
-    'Helper\'s play/pause, seek and speed controls may leave the two speaker tracks out of sync.'],
-  ['isolated-listening', 'Listening tracking (test player)',
-    'Helper may not credit the audio you listen to, so Babel\'s listening requirement may not fill as expected.']
+    'Find and replace, linting, split/merge and Undo may not work.'],
+  ['playback', 'Playback',
+    'Play, seek and speed shortcuts may not work.'],
+  ['streaming-audio', 'Audio download',
+    'Denoising won’t work on this task.'],
+  ['listening-progress', 'Listening progress',
+    'Babel tracks listening on its own, which can be slower.'],
+  ['helper-bridges', 'Helper connection',
+    'Shortcuts, transcript tools and denoising may not respond.'],
+  ['isolated-audio-switch', 'Audio switching',
+    'Switching to denoised audio may fail.'],
+  ['isolated-transport', 'Speaker sync',
+    'The two speaker tracks may play out of sync.'],
+  ['isolated-listening', 'Listening credit',
+    'Babel may not count all the audio you listen to.']
 ];
 const AUDIO_CHECKS = ['streaming-audio', 'listening-progress', 'isolated-audio-switch', 'isolated-transport', 'isolated-listening'];
 const ISOLATED_CHECKS = ['isolated-audio-switch', 'isolated-transport', 'isolated-listening'];
 
 function createRun(request, windowRef) {
-  const checks = new Map(CHECKS.map(([id, title, impact]) => [id, { id, title, status: 'pending', detail: 'Waiting to start…', impact }]));
+  const checks = new Map(CHECKS.map(([id, title, impact]) => [id, { id, title, status: 'pending', detail: 'Waiting…', impact }]));
   const run = {
     requestId: request.requestId, reviewActionId: request.reviewActionId,
     features: { audioEnhancement: request.features?.audioEnhancement === true },
@@ -56,11 +56,13 @@ function createRun(request, windowRef) {
         requestId: run.requestId, reviewActionId: run.reviewActionId, done, checks: [...checks.values()]
       }) }));
     },
-    set(id, status, detail) {
+    set(id, status, detail, debug = undefined) {
       const check = checks.get(id);
-      if (check.status === status && check.detail === detail) return;
+      if (check.status === status && check.detail === detail && check.debug === debug) return;
       check.status = status;
       check.detail = detail;
+      if (debug === undefined) delete check.debug;
+      else check.debug = debug;
       run.publish();
     },
     pending: id => checks.get(id).status === 'pending',
@@ -118,7 +120,8 @@ function watch(run, deadline, evaluate, timeout, attach) {
   return promise;
 }
 
-const failureText = error => error instanceof SelfTestFailure ? error.message : `Unexpected error: ${errorText(error)}`;
+const failureText = error => error instanceof SelfTestFailure ? error.message : 'Something went wrong.';
+const failureDebug = error => error instanceof SelfTestFailure ? error.debug : errorText(error);
 
 function checkEditorHooks(run, session, windowRef) {
   const lease = windowRef[RENDER_LEASE];
@@ -131,11 +134,11 @@ function checkEditorHooks(run, session, windowRef) {
   const broken = statuses.filter(([, status]) => status.state === 'unsupported')
     .map(([key, status]) => `${key.slice(key.indexOf(':') + 1).replace(/-/g, ' ')}${status.reason ? ` (${status.reason})` : ''}`);
   if (broken.length) {
-    run.set('native-editor', 'fail', `Helper could not connect to these parts of Babel's editor: ${broken.join('; ')}.`);
+    run.set('native-editor', 'fail', 'Helper couldn’t connect to Babel’s editor.', broken.join('; '));
   } else if (!statuses.some(([key, status]) => key.endsWith(':editor-imports') && status.state === 'installed')) {
-    run.set('native-editor', 'fail', 'Helper did not recognize Babel\'s editor code on this page, so its editor features are inactive.');
+    run.set('native-editor', 'fail', 'Helper didn’t recognize Babel’s editor.');
   } else {
-    run.set('native-editor', 'pass', `Babel's editor for this task is loaded${session.readOnly ? ' (read-only)' : ''} and all of Helper's editor hooks are active.`);
+    run.set('native-editor', 'pass', session.readOnly ? 'Editor ready (read-only).' : 'Editor ready.');
   }
 }
 
@@ -144,33 +147,32 @@ function checkBridges(run, windowRef) {
   if (run.features.audioEnhancement) required.push(['__babelHelperAudioEnhancementBridge', 'audio enhancement']);
   const missing = required.filter(([key]) => !windowRef[key]).map(([, label]) => label);
   if (missing.length) {
-    run.set('helper-bridges', 'fail', `Helper's page connection for ${missing.join(' and ')} is not running. ` +
-      'Refresh the page; if it keeps happening, Helper may need an update.');
+    run.set('helper-bridges', 'fail', 'Helper isn’t fully connected. Reload the page.', missing.join(', '));
   } else {
-    run.set('helper-bridges', 'pass', `Helper's page connections are running (${required.map(([, label]) => label).join(', ')}).`);
+    run.set('helper-bridges', 'pass', 'Connected.');
   }
 }
 
 function checkTranscript(run, documentRef) {
   let bindings;
   try { bindings = readBabelTranscriptBindings(documentRef); }
-  catch (error) { run.set('transcript', 'fail', `Helper could not read the transcript: ${errorText(error)}`); return; }
-  if (!bindings) { run.set('transcript', 'fail', 'Helper could not find the transcript in Babel\'s editor.'); return; }
+  catch (error) { run.set('transcript', 'fail', 'Helper couldn’t read the transcript.', errorText(error)); return; }
+  if (!bindings) { run.set('transcript', 'fail', 'Helper couldn’t find the transcript.'); return; }
   if (bindings.reviewActionId !== run.reviewActionId) {
-    run.set('transcript', 'fail', 'Babel\'s transcript belongs to a different task than the one being checked.');
+    run.set('transcript', 'fail', 'The transcript is from a different task. Reload the page.');
     return;
   }
-  if (bindings.readOnly) { run.set('transcript', 'skip', 'This task is open read-only, so transcript editing does not apply.'); return; }
+  if (bindings.readOnly) { run.set('transcript', 'skip', 'Read-only task.'); return; }
   const missing = [];
   if (!Array.isArray(bindings.annotations)) missing.push('segments');
   if (!bindings.controller) missing.push('editing controls');
   if (!bindings.history) missing.push('Undo history');
-  if (missing.length) { run.set('transcript', 'fail', `Helper could not reach Babel's ${missing.join(' and ')}.`); return; }
-  run.set('transcript', 'pass', `Helper can read the transcript (${bindings.annotations.length} segments) and reach Babel's editing and Undo controls.`);
+  if (missing.length) { run.set('transcript', 'fail', `Helper couldn’t reach ${missing.join(' and ')}.`); return; }
+  run.set('transcript', 'pass', `${bindings.annotations.length} segments ready.`);
 }
 
 async function checkPlayback(run, documentRef, windowRef) {
-  run.set('playback', 'pending', 'Waiting for the audio players to load…');
+  run.set('playback', 'pending', 'Loading audio…');
   let last = null;
   let playback;
   try {
@@ -181,20 +183,20 @@ async function checkPlayback(run, documentRef, windowRef) {
     }, () => null, wake => editorChanges(run, documentRef, windowRef, wake));
   } catch (error) {
     if (error instanceof SelfTestCancelled) throw error;
-    run.set('playback', 'fail', `Helper could not read Babel's audio players: ${errorText(error)}`);
+    run.set('playback', 'fail', 'Helper couldn’t reach the audio players.', errorText(error));
     return null;
   }
   if (!playback) {
-    run.set('playback', 'fail', !last ? 'Helper could not find Babel\'s audio players.'
-      : last.reviewActionId !== run.reviewActionId ? 'Babel\'s audio players belong to a different task than the one being checked.'
-        : `Only ${last.waves.length} of ${last.recordingTracks.length} audio players loaded within ${PLAYER_DEADLINE / 1000} seconds.`);
+    run.set('playback', 'fail', !last ? 'Helper couldn’t find the audio players.'
+      : last.reviewActionId !== run.reviewActionId ? 'The audio is from a different task. Reload the page.'
+        : `Only ${last.waves.length} of ${last.recordingTracks.length} audio tracks loaded.`);
     return null;
   }
   const controls = [['togglePlayPause', 'play/pause'], ['seekToTime', 'seek'], ['setSpeed', 'speed']]
     .filter(([key]) => typeof playback[key] !== 'function').map(([, label]) => label);
   if (!playback.isCurrent()) run.set('playback', 'fail', REPLACED);
-  else if (controls.length) run.set('playback', 'fail', `Babel's ${controls.join(', ')} control is not available to Helper.`);
-  else run.set('playback', 'pass', `${playback.waves.length} audio players are loaded and Babel's play/pause, seek and speed controls are available.`);
+  else if (controls.length) run.set('playback', 'fail', `Helper can’t use ${controls.join(', ')}.`);
+  else run.set('playback', 'pass', `${playback.waves.length} audio tracks ready.`);
   return playback.isCurrent() ? playback : null;
 }
 
@@ -205,7 +207,7 @@ function isStreaming(wave) {
 
 /** Streaming waves once every player is either streaming or decoded; null when they never loaded. */
 async function waitForAudio(run, playback, documentRef, windowRef) {
-  run.set('streaming-audio', 'pending', 'Waiting for the task audio to load…');
+  run.set('streaming-audio', 'pending', 'Loading audio…');
   return watch(run, PLAYER_DEADLINE, () => {
     if (!playback.isCurrent()) throw new SelfTestFailure(REPLACED);
     if (playback.waves.every(wave => isStreaming(wave) || wave.getDecodedData?.())) return playback.waves.filter(isStreaming);
@@ -228,33 +230,33 @@ async function checkDownload(run, playback, waves, documentRef, windowRef) {
     committed = false;
     if (waves.some((wave, index) => wave.getMediaElement()?.pcm !== pcms[index])) throw new SelfTestFailure(REPLACED);
     const failed = pcms.find(pcm => pcm.error !== null && pcm.error !== undefined);
-    if (failed) throw new SelfTestFailure(`Babel could not download the task audio: ${errorText(failed.error)}`);
+    if (failed) throw new SelfTestFailure('Babel couldn’t download the audio.', errorText(failed.error));
     if (pcms.every(pcm => pcm.complete === true)) return true;
     const next = Math.floor(pcms.reduce((sum, pcm) => sum + pcm.framesAvailable, 0) / total * 100);
-    if (next !== percent) { percent = next; run.set('streaming-audio', 'pending', `Downloading the task audio… ${next}%`); }
+    if (next !== percent) { percent = next; run.set('streaming-audio', 'pending', `Downloading audio… ${next}%`); }
   }, () => false, wake => [...editorChanges(run, documentRef, windowRef, () => { committed = true; wake(); }),
     ...pcms.flatMap(pcm => ['progress', 'complete', 'error'].map(name => pcm.on(name, wake)))]);
   if (!complete) {
-    run.set('streaming-audio', 'fail', `The task audio has not finished downloading after ${DOWNLOAD_DEADLINE / 60000} minutes ` +
-      `(${Math.max(percent, 0)}% received). Audio enhancement needs the full recording.`);
+    run.set('streaming-audio', 'fail', `Audio is still downloading (${Math.max(percent, 0)}%). Denoising needs all of it.`,
+      `Not complete after ${DOWNLOAD_DEADLINE / 60000} minutes.`);
     return;
   }
   for (const wave of waves) {
     let source;
     try { source = readNativeStreamingSource(wave); }
-    catch (error) { run.set('streaming-audio', 'fail', `Helper cannot use Babel's streaming audio: ${errorText(error)}`); return; }
+    catch (error) { run.set('streaming-audio', 'fail', 'Helper couldn’t read the audio.', errorText(error)); return; }
     if (!source) { run.set('streaming-audio', 'fail', REPLACED); return; }
   }
-  run.set('streaming-audio', 'pass', `The task audio finished downloading and Helper can read Babel's streaming player (${waves.length} recordings).`);
+  run.set('streaming-audio', 'pass', 'Audio downloaded.');
 }
 
 async function checkListening(run, playback, streaming, documentRef, windowRef) {
-  run.set('listening-progress', 'pending', 'Checking Helper\'s listening tracker…');
+  run.set('listening-progress', 'pending', 'Checking…');
   let binding;
   try { binding = readNativeCoverageBinding(documentRef); }
-  catch (error) { run.set('listening-progress', 'fail', `Helper could not locate Babel's listening tracker: ${errorText(error)}`); return; }
+  catch (error) { run.set('listening-progress', 'fail', 'Helper couldn’t find Babel’s listening tracker.', errorText(error)); return; }
   if (!binding) {
-    run.set('listening-progress', 'skip', 'This view has no listening requirement (for example read-only, review or feedback views), so there is nothing to track.');
+    run.set('listening-progress', 'skip', 'No listening requirement here.');
     return;
   }
   const read = () => {
@@ -265,20 +267,19 @@ async function checkListening(run, playback, streaming, documentRef, windowRef) 
     const current = read();
     if (!current || current.status === 'stopped' || (current.status === 'attached' && current.reviewActionId === run.reviewActionId)) return current;
   }, read, wake => editorChanges(run, documentRef, windowRef, wake));
-  if (!status) { run.set('listening-progress', 'fail', 'Helper\'s listening tracker is not running on this page.'); return; }
-  if (status.status === 'stopped') { run.set('listening-progress', 'fail', `Helper's listening tracker stopped: ${status.error}`); return; }
+  if (!status) { run.set('listening-progress', 'fail', 'Listening tracking isn’t running.'); return; }
+  if (status.status === 'stopped') { run.set('listening-progress', 'fail', 'Listening tracking stopped.', status.error); return; }
   if (status.status !== 'attached' || status.reviewActionId !== run.reviewActionId) {
-    run.set('listening-progress', 'fail', `Helper's listening tracker did not start for this task within ${LISTENING_DEADLINE / 1000} seconds.`);
+    run.set('listening-progress', 'fail', 'Listening tracking didn’t start.', `Not attached within ${LISTENING_DEADLINE / 1000} seconds.`);
     return;
   }
   const missing = playback.waveTracks.filter(({ trackId }) => !status.tracks.some(track => track.trackId === trackId && track.mediaIsCurrent))
     .map(({ trackId }) => playback.recordingTracks.find(track => track.id === trackId)?.label ?? trackId);
   if (missing.length) {
-    run.set('listening-progress', 'fail', `Helper's listening tracker is not following the current audio player for ${missing.join(' and ')}.`);
+    run.set('listening-progress', 'fail', `Not tracking ${missing.join(' and ')}.`);
     return;
   }
-  run.set('listening-progress', 'pass', `Helper is tracking listening progress on all ${playback.waveTracks.length} recordings` +
-    `${streaming ? ', including Babel\'s streaming player' : ''}.`);
+  run.set('listening-progress', 'pass', `Tracking all ${playback.waveTracks.length} audio tracks.`);
 }
 
 async function checkIsolated(run, waves, documentRef) {
@@ -291,28 +292,28 @@ async function checkIsolated(run, waves, documentRef) {
     ['isolated-listening', () => {
       let binding;
       try { binding = readNativeCoverageBinding(documentRef); }
-      catch { return { status: 'skip', detail: 'Not checked: Babel\'s listening tracker could not be located (see Listening progress tracking).' }; }
-      if (!binding) return { status: 'skip', detail: 'This view has no listening requirement, so there is no listening tracker to test.' };
+      catch { return { status: 'skip', detail: 'Skipped: listening tracker not found.' }; }
+      if (!binding) return { status: 'skip', detail: 'No listening requirement here.' };
       return runIsolatedListening(classes, binding.store.constructor, documentRef, run);
     }]
   ];
   for (const [id, scenario] of scenarios) {
-    run.set(id, 'pending', 'Testing on a private, silent test player…');
+    run.set(id, 'pending', 'Testing silently…');
     const result = await scenario();
-    run.set(id, result.status, result.detail);
+    run.set(id, result.status, result.detail, result.debug);
   }
 }
 
 async function execute(run, documentRef, windowRef) {
-  run.set('native-editor', 'pending', 'Waiting for Babel\'s editor to load…');
+  run.set('native-editor', 'pending', 'Loading the editor…');
   const session = await watch(run, EDITOR_DEADLINE, () => {
     const state = readBabelSessionState(documentRef);
     if (state?.reviewActionId === run.reviewActionId) return state;
   }, () => readBabelSessionState(documentRef) ?? false, wake => editorChanges(run, documentRef, windowRef, wake));
   if (!session || session.reviewActionId !== run.reviewActionId) {
-    run.set('native-editor', 'fail', session ? 'Babel\'s editor is showing a different task than the one being checked.'
-      : `Babel's editor did not finish loading within ${EDITOR_DEADLINE / 1000} seconds.${run.observeError ? ` (${run.observeError})` : ''}`);
-    for (const [id] of CHECKS) if (run.pending(id)) run.set(id, 'skip', 'Not checked because Babel\'s editor is not ready for this task.');
+    run.set('native-editor', 'fail', session ? 'The editor is showing a different task. Reload the page.'
+      : 'Babel’s editor didn’t finish loading.', run.observeError || undefined);
+    for (const [id] of CHECKS) if (run.pending(id)) run.set(id, 'skip', 'Skipped: the editor isn’t ready.');
     return;
   }
   checkEditorHooks(run, session, windowRef);
@@ -320,23 +321,22 @@ async function execute(run, documentRef, windowRef) {
   checkTranscript(run, documentRef);
   const playback = await checkPlayback(run, documentRef, windowRef);
   if (!playback) {
-    for (const id of AUDIO_CHECKS) run.set(id, 'skip', 'Not checked because the task\'s audio players are not available.');
+    for (const id of AUDIO_CHECKS) run.set(id, 'skip', 'Skipped: no audio.');
     return;
   }
   let waves;
   try { waves = await waitForAudio(run, playback, documentRef, windowRef); }
   catch (error) {
     if (error instanceof SelfTestCancelled) throw error;
-    run.set('streaming-audio', 'fail', failureText(error));
+    run.set('streaming-audio', 'fail', failureText(error), failureDebug(error));
     waves = null;
   }
   if (waves === null && run.pending('streaming-audio')) {
-    run.set('streaming-audio', 'fail', `The task audio did not finish loading within ${PLAYER_DEADLINE / 1000} seconds.`);
+    run.set('streaming-audio', 'fail', 'Audio didn’t finish loading.');
   }
   if (!waves?.length) {
-    if (waves) run.set('streaming-audio', 'skip', 'This task uses Babel\'s standard audio player rather than the streaming player, so there is no streaming download to check.');
-    const reason = waves ? 'Babel is not using its streaming audio player on this task, so Helper\'s test player could not be built from it.'
-      : 'Not checked because the task audio did not load.';
+    if (waves) run.set('streaming-audio', 'skip', 'Not needed for this task.');
+    const reason = waves ? 'Not needed for this task.' : 'Skipped: audio didn’t load.';
     for (const id of ISOLATED_CHECKS) run.set(id, 'skip', reason);
     await checkListening(run, playback, false, documentRef, windowRef);
     return;
@@ -346,7 +346,7 @@ async function execute(run, documentRef, windowRef) {
       try { await checkDownload(run, playback, waves, documentRef, windowRef); }
       catch (error) {
         if (error instanceof SelfTestCancelled) throw error;
-        run.set('streaming-audio', 'fail', failureText(error));
+        run.set('streaming-audio', 'fail', failureText(error), failureDebug(error));
       }
       await checkListening(run, playback, true, documentRef, windowRef);
     })(),
@@ -371,14 +371,14 @@ export function initSelfTestBridge() {
     active?.cancel();
     const run = active = createRun(request, windowRef);
     if (typeof request.reviewActionId !== 'string' || !request.reviewActionId) {
-      for (const [id] of CHECKS) run.set(id, 'fail', 'Helper received a self-test request without a task.');
+      for (const [id] of CHECKS) run.set(id, 'fail', 'No task to check.');
       run.publish(true);
       active = null;
       return;
     }
     run.publish();
     execute(run, documentRef, windowRef).then(() => {
-      for (const [id] of CHECKS) if (run.pending(id)) run.set(id, 'fail', 'This check did not complete.');
+      for (const [id] of CHECKS) if (run.pending(id)) run.set(id, 'fail', 'Didn’t finish.');
     }, error => {
       if (error instanceof SelfTestCancelled) return;
       console.error('[Babel Helper] Self-test failed:', error);

@@ -342,7 +342,7 @@ export function registerLifecycle(helper: any) {
     recordLifecycleError(stage, error);
     console.error('[babel-helper] Session automation stopped:', sessionFailure);
     clearSessionFeatures(stage);
-    showNativeAutomationFailure('Session automation', sessionFailure);
+    showNativeAutomationFailure('Helper', sessionFailure);
   }
 
   function isCurrentSessionSurface(href, reviewActionId) {

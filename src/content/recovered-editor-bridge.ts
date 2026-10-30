@@ -87,7 +87,7 @@ export function initRecoveredEditorBridge() {
       if (state && !sessionError && !disposed) stopNativeCoverage = installNativeCoveragePerformance();
     } catch (error) {
       console.error('[Babel Helper] Timeline coverage optimization stopped:', error);
-      showNativeAutomationFailure('Timeline coverage', error instanceof Error ? error.message : String(error));
+      showNativeAutomationFailure('Listening progress', error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -1203,7 +1203,7 @@ export function initRecoveredEditorBridge() {
       } catch (error) {
         ok = false;
         reason = error instanceof Error ? error.message : String(error);
-        showNativeAutomationFailure('Classic native text editing', reason);
+        showNativeAutomationFailure('Text editing', reason);
       }
       owned = readBabelClassicInput(annotationId);
       identity = readBabelTurnIdentity(annotationId);
@@ -1303,7 +1303,7 @@ export function initRecoveredEditorBridge() {
         } catch (error) {
           ok = false;
           reason = error instanceof Error ? error.message : String(error);
-          showNativeAutomationFailure('Native text editing', reason);
+          showNativeAutomationFailure('Text editing', reason);
         }
         if (ok) {
           const nextStart = Math.max(0, Math.min(request.start ?? request.text.length, request.text.length));

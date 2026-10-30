@@ -21,7 +21,7 @@ export function registerAudioTrim(helper: any, api: Pick<TimelineModules, 'loop'
 
   function getTrimProgressLabel(options) {
     const label = options && typeof options.progressLabel === 'string' ? options.progressLabel.trim() : '';
-    return label || 'Trimming visible segments';
+    return label || 'Trimming segments…';
   }
 
 

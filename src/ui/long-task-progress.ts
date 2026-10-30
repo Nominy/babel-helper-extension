@@ -79,13 +79,13 @@ export function createLongTaskProgress(helper: any, api: Pick<TimelineModules, '
         ? Math.round((safeCurrent / safeTotal) * 100)
         : 0;
 
-    progress.label.textContent = label || 'Working...';
+    progress.label.textContent = label || 'Working…';
     progress.detail.textContent =
       typeof detail === 'string' && detail
         ? detail
         : safeTotal > 0
           ? `${safeCurrent} / ${safeTotal} segments`
-          : 'Preparing...';
+          : 'Getting ready…';
     delete progress.root.dataset.babelHelperL0TranscriptionFailure;
     delete progress.root.dataset.babelHelperL0TranscriptionFailureToken;
     delete progress.fill.dataset.tone;
@@ -98,21 +98,17 @@ export function createLongTaskProgress(helper: any, api: Pick<TimelineModules, '
 
 
   function showL0SegmentTranscriptionFailure(result) {
-    const reason =
-      result && typeof result.reason === 'string' && result.reason.trim()
-        ? result.reason.trim()
-        : 'l0-transcription-failed';
     const broker = result && result.broker && typeof result.broker === 'object' ? result.broker : null;
     const message =
       broker && typeof broker.message === 'string' && broker.message.trim()
         ? broker.message.trim()
-        : 'Free L0 transcription did not return text.';
+        : 'No text came back. Try again.';
     updateLongTaskProgress({
-      label: 'L0 transcription failed',
+      label: 'Couldn’t transcribe',
       current: 100,
       total: 100,
       percent: 100,
-      detail: reason + '. ' + message
+      detail: message
     });
 
     const progress = helper.state.longTaskProgress;
@@ -155,16 +151,16 @@ export function createLongTaskProgress(helper: any, api: Pick<TimelineModules, '
         : 0;
     const progress =
       eventName === 'accepted'
-        ? { percent: 10, detail: 'Starting free L0 transcription' }
+        ? { percent: 10, detail: 'Starting…' }
         : eventName === 'capturing-audio'
-          ? { percent: 30, detail: `Capturing ${Math.round(durationSeconds)}s segment audio` }
+          ? { percent: 30, detail: `Reading ${Math.round(durationSeconds)}s of audio…` }
           : eventName === 'calling-backend'
-            ? { percent: 55, detail: 'Generating text with free L0' }
+            ? { percent: 55, detail: 'Writing text…' }
             : eventName === 'backend-waiting'
-              ? { percent: Math.min(90, 55 + Math.floor(elapsedSeconds / 10)), detail: `Waiting for free L0... ${elapsedSeconds}s elapsed` }
-              : { percent: 5, detail: 'Preparing free L0 transcription' };
+              ? { percent: Math.min(90, 55 + Math.floor(elapsedSeconds / 10)), detail: `Waiting… ${elapsedSeconds}s` }
+              : { percent: 5, detail: 'Getting ready…' };
     updateLongTaskProgress({
-      label: 'Transcribing current segment',
+      label: 'Transcribing segment…',
       current: progress.percent,
       total: 100,
       percent: progress.percent,

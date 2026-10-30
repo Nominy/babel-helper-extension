@@ -240,7 +240,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     // Keep consumers pending until Original is verified or the drain fails.
     if (disposing && !restorationFailed && session) return {
       ...state, status: 'switching', desiredStrength: 0, progress: undefined,
-      message: 'Restoring Original audio before disabling enhancement…'
+      message: 'Restoring original audio…'
     };
     return { ...state };
   }
@@ -264,15 +264,13 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
   }
 
   function selectionNotice(target: Session, strength: number): string {
-    let selection = strength === 100 ? 'Enhanced audio selected.' : strength === 0
-      ? 'Original audio selected.' : `${strength}% Enhanced / ${100 - strength}% Original audio selected.`;
+    let selection = strength === 100 ? 'Denoised audio.' : strength === 0
+      ? 'Original audio.' : `${strength}% denoised.`;
     if (strength > 0 && target.cache?.cacheStatus === 'hit') {
-      selection += ' Reusing the locally cached pair.';
-    } else if (strength > 0 && target.cache?.cacheStatus === 'stored') {
-      selection += ' Pair saved in the local cache.';
+      selection += ' Using saved audio.';
     }
     const warning = target.cache?.cacheStatus === 'unavailable'
-      ? `Local audio cache unavailable: ${target.cache.cacheMessage || 'The enhanced pair could not be retained for reuse.'}` : '';
+      ? `Couldn't save for next time: ${target.cache.cacheMessage || 'storage unavailable.'}` : '';
     return [selection, target.sourceNotice, warning].filter(Boolean).join(' ');
   }
 
@@ -438,7 +436,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       return current(target, fresh) && entries.every(entry => fresh?.tracks.find(track => track.id === entry.track.trackId)?.wave === entry.wave);
     };
     target.switching = true;
-    publish({ status: 'switching', message: strength > 0 ? 'Preparing selected audio for native players…' : 'Restoring original audio…' });
+    publish({ status: 'switching', message: strength > 0 ? 'Switching audio…' : 'Restoring original audio…' });
     let preparedPair: SourcePair | undefined;
     try {
       while (stillSameWaves()) {
@@ -732,12 +730,12 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
           await load(priorPair);
           await restoreTransport();
           publish({ strength: priorPair.strength, variantKey: priorPair.variantKey, status: 'error',
-            message: `Audio switch failed; previous source restored. ${error instanceof Error ? error.message : String(error)}` });
+            message: `Couldn't switch audio. Previous audio restored. ${error instanceof Error ? error.message : String(error)}` });
         } catch (rollbackError) {
           // Playback stays paused; mismatched decoded buffers remain unavailable.
           pauseForSwitch();
           publish({ strength: priorPair.strength, variantKey: priorPair.variantKey, status: 'error',
-            message: `Native audio restoration failed: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}` });
+            message: `Couldn't restore audio. Reload the page. ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}` });
         }
       }
     } finally {
@@ -781,7 +779,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     target.capturing = true;
     try {
       await waitForNativeStreamingDownload(snapshot.tracks.map(native => native.wave!), target.captureAbort.signal,
-        () => publish({ status: 'processing', message: 'Waiting for Babel to finish downloading the task audio…' }));
+        () => publish({ status: 'processing', message: 'Waiting for Babel to finish downloading…' }));
       if (!enabled || !current(target)) return;
       // Preflight the complete pair before installing loaders or requesting
       // enhancement. A native streaming waveform contains preview peaks, not
@@ -802,7 +800,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
           if (streams[index]) throw error;
           bytes = await worker(target).encode(audio);
           timing = { sampleRate: audio.sampleRate, frameCount: audio.length };
-          target.sourceNotice = 'Original source WAV could not be read; preserving the native decoded audio as float32 WAV.';
+          target.sourceNotice = '';
         }
         if (Math.abs(timing.frameCount / timing.sampleRate - audio.duration) > 1 / audio.sampleRate + 0.000001) {
           throw new Error('Source WAV duration does not match the loaded native player.');
@@ -829,14 +827,14 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       }
       dispatchSources(target);
     } catch (error) {
-      if (enabled && current(target)) publish({ status: 'error', message: error instanceof Error ? error.message : String(error) });
+      if (enabled && current(target)) publish({ status: 'error', message: `Couldn't read this task's audio. ${error instanceof Error ? error.message : String(error)}` });
     } finally {
       target.capturing = false;
     }
   }
 
   function dispatchSources(target: Session): void {
-    publish({ status: 'processing', message: `Preparing ZipEnhancer for both tracks… ${target.sourceNotice}`.trim() });
+    publish({ status: 'processing', message: `Getting ready… ${target.sourceNotice}`.trim() });
     window.postMessage({ source: AUDIO_ENHANCEMENT_EVENT_SOURCE, type: 'sources-ready',
       sessionId: target.id, taskId: target.taskId,
       tracks: target.tracks.map(({ trackId, speakerKey, trackLabel, sourceSha256, sampleRate, frameCount }) =>
@@ -865,7 +863,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
         patches: new Map(), regionAddPatches: new Map(), switching: false, requested: false };
       if (window.fetch === selectedFetch) window.fetch = nativeFetch;
       fetchInstalled = false;
-      publish({ taskId: session.taskId, strength: 0, desiredStrength: 0, status: 'idle', variantKey: '', model: '', message: 'Original audio selected. Generate to enhance both tracks; remote processing uploads Original audio.' });
+      publish({ taskId: session.taskId, strength: 0, desiredStrength: 0, status: 'idle', variantKey: '', model: '', message: 'Original audio. Remote processing uploads it.' });
     }
     const target = session;
     if (!target.requested) return;
@@ -905,7 +903,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
   }
 
   function failNativeObservation(error: unknown): void {
-    const message = `Native audio observation failed: ${error instanceof Error ? error.message : String(error)}. Enhancement observation has stopped; disable and re-enable it after correcting the native error.`;
+    const message = `Denoising stopped. Turn it off and on again, or reload the page. (${error instanceof Error ? error.message : String(error)})`;
     stopNativeObservation();
     console.error('[Babel Helper]', message);
     // Keep the existing serialized Original restoration and its truthful failure
@@ -913,7 +911,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     void setEnabled(false).then(() => {
       publish({ status: 'error', message: state.strength === 0 ? message : `${message} ${state.message || ''}` });
     }).catch(restoreError => {
-      publish({ status: 'error', message: `${message} Original restoration failed: ${String(restoreError)}` });
+      publish({ status: 'error', message: `${message} Couldn't restore original audio. Reload the page.` });
     });
   }
 
@@ -1056,7 +1054,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       });
       if (target.tracks.length && !originalLoaded) {
         for (const native of finalSnapshot?.tracks || []) native.wave?.pause?.();
-        publish({ status: 'error', desiredStrength: 0, message: 'Original audio restoration failed. Playback remains paused and the last committed selection is retained.' });
+        publish({ status: 'error', desiredStrength: 0, message: "Couldn't restore original audio. Playback is paused. Reload the page." });
         return;
       }
     }
@@ -1076,7 +1074,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     target.requested = true;
     target.captureAbort = new AbortController();
     if (!fetchInstalled) { window.fetch = selectedFetch; fetchInstalled = true; }
-    publish({ desiredStrength: 90, status: 'processing', message: 'Waiting for both native source tracks…' });
+    publish({ desiredStrength: 90, status: 'processing', message: 'Waiting for audio…' });
     if (target.variantKey) await queueSwitch(target);
     else if (target.tracks.length === 2) dispatchSources(target);
     else await capture(target, snapshot);
@@ -1143,22 +1141,22 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
           (data.progress !== undefined && (!isAudioEnhancementProgress(data.progress) ||
             data.progress.trackCount !== target.tracks.length ||
             target.tracks[data.progress.trackIndex]?.trackId !== data.progress.trackId))) {
-        publish({ status: 'error', message: 'Gold Drafting returned invalid native enhancement progress.' });
+        publish({ status: 'error', message: "Couldn't denoise this task. Original audio still plays." });
         return;
       }
       publish({ status: target.switching ? 'switching' : 'processing',
         ...(data.progress !== undefined ? { progress: data.progress } : {}),
-        message: data.message || 'Enhancing audio locally…' });
+        message: data.message || 'Denoising…' });
       return;
     }
     if (data.type === 'error' && !target.variantKey) {
       publish({ status: 'error', message: typeof data.message === 'string' && data.message
-        ? data.message : 'Audio enhancement failed; original audio remains selected.' });
+        ? data.message : "Couldn't denoise this task. Original audio still plays." });
       return;
     }
     if (state.status === 'error' || target.variantKey || data.type !== 'install' || !Array.isArray(data.tracks) || data.tracks.length !== 2 ||
         typeof data.variantKey !== 'string' || !/^[a-f0-9]{64}$/.test(data.variantKey)) return;
-    publish({ status: 'processing', message: 'Verifying transferred enhanced audio before native loading…' });
+    publish({ status: 'processing', message: 'Checking denoised audio…' });
     try {
       if (!isEnhancementCacheMetadata(data)) throw new Error('Enhanced output cache metadata is invalid.');
       const tracks: unknown[] = data.tracks;
@@ -1179,10 +1177,10 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       target.variantKey = data.variantKey; target.model = String(data.model || 'ZipEnhancer');
       target.cache = { cacheStatus: data.cacheStatus, cacheMessage: data.cacheMessage };
       publish({ status: 'processing', model: target.model, message: state.desiredStrength > 0
-        ? 'Preparing selected audio for native players…' : 'Enhanced audio available; retaining original selection…' });
+        ? 'Switching audio…' : 'Denoised audio ready.' });
       await queueSwitch(target);
     } catch (error) {
-      if (enabled && current(target)) publish({ status: 'error', message: error instanceof Error ? error.message : String(error) });
+      if (enabled && current(target)) publish({ status: 'error', message: `Couldn't load denoised audio. ${error instanceof Error ? error.message : String(error)}` });
     }
   }
 
@@ -1227,14 +1225,14 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       } catch (error) {
         restorationFailed = true;
         publish({ status: 'error', desiredStrength: 0,
-          message: `Audio enhancement could not finish disabling. ${error instanceof Error ? error.message : String(error)}` });
+          message: `Couldn't turn off denoising. Reload the page. ${error instanceof Error ? error.message : String(error)}` });
       } finally {
         disposing = false;
         if (restorationFailed) disposal = null;
       }
     });
     publish({ status: 'switching', desiredStrength: 0, progress: undefined,
-      message: 'Restoring Original audio before disabling enhancement…' });
+      message: 'Restoring original audio…' });
     return disposal;
   }
   const listener = (event: MessageEvent<unknown>) => { void handleCommand(event).catch(error => {

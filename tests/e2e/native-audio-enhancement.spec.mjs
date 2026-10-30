@@ -100,7 +100,7 @@ test(featureScenarios.audioEnhancement[0], async ({ page, babel }) => {
   await installPcmReader(page);
   const before = await readRows(page);
   const panel = page.locator('[data-babel-helper-audio-enhancement]');
-  const slider = panel.getByRole('slider', { name: 'Original audio mix', exact: true });
+  const slider = panel.getByRole('slider', { name: 'Denoised audio mix', exact: true });
   const selected = panel.locator('[data-selection]');
   const generate = panel.locator('[data-details-button]');
   await expect(panel).toBeVisible();
@@ -210,7 +210,7 @@ test(featureScenarios.audioEnhancement[0], async ({ page, babel }) => {
   const cached = await audioTracks(page);
   cached.forEach((track, index) => expect(track.decodedRms).toBeCloseTo(mixed[index].decodedRms, 6));
   expect(await capturePcm(page, 'cached90')).toEqual(mixedPcm);
-  await expect(panel.locator('[data-status]')).toContainText('Reusing the locally cached pair.');
+  await expect(panel.locator('[data-status]')).toContainText('Using saved audio.');
   expect((await babel.state()).calls.filter((call) => call.path === '/v1/enhance')).toHaveLength(enhanceCalls.length);
 
   await babel.setExtensionSettings('helper', { features: { audioEnhancement: false } });
@@ -224,7 +224,7 @@ test(featureScenarios.audioEnhancement[0], async ({ page, babel }) => {
   await expect(selected).toHaveText('90%');
   await expect(panel).toHaveAttribute('aria-busy', 'false');
   expect(await capturePcm(page, 'reenabled90')).toEqual(mixedPcm);
-  await expect(panel.locator('[data-status]')).toContainText('Reusing the locally cached pair.');
+  await expect(panel.locator('[data-status]')).toContainText('Using saved audio.');
   const calls = (await babel.state()).calls;
   expect(calls.filter((call) => call.path === '/v1/enhance')).toHaveLength(enhanceCalls.length);
   expect(calls.filter((call) => /\/api\/draft|\/v1\/transcribe|openrouter|chat\/completions/.test(call.path || ''))).toEqual([]);

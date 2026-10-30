@@ -25,8 +25,8 @@ export function registerMagnifierService(helper: any) {
   helper.state.magnifier = null;
   helper.state.magnifierDrag = null;
   helper.config.hotkeysHelpRows.unshift([
-    "Drag Segment Edge",
-    `Show ${SCALE}x waveform magnifier while trimming`,
+    "Drag segment edge",
+    `Magnify waveform ${SCALE}x`,
   ]);
 
   function clamp(value, min, max) {

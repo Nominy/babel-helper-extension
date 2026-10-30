@@ -35,16 +35,16 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
   helper.state.cutLastContainer = null;
 
   if (api.site.isFeatureEnabled('timelineSelection')) {
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.insert'), 'Create empty segment around nearest uncovered speech near caret']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.transcribe'), 'Transcribe current empty segment with free L0']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.autoSegment'), 'Split visible segments on silence runs over 1000ms, then trim all']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.trimAll'), 'Trim all visible segments to nearby visible audio']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.trimCurrent'), 'Trim current segment to nearby visible audio']);
-    helper.config.hotkeysHelpRows.unshift(['Shift + Ctrl/Cmd + Click', 'Run native split and redistribute words']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'preview.loop'), 'Loop the selected range until playback caret moves']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'preview.commit'), 'Split the selected range']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'preview.commitLeft'), 'Smart-split the selected range']);
-    helper.config.hotkeysHelpRows.unshift(['Alt + Drag', 'Create a timeline selection']);
+    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.insert'), 'Add segment at nearest speech']);
+    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.transcribe'), 'Transcribe empty segment']);
+    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.autoSegment'), 'Split on pauses, then trim']);
+    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.trimAll'), 'Trim all visible segments']);
+    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.trimCurrent'), 'Trim current segment']);
+    helper.config.hotkeysHelpRows.unshift(['Shift + Ctrl/Cmd + Click', 'Split and move words']);
+    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'preview.loop'), 'Loop selection']);
+    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'preview.commit'), 'Split selection']);
+    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'preview.commitLeft'), 'Smart-split selection']);
+    helper.config.hotkeysHelpRows.unshift(['Alt + Drag', 'Select a range']);
   }
 
 
@@ -295,9 +295,9 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
     if (label instanceof HTMLElement) {
       const labelText = preview.failureReason === 'partial-cut'
-        ? `Cut may be partially applied (${preview.failureDetails.reason}). Safe rollback stopped (${preview.failureDetails.rollbackReason}); inspect native history before continuing.`
+        ? `Cut may be half-done (${preview.failureDetails.reason}; ${preview.failureDetails.rollbackReason}). Check with Undo before continuing.`
         : preview.failureReason
-          ? 'Cut unavailable: ' + preview.failureReason + '. Create a new selection.'
+          ? "Can't cut: " + preview.failureReason + '. Select again.'
           : Number.isFinite(duration) ? duration.toFixed(2) + 's' : '';
       label.textContent = labelText;
       label.style.display = labelText ? 'block' : 'none';

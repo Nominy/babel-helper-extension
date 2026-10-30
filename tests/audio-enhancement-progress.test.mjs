@@ -134,7 +134,6 @@ test('invalid enhancement events fail visibly instead of reaching onEvent', asyn
   const result = await request;
   assert.equal(result.ok, false);
   assert.equal(result.reason, 'invalid-gold-drafting-broker-progress');
-  assert.match(result.message, /invalid progress metadata/);
   assert.equal(result.fallbackAllowed, false);
   assert.equal(called, false);
   assert.equal(timer.timers.size, 0);

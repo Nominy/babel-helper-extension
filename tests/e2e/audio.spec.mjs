@@ -210,8 +210,8 @@ test('stopping playback seeks to the ghost cursor inside an oversized wrapped ro
   const panel = await openAppearance(page);
   await panel.getByLabel('Enable custom appearance', { exact: true }).check();
   await panel.getByLabel('Enable Text', { exact: true }).check();
-  await panel.getByLabel('Transcript editor text size in pixels').fill('30');
-  await panel.getByRole('button', { name: 'Close Website Appearance editor' }).click();
+  await panel.getByLabel('Editor text size').fill('30');
+  await panel.getByRole('button', { name: 'Close' }).click();
   const row = nativeRow(page, 0);
   const before = await rows(page);
   const scroll = transcriptScroll(page);

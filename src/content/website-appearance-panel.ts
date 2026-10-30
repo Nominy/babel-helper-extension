@@ -79,7 +79,7 @@ const TEXT_GROUP: AppearanceGroup = {
       kind: 'number',
       field: 'textSizePx',
       label: 'Editor',
-      aria: 'Transcript editor text size in pixels',
+      aria: 'Editor text size',
       min: 10,
       max: 30,
       step: 1
@@ -88,7 +88,7 @@ const TEXT_GROUP: AppearanceGroup = {
       kind: 'number',
       field: 'tableTextSizePx',
       label: 'Table',
-      aria: 'Transcript table text size in pixels',
+      aria: 'Table text size',
       min: 10,
       max: 30,
       step: 1
@@ -101,7 +101,7 @@ const TEXT_GROUP: AppearanceGroup = {
 const THEME_GROUP: AppearanceGroup = {
   flag: 'themeEnabled',
   legend: 'Theme',
-  note: "Recolors the dashboard from one palette: surfaces, text, controls, status tints and the waveform.",
+  note: "Recolors the whole site from one palette.",
   dials: [
     { kind: 'color', field: 'pageColor', label: 'Page' },
     { kind: 'color', field: 'surfaceColor', label: 'Surface' },
@@ -294,12 +294,12 @@ export function createWebsiteAppearancePanel(
     <section data-bui-accent="white" class="panel bui-panel bui-root" role="dialog" aria-modal="false" aria-labelledby="appearance-panel-title">
       <header class="bui-header">
         <h2 id="appearance-panel-title" class="bui-title">Website Appearance</h2>
-        <button class="icon-button bui-icon-button bui-button" type="button" data-action="close" aria-label="Close Website Appearance editor">×</button>
+        <button class="icon-button bui-icon-button bui-button" type="button" data-action="close" aria-label="Close">×</button>
       </header>
       <div class="body bui-body">
         <label class="toggle master bui-toggle"><input type="checkbox" data-field="enabled" class="bui-checkbox">Enable custom appearance</label>
-        <p class="hint bui-hint">Only the sections you enable are changed. Everything else keeps the site's own design.</p>
-        <p class="hint warn bui-hint" id="master-hint" role="status" aria-live="polite">Turn on custom appearance to edit these sections.</p>
+        <p class="hint bui-hint">Only sections you turn on change.</p>
+        <p class="hint warn bui-hint" id="master-hint" role="status" aria-live="polite">Turn on custom appearance to edit.</p>
         ${groupMarkup(TEXT_GROUP)}
         ${groupMarkup(THEME_GROUP)}
         <details class="advanced" data-advanced>
@@ -312,10 +312,10 @@ export function createWebsiteAppearancePanel(
           </fieldset>
           <fieldset class="sharing bui-surface">
             <legend>Theme sharing</legend>
-            <label class="stack">Share string<input class="share bui-code bui-input" type="text" data-share="value" readonly spellcheck="false" aria-label="Website Appearance share string" aria-describedby="theme-status"></label>
+            <label class="stack">Share string<input class="share bui-code bui-input" type="text" data-share="value" readonly spellcheck="false" aria-label="Theme string" aria-describedby="theme-status"></label>
             <div class="row bui-row">
               <button type="button" data-action="copy-share" class="bui-button">Copy</button>
-              <input class="share grow bui-code bui-input" type="text" data-share="import" spellcheck="false" placeholder="Paste a theme string" aria-label="Website Appearance share string to import" aria-describedby="theme-status">
+              <input class="share grow bui-code bui-input" type="text" data-share="import" spellcheck="false" placeholder="Paste a theme string" aria-label="Theme string to import" aria-describedby="theme-status">
               <button type="button" data-action="import-share" class="bui-button">Import</button>
             </div>
             <p class="status bui-status" id="theme-status" role="status" aria-live="polite"></p>
@@ -917,7 +917,7 @@ export function createWebsiteAppearancePanel(
       try {
         await clipboard.writeText(shareValueInput.value);
         if (!disposed) {
-          setThemeStatus('Theme string copied to the clipboard.', false);
+          setThemeStatus('Copied.', false);
         }
         return;
       } catch {
@@ -931,7 +931,7 @@ export function createWebsiteAppearancePanel(
     const selectable = shareValueInput as { select?: () => void };
     shareValueInput.focus();
     selectable.select?.();
-    setThemeStatus('Clipboard blocked. The theme string is selected — copy it manually.', true);
+    setThemeStatus('Couldn’t copy. Text is selected — copy it yourself.', true);
   }
 
   function handleImportShare() {
@@ -940,18 +940,18 @@ export function createWebsiteAppearancePanel(
     }
     const pasted = shareImportInput.value.trim();
     if (pasted === '') {
-      setThemeStatus('Paste a theme string to import.', true);
+      setThemeStatus('Paste a theme string first.', true);
       return;
     }
     const imported = decodeWebsiteAppearanceShare(pasted);
     if (!imported) {
-      setThemeStatus('That is not a valid Website Appearance theme string.', true);
+      setThemeStatus('That isn’t a theme string.', true);
       return;
     }
     preview(imported, true);
     renderDraft();
     shareImportInput.value = '';
-    setThemeStatus('Theme string imported.', false);
+    setThemeStatus('Imported.', false);
   }
 
   shadow.addEventListener('input', handleInput);

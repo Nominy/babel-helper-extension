@@ -93,5 +93,5 @@ test('entry retains the prior owner and listeners when its stop rejects', async 
   assert.equal(fixture.retries.length, 0, 'failed native cleanup must not start another kernel over the retained owner');
   assert.equal(fixture.notices.length, 1);
   assert.equal(fixture.notices[0].attributes.role, 'alert');
-  assert.match(fixture.notices[0].children[1].textContent, /Native Original restoration remains unavailable/);
+  assert.match(fixture.notices[0].attributes['data-babel-helper-automation-failure'], /Native Original restoration remains unavailable/);
 });

@@ -436,7 +436,8 @@ export function registerRowActionInput(helper: any, hooks: EditorHooks, input: E
   async function acceptAllWarnings() {
     const session = readNativeSessionState();
     if (!session) {
-      showNativeAutomationFailure('Accept all warnings', 'The current native task could not be bound');
+      showNativeAutomationFailure('Accept all warnings', 'No current task.',
+        { title: 'The task changed.', advice: 'Try again.' });
       return;
     }
     if (session.readOnly) return;

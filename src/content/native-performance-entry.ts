@@ -12,7 +12,8 @@ function reportFailure(boundary: string, reason: string): void {
     'split-vertical': 'Split (vertical)'
   }[getActiveEditorMode() ?? 'native'];
   console.error(`[Babel Helper] ${mode} rendering stopped:`, boundary, reason);
-  const show = () => showNativeAutomationFailure(`${mode} ${boundary.replace(/-/g, ' ')}`, reason);
+  const show = () => showNativeAutomationFailure(`${mode} ${boundary.replace(/-/g, ' ')}`, reason,
+    { title: mode === 'Native' ? 'The editor stopped working.' : `${mode} editor stopped working.` });
   if (document.documentElement) show();
   else document.addEventListener('DOMContentLoaded', show, { once: true });
 }

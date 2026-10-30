@@ -82,19 +82,19 @@ function parseStatus(value: unknown): ReplacementStatus {
       !('segmentCount' in value) || typeof value.segmentCount !== 'number' ||
       !Number.isSafeInteger(value.segmentCount) || value.segmentCount < 0 ||
       !('canRecover' in value) || typeof value.canRecover !== 'boolean') {
-    throw new Error('The native task returned an invalid status.');
+    throw new Error('Couldn\'t read the task. Reload the page.');
   }
   return { ok: true, sessionId: value.sessionId, segmentCount: value.segmentCount, canRecover: value.canRecover };
 }
 
 function parseResult(value: unknown, sessionId: string): ReplacementResult {
   const status = parseStatus(value);
-  if (status.sessionId !== sessionId) throw new Error('The native task changed. Refresh task status before continuing.');
+  if (status.sessionId !== sessionId) throw new Error('The task changed. Click Check again.');
   if (!value || typeof value !== 'object' ||
       !('count' in value) || typeof value.count !== 'number' || !Number.isSafeInteger(value.count) || value.count < 0 ||
       !('changedRows' in value) || typeof value.changedRows !== 'number' ||
       !Number.isSafeInteger(value.changedRows) || value.changedRows < 0 || value.changedRows > status.segmentCount) {
-    throw new Error('The native task returned an invalid result.');
+    throw new Error('Couldn\'t read the result. Reload the page.');
   }
   return { ...status, count: value.count, changedRows: value.changedRows };
 }
@@ -145,10 +145,10 @@ function renderRules(): void {
     const row = applyComponent(document.createElement('li'), 'card');
     const summary = document.createElement('p');
     summary.className = 'rule-summary';
-    summary.textContent = `${number}. ${rule.find} → ${rule.replace || '(empty replacement)'}`;
+    summary.textContent = `${number}. ${rule.find} → ${rule.replace || '(delete)'}`;
     const flags = applyComponent(document.createElement('p'), 'hint');
-    flags.textContent = [rule.regex ? 'Regex' : 'Literal', rule.caseSensitive ? 'Case-sensitive' : 'Ignore case',
-      rule.wholeWord ? 'Unicode whole-word' : 'Any position'].join(' · ');
+    flags.textContent = [rule.regex ? 'Regex' : 'Plain text', rule.caseSensitive ? 'Case-sensitive' : 'Any case',
+      rule.wholeWord ? 'Whole word' : 'Anywhere'].join(' · ');
     const controls = document.createElement('div');
     controls.className = 'popup-actions';
     const enabledLabel = document.createElement('label');
@@ -186,18 +186,18 @@ async function loadRules(): Promise<void> {
     showMessage(storageError, '');
   } catch (error) {
     storageReady = false;
-    showMessage(storageError, `Saved rules could not be loaded: ${message(error)} Stored data was not changed. Fix the stored data or storage access, then reload saved rules.`);
+    showMessage(storageError, `Couldn't load your rules. Nothing was changed. (${message(error)})`);
   }
 }
 
 async function saveRules(next: ReplacementRule[]): Promise<void> {
-  if (!storageReady) throw new Error('Load saved rules successfully before changing them.');
+  if (!storageReady) throw new Error('Rules aren\'t loaded. Click Reload rules.');
   const validated = parseReplacementRules(next);
   try {
     await chrome.storage.local.set({ [REPLACEMENT_RULES_STORAGE_KEY]: validated });
   } catch (error) {
-    showMessage(storageError, `Rules were not saved: ${message(error)}`);
-    throw new Error('Save failed. Your previous saved rules are unchanged; try saving again.');
+    showMessage(storageError, `Couldn't save rules. (${message(error)})`);
+    throw new Error('Not saved. Your previous rules are kept. Try again.');
   }
   rules = validated;
   showMessage(storageError, '');
@@ -233,20 +233,20 @@ function closeEditor(): void {
 
 function showNativeStatus(status: ReplacementStatus): void {
   nativeStatus = status;
-  taskStatus.textContent = `Native task ready: ${status.segmentCount} segments. Only enabled rules run.`;
+  taskStatus.textContent = `Task ready: ${status.segmentCount} segments.`;
   delete taskStatus.dataset.tone;
 }
 
 function nativeUnavailable(error: unknown): void {
   nativeStatus = null;
-  taskStatus.textContent = `Native task unavailable: ${message(error)} Open an active Babel transcription task with Replacement Rules enabled, then refresh task status or reopen this menu. Saved rules can still be edited here.`;
+  taskStatus.textContent = `No task found. Open a Babel task, then click Check again. (${message(error)})`;
   taskStatus.dataset.tone = 'danger';
 }
 
 async function readNativeStatus(): Promise<void> {
   nativeStatus = null;
   if (tabId === null) {
-    nativeUnavailable(new Error('There is no active browser tab.'));
+    nativeUnavailable(new Error('No active tab.'));
     return;
   }
   try {
@@ -271,10 +271,10 @@ async function captureNativeTask(): Promise<void> {
 async function mutateNative(operation: 'run' | 'recover', selected?: ReplacementRule[]): Promise<void> {
   const status = nativeStatus;
   const target = tabId;
-  if (!status || target === null) throw new Error('Refresh task status successfully before running or recovering.');
-  if (operation === 'recover' && !status.canRecover) throw new Error('There is no run to recover in this native task.');
+  if (!status || target === null) throw new Error('Click Check again first.');
+  if (operation === 'recover' && !status.canRecover) throw new Error('Nothing to undo.');
   const enabledRules = selected?.filter(rule => rule.enabled);
-  if (operation === 'run' && !enabledRules?.length) throw new Error('Enable a saved rule before running it.');
+  if (operation === 'run' && !enabledRules?.length) throw new Error('Turn on a rule first.');
   showMessage(result, '');
   try {
     const response = await chrome.tabs.sendMessage(target, {
@@ -284,17 +284,17 @@ async function mutateNative(operation: 'run' | 'recover', selected?: Replacement
     const updated = parseResult(response, status.sessionId);
     showNativeStatus(updated);
     showMessage(result, operation === 'run'
-      ? `Run complete: ${updated.count} replacements; ${updated.changedRows} segments changed.`
-      : `Recovery complete: ${updated.count} replacements recovered; ${updated.changedRows} segments restored.`);
+      ? `Done: ${updated.count} replacements; ${updated.changedRows} segments changed.`
+      : `Undone: ${updated.count} replacements; ${updated.changedRows} segments restored.`);
   } catch (error) {
     nativeUnavailable(error);
-    throw new Error(`${message(error)} The action was not retried. Refresh task status before another action.`);
+    throw new Error(`${message(error)} Click Check again before trying again.`);
   }
 }
 
 settingsLink.addEventListener('click', event => {
   event.preventDefault();
-  void chrome.runtime.openOptionsPage().catch(error => showMessage(errorStatus, `Settings could not open: ${message(error)}`));
+  void chrome.runtime.openOptionsPage().catch(error => showMessage(errorStatus, `Couldn't open settings. (${message(error)})`));
 });
 addRule.addEventListener('click', () => openEditor());
 cancelEdit.addEventListener('click', () => {
@@ -314,7 +314,7 @@ editor.addEventListener('submit', event => {
       regex: regexInput.checked, caseSensitive: caseInput.checked,
       wholeWord: wordInput.checked, enabled: enabledInput.checked
     };
-    if (!rule.find) throw new Error('Find must not be empty.');
+    if (!rule.find) throw new Error('Enter text to find.');
     compileReplacementRule(rule);
     await saveRules(editingId ? rules.map(item => item.id === editingId ? rule : item) : [...rules, rule]);
     closeEditor();

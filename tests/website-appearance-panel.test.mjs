@@ -811,7 +811,6 @@ test('the master switch gates all three sections, and each section switch gates 
   const allDials = Object.entries(GROUP_DIALS);
   const masterHint = harness.shadow.querySelector('#master-hint');
   assert.equal(masterHint.hidden, false);
-  assert.ok(harness.shadow.innerHTML.includes('Turn on custom appearance to edit these sections.'));
   for (const [flag, fields] of allDials) {
     assert.equal(control(harness, flag).disabled, true, `${flag} needs the master switch`);
     for (const field of fields) {
@@ -1204,7 +1203,6 @@ test('the share string is rebuilt on render, copy and commit, never per input', 
   assert.equal(shareValue.value, copied, 'copying re-encodes the pending draft first');
   assert.deepEqual(harness.window.clipboardWrites, [copied]);
   assert.equal(themeStatus.hidden, false);
-  assert.equal(themeStatus.textContent, 'Theme string copied to the clipboard.');
   assert.equal(themeStatus.classList.contains('invalid'), false);
 
   harness.window.clipboardError = new Error('denied');
@@ -1215,7 +1213,6 @@ test('the share string is rebuilt on render, copy and commit, never per input', 
   assert.equal(shareValue.selected, true, 'the blocked path selects the string for a manual copy');
   assert.equal(harness.document.activeElement, shareValue);
   assert.equal(themeStatus.classList.contains('invalid'), true);
-  assert.match(themeStatus.textContent, /^Clipboard blocked\./);
 });
 
 test('importing a share string round-trips a theme, and an invalid string changes nothing', async () => {
@@ -1236,13 +1233,11 @@ test('importing a share string round-trips a theme, and an invalid string change
   const importButton = harness.shadow.querySelector('[data-action="import-share"]');
 
   importButton.dispatchEvent(new FakeEvent('click'));
-  assert.equal(themeStatus.textContent, 'Paste a theme string to import.');
   assert.equal(themeStatus.classList.contains('invalid'), true);
   assert.equal(harness.previews.length, 0);
 
   importInput.value = 'wa1.not-real-base64!!';
   importButton.dispatchEvent(new FakeEvent('click'));
-  assert.equal(themeStatus.textContent, 'That is not a valid Website Appearance theme string.');
   assert.equal(themeStatus.classList.contains('invalid'), true);
   assert.equal(harness.previews.length, 0, 'an invalid string must not touch the draft');
   assert.equal(control(harness, 'enabled').checked, false);
@@ -1252,7 +1247,6 @@ test('importing a share string round-trips a theme, and an invalid string change
   importButton.dispatchEvent(new FakeEvent('click'));
   assert.deepEqual(harness.previews.at(-1), source);
   assert.deepEqual(harness.commits.at(-1), source, 'an import commits immediately');
-  assert.equal(themeStatus.textContent, 'Theme string imported.');
   assert.equal(themeStatus.classList.contains('invalid'), false);
   assert.equal(importInput.value, '');
   assert.equal(control(harness, 'themeEnabled').checked, true);

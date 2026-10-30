@@ -132,7 +132,7 @@ function createShortcutEditor(onChange: () => void) {
       const original = conflicts.length > 0 && settings[action.id] === undefined &&
         conflicts.every(other => settings[other.id] === undefined);
       row.warning.textContent = conflicts.length
-        ? `${original ? 'Default context overlap (informational)' : 'Shortcut conflict'}: also used by ${conflicts.map(other => other.label).join(', ')}. Actions retain their existing contexts.`
+        ? `${original ? 'Also used by' : 'Conflicts with'} ${conflicts.map(other => other.label).join(', ')}.`
         : '';
       row.warning.hidden = conflicts.length === 0;
       row.warning.style.color = original ? '' : 'var(--bui-warning)';
@@ -144,7 +144,7 @@ function createShortcutEditor(onChange: () => void) {
       recording.button.setAttribute('aria-pressed', 'false');
       recording.button.textContent = recording.label;
       recording.button.setAttribute('aria-label', recording.accessibleLabel);
-      rows.get(recording.id)!.status.textContent = 'Recording cancelled. Shortcut unchanged.';
+      rows.get(recording.id)!.status.textContent = 'Cancelled.';
       recording = null;
     }
     rightShiftPressed = false;
@@ -171,7 +171,7 @@ function createShortcutEditor(onChange: () => void) {
     const controls = document.createElement('div');
     controls.className = 'bui-row';
     for (const [operation, label] of [
-      ['record', 'Record replacement'], ['add', 'Add alternative'], ['clear', 'Clear'], ['reset', 'Reset']
+      ['record', 'Record'], ['add', 'Add'], ['clear', 'Clear'], ['reset', 'Reset']
     ]) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -189,9 +189,9 @@ function createShortcutEditor(onChange: () => void) {
         if (operation === 'record' || operation === 'add') {
           recording = { id: action.id, add: operation === 'add', button, label, accessibleLabel: `${label}: ${action.label}` };
           button.setAttribute('aria-pressed', 'true');
-          button.textContent = 'Cancel recording';
+          button.textContent = 'Cancel';
           button.setAttribute('aria-label', `Cancel recording: ${action.label}`);
-          rowStatus.textContent = 'Recording… Press a key combination, click Cancel recording, or tap and release a modifier alone to cancel.';
+          rowStatus.textContent = 'Press the keys…';
           button.focus();
           return;
         }
@@ -246,13 +246,13 @@ function createShortcutEditor(onChange: () => void) {
     if (!recording) return;
     const rowStatus = rows.get(recording.id)!.status;
     stopRecording();
-    rowStatus.textContent = 'Recording cancelled because this window lost focus.';
+    rowStatus.textContent = 'Cancelled.';
   });
   resetAll.addEventListener('click', () => {
     stopRecording();
     settings = {};
     refresh();
-    status.textContent = 'All shortcuts restored to defaults.';
+    status.textContent = 'Shortcuts reset.';
     onChange();
   });
   refresh();
@@ -302,7 +302,7 @@ function renderFeatureCards(list: HTMLElement) {
       actionButton.className = 'link-btn bui-button';
       actionButton.dataset.role =
         key === 'customLinter' ? 'manage-custom-linter-rules' : key === 'audioEnhancement' ? 'manage-zipenhancer' : 'customize-ghost-cursor';
-      actionButton.textContent = key === 'customLinter' ? 'Manage rules' : key === 'audioEnhancement' ? 'ZipEnhancer settings' : 'Customize ghost cursor';
+      actionButton.textContent = key === 'customLinter' ? 'Rules' : key === 'audioEnhancement' ? 'Denoise settings' : 'Customize';
       actions.appendChild(actionButton);
       details.appendChild(actions);
     }
@@ -536,11 +536,11 @@ async function boot() {
       startupCheckInputs
     );
     refreshGhostCursorShare(settings.ghostCursor);
-    if (!loaded) throw new Error('Could not load settings.');
+    if (!loaded) throw new Error('Couldn\'t load settings. Reopen this page.');
     await confirmEditorModeRegistration(settings.editorMode);
-    setStatus(statusElement, 'Loaded. Editor mode is confirmed for your next dashboard refresh.');
+    setStatus(statusElement, 'Ready.');
   } catch (error) {
-    setStatus(statusElement, error instanceof Error ? error.message : 'Could not load settings.');
+    setStatus(statusElement, error instanceof Error ? error.message : 'Couldn\'t load settings. Reopen this page.');
   }
 
   let saveQueue = Promise.resolve();
@@ -563,11 +563,11 @@ async function boot() {
       readStartupCheckInputs(startupCheckInputs)
     );
     const run = async () => {
-      setStatus(statusElement, 'Saving...');
+      setStatus(statusElement, 'Saving…');
       try {
         const latest = await loadExtensionSettings();
         if (!latest.loaded) {
-          throw new Error(latest.error ?? 'Could not load current settings.');
+          throw new Error(latest.error ?? 'Couldn\'t load settings. Reopen this page.');
         }
         retainedWebsiteAppearance = websiteAppearanceOverride ?? latest.settings.websiteAppearance;
         const persisted = await saveExtensionSettings({
@@ -592,12 +592,12 @@ async function boot() {
         refreshGhostCursorShare(persisted.ghostCursor);
         if (editorModeOverride !== undefined) {
           await confirmEditorModeRegistration(persisted.editorMode);
-          setStatus(statusElement, 'Saved. Editor mode is ready for your next dashboard refresh. The current editor is unchanged; finish or save your work before refreshing.');
+          setStatus(statusElement, 'Saved. Layout applies after you reload the page.');
         } else {
-          setStatus(statusElement, 'Saved. Other dashboard settings apply live; editor mode changes only on refresh.');
+          setStatus(statusElement, 'Saved.');
         }
       } catch (error) {
-        setStatus(statusElement, error instanceof Error ? error.message : 'Could not save settings.');
+        setStatus(statusElement, error instanceof Error ? error.message : 'Couldn\'t save. Try again.');
       }
     };
 
@@ -731,13 +731,13 @@ async function boot() {
       }
       shareStatus.textContent = 'Copied.';
     } catch {
-      shareStatus.textContent = 'Copy unavailable; select the string to copy it.';
+      shareStatus.textContent = 'Couldn\'t copy. Select the code and copy it.';
     }
   });
   importShareButton.addEventListener('click', () => {
     const decoded = decodeGhostCursorSettingsShare(importShareInput.value.trim());
     if (!decoded) {
-      shareStatus.textContent = 'Invalid cursor share string.';
+      shareStatus.textContent = 'That code isn\'t valid.';
       return;
     }
     applyGhostCursorSettingsToInputs(decoded, ghostCursorInputs);
@@ -746,17 +746,17 @@ async function boot() {
   });
 
   downloadButton.addEventListener('click', () => {
-    setStatus(statusElement, 'Preparing download...');
+    setStatus(statusElement, 'Preparing…');
     void loadAnalyticsData().then((data) => {
       if (!data) {
-        setStatus(statusElement, 'No analytics data found.');
+        setStatus(statusElement, 'No logs yet.');
         return;
       }
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       downloadJson(data, `babel-analytics-${timestamp}.json`);
       setStatus(statusElement, 'Download started.');
     }).catch(() => {
-      setStatus(statusElement, 'Could not read analytics data.');
+      setStatus(statusElement, 'Couldn\'t read logs.');
     });
   });
 }

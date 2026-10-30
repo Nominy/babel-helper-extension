@@ -26,9 +26,9 @@ function isPreparedBaseline(value: unknown, reviewActionId: string): value is Pr
 function failureMessage(result: unknown): string {
   if (result && typeof result === 'object') {
     if ('message' in result && typeof result.message === 'string' && result.message) return result.message;
-    if ('reason' in result && typeof result.reason === 'string' && result.reason) return `Reset could not be completed (${result.reason}).`;
+    if ('reason' in result && typeof result.reason === 'string' && result.reason) return `Couldn't reset (${result.reason}).`;
   }
-  return 'The native editor did not confirm the reset. No save or submit was requested.';
+  return "Couldn't reset. Nothing was saved.";
 }
 
 /** The native bridge owns baseline selection and the single undoable replacement. */
@@ -75,12 +75,12 @@ export function createBaselineResetFeature(): FeatureModule {
         }
       }).catch(error => {
         if (active && !operation && sameSession(pending, currentSession())) {
-          showStatus(`The prepared reset could not be released: ${error instanceof Error ? error.message : String(error)}`, true);
+          showStatus(`Couldn't cancel the reset: ${error instanceof Error ? error.message : String(error)}`, true);
         }
       });
     } catch (error) {
       if (active && (!operation || operation === pending) && sameSession(pending, currentSession())) {
-        showStatus(`The prepared reset could not be released: ${error instanceof Error ? error.message : String(error)}`, true);
+        showStatus(`Couldn't cancel the reset: ${error instanceof Error ? error.message : String(error)}`, true);
       }
     }
   }
@@ -188,7 +188,7 @@ export function createBaselineResetFeature(): FeatureModule {
     const helper = ctx.helper;
     if (typeof helper.prepareBaselineReset !== 'function' || typeof helper.applyBaselineReset !== 'function' ||
         typeof helper.discardBaselineReset !== 'function') {
-      showStatus('Reset is unavailable because the native baseline helper is not ready.', true);
+      showStatus('Reset isn’t ready yet. Reload the page.', true);
       return;
     }
     const pending: Operation = { ...selected, controller: new AbortController(), token: '',
@@ -196,7 +196,7 @@ export function createBaselineResetFeature(): FeatureModule {
     operation = pending;
     let dialogOpened = false;
     render();
-    showStatus('Loading the highest available baseline (L1, otherwise L0)…');
+    showStatus('Loading earlier version…');
     try {
       const prepared: unknown = await helper.prepareBaselineReset({ expectedReviewActionId: pending.reviewActionId });
       // Retain even an invalid or late token solely to release its native plan.
@@ -210,20 +210,20 @@ export function createBaselineResetFeature(): FeatureModule {
       dialogOpened = true;
       const confirmed = await confirmDialog({
         title: `Reset to L${prepared.level}?`,
-        message: `Replace all current segments with the ${prepared.segmentCount} segment${prepared.segmentCount === 1 ? '' : 's'} from L${prepared.level}? The entire current transcript will be replaced, including segment layout, timestamps, speakers, and text. You can reverse this with the editor’s Undo. Your current task stays open; this does not save or submit it, and normal listening and submission rules still apply.`,
+        message: `Replace the whole transcript with the ${prepared.segmentCount} segment${prepared.segmentCount === 1 ? '' : 's'} from L${prepared.level}? Timing, speakers and text all change. Undo can reverse it. Nothing is saved or submitted.`,
         confirmLabel: `Reset to L${prepared.level}`,
         cancelLabel: 'Cancel',
         signal: pending.controller.signal
       });
       if (!confirmed || !isCurrent(pending)) return;
-      showStatus(`Restoring ${prepared.segmentCount} segment${prepared.segmentCount === 1 ? '' : 's'} from L${prepared.level}…`);
+      showStatus(`Restoring L${prepared.level}…`);
       const result: unknown = await helper.applyBaselineReset({ token: pending.token, expectedReviewActionId: pending.reviewActionId });
       if (!isCurrent(pending)) return;
       if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true) {
         showStatus(failureMessage(result), true);
         return;
       }
-      showStatus(`Restored ${prepared.segmentCount} segment${prepared.segmentCount === 1 ? '' : 's'} from L${prepared.level}. Use the editor’s Undo to reverse this. Not saved or submitted; normal listening and submission rules still apply.`);
+      showStatus(`Restored ${prepared.segmentCount} segment${prepared.segmentCount === 1 ? '' : 's'} from L${prepared.level}. Undo reverses it. Not saved.`);
     } catch (error) {
       if (isCurrent(pending)) showStatus(error instanceof Error ? error.message : String(error), true);
     } finally {

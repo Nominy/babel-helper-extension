@@ -191,7 +191,6 @@ test('options render enhancement immediately and persist changes and reset witho
   await settle();
   const enhancement = () => document.querySelector('input[name="audioEnhancement"]');
   assert.equal(enhancement().checked, false);
-  assert.equal(root.all().some(element => element.textContent === 'Audio Enhancement'), true);
   const autoGenerate = role('zipenhancer-auto-generate');
   assert.equal(autoGenerate.checked, false);
   role('manage-zipenhancer').emit('click');

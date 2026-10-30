@@ -8,7 +8,7 @@ import type {
 
 const KEY_EVENTS = ['keydown', 'keypress', 'keyup'];
 const STATUS_LABELS: Record<StartupStepStatus, string> = {
-  waiting: 'Waiting', running: 'In progress', pass: 'Ready', fail: 'Failed', skip: 'Skipped'
+  waiting: 'Waiting', running: 'Working', pass: 'Ready', fail: 'Failed', skip: 'Skipped'
 };
 const STYLES = `
   .steps, .failures ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
@@ -32,24 +32,15 @@ function element<K extends keyof HTMLElementTagNameMap>(
 
 function guidanceText(model: StartupGateModel): string {
   const update = model.update;
-  const later = 'The failure most likely comes from a recent Babel change. Check for Gold Drafting and Helper updates ' +
-    'later, or report it with the copied diagnostics. You can continue to the task at your own discretion.';
-  if (update.state === 'idle' || update.state === 'checking') return 'Checking for a Helper update…';
+  const later = 'You’re up to date. Babel may have changed — try again later or send the diagnostics.';
+  if (update.state === 'idle' || update.state === 'checking') return 'Checking for updates…';
   if (update.state === 'applying') {
-    return update.error
-      ? `Chrome reported "${update.error}" while updating Helper. If Helper restarted, reload this page to use the new version.`
-      : 'Chrome is installing the Helper update. Reload this page when it finishes to use the new version.';
+    return update.error ? 'Update didn’t finish. Reload the page to try again.' : 'Updating… Reload the page when it’s done.';
   }
   const result = update.result;
-  if (!result.ok) return `Helper could not check for updates: ${result.error} ${later}`;
-  if (result.status === 'update_available') {
-    return `Helper ${result.availableVersion || 'update'} is available (you have ${result.installedVersion}). ` +
-      'Update Helper, then reload this page; the update may already fix this.';
-  }
-  if (result.status === 'throttled') {
-    return `Chrome checked for Helper updates recently, so it did not check again; Helper ${result.installedVersion} is installed. ${later}`;
-  }
-  return `Helper ${result.installedVersion} is the latest version. ${later}`;
+  if (!result.ok) return 'Couldn’t check for updates. Try again later or send the diagnostics.';
+  if (result.status === 'update_available') return 'An update is ready.';
+  return later;
 }
 
 /**
@@ -67,7 +58,7 @@ export function createStartupGateDialog(doc: Document, actions: StartupGateActio
   dialog.setAttribute('aria-describedby', 'startup-gate-summary');
   // Focus the dialog itself, so a stray Enter or Space never triggers an action.
   dialog.autofocus = true;
-  const title = element(doc, 'h2', 'title', 'Preparing your task');
+  const title = element(doc, 'h2', 'title', 'Getting your task ready');
   title.id = 'startup-gate-title';
   const summary = element(doc, 'p', 'hint');
   summary.id = 'startup-gate-summary';
@@ -75,7 +66,7 @@ export function createStartupGateDialog(doc: Document, actions: StartupGateActio
   steps.className = 'steps';
   const failuresSection = element(doc, 'section');
   failuresSection.className = 'failures';
-  const failuresTitle = element(doc, 'h3', 'section-title', 'What failed');
+  const failuresTitle = element(doc, 'h3', 'section-title', 'What’s wrong');
   const failuresList = element(doc, 'ul');
   failuresSection.append(failuresTitle, failuresList);
   const guidance = element(doc, 'p', 'notice');
@@ -86,7 +77,7 @@ export function createStartupGateDialog(doc: Document, actions: StartupGateActio
   const copy = element(doc, 'button', 'button', 'Copy diagnostics');
   const update = element(doc, 'button', 'button', 'Update Helper');
   const reload = element(doc, 'button', 'button', 'Reload page');
-  const proceed = element(doc, 'button', 'button', 'Continue without waiting');
+  const proceed = element(doc, 'button', 'button', 'Continue now');
   proceed.setAttribute('data-variant', 'primary');
   for (const button of [copy, update, reload, proceed]) button.type = 'button';
   copy.addEventListener('click', () => actions.copyDiagnostics());
@@ -119,10 +110,8 @@ export function createStartupGateDialog(doc: Document, actions: StartupGateActio
 
   function render(model: StartupGateModel): void {
     const failed = model.phase === 'failed';
-    title.textContent = failed ? 'Some task checks failed' : 'Preparing your task';
-    summary.textContent = failed
-      ? 'Helper found problems while preparing this task. Babel may already be counting task time.'
-      : 'Babel is loading underneath. Babel may already be counting task time; you can continue without waiting.';
+    title.textContent = failed ? 'Something isn’t working' : 'Getting your task ready';
+    summary.textContent = 'Babel’s timer may already be running.';
     steps.replaceChildren(...model.steps.map(item => {
       const row = element(doc, 'li');
       row.className = 'step';
@@ -160,19 +149,20 @@ export function createStartupGateDialog(doc: Document, actions: StartupGateActio
       item.setAttribute('data-tone', 'danger');
       item.append(
         element(doc, 'strong', undefined, failure.title),
-        element(doc, 'p', undefined, `Why: ${failure.detail}`)
+        element(doc, 'p', undefined, failure.detail)
       );
-      if (failure.impact) item.append(element(doc, 'p', undefined, `What you lose: ${failure.impact}`));
+      if (failure.impact) item.append(element(doc, 'p', undefined, failure.impact));
       return item;
     }));
     guidance.hidden = !failed;
     guidance.textContent = failed ? guidanceText(model) : '';
-    versions.textContent = `Helper ${model.helperVersion || 'unknown'} · Gold Drafting ${model.goldVersion ?? 'not detected'}`;
+    versions.hidden = !failed;
+    versions.textContent = `Helper ${model.helperVersion || 'unknown'} · Gold Drafting ${model.goldVersion ?? 'not found'}`;
     copyStatus.textContent = model.copyStatus;
     copy.hidden = !failed;
     update.hidden = !(model.update.state === 'checked' && model.update.result.ok && model.update.result.status === 'update_available');
     reload.hidden = model.update.state !== 'applying';
-    proceed.textContent = failed ? 'Continue to task' : 'Continue without waiting';
+    proceed.textContent = failed ? 'Continue anyway' : 'Continue now';
   }
 
   function hide(): void {

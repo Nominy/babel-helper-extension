@@ -12,7 +12,7 @@
 <header class="bui-header">
 <div>
 <h1 class="bui-title">Babel Helper Settings</h1>
-<p class="bui-hint">Configure features. Changes are saved automatically.</p>
+<p class="bui-hint">Changes save automatically.</p>
 </div>
 </header>
 <div class="bui-body">
@@ -20,31 +20,31 @@
 <div class="settings-home bui-stack" data-role="settings-home">
           <section class="bui-card bui-stack" aria-labelledby="editor-title">
             <h2 id="editor-title" class="bui-title">Editor</h2>
-            <label for="editor-mode" class="bui-label">Transcript interface</label>
+            <label for="editor-mode" class="bui-label">Layout</label>
             <select id="editor-mode" data-role="editor-mode" class="bui-select" aria-describedby="editor-mode-help editor-mode-project editor-mode-refresh">
-              <option value="native">Native — current Babel interface (default)</option>
-              <option value="classic">Classic — September 5 table / textarea</option>
-              <option value="split-vertical">Split (vertical) — speakers stacked</option>
-              <option value="split-horizontal">Split (horizontal) — speakers side by side</option>
+              <option value="native">Babel (default)</option>
+              <option value="classic">Classic table</option>
+              <option value="split-vertical">Split, stacked</option>
+              <option value="split-horizontal">Split, side by side</option>
             </select>
-            <p id="editor-mode-help" class="bui-hint">Classic uses the September 5 table and textarea layout. Split (vertical) stacks speakers top and bottom; Split (horizontal) places speakers side by side. Both use the same editing controls in independently scrolling, resizable panes; use the transcript track dropdown to give one speaker the full editor area or All Tracks to restore the previous split. Babel's current task logic, audio, saving, validation and backend remain live. Login and project pages are unchanged.</p>
-            <p id="editor-mode-project" class="bui-hint">Error-categorization projects always use Babel's Native interface to preserve their comparison highlights and labeling controls. Your selection is kept for other projects.</p>
-            <p id="editor-mode-refresh" class="bui-hint">Mode changes apply only when you refresh the dashboard yourself. Your open editor is not switched or reloaded. Finish or save your work before refreshing.</p>
+            <p id="editor-mode-help" class="bui-hint">Split shows each speaker in its own pane. Pick a track to give one speaker the whole view.</p>
+            <p id="editor-mode-project" class="bui-hint">Error-categorization projects always use Babel's layout.</p>
+            <p id="editor-mode-refresh" class="bui-hint">Applies after you reload the page. Save your work before reloading.</p>
           </section>
           <section class="bui-card bui-stack" aria-labelledby="startup-check-title">
             <h2 id="startup-check-title" class="bui-title">Startup check</h2>
             <label class="bui-label bui-setting-toggle">
               <input type="checkbox" class="bui-checkbox" data-role="startup-check-enabled" aria-describedby="startup-check-help">
-              <span>Startup check before tasks</span>
+              <span>Check before each task</span>
             </label>
-            <p id="startup-check-help" class="bui-hint">Covers each new editable transcription task until the steps below are ready, explains anything that failed, and lets you continue at any time. Babel's task clock may already be running while it waits.</p>
+            <p id="startup-check-help" class="bui-hint">Holds each new task until it's ready. You can continue anytime. Babel's task timer may already be running.</p>
             <label class="bui-label bui-setting-toggle">
               <input type="checkbox" class="bui-checkbox" data-role="startup-check-wait-timestamps">
               <span>Wait for timestamps</span>
             </label>
             <label class="bui-label bui-setting-toggle">
               <input type="checkbox" class="bui-checkbox" data-role="startup-check-wait-denoising">
-              <span>Wait for denoising (auto-starts ZipEnhancer with your Gold backend; remote backends upload Original audio)</span>
+              <span>Wait for denoising (remote processing uploads the Original audio)</span>
             </label>
             <label class="bui-label bui-setting-toggle">
               <input type="checkbox" class="bui-checkbox" data-role="startup-check-self-test">
@@ -56,15 +56,14 @@
 </div>
           <button class="bui-button" type="button" data-role="manage-shortcuts">Shortcuts</button>
           <div class="dictionary-settings bui-card">
-            <label for="highlighted-words" class="dictionary-title bui-label">Highlighted Words</label>
+            <label for="highlighted-words" class="dictionary-title bui-label">Highlighted words</label>
             <label class="dictionary-toggle bui-label bui-setting-toggle">
               <input type="checkbox" data-role="highlighted-words-enabled" class="bui-checkbox">
               <span>
-                <span class="dictionary-toggle-title">Enable highlighted-word warnings</span>
-                <span class="dictionary-toggle-description bui-hint">When disabled, the custom linter leaves this dictionary out of Babel warnings.</span>
+                <span class="dictionary-toggle-title">Warn on highlighted words</span>
               </span>
             </label>
-            <p class="dictionary-description bui-hint">Rows containing these words are raised by the custom linter for clearance review. Use one word or phrase per line.</p>
+            <p class="dictionary-description bui-hint">One word or phrase per line. Segments with them get a warning.</p>
             <textarea id="highlighted-words" class="dictionary-textarea bui-textarea" data-role="highlighted-words" spellcheck="false" rows="6">
 </textarea>
           </div>
@@ -74,15 +73,14 @@
               <h2 id="shortcuts-title" class="bui-title">Shortcuts</h2>
               <button class="bui-button" type="button" data-role="back-from-shortcuts">Back</button>
             </div>
-            <p id="shortcuts-help" class="bui-hint">Record a replacement or add an alternative, then press the desired key combination. Escape and Tab can be assigned. To cancel, click Cancel recording or tap and release a modifier key alone. Clear disables an action; Reset restores its original shortcuts. Changes save automatically.</p>
-            <p class="bui-hint">Shortcuts apply only where the action is available. Shared combinations may overlap across contexts; warnings do not prevent saving. Browser or operating-system shortcuts may not reach the extension.</p>
+            <p id="shortcuts-help" class="bui-hint">Click Record, then press the keys. Tap a modifier alone to cancel. Some browser shortcuts can't be used.</p>
             <button class="bui-button" type="button" data-role="reset-shortcuts">Reset all shortcuts</button>
             <p class="bui-status" role="status" aria-live="polite" data-role="shortcut-status"></p>
             <div class="bui-stack" data-role="shortcut-list" aria-describedby="shortcuts-help"></div>
           </section>
 <div class="custom-linter-rule-page bui-stack" data-role="custom-linter-rule-page" hidden="">
           <div class="rule-page-header bui-row" data-align="between">
-            <h2 class="rule-page-title bui-title">Custom Linter Rules</h2>
+            <h2 class="rule-page-title bui-title">Custom linter rules</h2>
             <button class="reset-btn bui-button" type="button" data-role="back-to-settings">Back</button>
           </div>
           <div class="rule-list bui-stack" data-role="custom-linter-rule-list">
@@ -93,11 +91,11 @@
             <h2 id="ghost-cursor-title" class="rule-page-title bui-title">Ghost Cursor</h2>
             <button class="reset-btn bui-button" type="button" data-role="back-from-ghost-cursor">Back</button>
           </div>
-          <p class="ghost-cursor-description bui-hint">Customize the solid cursor bar used while navigating dashboard rows.</p>
+          <p class="ghost-cursor-description bui-hint">The bar that marks your row while you navigate.</p>
           <div class="ghost-cursor-grid bui-grid" aria-labelledby="ghost-cursor-title">
             <label class="ghost-cursor-field ghost-cursor-toggle bui-label bui-card bui-setting-toggle">
               <input type="checkbox" data-role="ghost-cursor-gradient-enabled" class="bui-checkbox">
-              <span>Enable animated gradient</span>
+              <span>Animated gradient</span>
             </label>
             <label class="ghost-cursor-field bui-label bui-card">
               <span>Primary color</span>
@@ -131,30 +129,30 @@
             <button class="link-btn bui-button" type="button" data-role="ghost-cursor-copy-share">Copy</button>
             <label class="ghost-cursor-field bui-label bui-card" for="ghost-cursor-import-share">
               <span>Import settings</span>
-              <input id="ghost-cursor-import-share" type="text" data-role="ghost-cursor-import-share" placeholder="Paste a gc1. string" autocomplete="off" spellcheck="false" class="bui-input">
+              <input id="ghost-cursor-import-share" type="text" data-role="ghost-cursor-import-share" placeholder="Paste a gc1. code" autocomplete="off" spellcheck="false" class="bui-input">
             </label>
             <button class="link-btn bui-button" type="button" data-role="ghost-cursor-import-share-button">Import</button>
           </div>
         </div>
 <section class="bui-stack" data-role="zipenhancer-page" aria-labelledby="zipenhancer-title" hidden>
           <div class="bui-row" data-align="between">
-            <h2 id="zipenhancer-title" class="bui-title">ZipEnhancer</h2>
+            <h2 id="zipenhancer-title" class="bui-title">Denoise (ZipEnhancer)</h2>
             <button class="bui-button" type="button" data-role="back-from-zipenhancer">Back</button>
           </div>
           <label class="bui-label bui-card bui-setting-toggle">
             <input type="checkbox" class="bui-checkbox" data-role="zipenhancer-auto-generate" aria-describedby="zipenhancer-auto-generate-help">
-            <span>Auto generate</span>
+            <span>Denoise automatically</span>
           </label>
-          <p id="zipenhancer-auto-generate-help" class="bui-hint">Off by default. Automatically generate enhanced audio for the current task and each new task while Audio Enhancement is enabled. Uses Gold Drafting's configured backend; remote processing uploads Original audio. Turning this off prevents new automatic runs without interrupting a run already started.</p>
+          <p id="zipenhancer-auto-generate-help" class="bui-hint">Denoises each new task using Gold Drafting. Remote processing uploads the Original audio.</p>
         </section>
 <div class="footer bui-row" data-align="between">
           <button class="reset-btn bui-button" type="button" data-role="reset">Reset all settings</button>
-          <button class="download-btn bui-button" type="button" data-role="download-logs">Download Logs</button>
-          <div class="status bui-status" data-role="status" role="status" aria-live="polite">Loading...</div>
+          <button class="download-btn bui-button" type="button" data-role="download-logs">Download logs</button>
+          <div class="status bui-status" data-role="status" role="status" aria-live="polite">Loading…</div>
         </div>
 <p class="support-footer bui-card bui-hint">
-        These Babel tools are maintained by Naftsan;
-        <a class="support-link bui-link" href="https://ko-fi.com/naftsan" target="_blank" rel="noopener noreferrer">if this extension saves you time, consider supporting development on Ko-Fi</a>
+        Made by Naftsan.
+        <a class="support-link bui-link" href="https://ko-fi.com/naftsan" target="_blank" rel="noopener noreferrer">Support on Ko-Fi</a>
       </p>
 </div>
 </div>

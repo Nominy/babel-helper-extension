@@ -397,7 +397,7 @@ test.describe('Helper native editing', () => {
   test(featureScenarios.customLinter[2], async ({ page, babel }) => {
     await enableOnlyLinterRules(babel, ['unicode-dashes']);
     const options = await babel.options('helper');
-    await options.getByRole('button', { name: 'Manage rules', exact: true }).click();
+    await options.locator('[data-role="manage-custom-linter-rules"]').click();
     await options.locator('[data-rule-id="unicode-dashes"]').uncheck();
     await expect(options.locator('[data-role="status"]')).toContainText('Saved.');
     await options.close();

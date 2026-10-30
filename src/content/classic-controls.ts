@@ -386,7 +386,8 @@ export function createClassicControls(React, useContext) {
         !(event.type === 'click' && target?.closest('button, [role="menuitem"]')) && key !== 's') return;
     if (!flushBabelClassicInputs()) {
       event.preventDefault(); event.stopImmediatePropagation();
-      showNativeAutomationFailure('Classic native input', 'Finish composition or resolve the changed native row before saving or applying an action. Pending text has been retained.');
+      showNativeAutomationFailure('Classic native input', 'Classic input could not flush before an action.',
+        { title: 'Finish typing first.', advice: 'Your text is kept.' });
       return;
     }
     if (undo) {

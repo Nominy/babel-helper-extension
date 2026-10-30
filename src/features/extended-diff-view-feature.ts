@@ -709,17 +709,17 @@ function renderSegmentationModeControls(state: ExtendedDiffState) {
     {
       mode: 'reference',
       label: `L${activeDiff.referenceLevel ?? '?'}`,
-      title: 'Show only the reference-side text and segmentation for the active Babel comparison'
+      title: 'Show the earlier version only'
     },
     {
       mode: 'current',
       label: `L${activeDiff.currentLevel ?? '?'}`,
-      title: 'Show only the current-side text and segmentation for the active Babel comparison'
+      title: 'Show the current version only'
     },
     {
       mode: 'fusion',
       label: 'Fusion',
-      title: 'Show text additions/removals and reference segmentation above current segmentation'
+      title: 'Show changes over both versions'
     }
   ];
 

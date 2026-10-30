@@ -30,15 +30,15 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
   const AUTO_SEGMENT_TIMING_POLL_MS = 250;
 
   const AUTO_SEGMENT_PROGRESS_PHASES = {
-    prepare: { label: 'Preparing auto segmentation', percentBase: 0, percentSpan: 4 },
-    preTrim: { label: 'Pre-trimming visible segments', percentBase: 4, percentSpan: 18 },
-    merge: { label: 'Merging close segments', percentBase: 22, percentSpan: 8 },
-    silence: { label: 'Finding silence runs', percentBase: 30, percentSpan: 18 },
-    split: { label: 'Splitting on silence', percentBase: 48, percentSpan: 14 },
-    postTrim: { label: 'Post-trimming segmented draft', percentBase: 62, percentSpan: 16 },
-    cleanup: { label: 'Cleaning silent rows', percentBase: 78, percentSpan: 8 },
-    alignText: { label: 'Aligning segmented text', percentBase: 86, percentSpan: 12 },
-    complete: { label: 'Finishing auto segmentation', percentBase: 98, percentSpan: 2 }
+    prepare: { label: 'Getting ready…', percentBase: 0, percentSpan: 4 },
+    preTrim: { label: 'Trimming…', percentBase: 4, percentSpan: 18 },
+    merge: { label: 'Merging close segments…', percentBase: 22, percentSpan: 8 },
+    silence: { label: 'Finding pauses…', percentBase: 30, percentSpan: 18 },
+    split: { label: 'Splitting on pauses…', percentBase: 48, percentSpan: 14 },
+    postTrim: { label: 'Trimming again…', percentBase: 62, percentSpan: 16 },
+    cleanup: { label: 'Removing silent segments…', percentBase: 78, percentSpan: 8 },
+    alignText: { label: 'Placing text…', percentBase: 86, percentSpan: 12 },
+    complete: { label: 'Finishing…', percentBase: 98, percentSpan: 2 }
   };
 
   helper.state.autoSegmentationPending = false;
@@ -243,7 +243,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         phase: progressPhase,
         current: 0,
         total: 1,
-        detail: 'Looking for close rows...'
+        detail: 'Finding close segments…'
       });
     }
 
@@ -258,7 +258,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
           phase: progressPhase,
           current: Math.min(attempt, 199),
           total: 200,
-          detail: 'Merged ' + mergeCount + ' rows'
+          detail: 'Merged ' + mergeCount + ' segments'
         });
       }
 
@@ -281,7 +281,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
             phase: progressPhase,
             current: Math.min(attempt + 1, 200),
             total: 200,
-            detail: 'Merged ' + mergeCount + ' rows'
+            detail: 'Merged ' + mergeCount + ' segments'
           });
         }
         skipped.clear();
@@ -298,7 +298,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         phase: progressPhase,
         current: 1,
         total: 1,
-        detail: 'Merged ' + mergeCount + ' rows'
+        detail: 'Merged ' + mergeCount + ' segments'
       });
     }
 
@@ -407,7 +407,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
           phase: progressPhase,
           current: index,
           total: targets.length,
-          detail: 'Checking silent rows ' + index + ' / ' + targets.length
+          detail: 'Checking ' + index + ' / ' + targets.length
         });
       }
       const labels =
@@ -434,7 +434,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         phase: progressPhase,
         current: targets.length,
         total: targets.length,
-        detail: 'Found ' + silentRows.length + ' silent rows'
+        detail: 'Found ' + silentRows.length + ' silent segments'
       });
     }
 
@@ -535,7 +535,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
             phase: progressPhase,
             current: index,
             total: rowsToDelete.length,
-            detail: 'Removed ' + deleteCount + ' silent rows'
+            detail: 'Removed ' + deleteCount + ' silent segments'
           });
         }
         if (!(silent.row instanceof HTMLElement) || !silent.row.isConnected) {
@@ -588,7 +588,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         phase: progressPhase,
         current: rowsToDelete.length,
         total: rowsToDelete.length,
-        detail: 'Removed ' + deleteCount + ' silent rows'
+        detail: 'Removed ' + deleteCount + ' silent segments'
       });
     }
 
@@ -849,7 +849,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
 
     for (let index = 0; index < groups.length; index += 1) {
       const group = groups[index];
-      const detail = 'Aligned ' + appliedGroupCount + ' / ' + groups.length + ' text groups';
+      const detail = 'Aligned ' + appliedGroupCount + ' / ' + groups.length;
       if (progressPhase) {
         updateAutoSegmentProgress({
           phase: progressPhase,
@@ -859,7 +859,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         });
       } else {
         api.progress.updateLongTaskProgress({
-          label: 'Aligning segmented text',
+          label: 'Placing text…',
           current: index,
           total: groups.length,
           detail
@@ -872,7 +872,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       );
       if (!timingTrack) {
         skippedCount += 1;
-        lastErrorMessage = 'No L0 timing track matched ' + group.speakerKey + '.';
+        lastErrorMessage = 'No timestamps for speaker ' + group.speakerKey + '.';
         continue;
       }
 
@@ -914,7 +914,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       }
     }
 
-    const finalDetail = 'Aligned ' + appliedGroupCount + ' / ' + groups.length + ' text groups';
+    const finalDetail = 'Aligned ' + appliedGroupCount + ' / ' + groups.length;
     if (progressPhase) {
       updateAutoSegmentProgress({
         phase: progressPhase,
@@ -924,7 +924,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       });
     } else {
       api.progress.updateLongTaskProgress({
-        label: 'Aligning segmented text',
+        label: 'Placing text…',
         current: groups.length,
         total: groups.length,
         detail: finalDetail
@@ -1007,7 +1007,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
           phase: progressPhase,
           current: index,
           total: groups.length,
-          detail: 'Aligning ' + (index + 1) + ' / ' + groups.length + ' text groups'
+          detail: 'Aligning ' + (index + 1) + ' / ' + groups.length
         });
       }
 
@@ -1185,7 +1185,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
             phase: 'prepare',
             current: 0,
             total: 1,
-            detail: 'Waiting for background word timing (' + elapsedSeconds + 's)'
+            detail: 'Waiting for timestamps… ' + elapsedSeconds + 's'
           });
         }
         await helper.sleep(AUTO_SEGMENT_TIMING_POLL_MS);
@@ -1216,7 +1216,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         phase: 'prepare',
         current: 0,
         total: 1,
-        detail: 'Waiting for background word timing'
+        detail: 'Waiting for timestamps…'
       });
       const timingWaitResult = await waitForAutoSegmentL0Timing();
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed', splitCount: 0 };
@@ -1242,12 +1242,12 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
           phase: 'prepare',
           current: 1,
           total: 1,
-          detail: 'Using default text redistribution'
+          detail: 'Splitting text evenly'
         });
       }
       const preTrimResult = await helper.trimAllSegmentsToAudio({
         amplitudeThreshold: AUTO_SEGMENT_STRUCTURAL_SILENCE_THRESHOLD,
-        progressLabel: 'Pre-trimming visible segments',
+        progressLabel: 'Trimming…',
         keepProgress: true,
         progressPhase: 'preTrim'
       });
@@ -1322,7 +1322,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         phase: 'silence',
         current: 0,
         total: targets.length,
-        detail: 'Detected 0 silence runs'
+        detail: 'No pauses found'
       });
 
       let splitCount = 0;
@@ -1333,7 +1333,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
           phase: 'silence',
           current: index,
           total: targets.length,
-          detail: 'Detected ' + silenceRunCount + ' silence runs'
+          detail: 'Detected ' + silenceRunCount + ' pauses'
         });
         const silenceResult = await requestAutoSegmentSilenceRuns(targets[index]);
         if (!isCurrentTask()) return { ok: false, reason: 'task-changed', splitCount };
@@ -1343,7 +1343,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
           phase: 'silence',
           current: index + 1,
           total: targets.length,
-          detail: 'Detected ' + silenceRunCount + ' silence runs'
+          detail: 'Detected ' + silenceRunCount + ' pauses'
         });
       }
 
@@ -1433,12 +1433,12 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         phase: 'postTrim',
         current: 0,
         total: 1,
-        detail: 'Preparing post-trim pass'
+        detail: 'Trimming again…'
       });
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed', splitCount };
       const postTrimResult = await helper.trimAllSegmentsToAudio({
         amplitudeThreshold: AUTO_SEGMENT_STRUCTURAL_SILENCE_THRESHOLD,
-        progressLabel: 'Post-trimming segmented draft',
+        progressLabel: 'Trimming again…',
         keepProgress: true,
         progressPhase: 'postTrim'
       });

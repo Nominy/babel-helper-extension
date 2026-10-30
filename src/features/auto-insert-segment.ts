@@ -521,10 +521,10 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
 
     helper.state.autoSegmentationPending = true;
     api.progress.updateLongTaskProgress({
-      label: 'Creating segment near caret',
+      label: 'Adding segment…',
       current: 0,
       total: targets.length,
-      detail: 'Scanning visible lanes'
+      detail: 'Looking for speech…'
     });
 
     try {
@@ -547,7 +547,7 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
         if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount };
         const { target, islandResult } = scanned[index];
         api.progress.updateLongTaskProgress({
-          label: 'Creating segment near caret',
+          label: 'Adding segment…',
           current: index,
           total: scanned.length,
           detail: 'Created ' + createCount + ' segments'
@@ -627,7 +627,7 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
         const trimTarget = buildAutoInsertTrimTarget(target, createResult, islandResult);
         if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount };
         const trimOptions = {
-          progressLabel: 'Trimming inserted segment',
+          progressLabel: 'Trimming…',
           keepProgress: true
         };
         const trimResult = trimTarget
@@ -659,7 +659,7 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
         results.push(result);
         focusCandidate = { target, createResult, islandResult, mergeResult, result };
         api.progress.updateLongTaskProgress({
-          label: 'Creating segment near caret',
+          label: 'Adding segment…',
           current: index + 1,
           total: scanned.length,
           detail: 'Created ' + createCount + ' segments'

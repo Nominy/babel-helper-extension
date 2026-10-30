@@ -20,18 +20,18 @@ Load `babel-helper-extension/` unpacked in `chrome://extensions`. Run `npm run b
 
 ## Startup check
 
-**Startup check before tasks** is on by default. On an editable transcription task,
+**Check before each task** is on by default. On an editable transcription task,
 Helper covers Babel from the start of task loading with a modal check while Babel
 stays mounted underneath. It waits for Babel's task and audio, the self-test, Gold
 Drafting timestamps and ZipEnhancer denoising, then closes by itself. Waiting for
 denoising starts ZipEnhancer automatically with Gold's configured processing choice;
-Remote processing uploads the Original audio. **Continue without waiting** is always
+Remote processing uploads the Original audio. **Continue now** is always
 available. Babel may already have claimed the task and started its clock.
 
 A failed step shows what failed, why, and what stops working. Helper then asks
 Chrome for an update: an available update offers **Update Helper** (then reload the
 page); otherwise the installed Helper and Gold versions are shown with guidance that
-a Babel change is the likely cause. **Continue to task** proceeds at the user's
+a Babel change is the likely cause. **Continue anyway** proceeds at the user's
 discretion and is remembered for that task in this tab. **Copy diagnostics** copies
 versions and check results only, never transcript or audio content. Helper automation
 failures from either page world also fail the check instead of leaving it waiting.
@@ -44,10 +44,10 @@ reposts completed timing on request; older Gold versions are reported as missing
 
 ## Transcript interface: Native, Classic or Split
 
-Open **Babel Helper Settings → Editor → Transcript interface** and choose **Native**
-(the default current Babel interface), **Classic** (the September 5 table and
-textarea layout), **Split (horizontal)** (side-by-side speaker panes), or
-**Split (vertical)** (speakers stacked top/bottom). Both Split modes use Classic
+Open **Babel Helper Settings → Editor → Layout** and choose **Babel (default)**
+(the current Babel interface), **Classic table** (the September 5 table and
+textarea layout), **Split, side by side** (Split (horizontal): side-by-side speaker panes), or
+**Split, stacked** (Split (vertical): speakers stacked top/bottom). Both Split modes use Classic
 editing controls.
 Wait for Settings to confirm that the mode is ready, finish or save pending work,
 then refresh the dashboard yourself. A mode change never switches or reloads an
@@ -186,7 +186,7 @@ the native selection. Paging and Escape restoration scroll only that viewport.
 The document, sidebar and waveforms retain their original sizing and horizontal
 scrolling; Helper does not clip or paint-contain the document or editor shells.
 
-**Disable Native Segment Click Seek** is enabled by default. It suppresses the
+**Turn off click-to-play** is enabled by default. It suppresses the
 incidental seek performed by native turn selection (`onSelect`), without changing
 native edit activation/deactivation (`onActivate`/`onDeactivate`). Explicit playback,
 timeline navigation and Alt-click word seeking remain available.
@@ -194,7 +194,7 @@ Disabling the feature restores the current native selection behavior: it seeks
 when the playhead is outside the selected turn, rather than unconditionally
 rewinding whenever its text editor is reactivated. Changes apply without reloading.
 
-**Tag Dropdown Keyboard Navigation** is enabled by default. In the native style
+**Tag menu keyboard** is enabled by default. In the native style
 tag dropdown opened by selecting words, Up/Down cycles options and Enter applies
 the highlighted tag through Babel's native editor. The selection and native undo
 are preserved; Escape, mouse selection and ordinary search input stay native.
@@ -450,7 +450,7 @@ Word timing retains Original and one latest nonzero-strength timing set for the 
 
 ## Native merge and replacement rules
 
-**Merge Across Gaps** is enabled by default. Babel currently disables merging
+**Merge across gaps** is enabled by default. Babel currently disables merging
 same-speaker neighbors when their gap exceeds two seconds, even for intermediate
 turns. Helper removes only that gap restriction in native menus and merge
 commands. First/last boundaries, speaker identity, locked segments, readonly
@@ -465,10 +465,10 @@ Ambiguous commands, foreign history, stale annotation arrays and raw setters are
 rejected. Confidence resolution is native annotation metadata inside the same
 Undo command; gap merges preserve unresolved words from either source row.
 
-Click Helper's **Chrome toolbar icon** to open **Advanced replacement**. Settings
+Click Helper's **Chrome toolbar icon** to open **Replace text**. Settings
 remain available through Chrome's extension options and the popup's **Settings**
 link. No separate in-editor button, replacement shortcut or FAR installation is
-needed. The **Replacement Rules** feature is enabled by default.
+needed. The **Replace text** feature is enabled by default.
 
 **Add rule**, **Edit**, **Delete**, enable/disable and **Up/Down** manage an ordered
 list saved in extension-local storage. Rules support literal or regex matching,
@@ -483,7 +483,7 @@ The focused native edit is committed through Babel's normal blur handler before
 mutation; pending text or an active composition cannot be overwritten.
 
 Each run uses one native annotation/history command and remains natively undoable.
-**Recover latest run** survives popup close/reopen and restores that run's original
+**Undo last run** survives popup close/reopen and restores that run's original
 text only while its affected output and transcript structure still match.
 Intervening affected edits, task changes and native Undo invalidate recovery;
 unrelated edits are preserved. Recovery is itself one undoable native command.
@@ -519,7 +519,7 @@ preview after task/audio-source changes must not edit the new task.
 
 ## е/ё spelling linter
 
-Added in **1.0.275**. **Custom Linter → Manage rules → Unnecessary ё** is enabled by default. It reports the native error **“ё written in a word without meaning changes. Use е instead.”** and highlights affected words.
+Added in **1.0.275**. **Custom linter → Rules → Unnecessary ё** is enabled by default. It reports the native error **“ё written in a word without meaning changes. Use е instead.”** and highlights affected words.
 
 Use **Alt + F** to fix the current segment or **Alt + Shift + F** to fix all segments (or your configured replacements). The fix changes non-exception `ё`/`Ё` to `е`/`Е`; it never inserts `ё`. Disabling the rule disables both its errors and its autofix. Detection alone does not rewrite text.
 
@@ -543,7 +543,7 @@ Since **1.0.276**, **Normalized stutters** requires contiguous, case-insensitive
 
 Press **Alt + Shift + A** on an editable transcription task to acknowledge current ordinary linter warnings, including offscreen segments. The action uses native history-backed callbacks and observes their commits; it does not depend on issue cards being visible in every row. Errors, signal questions, already-accepted warnings, transcript text and native selection are preserved. It does not explicitly save or submit, never toggles an accepted warning off, and stops if task, root, route, permissions or source identity changes.
 
-Change or disable the binding under **Shortcuts → Accept all linter warnings**. The action belongs to **Row Actions** and does not require Review Helper.
+Change or disable the binding under **Shortcuts → Accept all linter warnings**. The action belongs to **Segment shortcuts** and does not require Review Helper.
 
 ## Audio boundary threshold
 

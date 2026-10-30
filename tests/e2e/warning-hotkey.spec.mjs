@@ -79,7 +79,7 @@ test('warnings.acceptAll: Shortcuts replacement, clear and reset update the acti
   await options.getByRole('button', { name: 'Shortcuts', exact: true }).click();
   const shortcut = options.getByRole('group', { name: 'Accept all linter warnings', exact: true });
   await expect(shortcut.locator('kbd')).toHaveText('Alt + Shift + A');
-  await shortcut.getByRole('button', { name: 'Record replacement: Accept all linter warnings', exact: true }).click();
+  await shortcut.getByRole('button', { name: 'Record: Accept all linter warnings', exact: true }).click();
   await options.keyboard.press('Alt+Shift+KeyW');
   await expect(shortcut.locator('kbd')).toHaveText('Alt + Shift + W');
   await expect(options.locator('[data-role="status"]')).toContainText('Saved.');

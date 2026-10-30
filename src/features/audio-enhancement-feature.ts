@@ -209,7 +209,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
       try {
         const confirmed = await confirmDialog({
           title: 'Use 100% enhanced audio?',
-          message: 'Full enhancement can suppress or remove speech, making some words inaudible. We recommend 90% enhanced / 10% Original to retain speech from the original recording.',
+          message: 'Full strength can suppress or remove speech. 90% keeps more of the voice.',
           confirmLabel: 'Use 100% enhanced',
           cancelLabel: 'Cancel',
           signal: pending.controller.signal
@@ -281,7 +281,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
     const taskAvailable = Boolean(state?.taskId);
     const message = state?.message || (state?.status === 'ready'
       ? `${selectionLabel(state.strength)} audio selected`
-      : 'Original audio selected. Generate to enhance both tracks.');
+      : 'Original audio.');
     if (status.textContent !== message) status.textContent = message;
     status.classList.toggle('error', state?.status === 'error');
     const pending = taskAvailable && (generationQueued || state?.status === 'processing' || state?.status === 'switching');
@@ -296,24 +296,23 @@ export function createAudioEnhancementFeature(): FeatureModule {
       const fraction = progress && countsKnown
         ? (progress.trackIndex + progress.completedChunks / progress.totalChunks) / progress.trackCount : null;
       let stage = state?.status === 'switching' || state?.status === 'processing' && Boolean(state.model)
-        ? state?.desiredStrength === 0 ? 'Restoring original audio' : `Loading ${selectionLabel(state?.desiredStrength ?? 90).toLowerCase()} audio into native players`
+        ? state?.desiredStrength === 0 ? 'Restoring original audio…' : 'Switching audio…'
         : progress ? {
-            queued: progress.backend === 'swarm' ? 'Waiting for remote inference' : 'Queued for local GPU',
-            uploading: 'Uploading Original audio for remote inference',
-            'cache-lookup': 'Checking local pair cache',
-            'cache-hit': 'Reusing locally cached audio',
-            'loading-model': 'Loading ZipEnhancer model',
-            enhancing: 'Reducing noise',
-            encoding: 'Encoding enhanced audio',
-            transferring: 'Transferring enhanced audio'
-          }[progress.phase] : state?.status === 'idle' ? 'Waiting for both native source tracks' : message;
-      if (progress?.phase === 'enhancing' && fraction === 1) stage = 'Inference complete; encoding and native loading pending';
-      const detail = progress ? ` · Track ${progress.trackIndex + 1}/${progress.trackCount}` : '';
+            queued: 'Waiting to start…',
+            uploading: 'Uploading original audio…',
+            'cache-lookup': 'Checking saved audio…',
+            'cache-hit': 'Using saved audio…',
+            'loading-model': 'Getting ready…',
+            enhancing: 'Denoising…',
+            encoding: 'Finishing up…',
+            transferring: 'Finishing up…'
+          }[progress.phase] : state?.status === 'idle' ? 'Waiting for audio…' : message;
+      if (progress?.phase === 'enhancing' && fraction === 1) stage = 'Finishing up…';
+      const detail = progress && progress.trackCount > 1 ? ` · Track ${progress.trackIndex + 1}/${progress.trackCount}` : '';
       const counts = progress && countsKnown
-        ? ` · ${progress.completedChunks}/${progress.totalChunks} inference windows · ${((fraction ?? 0) * 100).toFixed(1)}% inference` : '';
-      const engine = progress?.backend === 'swarm' ? ' · Remote GPU'
-        : progress?.backend === 'webgpu' ? ' · WebGPU (local)' : '';
-      progressLabel.textContent = `${stage}${engine}${detail}${counts}${progress?.backendReason ? ` · ${progress.backendReason}` : ''}`;
+        ? ` ${progress.completedChunks}/${progress.totalChunks}` : '';
+      const engine = progress?.backend === 'swarm' ? ' · Remote' : '';
+      progressLabel.textContent = `${stage}${counts}${detail}${engine}`;
       // A completed inference count is not a committed native audio selection.
       if (state?.status === 'processing' && progress?.phase === 'enhancing' && fraction !== null) progressBar.value = fraction;
       else progressBar.removeAttribute('value');
@@ -333,8 +332,8 @@ export function createAudioEnhancementFeature(): FeatureModule {
     detailsButton.textContent = canGenerate && !generationQueued ? 'Generate' : pending ? '…' : 'i';
     detailsButton.disabled = !taskAvailable;
     detailsButton.setAttribute('aria-label', canGenerate
-      ? `${state?.status === 'error' ? 'Retry' : 'Generate'} enhanced audio. Remote processing uploads Original audio.`
-      : `ZipEnhancer details: ${message}`);
+      ? `${state?.status === 'error' ? 'Try denoising again' : 'Denoise audio'}. Remote processing uploads the original audio.`
+      : `Denoise status: ${message}`);
     detailsButton.classList.toggle('error', state?.status === 'error');
     positionDetails();
   }
@@ -382,18 +381,18 @@ export function createAudioEnhancementFeature(): FeatureModule {
       progress { position: absolute; left: 0; bottom: 0; width: 100%; min-width: 0; height: 2px; visibility: hidden; accent-color: var(--bui-accent-ink); }
       :host([aria-busy="true"]) progress { visibility: visible; }
       .elapsed { color: var(--bui-muted); font-variant-numeric: tabular-nums; }
-    </style><span class="audio bui-root bui-surface" role="group" aria-label="ZipEnhancer audio selection">
+    </style><span class="audio bui-root bui-surface" role="group" aria-label="Denoise audio">
       <strong class="brand">ZipEnhancer</strong>
       <span class="choice"><span>Enhanced</span>
       <input class="bui-range" type="range" data-strength min="0" max="100" step="10" value="100"
-        aria-label="Original audio mix" aria-orientation="horizontal" aria-valuetext="0% Enhanced, 100% Original">
+        aria-label="Denoised audio mix" aria-orientation="horizontal" aria-valuetext="0% Enhanced, 100% Original">
       <span>Original</span></span>
       <output class="selection" data-selection aria-label="0% Enhanced">0%</output>
       <button class="details-button bui-button" type="button" data-details-button
-        popovertarget="zipenhancer-details" aria-label="Generate enhanced audio">Generate</button>
-      <progress aria-label="Noise reduction progress" max="1"></progress>
+        popovertarget="zipenhancer-details" aria-label="Denoise audio">Generate</button>
+      <progress aria-label="Denoising progress" max="1"></progress>
     </span>
-    <div class="details bui-root bui-surface" id="zipenhancer-details" data-details popover="auto" role="dialog" aria-label="ZipEnhancer status">
+    <div class="details bui-root bui-surface" id="zipenhancer-details" data-details popover="auto" role="dialog" aria-label="Denoise status">
       <span class="status bui-status" data-status role="status" aria-live="polite">Waiting for audio…</span>
       <span class="progress-panel" data-progress-panel hidden><span class="progress-label" data-progress-label></span>
         <span class="elapsed" data-elapsed></span></span>
@@ -462,7 +461,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
     if (tracks.length !== 2 || new Set(tracks.map(track => track.trackId)).size !== 2 ||
         tracks.some(track => !track.trackId || !/^[a-f0-9]{64}$/.test(track.sourceSha256) ||
           !Number.isSafeInteger(track.frameCount) || track.frameCount <= 0 || !Number.isSafeInteger(track.sampleRate) || track.sampleRate <= 0)) {
-      post('error', { sessionId, taskId, message: 'Native source audio identity is invalid; original audio remains selected.' });
+      post('error', { sessionId, taskId, message: "Couldn't read this task's audio. Original audio still plays." });
       return;
     }
     const controller = new AbortController();
@@ -480,18 +479,18 @@ export function createAudioEnhancementFeature(): FeatureModule {
               currentSession !== sessionId || currentTask !== taskId) return;
           if (event.progress !== undefined && (!isAudioEnhancementProgress(event.progress) ||
               event.progress.trackCount !== tracks.length || tracks[event.progress.trackIndex]?.trackId !== event.progress.trackId)) {
-            post('error', { sessionId, taskId, message: 'Gold Drafting progress does not match the native source tracks.' });
+            post('error', { sessionId, taskId, message: "Couldn't denoise this task. Original audio still plays." });
             controller.abort();
             return;
           }
           post('progress', {
             sessionId, taskId, progress: event.progress,
-            message: event.message || (event.progress?.backend === 'swarm' ? 'Enhancing both tracks on a remote GPU…' : 'Preparing ZipEnhancer…')
+            message: event.message || 'Denoising…'
           });
         }
       });
       if (!active || controller.signal.aborted || currentSession !== sessionId || currentTask !== taskId) return;
-      if (!result?.ok) throw new Error(result?.message || result?.reason || 'Gold Drafting is unavailable. Enable it to request audio enhancement.');
+      if (!result?.ok) throw new Error(result?.message || result?.reason || 'Denoising needs Gold Drafting. Install or enable it, then reload.');
       const completed = await stream.finish(result, taskId);
       if (!active || controller.signal.aborted || currentSession !== sessionId || currentTask !== taskId) return;
       post('install', { sessionId, taskId, model: result.model, variantKey: completed.variantKey, tracks: completed.tracks,
@@ -499,7 +498,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
         completed.tracks.map(track => track.bytes));
     } catch (error) {
       if (active && !controller.signal.aborted && currentSession === sessionId && currentTask === taskId) {
-        post('error', { sessionId, taskId, message: error instanceof Error ? error.message : String(error) });
+        post('error', { sessionId, taskId, message: `Couldn't denoise this task. ${error instanceof Error ? error.message : String(error)}` });
       }
     } finally {
       stream.dispose();
@@ -544,7 +543,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
         typeof data.sessionId === 'string' && typeof data.taskId === 'string') {
       const tracks: unknown[] = data.tracks;
       if (!tracks.every(isEnhancementSourceTrack)) {
-        post('error', { sessionId: data.sessionId, taskId: data.taskId, message: 'Native source audio identity is invalid.' });
+        post('error', { sessionId: data.sessionId, taskId: data.taskId, message: "Couldn't read this task's audio. Original audio still plays." });
         return;
       }
       void dispatch(data.sessionId, data.taskId, tracks);
@@ -576,7 +575,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
       injection = promise;
       const chromeApi = (window as HelperChromeWindow).chrome;
       try {
-        if (typeof chromeApi?.runtime?.getURL !== 'function') throw new Error('Helper cannot load the native audio bridge.');
+        if (typeof chromeApi?.runtime?.getURL !== 'function') throw new Error("Denoising couldn't start. Reload the page.");
         const script = document.createElement('script');
         injectionScript = script;
         cancelInjection = () => { script.remove(); injectionScript = null; resolve(); };
@@ -584,7 +583,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
         script.setAttribute('data-audio-worker-url', chromeApi.runtime.getURL(WORKER_PATH));
         script.async = false;
         script.onload = () => { script.remove(); injectionScript = null; cancelInjection = null; resolve(); };
-        script.onerror = () => { script.remove(); injectionScript = null; cancelInjection = null; reject(new Error('Native audio enhancement bridge failed to load.')); };
+        script.onerror = () => { script.remove(); injectionScript = null; cancelInjection = null; reject(new Error("Denoising couldn't start. Reload the page.")); };
         (document.documentElement || document.head).appendChild(script);
       } catch (error) { reject(error); }
     }

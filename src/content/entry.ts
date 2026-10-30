@@ -68,5 +68,5 @@ async function boot() {
 
 void boot().catch(error => {
   console.error('[Babel Helper] Startup stopped:', error);
-  showNativeAutomationFailure('Helper startup', error instanceof Error ? error.message : String(error));
+  showNativeAutomationFailure('Helper', error instanceof Error ? error.message : String(error));
 });

@@ -20,7 +20,7 @@ function action(id: string, label: string, code: string, modifiers: Partial<Shor
 }
 export const SHORTCUT_ACTIONS = [
   action('appearance.toggle', 'Toggle Website Appearance', 'KeyP', { altKey: true, shiftKey: true }),
-  action('focus.toggle', 'Toggle editor focus workflow', 'Escape', { key: 'Escape', ignoreModifiers: MODIFIERS }),
+  action('focus.toggle', 'Pause and leave editor', 'Escape', { key: 'Escape', ignoreModifiers: MODIFIERS }),
   action('ghost.lane', 'Switch ghost cursor lane', 'Tab'),
   action('row.delete', 'Delete current segment', 'KeyD'),
   action('row.mergePrevious', 'Merge with previous segment', 'ArrowUp', { key: 'ArrowUp', altKey: true, shiftKey: true }),

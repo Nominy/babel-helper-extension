@@ -531,7 +531,7 @@ test('navigation during replacement or rollback leaves the new task untouched', 
       const result = await replacement;
       assert.equal(result.ok, false);
       assert.equal(result.reason, 'stale-task');
-      assert.match(result.message, /rollback stopped/i);
+      assert.match(result.message, /task changed midway/);
       assert.doesNotMatch(result.message, /Original transcript restored/);
       const finalRows = helper.rows.map(rowSummary);
       assert.deepEqual(finalRows, newTaskRows, 'the new task is untouched');
@@ -552,7 +552,7 @@ test('a task change before the first mutation reports stale-task without touchin
 
   const result = await replacement;
   assert.equal(result.reason, 'stale-task');
-  assert.match(result.message, /No transcript changes were made/);
+  assert.match(result.message, /Nothing was changed/);
   assert.deepEqual(helper.mutations, []);
 });
 
@@ -784,7 +784,7 @@ test('rollback refuses an intervening native user edit instead of undoing it', a
   };
   const result = await runtime.replaceTranscriptSegmentation(helper, request(requestedRows, helper));
   assert.equal(result.ok, false);
-  assert.match(result.message, /Rollback incomplete/);
+  assert.match(result.message, /Couldn’t fully restore/);
   assert.deepEqual(helper.rows.map(rowSummary), [['user-row', 'Do not undo']]);
   assert.deepEqual(helper.mutations.filter(([kind]) => kind === 'undo'), []);
 });
@@ -805,7 +805,7 @@ test('rollback rejects a same-depth Undo and manual-edit fork without touching t
   const result = await runtime.replaceTranscriptSegmentation(helper, request(requestedRows, helper));
   assert.equal(result.ok, false);
   assert.equal(helper.history.length, depthAtFailure, 'depth alone cannot distinguish the user command');
-  assert.match(result.message, /Rollback incomplete/);
+  assert.match(result.message, /Couldn’t fully restore/);
   assert.deepEqual(helper.rows.map(rowSummary), [['original-1', 'Manual edit after native Undo']]);
   assert.deepEqual(helper.mutations.filter(([kind]) => kind === 'undo'), []);
 });
@@ -829,7 +829,7 @@ test('missing history identity refuses replacement and depth-only rollback recei
   };
   const result = await runtime.replaceTranscriptSegmentation(missingReceipt, request(requestedRows, missingReceipt));
   assert.equal(result.ok, false);
-  assert.match(result.message, /Rollback incomplete/);
+  assert.match(result.message, /Couldn’t fully restore/);
   assert.deepEqual(missingReceipt.mutations.filter(([kind]) => kind === 'undo'), []);
 });
 
@@ -883,7 +883,7 @@ test('batch receipt tampering never authorizes undo of an unowned command', asyn
       };
       const result = await runtime.replaceTranscriptSegmentation(helper, request(requestedRows, helper));
       assert.equal(result.ok, false);
-      assert.match(result.message, /Rollback incomplete/);
+      assert.match(result.message, /Couldn’t fully restore/);
       assert.deepEqual(helper.mutations.filter(([kind]) => kind === 'undo'), []);
     });
   }

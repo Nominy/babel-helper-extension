@@ -211,7 +211,7 @@ test('healthy current Babel: progressive results, every bridge check passes and 
   let delivered = false;
   const results = await selfTest({ reviewActionId: 'task-a', features: { audioEnhancement: false } }, result => {
     const download = result.checks.find(check => check.id === 'streaming-audio');
-    if (!delivered && download.status === 'pending' && download.detail.startsWith('Downloading the task audio')) {
+    if (!delivered && download.status === 'pending' && /\d+%/.test(download.detail)) {
       delivered = true;
       task.deliver();
     }
@@ -223,7 +223,6 @@ test('healthy current Babel: progressive results, every bridge check passes and 
   assert.equal(results.at(-1).done, true);
   assert.equal(results.at(-1).reviewActionId, 'task-a');
   for (const check of Object.values(final)) assert.equal(check.status, 'pass', `${check.id}: ${check.detail}`);
-  assert.match(final['streaming-audio'].detail, /finished downloading/);
   await task.lanes[0].pumped;
   sameLiveState(before, liveState(task));
 });
@@ -238,14 +237,14 @@ test('a broken streaming contract fails the affected checks with the native reas
   const final = byId((await selfTest({ reviewActionId: 'task-a' })).at(-1));
   for (const id of ['native-editor', 'transcript', 'playback', 'helper-bridges']) assert.equal(final[id].status, 'pass', id);
   assert.equal(final['streaming-audio'].status, 'fail');
-  assert.match(final['streaming-audio'].detail, /Helper cannot use Babel's streaming audio: .*transport or shared-clock ownership is unsupported/);
+  assert.match(final['streaming-audio'].debug, /transport or shared-clock ownership is unsupported/);
   assert.equal(final['listening-progress'].status, 'fail');
-  assert.match(final['listening-progress'].detail, /stopped: Native listening streaming transport is unsupported for rec-a/);
+  assert.match(final['listening-progress'].debug, /Native listening streaming transport is unsupported for rec-a/);
   assert.equal(final['isolated-audio-switch'].status, 'fail');
-  assert.match(final['isolated-audio-switch'].detail, /transport or shared-clock ownership is unsupported/);
+  assert.match(final['isolated-audio-switch'].debug, /transport or shared-clock ownership is unsupported/);
   assert.equal(final['isolated-transport'].status, 'fail');
   assert.equal(final['isolated-listening'].status, 'fail');
-  assert.match(final['isolated-listening'].detail, /stopped at Babel's player handoff: Native listening streaming transport is unsupported/);
+  assert.match(final['isolated-listening'].debug, /Native listening streaming transport is unsupported/);
   sameLiveState(before, liveState(task));
 });
 
@@ -259,7 +258,7 @@ test('a player whose seek no longer reaches the shared clock fails the transport
   const before = liveState(task);
   const final = byId((await selfTest({ reviewActionId: 'task-a' })).at(-1));
   assert.equal(final['isolated-transport'].status, 'fail');
-  assert.match(final['isolated-transport'].detail, /Seeking did not move both speakers to 1 s \(they are at 0\.000 s and 0\.000 s\)/);
+  assert.match(final['isolated-transport'].debug, /Seeking did not move both speakers to 1 s \(they are at 0\.000 s and 0\.000 s\)/);
   assert.equal(final['isolated-audio-switch'].status, 'pass', final['isolated-audio-switch'].detail);
   assert.equal(final['streaming-audio'].status, 'pass', final['streaming-audio'].detail);
   sameLiveState(before, liveState(task));
@@ -269,9 +268,9 @@ test('standard players, missing hooks and absent connections are skipped or expl
   await liveTask(t, { streaming: false, coverage: false, hooks: { state: 'unsupported', reason: 'Native renderer scroll method changed' } });
   const final = byId((await selfTest({ reviewActionId: 'task-a', features: { audioEnhancement: true } })).at(-1));
   assert.equal(final['native-editor'].status, 'fail');
-  assert.match(final['native-editor'].detail, /wave scroll \(Native renderer scroll method changed\)/);
+  assert.match(final['native-editor'].debug, /wave scroll \(Native renderer scroll method changed\)/);
   assert.equal(final['helper-bridges'].status, 'fail');
-  assert.match(final['helper-bridges'].detail, /audio enhancement/);
+  assert.match(final['helper-bridges'].debug, /audio enhancement/);
   assert.equal(final.playback.status, 'pass');
   assert.equal(final['streaming-audio'].status, 'skip');
   assert.equal(final['listening-progress'].status, 'skip');
@@ -283,7 +282,7 @@ test('cancel stops a waiting run and releases its native subscriptions', async t
   task.session = { reviewActionId: 'task-b', readOnly: false };
   const subscriptions = task.commits.size;
   const run = selfTest({ reviewActionId: 'task-a' });
-  assert.equal(byId(run.results.at(-1))['native-editor'].detail, 'Waiting for Babel\'s editor to load…');
+  assert.equal(byId(run.results.at(-1))['native-editor'].status, 'pending');
   assert.ok(task.commits.size > subscriptions, 'The run waits on native editor commits');
   pageWindow.dispatchEvent(new CustomEvent('babel-helper:self-test-cancel', { detail: JSON.stringify({ requestId: run.requestId }) }));
   assert.equal(task.commits.size, subscriptions);

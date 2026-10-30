@@ -28,7 +28,7 @@ async function addRule(popup, find, replacement, wholeWord = false) {
   await popup.getByRole('button', { name: 'Add rule', exact: true }).click();
   await popup.getByRole('textbox', { name: 'Find', exact: true }).fill(find);
   await popup.getByRole('textbox', { name: 'Replace with', exact: true }).fill(replacement);
-  await popup.getByRole('checkbox', { name: 'Unicode whole-word', exact: true }).setChecked(wholeWord);
+  await popup.getByRole('checkbox', { name: 'Whole word', exact: true }).setChecked(wholeWord);
   await popup.getByRole('button', { name: 'Save rule', exact: true }).click();
   await expect(popup.locator('#rule-editor')).toBeHidden();
 }
@@ -77,12 +77,12 @@ test(featureScenarios.nativeFindReplace[0], async ({ page, context, babel }, tes
   await popup.close();
 
   popup = await openPopup(context, page, controller, id);
-  await expect(popup.getByRole('button', { name: 'Recover latest run', exact: true })).toBeEnabled();
-  await popup.getByRole('button', { name: 'Recover latest run', exact: true }).click();
+  await expect(popup.getByRole('button', { name: 'Undo last run', exact: true })).toBeEnabled();
+  await popup.getByRole('button', { name: 'Undo last run', exact: true }).click();
   await expect(popup.locator('#result')).toContainText('2 segments restored');
   const beforeTexts = initial.map((turn, index) => index === 0 ? typed : turn.content);
   await expect.poll(texts).toEqual(beforeTexts);
-  await expect(popup.getByRole('button', { name: 'Recover latest run', exact: true })).toBeDisabled();
+  await expect(popup.getByRole('button', { name: 'Undo last run', exact: true })).toBeDisabled();
   await controller.close();
   const optionsOpened = context.waitForEvent('page');
   await popup.getByRole('link', { name: 'Settings', exact: true }).click();

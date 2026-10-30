@@ -100,11 +100,11 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
         return result;
       }
       api.progress.updateLongTaskProgress({
-        label: 'Transcribing current segment',
+        label: 'Transcribing segment…',
         current: 100,
         total: 100,
         percent: 100,
-        detail: 'Applied free L0 transcription'
+        detail: 'Done'
       });
       return result;
     } finally {

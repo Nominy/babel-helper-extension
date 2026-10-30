@@ -32,8 +32,7 @@ const APPLY_UPDATE_MESSAGE = 'babel-helper:apply-update';
 export const STARTUP_GATE_CONTINUED_PREFIX = 'babel-helper:startup-gate:continued:';
 /** Bridge checks that finish only once Babel's players have their audio. */
 const AUDIO_CHECK_IDS = ['playback', 'streaming-audio'];
-const GOLD_MISSING = 'Gold Drafting did not report itself on this page: it is not installed, is turned off, ' +
-  'or is older than version 0.3.10.';
+const GOLD_MISSING = 'Gold Drafting isn’t running. Install or turn on Gold Drafting 0.3.10 or newer.';
 
 export type SelfTestCheckStatus = 'pending' | 'pass' | 'fail' | 'skip';
 export interface SelfTestCheck {
@@ -42,6 +41,8 @@ export interface SelfTestCheck {
   status: SelfTestCheckStatus;
   detail: string;
   impact: string;
+  /** Technical detail for copied diagnostics only. */
+  debug?: string;
 }
 export interface SelfTestResult {
   requestId: string;
@@ -172,54 +173,46 @@ function step(
   return { id, title, status, detail, impact, progress };
 }
 
-function automationStopped(run: GateRun): string {
-  return run.automationFailures.map(failure => `${failure.feature}: ${failure.reason}`).join('; ');
-}
-
 function babelStep(signals: StartupGateSignals, run: GateRun, settings: GateSettings): StartupStep {
-  const title = 'Babel task & audio';
+  const title = 'Task and audio';
   const session = signals.session;
+  const off = 'Helper stays off for this task.';
   if (session?.status === 'error') {
-    return step('babel', title, 'fail',
-      `Helper could not read Babel's task: ${session.error || 'Babel reported no details.'}`,
-      'Helper features stay off for this task.');
+    return step('babel', title, 'fail', 'Helper couldn’t read this task.', off);
   }
-  const stopped = run.automationFailures.length ? automationStopped(run) : '';
+  const stopped = run.automationFailures.length > 0;
   if (session?.status !== 'ready') {
     return stopped
-      ? step('babel', title, 'fail', `Helper stopped before Babel's task finished loading (${stopped}).`,
-        'Helper features stay off for this task.')
-      : step('babel', title, 'running', 'Waiting for Babel to load the task…');
+      ? step('babel', title, 'fail', 'Helper stopped before the task loaded.', off)
+      : step('babel', title, 'running', 'Loading the task…');
   }
   const selfTest = run.selfTest;
   if (settings.startupCheck.selfTest && !selfTest) {
     return stopped
-      ? step('babel', title, 'fail', `Helper did not attach to the task because its automation stopped (${stopped}).`,
-        'Helper features stay off for this task.')
-      : step('babel', title, 'running', 'Task loaded. Waiting for Helper to attach to the task…');
+      ? step('babel', title, 'fail', 'Helper couldn’t connect to the task.', off)
+      : step('babel', title, 'running', 'Connecting to the task…');
   }
   if (settings.startupCheck.selfTest && selfTest && !selfTest.error && !selfTest.result?.done) {
     const audio = (selfTest.result?.checks ?? []).filter(check => AUDIO_CHECK_IDS.includes(check.id));
     if (!audio.length || audio.some(check => check.status === 'pending')) {
-      return step('babel', title, 'running', 'Task loaded. Waiting for Babel audio…');
+      return step('babel', title, 'running', 'Loading audio…');
     }
   }
   return step('babel', title, 'pass', settings.startupCheck.selfTest ? 'Task and audio loaded.' : 'Task loaded.');
 }
 
 function selfTestStep(run: GateRun, settings: GateSettings): StartupStep {
-  const title = 'Self-test';
-  if (!settings.startupCheck.selfTest) return step('self-test', title, 'skip', 'Turned off in Helper settings.');
+  const title = 'Self-check';
+  if (!settings.startupCheck.selfTest) return step('self-test', title, 'skip', 'Off in settings.');
+  const impact = 'Editing, playback and shortcuts may not work.';
   const selfTest = run.selfTest;
   if (!selfTest) {
     return run.automationFailures.length
-      ? step('self-test', title, 'fail', `The self-test needs Helper attached to the task, but Helper stopped (${automationStopped(run)}).`,
-        'Helper could not verify its editing, playback and listening integrations.')
-      : step('self-test', title, 'waiting', 'Starts once Helper has attached to the task.');
+      ? step('self-test', title, 'fail', 'Couldn’t run because Helper stopped.', impact)
+      : step('self-test', title, 'waiting', 'Waiting for the task…');
   }
   if (selfTest.error) {
-    return step('self-test', title, 'fail', `Helper's self-test could not run: ${selfTest.error}`,
-      'Helper could not verify its editing, playback and listening integrations.');
+    return step('self-test', title, 'fail', 'Couldn’t run the self-check.', impact);
   }
   const result = selfTest.result;
   if (!result) return step('self-test', title, 'running', 'Starting…');
@@ -234,78 +227,79 @@ function selfTestStep(run: GateRun, settings: GateSettings): StartupStep {
   if (failed) return step('self-test', title, 'fail', `${failed} of ${total} checks failed.`, '', { completed: total, total });
   const skipped = result.checks.filter(check => check.status === 'skip').length;
   return step('self-test', title, 'pass',
-    `${total - skipped} checks passed${skipped ? `, ${skipped} not applicable` : ''}.`, '', { completed: total, total });
+    `${total - skipped} checks passed${skipped ? `, ${skipped} skipped` : ''}.`, '', { completed: total, total });
 }
 
 function timestampsStep(signals: StartupGateSignals, run: GateRun, settings: GateSettings): StartupStep {
   const title = 'Timestamps';
-  if (!settings.startupCheck.waitForTimestamps) return step('timestamps', title, 'skip', 'Not waiting for timestamps (Helper settings).');
-  const impact = 'Timestamp-based Helper features (word-timed cursor, smart split) are unavailable for this task.';
+  if (!settings.startupCheck.waitForTimestamps) return step('timestamps', title, 'skip', 'Not waiting (settings).');
+  const impact = 'Word cursor and smart split won’t work.';
   if (!signals.goldVersion) {
     return signals.documentComplete
-      ? step('timestamps', title, 'fail', `Gold Drafting creates word timestamps. ${GOLD_MISSING}`, impact)
+      ? step('timestamps', title, 'fail', GOLD_MISSING, impact)
       : step('timestamps', title, 'waiting', 'Waiting for Gold Drafting…');
   }
   const timing = signals.timing;
   if (!run.reviewActionId || !timing || timing.reviewActionId !== run.reviewActionId) {
-    return step('timestamps', title, 'waiting', 'Waiting for Gold Drafting to start timestamps…');
+    return step('timestamps', title, 'waiting', 'Waiting for Gold Drafting…');
   }
   switch (timing.status) {
     case 'preparing':
-      return step('timestamps', title, 'running', 'Gold Drafting is preparing the task audio…');
+      return step('timestamps', title, 'running', 'Preparing audio…');
     case 'queued':
       return step('timestamps', title, 'running', timing.position === undefined
-        ? 'Waiting in Gold Drafting\'s queue…'
-        : `Waiting in Gold Drafting's queue (position ${timing.position}).`);
+        ? 'In line…'
+        : `In line (${timing.position} ahead).`);
     case 'retrying':
-      return step('timestamps', title, 'running', 'Gold Drafting is retrying timestamp creation…');
+      return step('timestamps', title, 'running', 'Trying again…');
     case 'running': {
       const progress = timing.progress;
-      const lane = progress?.lane ? ` · ${progress.lane}` : '';
       const counts = progress && progress.completed !== undefined && progress.total ? { completed: progress.completed, total: progress.total } : null;
-      return step('timestamps', title, 'running', `Creating timestamps${progress ? `: ${progress.phase}${lane}` : '…'}`, '', counts);
+      return step('timestamps', title, 'running', counts ? `Creating timestamps… ${counts.completed}/${counts.total}` : 'Creating timestamps…', '', counts);
     }
     case 'available':
       return step('timestamps', title, 'pass', 'Timestamps ready.');
     case 'unavailable':
-      return step('timestamps', title, 'fail', timing.error || 'Gold Drafting reported timestamps as unavailable.', impact);
+      return step('timestamps', title, 'fail', 'Couldn’t create timestamps.', impact);
   }
 }
 
 const AUDIO_PHASE_LABELS: Record<string, string> = {
-  queued: 'Queued', uploading: 'Uploading Original audio', 'cache-lookup': 'Checking cache', 'cache-hit': 'Using cached result',
-  'loading-model': 'Loading model', enhancing: 'Denoising', encoding: 'Encoding', transferring: 'Transferring'
+  queued: 'In line', uploading: 'Uploading audio', 'cache-lookup': 'Checking for saved result', 'cache-hit': 'Using saved result',
+  'loading-model': 'Starting up', enhancing: 'Denoising', encoding: 'Finishing', transferring: 'Downloading'
 };
 
 function denoisingStep(signals: StartupGateSignals, run: GateRun, settings: GateSettings): StartupStep {
   const title = 'Denoising';
-  if (!settings.startupCheck.waitForDenoising) return step('denoising', title, 'skip', 'Not waiting for denoising (Helper settings).');
-  if (!settings.features.audioEnhancement) return step('denoising', title, 'skip', 'ZipEnhancer is turned off in Helper features.');
-  const impact = 'Denoised audio is unavailable; Babel keeps playing Original audio.';
+  if (!settings.startupCheck.waitForDenoising) return step('denoising', title, 'skip', 'Not waiting (settings).');
+  if (!settings.features.audioEnhancement) return step('denoising', title, 'skip', 'Off in settings.');
+  const impact = 'Original audio still plays.';
   if (!signals.goldVersion) {
     return signals.documentComplete
-      ? step('denoising', title, 'fail', `ZipEnhancer runs through Gold Drafting. ${GOLD_MISSING}`, impact)
+      ? step('denoising', title, 'fail', GOLD_MISSING, impact)
       : step('denoising', title, 'waiting', 'Waiting for Gold Drafting…');
   }
   const audio = signals.audio;
   if (!run.reviewActionId || !audio || audio.taskId !== run.reviewActionId) {
-    return step('denoising', title, 'waiting', 'Waiting for Babel audio…');
+    return step('denoising', title, 'waiting', 'Waiting for audio…');
   }
   if (audio.status === 'error') {
-    return step('denoising', title, 'fail', audio.message || 'ZipEnhancer stopped without reporting a reason.', impact);
+    return step('denoising', title, 'fail', 'Couldn’t denoise this task.', impact);
   }
   if (audio.status === 'ready' && audio.strength === audio.desiredStrength && audio.desiredStrength > 0) {
-    return step('denoising', title, 'pass', `Denoised audio selected (${audio.strength}% Enhanced).`);
+    return step('denoising', title, 'pass', `Denoised audio on (${audio.strength}%).`);
   }
-  if (audio.status === 'idle') return step('denoising', title, 'running', 'Starting ZipEnhancer…');
+  if (audio.status === 'idle') return step('denoising', title, 'running', 'Starting…');
   if (audio.status === 'switching') return step('denoising', title, 'running', 'Switching to denoised audio…');
   const progress = audio.progress;
   if (audio.status === 'processing' && progress) {
-    const label = `${AUDIO_PHASE_LABELS[progress.phase] ?? progress.phase} · track ${progress.trackIndex + 1} of ${progress.trackCount}`;
+    const phase = AUDIO_PHASE_LABELS[progress.phase] ?? 'Working';
+    const tracks = progress.trackCount > 1 ? ` · track ${progress.trackIndex + 1} of ${progress.trackCount}` : '';
+    const label = progress.totalChunks > 0 ? `${phase}… ${progress.completedChunks}/${progress.totalChunks}${tracks}` : `${phase}…${tracks}`;
     return step('denoising', title, 'running', label, '',
       progress.totalChunks > 0 ? { completed: progress.completedChunks, total: progress.totalChunks } : null);
   }
-  return step('denoising', title, 'running', audio.message || 'Preparing denoised audio…');
+  return step('denoising', title, 'running', 'Preparing denoised audio…');
 }
 
 function buildModel(signals: StartupGateSignals, run: GateRun, settings: GateSettings, helperVersion: string): StartupGateModel {
@@ -315,10 +309,9 @@ function buildModel(signals: StartupGateSignals, run: GateRun, settings: GateSet
     timestampsStep(signals, run, settings),
     denoisingStep(signals, run, settings)
   ];
-  const failures: StartupFailure[] = run.automationFailures.map(failure => ({
-    id: 'helper-runtime', title: failure.feature, detail: failure.reason,
-    impact: `Helper's ${failure.feature} automation is stopped on this page; it stays off until the page is reloaded.`
-  }));
+  // Several internal failures can share one plain title; the user sees it once.
+  const failures: StartupFailure[] = [...new Map(run.automationFailures.map(failure => [failure.title, failure])).values()]
+    .map(failure => ({ id: 'helper-runtime', title: failure.title, detail: failure.advice, impact: '' }));
   for (const item of steps) {
     if (item.status !== 'fail') continue;
     if (item.id === 'self-test' && run.selfTest?.result) {
@@ -359,11 +352,14 @@ function buildDiagnostics(signals: StartupGateSignals, run: GateRun, settings: G
       id: 'gold-drafting', title: 'Gold Drafting',
       status: signals.goldVersion ? 'pass' : signals.documentComplete ? 'fail' : 'pending',
       detail: signals.goldVersion ? `Gold Drafting ${signals.goldVersion} is active.` : signals.documentComplete ? GOLD_MISSING : 'Waiting for Gold Drafting.',
-      impact: signals.goldVersion ? '' : 'Word timestamps and ZipEnhancer are unavailable.'
+      impact: signals.goldVersion ? '' : 'Timestamps and denoising won’t work.'
     },
     ...model.steps.filter(item => item.id === 'timestamps' || item.id === 'denoising')
       .map(item => ({ id: item.id, title: item.title, status: item.status === 'waiting' || item.status === 'running' ? 'pending' : item.status,
-        detail: item.detail, impact: item.impact }))
+        detail: item.id === 'timestamps' && item.status === 'fail' && signals.timing?.error
+          ? `${item.detail} ${signals.timing.error}`
+          : item.id === 'denoising' && item.status === 'fail' && signals.audio?.message ? `${item.detail} ${signals.audio.message}` : item.detail,
+        impact: item.impact }))
   ];
   const timing = signals.timing?.reviewActionId === run.reviewActionId ? signals.timing : null;
   const audio = signals.audio?.taskId === run.reviewActionId ? signals.audio : null;
@@ -375,8 +371,10 @@ function buildDiagnostics(signals: StartupGateSignals, run: GateRun, settings: G
     userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
     settings: { startupCheck: settings.startupCheck, audioEnhancement: settings.features.audioEnhancement },
     session: signals.session && { status: signals.session.status, readOnly: signals.session.readOnly, error: signals.session.error },
+    automationFailures: run.automationFailures,
     steps: model.steps.map(({ id, status, detail }) => ({ id, status, detail })),
-    checks: [...gate, ...model.failures.filter(failure => failure.id === 'helper-runtime').map(failure => ({ ...failure, status: 'fail' })),
+    checks: [...gate, ...run.automationFailures.map(failure => ({ id: 'helper-runtime', title: failure.feature, status: 'fail',
+      detail: failure.reason, impact: failure.title })),
       ...(run.selfTest?.result?.checks ?? [])],
     selfTestError: run.selfTest?.error || null,
     timing: timing && { status: timing.status, mode: timing.mode, revision: timing.revision, position: timing.position,
@@ -577,7 +575,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     const diagnostics = buildDiagnostics(signals, target, settings, buildModel(signals, target, settings, deps.helperVersion));
     void deps.copyText(JSON.stringify(diagnostics, null, 2)).then(
       () => { target.copyStatus = 'Diagnostics copied.'; },
-      (error: unknown) => { target.copyStatus = `Could not copy diagnostics: ${errorMessage(error)}`; }
+      () => { target.copyStatus = 'Couldn’t copy. Try again.'; }
     ).then(() => {
       if (run === target) schedule();
     });
@@ -642,10 +640,10 @@ function parseSelfTestResult(raw: unknown): SelfTestResult | null {
   const checks: SelfTestCheck[] = [];
   for (const item of rawChecks as unknown[]) {
     if (!item || typeof item !== 'object') return null;
-    const { id, title, status, detail, impact } = item as Record<string, unknown>;
+    const { id, title, status, detail, impact, debug } = item as Record<string, unknown>;
     if (typeof id !== 'string' || typeof title !== 'string' || typeof detail !== 'string' || typeof impact !== 'string' ||
         (status !== 'pending' && status !== 'pass' && status !== 'fail' && status !== 'skip')) return null;
-    checks.push({ id, title, status, detail, impact });
+    checks.push(typeof debug === 'string' ? { id, title, status, detail, impact, debug } : { id, title, status, detail, impact });
   }
   return { requestId, reviewActionId, done, checks };
 }

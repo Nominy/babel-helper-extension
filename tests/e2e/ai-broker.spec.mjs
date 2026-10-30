@@ -398,7 +398,7 @@ test('timing timeout reaches real broker redistribution without changing words o
   await page.keyboard.press('Home');
   await page.locator(TEXT).first().click();
   await page.keyboard.press('Alt+Shift+KeyS');
-  await expect(page.locator(PROGRESS)).toContainText('Waiting for background word timing (0s)');
+  await expect(page.locator(PROGRESS)).toContainText('Waiting for timestamps… 0s');
   const mediaBefore = await page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks.map((track) => track.currentTime));
   await withHelperTimeoutClock(context, page, babel.extensionIds.helper, async () => {
     await expect.poll(async () => (await calls(babel, REDISTRIBUTE)).length, { timeout: 30000 }).toBe(1);
@@ -444,7 +444,7 @@ test('Nano audio review consumes actual local inference through the selected Hel
   await observeNano(page);
   await page.locator(TEXT).first().click();
   await page.keyboard.press('Alt+Shift+KeyS');
-  await expect(page.locator(PROGRESS)).toContainText('Waiting for background word timing (0s)');
+  await expect(page.locator(PROGRESS)).toContainText('Waiting for timestamps… 0s');
   await withHelperTimeoutClock(context, page, babel.extensionIds.helper, async () => {
     await expect.poll(() => page.evaluate(() => window.__helperE2ENano.reviews.length), { timeout: 30000 }).toBeGreaterThan(0);
   });

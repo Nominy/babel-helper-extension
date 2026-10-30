@@ -268,13 +268,13 @@ export const CUSTOM_LINTER_RULE_SETTINGS: CustomLinterRuleSetting[] = [
   {
     id: 'unnecessary-yo',
     label: 'Unnecessary ё',
-    description: 'Reports unnecessary ё and fixes it to е, preserving capitalized words and dictionary exceptions.',
+    description: 'Changes ё to е when it doesn\'t change the meaning.',
     enabledByDefault: true
   },
   {
     id: 'normalized-stutters',
     label: 'Normalized stutters',
-    description: 'Warns when stutter fragments do not match the beginning of the following word.',
+    description: 'Warns when a stutter doesn\'t match the start of the next word.',
     enabledByDefault: true
   },
   {

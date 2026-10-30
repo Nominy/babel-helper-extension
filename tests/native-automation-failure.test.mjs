@@ -9,7 +9,7 @@ const bundle = await build({
     build.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export const themeRoot = element => { element.dataset.theme = "white"; }; export const applyComponent = (element, name) => { element.dataset.component = name; };' }));
   } }]
 });
-const { showNativeAutomationFailure } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
+const { showNativeAutomationFailure, parseNativeAutomationFailure } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
 
 test('native failure is accessible, deduplicated and actionable, with feature-scoped dismissal', t => {
   const saved = new Map(['window', 'document'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -54,7 +54,7 @@ test('native failure is accessible, deduplicated and actionable, with feature-sc
   assert.equal(body.children.length, 1);
   const failure = body.children[0];
   assert.equal(failure.getAttribute('role'), 'alert');
-  assert.match(failure.textContent, /unsupported FiberRoot descriptor/);
+  assert.match(failure.textContent, /Playback/);
   const reload = action(failure, /reload/i);
   assert.ok(reload, 'the alert exposes an accessible reload action');
   reload.dispatchEvent(new Event('click'));
@@ -69,9 +69,23 @@ test('native failure is accessible, deduplicated and actionable, with feature-sc
   showNativeAutomationFailure('History', 'unsupported history hook');
   assert.equal(body.children.length, 1, 'dismissal does not suppress other feature notices');
   assert.equal(body.children[0].getAttribute('role'), 'alert');
-  assert.match(body.children[0].textContent, /unsupported history hook/);
+  assert.match(body.children[0].textContent, /History/);
   assert.deepEqual(published.map(item => item.feature), ['Playback', 'Playback', 'Playback', 'History'],
     'every report, including deduplicated and dismissed ones, reaches the other extension world');
-  assert.deepEqual(JSON.parse(body.children[0].getAttribute('data-babel-helper-automation-failure')),
-    { feature: 'History', reason: 'unsupported history hook' });
+  const payload = JSON.parse(body.children[0].getAttribute('data-babel-helper-automation-failure'));
+  assert.deepEqual({ feature: payload.feature, reason: payload.reason }, { feature: 'History', reason: 'unsupported history hook' });
+  assert.ok(body.children[0].textContent.includes(payload.title) && body.children[0].textContent.includes(payload.advice),
+    'the payload carries the same title and advice the toast shows');
+  showNativeAutomationFailure('Classic classic transcript', 'x', { title: 'Classic editor stopped working.', advice: 'Reload.' });
+  assert.deepEqual(published.at(-1), { feature: 'Classic classic transcript', reason: 'x', title: 'Classic editor stopped working.', advice: 'Reload.' });
+  assert.equal(body.children.at(-1).textContent.includes('Classic classic transcript'), false, 'internal names never reach the toast');
+});
+
+test('parse accepts payloads without a title or advice', () => {
+  const parsed = parseNativeAutomationFailure(JSON.stringify({ feature: 'Playback', reason: 'old' }));
+  assert.equal(parsed.feature, 'Playback');
+  assert.equal(parsed.reason, 'old');
+  assert.equal(typeof parsed.title, 'string');
+  assert.ok(parsed.title.length > 0 && parsed.advice.length > 0);
+  assert.equal(parseNativeAutomationFailure(JSON.stringify({ feature: 'Playback' })), null);
 });

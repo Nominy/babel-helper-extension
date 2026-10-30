@@ -412,7 +412,7 @@ export async function replaceTranscriptSegmentation(
   if (!hasReplacementCapabilities(helperValue)) {
     return response(request.requestId, false, {
       reason: 'service-unavailable',
-      message: 'Babel transcript editing services are not ready.'
+      message: 'Editing isn’t ready yet. Reload the page.'
     });
   }
   const helper = helperValue;
@@ -420,7 +420,7 @@ export async function replaceTranscriptSegmentation(
   const isSameReviewTask = captureL0TaskGuard({ requireIdentity: true });
   const untouchedStaleTaskResponse = () => response(request.requestId, false, {
     reason: 'stale-task',
-    message: 'The current task could not be confirmed or changed before transcript replacement began. No transcript changes were made. Reload the task and try again.'
+    message: 'The task changed. Nothing was changed. Reload the task and try again.'
   });
 
   let original: TranscriptSnapshot;
@@ -431,7 +431,7 @@ export async function replaceTranscriptSegmentation(
     if (!isCurrentTask()) return untouchedStaleTaskResponse();
     return response(request.requestId, false, {
       reason: 'snapshot-invalid',
-      message: error instanceof Error ? error.message : 'Could not snapshot the current transcript.'
+      message: error instanceof Error ? error.message : 'Couldn’t read the transcript.'
     });
   }
   if (!isCurrentTask()) return untouchedStaleTaskResponse();
@@ -444,7 +444,7 @@ export async function replaceTranscriptSegmentation(
           row.startSeconds !== expected.startSeconds || row.endSeconds !== expected.endSeconds ||
           row.text !== expected.text;
       })) {
-    return response(request.requestId, false, { reason: 'stale-transcript', message: 'The transcript changed since this replacement was requested. No transcript changes were made.' });
+    return response(request.requestId, false, { reason: 'stale-transcript', message: 'The transcript changed. Nothing was changed. Try again.' });
   }
   const prepared = prepareRows(request.rows, original);
   if (!prepared.ok) {
@@ -533,7 +533,7 @@ export async function replaceTranscriptSegmentation(
   if (!result.ok || historyConflict) {
     const failedKind = commands[commands.length - 1]?.kind || (deleteIds.length ? 'delete' : 'create');
     mutationReason = failedKind === 'delete' ? 'delete-failed' : 'create-failed';
-    mutationMessage = failureMessage('Could not replace transcript segmentation', result);
+    mutationMessage = failureMessage('Couldn’t replace the segments', result);
   }
 
   if (staleTask && !deletedOriginalIds.size && !created.length && !historyConflict && receipt.commandInvoked === false) {
@@ -545,20 +545,19 @@ export async function replaceTranscriptSegmentation(
       ? { errors: ['native history changed or its mutation receipt is unavailable; refusing to undo unrelated edits'], staleTask: !isSameReviewTask() }
       : await rollback(helper, original, historyRevision, historyToken, isSameReviewTask);
     const outcome = report.errors.length
-      ? `Rollback incomplete: ${report.errors.join('; ')}.`
+      ? `Couldn’t fully restore: ${report.errors.join('; ')}.`
       : 'Original transcript restored.';
     if (report.staleTask) {
       return response(request.requestId, false, {
         reason: 'stale-task',
         message:
-          `The task changed during transcript replacement after ${deletedOriginalIds.size} original `
-          + `annotation(s) were deleted and ${created.length} created. Rollback stopped when the task changed `
-          + `to avoid modifying the new task. The original transcript may be incomplete; return to the original task to review it.`
+          `The task changed midway (${deletedOriginalIds.size} segment(s) removed, `
+          + `${created.length} added). Go back to the original task and check it.`
       });
     }
     return response(request.requestId, false, {
       reason: staleTask ? 'stale-task' : mutationReason,
-      message: `${staleTask ? 'The audio selection changed during transcript replacement.' : mutationMessage} ${outcome}`
+      message: `${staleTask ? 'The audio changed midway.' : mutationMessage} ${outcome}`
     });
   }
 

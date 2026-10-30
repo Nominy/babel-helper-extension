@@ -240,7 +240,7 @@ export function showL0TimingReadyNotification(
   applyComponent(notification, 'toast', { tone: 'success' });
   notification.setAttribute('role', 'status');
   notification.setAttribute('aria-live', 'polite');
-  notification.textContent = 'Timestamped transcription ready';
+  notification.textContent = 'Timestamps ready';
   notification.style.position = 'fixed';
   notification.style.right = '18px';
   notification.style.bottom = '18px';

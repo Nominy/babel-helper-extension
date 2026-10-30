@@ -213,10 +213,8 @@ test('preparation is authoritative and read-only; duplicate clicks and cancel ca
   await settle();
   assert.match(h.dialog.textContent, /Reset to L0/);
   assert.match(h.dialog.textContent, /1 segment from L0/);
-  assert.match(h.dialog.textContent, /all current segments/);
   assert.match(h.dialog.textContent, /Undo/);
-  assert.match(h.dialog.textContent, /does not save or submit/);
-  assert.match(h.dialog.textContent, /normal listening and submission rules/);
+  assert.match(h.dialog.textContent, /Nothing is saved or submitted/);
   assert.equal(h.document.activeElement.textContent, 'Cancel');
   assert.equal(h.calls.apply.length, 0);
   h.respond(false);
@@ -248,7 +246,7 @@ for (const classic of [false, true]) {
     await settle();
     assert.match(h.status.textContent, /Restored 3 segments from L1/);
     assert.match(h.status.textContent, /Undo/);
-    assert.match(h.status.textContent, /Not saved or submitted/);
+    assert.match(h.status.textContent, /Not saved/);
     assert.deepEqual(h.calls.discard, [{ token: 'plan-1' }]);
     assert.equal(h.button.disabled, false);
     assert.equal(h.button.getAttribute('aria-busy'), 'false');
@@ -263,7 +261,7 @@ for (const missing of ['prepareBaselineReset', 'applyBaselineReset', 'discardBas
     const h = harness(t);
     delete h.context.helper[missing];
     h.click();
-    assert.match(h.status.textContent, /unavailable/);
+    assert.match(h.status.textContent, /isn’t ready/);
     assert.equal(h.status.getAttribute('data-tone'), 'danger');
     assert.equal(h.calls.prepare.length, 0);
     assert.equal(h.calls.apply.length, 0);
@@ -463,7 +461,7 @@ test('a failed native discard is visible and dismissible without automatic retry
   h.respond(false);
   await settle();
   assert.equal(h.calls.discard.length, 1);
-  assert.match(h.status.textContent, /could not be released/);
+  assert.match(h.status.textContent, /Couldn.t cancel the reset/);
   assert.equal(h.status.getAttribute('data-tone'), 'danger');
   h.node('[data-baseline-reset-dismiss]').dispatch('click');
   assert.equal(h.status, null);

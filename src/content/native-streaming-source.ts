@@ -62,7 +62,7 @@ export interface NativeStreamingSource {
 }
 
 function unsupported(reason: string): never {
-  throw new Error(`Babel streaming audio cannot be replaced: ${reason}`);
+  throw new Error(`Denoising isn't supported for this audio (${reason}).`);
 }
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
@@ -110,10 +110,10 @@ export function waitForNativeStreamingDownload(
     if (!record(value) || !record(value.pcm)) continue;
     const media = value as unknown as StreamingMedia & StreamingEvents;
     const pcm = media.pcm as StreamingPcm & StreamingEvents;
-    if (pcm.error) return Promise.reject(new Error('Babel could not download the original task audio; reload the task.'));
+    if (pcm.error) return Promise.reject(new Error("Babel couldn't download the audio. Reload the task."));
     if (pcm.complete === true && pcm.framesAvailable === pcm.totalFrames) continue;
     if (typeof pcm.on !== 'function' || typeof media.on !== 'function') {
-      return Promise.reject(new Error('Babel streaming audio cannot be replaced: native download notifications are unavailable'));
+      return Promise.reject(new Error("Denoising isn't supported for this audio (download events unavailable)."));
     }
     pending.push({ pcm, media });
   }
@@ -139,8 +139,8 @@ export function waitForNativeStreamingDownload(
       done = true;
       if (--remaining === 0) settle();
     }));
-    releases.push(pcm.on('error', () => settle(new Error('Babel could not download the original task audio; reload the task.'))));
-    releases.push(media.on('emptied', () => settle(new Error('Babel replaced the task audio while it was downloading.'))));
+    releases.push(pcm.on('error', () => settle(new Error("Babel couldn't download the audio. Reload the task."))));
+    releases.push(media.on('emptied', () => settle(new Error('The audio changed while downloading. Try again.'))));
   }
   return promise;
 }

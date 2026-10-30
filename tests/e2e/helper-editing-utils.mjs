@@ -30,7 +30,7 @@ export async function caret(editor, position) {
 
 export async function enableOnlyLinterRules(babel, enabled) {
   const options = await babel.options('helper');
-  await options.getByRole('button', { name: 'Manage rules', exact: true }).click();
+  await options.locator('[data-role="manage-custom-linter-rules"]').click();
   const inputs = options.locator('input[data-rule-id]');
   for (const rule of enabled) {
     const input = options.locator(`input[data-rule-id="${rule}"]`);
@@ -38,7 +38,7 @@ export async function enableOnlyLinterRules(babel, enabled) {
       // Opt-in rules must be saved through the current options schema, not
       // interpreted as pre-migration settings that intentionally disable them.
       await input.check();
-      await expect(options.getByText('Saved. Dashboard changes apply live.', { exact: true })).toBeVisible();
+      await expect(options.locator('[data-role="status"]')).toHaveText('Saved.');
     }
   }
   const disabled = await inputs.evaluateAll((elements, names) => elements.map((element) => element.dataset.ruleId).filter((id) => !names.includes(id)), enabled);

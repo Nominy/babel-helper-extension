@@ -17,7 +17,13 @@ const REPLACEMENT = 0.5;
 const SECOND_LANE = 0.125;
 const STORAGE_PREFIX = 'tx-listen-coverage:';
 
-export class SelfTestFailure extends Error {}
+/** `message` is shown to the user; `debug` goes only to copied diagnostics. */
+export class SelfTestFailure extends Error {
+  constructor(message, debug = undefined) {
+    super(message);
+    this.debug = debug;
+  }
+}
 export class SelfTestCancelled extends Error {}
 
 export function errorText(error) {
@@ -41,7 +47,7 @@ export function readLiveStreamingClasses(wave) {
   const classes = { Wave: wave.constructor, Media: media.constructor, Clock: media.clock?.constructor, Pcm: media.pcm?.constructor };
   const missing = Object.entries(classes).filter(([, value]) => typeof value !== 'function').map(([name]) => name);
   if (missing.length) {
-    throw new SelfTestFailure(`Babel's streaming player no longer exposes the parts Helper builds on (${missing.join(', ')}).`);
+    throw new SelfTestFailure('Babel’s audio player changed.', `Missing: ${missing.join(', ')}`);
   }
   return classes;
 }
@@ -142,8 +148,8 @@ function createScenario(classes, documentRef, run, label) {
 
 /** Runs one scenario on fresh private instances; resolves `{ status, detail }`, rejects only on cancellation. */
 async function within(classes, documentRef, run, label, body) {
-  const failed = error => ({ status: 'fail',
-    detail: error instanceof SelfTestFailure ? error.message : `Unexpected error: ${errorText(error)}` });
+  const failed = error => ({ status: 'fail', detail: 'The test didn’t pass.',
+    debug: error instanceof SelfTestFailure ? [error.message, error.debug].filter(Boolean).join(' ') : errorText(error) });
   let scenario;
   try { scenario = createScenario(classes, documentRef, run, label); }
   catch (error) { return failed(new SelfTestFailure(`Babel's streaming player could not be built for the test: ${errorText(error)}`)); }
@@ -158,7 +164,7 @@ async function within(classes, documentRef, run, label, body) {
       throw error;
     }
     const result = failed(error);
-    if (cleanupFailure) result.detail += ` ${errorText(cleanupFailure)}`;
+    if (cleanupFailure) result.debug += ` ${errorText(cleanupFailure)}`;
     return result;
   }
   try { scenario.dispose(); }
@@ -209,7 +215,7 @@ export function runIsolatedAudioSwitch(classes, documentRef, run) {
       'After switching back, Babel\'s player did not play the Original audio.');
     expect(stillOwned(lane, scenario.clock),
       'Switching back to the Original audio disconnected Babel\'s streaming player from playback.');
-    return 'Helper switched a test recording to enhanced audio and back; Babel\'s player played exactly the selected audio without reloading the recording.';
+    return 'Switching audio works.';
   });
 }
 
@@ -249,7 +255,7 @@ export function runIsolatedTransport(classes, documentRef, run) {
       first.media.sources.length === 0 && second.media.sources.length === 0,
     'Pausing one speaker did not stop the other.');
     expect(first.wave.getCurrentTime() === second.wave.getCurrentTime(), 'The speakers paused at different positions.');
-    return 'Speed, seek, play and pause applied to one speaker kept both test speakers on the same position and speed.';
+    return 'Speakers stay in sync.';
   });
 }
 
@@ -313,6 +319,6 @@ export function runIsolatedListening(classes, Store, documentRef, run) {
     }
     expect(store.recordTime === nativeRecordTime && !Object.hasOwn(scenario.clock, 'seek') && timers.size === 0,
       'Helper did not fully release its listening hooks from the test player.');
-    return 'Helper credited audible test playback after Babel\'s streaming handoff, and did not credit a muted speaker or a skipped section.';
+    return 'Listening is counted correctly.';
   });
 }
