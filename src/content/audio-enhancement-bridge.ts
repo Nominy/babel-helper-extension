@@ -14,7 +14,7 @@ import {
 import { readSourceWavHeader } from './audio-enhancement-mix';
 import { AudioEnhancementWorkerClient } from './audio-enhancement-worker-client';
 import { acquireNativeSourceReadiness, acquireNativeZoomReadiness, type NativeSourceReadiness } from './native-waveform-readiness';
-import { readNativeStreamingSource, type NativeStreamingSource } from './native-streaming-source';
+import { readNativeStreamingSource, waitForNativeStreamingDownload, type NativeStreamingSource } from './native-streaming-source';
 
 interface NativeRegionOptions {
   id: string;
@@ -406,6 +406,11 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
   }
 
   async function replaceSources(target: Session, strength: number, originalUrl = false, followDesired = true): Promise<void> {
+    const loading = nativeSnapshot(!enabled);
+    if (!current(target, loading) || !loading?.tracks.every(track => track.wave)) return;
+    // A remounted streaming player starts its Original download again; switch
+    // only once Babel reports the complete PCM, never against a partial stream.
+    await waitForNativeStreamingDownload(loading.tracks.map(track => track.wave!));
     const snapshot = nativeSnapshot(!enabled);
     if (!current(target, snapshot) || !snapshot?.tracks.every(track => track.wave)) return;
     const latestStrength = () => followDesired ? requestedStrength(target) : strength;
@@ -775,6 +780,9 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     if (!target.requested || target.capturing || target.tracks.length || !snapshot.tracks.every(track => (track.wave?.getDecodedData()?.length || 0) > 0)) return;
     target.capturing = true;
     try {
+      await waitForNativeStreamingDownload(snapshot.tracks.map(native => native.wave!), target.captureAbort.signal,
+        () => publish({ status: 'processing', message: 'Waiting for Babel to finish downloading the task audio…' }));
+      if (!enabled || !current(target)) return;
       // Preflight the complete pair before installing loaders or requesting
       // enhancement. A native streaming waveform contains preview peaks, not
       // the full PCM, so it must never become the Original capture fallback.

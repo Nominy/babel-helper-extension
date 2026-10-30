@@ -92,6 +92,59 @@ function waveformPeaks(channels: Float32Array[], sampleRate: number): Float32Arr
   });
 }
 
+interface StreamingEvents {
+  on(event: string, listener: (...args: unknown[]) => void): () => void;
+}
+
+/**
+ * Resolves when every Babel streaming player has its complete Original PCM.
+ * Waits on the native PCM `complete` event; a stream error, a released player
+ * (`emptied`) or the caller's abort rejects. Non-streaming players resolve now.
+ */
+export function waitForNativeStreamingDownload(
+  waves: { getMediaElement?(): unknown }[], signal?: AbortSignal, onWaiting?: () => void
+): Promise<void> {
+  const pending: { pcm: StreamingPcm & StreamingEvents; media: StreamingMedia & StreamingEvents }[] = [];
+  for (const wave of waves) {
+    const value = wave.getMediaElement?.();
+    if (!record(value) || !record(value.pcm)) continue;
+    const media = value as unknown as StreamingMedia & StreamingEvents;
+    const pcm = media.pcm as StreamingPcm & StreamingEvents;
+    if (pcm.error) return Promise.reject(new Error('Babel could not download the original task audio; reload the task.'));
+    if (pcm.complete === true && pcm.framesAvailable === pcm.totalFrames) continue;
+    if (typeof pcm.on !== 'function' || typeof media.on !== 'function') {
+      return Promise.reject(new Error('Babel streaming audio cannot be replaced: native download notifications are unavailable'));
+    }
+    pending.push({ pcm, media });
+  }
+  if (!pending.length) return Promise.resolve();
+  if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  onWaiting?.();
+  const { promise, resolve, reject } = Promise.withResolvers<void>();
+  const releases: (() => void)[] = [];
+  let remaining = pending.length, settled = false;
+  const settle = (error?: unknown) => {
+    if (settled) return;
+    settled = true;
+    for (const release of releases) release();
+    signal?.removeEventListener('abort', abort);
+    if (error) reject(error); else resolve();
+  };
+  const abort = () => settle(new DOMException('Aborted', 'AbortError'));
+  signal?.addEventListener('abort', abort, { once: true });
+  for (const { pcm, media } of pending) {
+    let done = false;
+    releases.push(pcm.on('complete', () => {
+      if (done) return;
+      done = true;
+      if (--remaining === 0) settle();
+    }));
+    releases.push(pcm.on('error', () => settle(new Error('Babel could not download the original task audio; reload the task.'))));
+    releases.push(media.on('emptied', () => settle(new Error('Babel replaced the task audio while it was downloading.'))));
+  }
+  return promise;
+}
+
 /**
  * Native nw/nx/nN contract captured from 492-179813d9860ee7e9.js.
  * Never assign src or call loadBlob: that releases nw, leaves nN and aborts nx.

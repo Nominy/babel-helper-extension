@@ -33,7 +33,7 @@ const bundle = await build({ entryPoints: ['src/content/audio-enhancement-bridge
   } }] });
 const bridgeUrl = `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`;
 
-for (const playing of [false, true]) test(`streaming enhancement preserves native pair and restores Original (${playing ? 'playing' : 'paused'})`, async t => {
+for (const [playing, downloading] of [[false, false], [true, false], [false, true]]) test(`streaming enhancement preserves native pair and restores Original (${playing ? 'playing' : 'paused'}${downloading ? ', generated while Babel is still downloading' : ''})`, async t => {
   const saved = new Map();
   function install(key, value) {
     saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -77,7 +77,19 @@ for (const playing of [false, true]) test(`streaming enhancement preserves nativ
   bridge.initAudioEnhancementBridge('fixture-worker');
   facade = window.__babelHelperAudioEnhancementBridge;
   await facade.setEnabled(true);
-  await facade.generate();
+  if (downloading) {
+    // Babel's streaming reader has not delivered every Original frame yet.
+    for (const { pcm } of entries) { pcm.complete = false; pcm.framesAvailable = pcm.totalFrames - 1; }
+    const generating = facade.generate();
+    for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(facade.getState().status, 'processing', facade.getState().message);
+    assert.match(facade.getState().message, /finish downloading/);
+    assert.equal(messages.some(message => message.type === 'sources-ready'), false);
+    for (const { pcm } of entries) { pcm.framesAvailable = pcm.totalFrames; pcm.complete = true; pcm.emit('complete'); }
+    await generating;
+  } else {
+    await facade.generate();
+  }
   const sources = messages.find(message => message.type === 'sources-ready');
   assert.ok(sources, facade.getState().message);
   await facade.selectStrength(100);
