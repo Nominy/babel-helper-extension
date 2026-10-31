@@ -1,12 +1,10 @@
 // @ts-nocheck
-import {
-  BABEL_EDITOR_CONTRACT_VERSION,
-  BABEL_TRANSCRIPT_ROW_SELECTOR
-} from '../core/babel-editor-contract';
+import { BABEL_EDITOR_CONTRACT_VERSION } from '../core/babel-editor-contract';
 import { RECOVERED_EDITOR_REQUEST_EVENT, RECOVERED_EDITOR_RESPONSE_EVENT } from '../core/native-compatibility';
 import { readNativeSessionState } from '../site/editor-control';
 import { createNativeFindReplaceClient } from './native-find-replace-client';
 import { createNativeBaselineResetClient } from './native-baseline-reset-client';
+import { createBridgeScriptLoader } from './bridge-script-loader';
 
 export function registerRecoveredEditorSnapshotService(helper: any) {
   if (!helper || helper.__recoveredEditorSnapshotRegistered) {
@@ -15,73 +13,20 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
 
   helper.__recoveredEditorSnapshotRegistered = true;
 
-  const BRIDGE_SCRIPT_PATH = 'dist/content/recovered-editor-bridge.js';
   const BRIDGE_TIMEOUT_MS = 700;
   const SNAPSHOT_MAX_AGE_MS = 750;
 
-  let bridgeInjected = false;
-  let bridgeLoadPromise = null;
+  const bridgeLoader = createBridgeScriptLoader(
+    'dist/content/recovered-editor-bridge.js',
+    () => Boolean(window.__babelHelperRecoveredEditorBridge),
+    'data-babel-helper-recovered-editor-bridge'
+  );
   let bridgeRequestId = 0;
   let snapshotInFlight = null;
 
-  function injectRecoveredEditorBridge() {
-    if (window.__babelHelperRecoveredEditorBridge) {
-      bridgeInjected = true;
-      return Promise.resolve(true);
-    }
-
-    if (bridgeInjected) {
-      return Promise.resolve(true);
-    }
-
-    if (bridgeLoadPromise) {
-      return bridgeLoadPromise;
-    }
-
-    bridgeLoadPromise = new Promise((resolve) => {
-      const parent = document.documentElement || document.head || document.body;
-      if (
-        !parent ||
-        typeof chrome === 'undefined' ||
-        !chrome.runtime ||
-        typeof chrome.runtime.getURL !== 'function'
-      ) {
-        bridgeLoadPromise = null;
-        resolve(false);
-        return;
-      }
-
-      const script = document.createElement('script');
-      script.setAttribute('data-babel-helper-recovered-editor-bridge', 'true');
-      try {
-        script.src = chrome.runtime.getURL(BRIDGE_SCRIPT_PATH);
-      } catch (_error) {
-        script.remove();
-        bridgeLoadPromise = null;
-        resolve(false);
-        return;
-      }
-      script.async = false;
-      script.onload = () => {
-        script.remove();
-        bridgeInjected = true;
-        resolve(true);
-      };
-      script.onerror = () => {
-        script.remove();
-        bridgeLoadPromise = null;
-        resolve(false);
-      };
-
-      parent.appendChild(script);
-    });
-
-    return bridgeLoadPromise;
-  }
-
   async function callRecoveredEditorBridge(operation, payload, timeoutMs = BRIDGE_TIMEOUT_MS) {
     const revision = helper.state.sessionLifecycleRevision;
-    const ready = await injectRecoveredEditorBridge();
+    const ready = await bridgeLoader.load();
     if (!ready) {
       return null;
     }
@@ -116,8 +61,7 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
       };
 
       const timeoutId = window.setTimeout(() => {
-        bridgeInjected = false;
-        bridgeLoadPromise = null;
+        bridgeLoader.reset();
         finish(null);
       }, timeoutMs);
       window.addEventListener(RECOVERED_EDITOR_RESPONSE_EVENT, handleResponse, true);
@@ -146,12 +90,6 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
         Number.isFinite(Number(snapshot.capturedAt)) &&
         Date.now() - Number(snapshot.capturedAt) <= SNAPSHOT_MAX_AGE_MS
     );
-  }
-
-
-  function rowMatchesSnapshot(row, snapshotRow) {
-    return row instanceof HTMLElement && Boolean(snapshotRow?.annotationId) &&
-      row.dataset.annotationId === snapshotRow.annotationId;
   }
 
   helper.refreshEditorSnapshot = async function refreshEditorSnapshot(reason) {
@@ -210,32 +148,4 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
 
   Object.assign(helper, createNativeFindReplaceClient(callRecoveredEditorBridge));
   Object.assign(helper, createNativeBaselineResetClient(callRecoveredEditorBridge));
-
-  helper.findRowFromEditorSnapshot = function findRowFromEditorSnapshot(target) {
-    const snapshot = helper.getEditorSnapshot();
-    if (!snapshot || !Array.isArray(snapshot.rows)) {
-      return null;
-    }
-
-    const annotationId =
-      typeof target === 'string'
-        ? target
-        : target && typeof target === 'object' && typeof target.annotationId === 'string'
-          ? target.annotationId
-          : snapshot.activeRowId || '';
-    const snapshotRow =
-      (annotationId
-        ? snapshot.rows.find((row) => row && row.annotationId === annotationId)
-        : null) ||
-      (target && typeof target === 'object' ? target : null);
-    if (!snapshotRow) {
-      return null;
-    }
-
-    const rows =
-      typeof helper.getTranscriptRows === 'function'
-        ? helper.getTranscriptRows()
-        : Array.from(document.querySelectorAll(BABEL_TRANSCRIPT_ROW_SELECTOR));
-    return rows.find((row) => rowMatchesSnapshot(row, snapshotRow)) || null;
-  };
 }

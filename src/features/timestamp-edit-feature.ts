@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { findRowByTimeLabels, findRowByTimeRange } from '../site/row-time';
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
+import { createBridgeScriptLoader } from '../services/bridge-script-loader';
 
 export function registerTimestampEditService(helper: any) {
   if (!helper || helper.__timestampEditRegistered) {
@@ -11,7 +12,10 @@ export function registerTimestampEditService(helper: any) {
 
   const BRIDGE_REQUEST_EVENT = 'babel-helper-timestamp-request';
   const BRIDGE_RESPONSE_EVENT = 'babel-helper-timestamp-response';
-  const BRIDGE_SCRIPT_PATH = 'dist/content/timestamp-bridge.js';
+  const bridgeLoader = createBridgeScriptLoader(
+    'dist/content/timestamp-bridge.js',
+    () => Boolean(window.__babelHelperTimestampBridge)
+  );
   // Let MAIN return its 1600ms operation deadline and exact command receipt.
   const BRIDGE_TIMEOUT_MS = 2000;
   // A replacement spans MAIN's flush window, a synchronous command run that
@@ -19,8 +23,6 @@ export function registerTimestampEditService(helper: any) {
   // detects a vanished MAIN world; it must never pre-empt the command receipts.
   const REPLACE_BRIDGE_TIMEOUT_MS = 30000;
 
-  let bridgeInjected = false;
-  let bridgeLoadPromise = null;
   let bridgeRequestId = 0;
 
   function findRowNearBoundary(side, targetSeconds, options) {
@@ -79,63 +81,9 @@ export function registerTimestampEditService(helper: any) {
     return bestRow;
   }
 
-  function injectTimestampBridge() {
-    if (window.__babelHelperTimestampBridge) {
-      bridgeInjected = true;
-      return Promise.resolve(true);
-    }
-
-    if (bridgeInjected) {
-      return Promise.resolve(true);
-    }
-
-    if (bridgeLoadPromise) {
-      return bridgeLoadPromise;
-    }
-
-    bridgeLoadPromise = new Promise((resolve) => {
-      const parent = document.documentElement || document.head || document.body;
-      if (
-        !parent ||
-        typeof chrome === 'undefined' ||
-        !chrome.runtime ||
-        typeof chrome.runtime.getURL !== 'function'
-      ) {
-        bridgeLoadPromise = null;
-        resolve(false);
-        return;
-      }
-
-      const script = document.createElement('script');
-      try {
-        script.src = chrome.runtime.getURL(BRIDGE_SCRIPT_PATH);
-      } catch (_error) {
-        script.remove();
-        bridgeLoadPromise = null;
-        resolve(false);
-        return;
-      }
-      script.async = false;
-      script.onload = () => {
-        script.remove();
-        bridgeInjected = true;
-        resolve(true);
-      };
-      script.onerror = () => {
-        script.remove();
-        bridgeLoadPromise = null;
-        resolve(false);
-      };
-
-      parent.appendChild(script);
-    });
-
-    return bridgeLoadPromise;
-  }
-
   async function callTimestampBridge(operation, payload, isCurrentTask, timeoutMs = BRIDGE_TIMEOUT_MS) {
     if (isCurrentTask && !isCurrentTask()) return { ok: false, reason: 'stale-task', commandInvoked: false };
-    const ready = await injectTimestampBridge();
+    const ready = await bridgeLoader.load();
     if (isCurrentTask && !isCurrentTask()) return { ok: false, reason: 'stale-task', commandInvoked: false };
     if (!ready) return { ok: false, reason: 'bridge-unavailable', commandInvoked: false };
     const { promise, resolve } = Promise.withResolvers();

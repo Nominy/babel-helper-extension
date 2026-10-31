@@ -81,38 +81,40 @@ function injectBridge(): Promise<boolean> {
     return Promise.resolve(false);
   }
 
-  bridgeLoadPromise = new Promise((resolve) => {
-    const script = document.createElement('script');
-    const failed = (reason: string) => {
-      script.remove();
-      bridgeLoadPromise = null;
-      bridgeLoaded = false;
-      recordBridgeLoad(reason);
-      resolve(false);
-    };
-    script.setAttribute(LINTER_BRIDGE_SCRIPT_ATTRIBUTE, 'true');
-    try {
-      script.src = chromeApi.runtime.getURL(BRIDGE_SCRIPT_PATH);
-    } catch (error) {
-      failed(`chrome.runtime.getURL threw: ${String(error)}`);
-      return;
-    }
-    script.async = false;
-    script.onload = () => {
-      bridgeLoaded = true;
-      bridgeLoadPromise = null;
-      recordBridgeLoad(null);
-      resolve(true);
-    };
-    script.onerror = () => failed('linter-bridge.js failed to load (blocked by the page or missing from the extension).');
-
-    try {
-      root.appendChild(script);
-    } catch (error) {
-      failed(`linter-bridge.js could not be added to the page: ${String(error)}`);
-    }
+  const { promise: attempt, resolve } = Promise.withResolvers<boolean>();
+  const script = document.createElement('script');
+  const failed = (reason: string) => {
+    script.remove();
+    bridgeLoaded = false;
+    recordBridgeLoad(reason);
+    resolve(false);
+  };
+  // Clear only after settling: a synchronous failure below must not stay cached.
+  bridgeLoadPromise = attempt;
+  void attempt.then(() => {
+    if (bridgeLoadPromise === attempt) bridgeLoadPromise = null;
   });
-  return bridgeLoadPromise;
+  script.setAttribute(LINTER_BRIDGE_SCRIPT_ATTRIBUTE, 'true');
+  try {
+    script.src = chromeApi.runtime.getURL(BRIDGE_SCRIPT_PATH);
+  } catch (error) {
+    failed(`chrome.runtime.getURL threw: ${String(error)}`);
+    return attempt;
+  }
+  script.async = false;
+  script.onload = () => {
+    bridgeLoaded = true;
+    recordBridgeLoad(null);
+    resolve(true);
+  };
+  script.onerror = () => failed('linter-bridge.js failed to load (blocked by the page or missing from the extension).');
+
+  try {
+    root.appendChild(script);
+  } catch (error) {
+    failed(`linter-bridge.js could not be added to the page: ${String(error)}`);
+  }
+  return attempt;
 }
 
 export function preloadCustomLinterBridge(): Promise<boolean> {

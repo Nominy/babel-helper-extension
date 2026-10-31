@@ -3,25 +3,12 @@ import { parseTimeValue } from '../hooks/parsing';
 import { queryWaveformLane } from './waveform-query';
 import { getRegionsContainer, getZoomSliderElement, isRegionBody, isRegionHandle, parsePixels } from './waveform-resolvers';
 import * as rowTime from './row-time';
+import { createMagnifierBridgeClient } from '../services/bridge-client-service';
 
 export function createTimelineSiteApi(helper: any) {
-  const BRIDGE_REQUEST_EVENT = 'babel-helper-magnifier-request';
-
-  const BRIDGE_RESPONSE_EVENT = 'babel-helper-magnifier-response';
-
-  const BRIDGE_SCRIPT_PATH = 'dist/content/magnifier-bridge.js';
-
-  const BRIDGE_TIMEOUT_MS = 700;
-
   helper.state.currentTimelineTarget = null;
 
-
-  let bridgeInjected = false;
-
-  let bridgeLoadPromise = null;
-
-  let bridgeRequestId = 0;
-
+  const callSelectionBridge = createMagnifierBridgeClient('cut-loop-request-');
 
   function isFeatureEnabled(featureKey) {
     if (typeof helper.isFeatureEnabled === 'function') {
@@ -317,117 +304,6 @@ export function createTimelineSiteApi(helper: any) {
 
     return (ratios[middle - 1] + ratios[middle]) / 2;
   }
-
-
-
-
-  function injectSelectionBridge() {
-    if (bridgeInjected && window.__babelHelperMagnifierBridge) {
-      return Promise.resolve(true);
-    }
-
-    if (bridgeLoadPromise) {
-      return bridgeLoadPromise;
-    }
-
-    bridgeLoadPromise = new Promise((resolve) => {
-      const parent = document.documentElement || document.head || document.body;
-      if (
-        !parent ||
-        typeof chrome === 'undefined' ||
-        !chrome.runtime ||
-        typeof chrome.runtime.getURL !== 'function'
-      ) {
-        bridgeLoadPromise = null;
-        resolve(false);
-        return;
-      }
-
-      const script = document.createElement('script');
-      try {
-        script.src = chrome.runtime.getURL(BRIDGE_SCRIPT_PATH);
-      } catch (_error) {
-        script.remove();
-        bridgeLoadPromise = null;
-        resolve(false);
-        return;
-      }
-      script.async = false;
-      script.onload = () => {
-        script.remove();
-        bridgeInjected = true;
-        resolve(true);
-      };
-      script.onerror = () => {
-        script.remove();
-        bridgeLoadPromise = null;
-        resolve(false);
-      };
-
-      parent.appendChild(script);
-    });
-
-    return bridgeLoadPromise;
-  }
-
-
-  async function callSelectionBridge(operation, payload, options) {
-    const ready = await injectSelectionBridge();
-    if (!ready) {
-      return null;
-    }
-    const onProgress = options && typeof options.onProgress === 'function' ? options.onProgress : null;
-
-    return new Promise((resolve) => {
-      bridgeRequestId += 1;
-      const id = 'cut-loop-request-' + bridgeRequestId;
-      let settled = false;
-
-      const finish = (result) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        window.removeEventListener(BRIDGE_RESPONSE_EVENT, handleResponse, true);
-        window.clearTimeout(timeoutId);
-        resolve(result || null);
-      };
-
-      const handleResponse = (event) => {
-        const detail = event.detail || {};
-        if (detail.id !== id) {
-          return;
-        }
-
-        if (detail.progress) {
-          if (onProgress) {
-            onProgress(detail.progress);
-          }
-          return;
-        }
-
-        finish(detail.result || null);
-      };
-
-      const requestedTimeoutMs = Number(payload && payload.timeoutMs);
-      const timeoutMs = Math.max(
-        BRIDGE_TIMEOUT_MS,
-        Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0 ? requestedTimeoutMs : 0
-      );
-      const timeoutId = window.setTimeout(() => finish(null), timeoutMs);
-      window.addEventListener(BRIDGE_RESPONSE_EVENT, handleResponse, true);
-      window.dispatchEvent(
-        new CustomEvent(BRIDGE_REQUEST_EVENT, {
-          detail: {
-            id,
-            operation,
-            payload: payload || {}
-          }
-        })
-      );
-    });
-  }
-
 
   function getWaveformHostFromContainer(container) {
     if (!(container instanceof HTMLElement) || typeof container.getRootNode !== 'function') {
@@ -867,7 +743,7 @@ export function createTimelineSiteApi(helper: any) {
   }
 
   // Load the MAIN bridge now: lane queries answer only once it is installed.
-  void injectSelectionBridge();
+  void callSelectionBridge.inject();
 
   return { isFeatureEnabled, getWaveformHostFromContainer, clamp, isRegionHandle, isRegionBody, getRegionHandleElement, getOwningRegionBody, getZoomSliderElement, callSelectionBridge, getWaveformPixelsPerSecond, getLaneZoomSignature, rememberCutContainer, getRegionElements, discoverWaveformContainers, getRowTimeLabels, getRowTimeRange, getSpeakerKeyForContainer, findRowByTimeLabels, findRowByTimeRange, rememberTimelineSegmentTarget, findRegionEntryForRow, isVisibleWaveformContainer, getLaneTimeScale, collectRegionSnapshot, findCurrentSegmentTarget, collectAllSegmentTargets, captureTimelineSegmentTarget };
 }

@@ -1,4 +1,5 @@
-﻿import type { BridgeClientService } from '../core/service-contracts';
+﻿﻿import type { BridgeClientService } from '../core/service-contracts';
+import { createBridgeScriptLoader } from './bridge-script-loader';
 
 type BridgeClientServiceHelper = {
   callBridge?: (operation: string, payload?: unknown) => unknown;
@@ -15,102 +16,71 @@ export function createBridgeClientService(helper: BridgeClientServiceHelper): Br
   };
 }
 
+const MAGNIFIER_REQUEST_EVENT = 'babel-helper-magnifier-request';
+const MAGNIFIER_RESPONSE_EVENT = 'babel-helper-magnifier-response';
+const MAGNIFIER_TIMEOUT_MS = 700;
+
+type MagnifierBridgeResponse = { id?: unknown; result?: unknown; progress?: unknown };
+
+/**
+ * Isolated-world client of the MAIN magnifier bridge. A request may extend the
+ * default deadline with `payload.timeoutMs`; progress responses go to `onProgress`.
+ */
 export function createMagnifierBridgeClient(requestPrefix: string) {
-  const requestEvent = 'babel-helper-magnifier-request';
-  const responseEvent = 'babel-helper-magnifier-response';
-  let bridgeInjected = false;
-  let bridgeLoadPromise: Promise<boolean> | null = null;
+  const magnifierLoader = createBridgeScriptLoader(
+    'dist/content/magnifier-bridge.js',
+    () => typeof window !== 'undefined' && '__babelHelperMagnifierBridge' in window && Boolean(window.__babelHelperMagnifierBridge)
+  );
   let bridgeRequestId = 0;
 
-  function injectBridge(): Promise<boolean> {
-    if ('__babelHelperMagnifierBridge' in window && window.__babelHelperMagnifierBridge) {
-      bridgeInjected = true;
-      return Promise.resolve(true);
-    }
-    if (bridgeInjected) {
-      return Promise.resolve(true);
-    }
-    if (bridgeLoadPromise) {
-      return bridgeLoadPromise;
-    }
-
-    bridgeLoadPromise = new Promise((resolve) => {
-      const parent = document.documentElement || document.head || document.body;
-      // Chrome's extension API is not included in DOM typings.
-      const chromeApi = (globalThis as typeof globalThis & {
-        chrome?: { runtime?: { getURL?: (path: string) => string } };
-      }).chrome;
-      if (
-        !parent ||
-        !chromeApi?.runtime ||
-        typeof chromeApi.runtime.getURL !== 'function'
-      ) {
-        bridgeLoadPromise = null;
-        resolve(false);
-        return;
-      }
-
-      const script = document.createElement('script');
-      try {
-        script.src = chromeApi.runtime.getURL('dist/content/magnifier-bridge.js');
-      } catch {
-        script.remove();
-        bridgeLoadPromise = null;
-        resolve(false);
-        return;
-      }
-      script.async = false;
-      script.onload = () => {
-        script.remove();
-        bridgeInjected = true;
-        resolve(true);
-      };
-      script.onerror = () => {
-        script.remove();
-        bridgeLoadPromise = null;
-        resolve(false);
-      };
-      parent.appendChild(script);
-    });
-
-    return bridgeLoadPromise;
-  }
-
-  async function callBridge(operation: string, payload?: unknown): Promise<unknown> {
-    const ready = await injectBridge();
+  async function callBridge(
+    operation: string,
+    payload?: unknown,
+    options?: { onProgress?: (progress: unknown) => void }
+  ): Promise<unknown> {
+    const ready = await magnifierLoader.load();
     if (!ready) {
       return null;
     }
 
-    return new Promise((resolve) => {
-      const id = requestPrefix + ++bridgeRequestId;
-      let settled = false;
-      const finish = (result: unknown) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        window.removeEventListener(responseEvent, handleResponse, true);
-        window.clearTimeout(timeoutId);
-        resolve(result || null);
-      };
-      const handleResponse = (event: Event) => {
-        const detail = (event as CustomEvent<{ id?: unknown; result?: unknown }>).detail || {};
-        if (detail.id !== id) {
-          return;
-        }
-        finish(detail.result || null);
-      };
-      const timeoutId = window.setTimeout(() => finish(null), 700);
-      window.addEventListener(responseEvent, handleResponse, true);
-      window.dispatchEvent(
-        new CustomEvent(requestEvent, {
-          detail: { id, operation, payload: payload || {} }
-        })
-      );
-    });
+    const { promise, resolve } = Promise.withResolvers<unknown>();
+    const id = requestPrefix + ++bridgeRequestId;
+    let settled = false;
+    const finish = (result: unknown) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      window.removeEventListener(MAGNIFIER_RESPONSE_EVENT, handleResponse, true);
+      window.clearTimeout(timeoutId);
+      resolve(result || null);
+    };
+    const handleResponse = (event: Event) => {
+      const detail = (event as CustomEvent<MagnifierBridgeResponse>).detail || {};
+      if (detail.id !== id) {
+        return;
+      }
+      if (detail.progress) {
+        options?.onProgress?.(detail.progress);
+        return;
+      }
+      finish(detail.result);
+    };
+    const requestedTimeoutMs = Number((payload as { timeoutMs?: unknown } | null | undefined)?.timeoutMs);
+    const timeoutMs = Math.max(
+      MAGNIFIER_TIMEOUT_MS,
+      Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0 ? requestedTimeoutMs : 0
+    );
+    const timeoutId = window.setTimeout(() => finish(null), timeoutMs);
+    window.addEventListener(MAGNIFIER_RESPONSE_EVENT, handleResponse, true);
+    window.dispatchEvent(
+      new CustomEvent(MAGNIFIER_REQUEST_EVENT, {
+        detail: { id, operation, payload: payload || {} }
+      })
+    );
+    return promise;
   }
 
   /** `inject` loads the MAIN bridge ahead of the first request (the startup check expects it loaded). */
-  return Object.assign(callBridge, { inject: injectBridge });
+  return Object.assign(callBridge, { inject: magnifierLoader.load });
 }
