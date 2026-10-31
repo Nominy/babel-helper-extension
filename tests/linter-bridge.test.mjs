@@ -1414,6 +1414,16 @@ test('fixes polite Russian pronouns according to sentence context', async () => 
   assert.equal(fixPolitePronounCase('\u041c\u043d\u0435 \u043d\u0443\u0436\u043d\u043e \u0441\u043a\u0430\u0437\u0430\u0442\u044c: "\u0412\u044b \u0437\u043d\u0430\u0435\u0442\u0435".'), '\u041c\u043d\u0435 \u043d\u0443\u0436\u043d\u043e \u0441\u043a\u0430\u0437\u0430\u0442\u044c: "\u0412\u044b \u0437\u043d\u0430\u0435\u0442\u0435".');
 });
 
+test('a polite pronoun after a sentence end and an inline tag keeps its sentence-start capital', async () => {
+  const { window } = await bootLinterBridgeOverNativeFetch();
+  const { fixPolitePronounCase } = window.__babelHelperLinterBridge;
+  for (const tag of ['<смех>', '[шум]', '{TAG: x}']) {
+    const text = `Спасибо. ${tag} Вы правы.`;
+    assert.equal(fixPolitePronounCase(text), text, tag);
+  }
+  assert.equal(fixPolitePronounCase('Спасибо, <смех> Вы правы.'), 'Спасибо, <смех> вы правы.');
+});
+
 test('applyAllFixes includes polite Russian pronoun normalization', async () => {
   const { window } = await bootLinterBridgeOverNativeFetch();
   const { fixPolitePronounCase, applyAllFixes } = window.__babelHelperLinterBridge;

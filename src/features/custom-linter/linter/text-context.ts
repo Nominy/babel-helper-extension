@@ -34,7 +34,9 @@ export function getEnclosingGenericTagRange(text: string, index: number): TextRa
 
   for (const [openChar, closeChar] of GENERIC_TAG_DELIMITERS) {
     const openIndex = text.lastIndexOf(openChar, index);
-    const closeBeforeIndex = text.lastIndexOf(closeChar, index);
+    // A closing delimiter at `index` belongs to this tag; only one before it
+    // closes an earlier tag.
+    const closeBeforeIndex = index > 0 ? text.lastIndexOf(closeChar, index - 1) : -1;
     if (openIndex === -1 || closeBeforeIndex > openIndex) {
       continue;
     }
