@@ -2552,6 +2552,13 @@ export function initLinterBridge() {
     }
   }
 
+  function releaseNativeLintDispatchPatches() {
+    for (const [queue, patch] of nativeLintDispatchPatches) {
+      if (queue.dispatch === patch.patchedDispatch) queue.dispatch = patch.originalDispatch;
+    }
+    nativeLintDispatchPatches.clear();
+  }
+
   function patchNativeLintDispatch(hooks, reason) {
     const queue = hooks && hooks.lintHook && hooks.lintHook.hook.queue;
     if (!queue || typeof queue.dispatch !== "function") {
@@ -2608,6 +2615,9 @@ export function initLinterBridge() {
     patchedDispatch.__babelHelperNativeLintDispatchPatched = true;
     patchedDispatch.__babelHelperNativeLintDispatchOriginal = originalDispatch;
     queue.dispatch = patchedDispatch;
+    // Only the mounted queue stays augmented; a remount (task navigation)
+    // releases the previous queue instead of retaining it until dispose.
+    releaseNativeLintDispatchPatches();
     nativeLintDispatchPatches.set(queue, { originalDispatch, patchedDispatch });
     debugState.nativeLintDispatch = {
       changed: false,
@@ -4489,10 +4499,7 @@ export function initLinterBridge() {
     enabled = false;
     clearCachedLintState();
     clearNativeHelperIssues();
-    for (const [queue, patch] of nativeLintDispatchPatches) {
-      if (queue.dispatch === patch.patchedDispatch) queue.dispatch = patch.originalDispatch;
-    }
-    nativeLintDispatchPatches.clear();
+    releaseNativeLintDispatchPatches();
     feedbackDraftGate.dispose();
     stopNativeLintStateObserver();
     stopHighlightObserver();

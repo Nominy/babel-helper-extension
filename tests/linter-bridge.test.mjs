@@ -296,6 +296,25 @@ test('current native per-occurrence signal prompts survive retained setter repai
   assertPreserved();
 });
 
+test('a remounted lint queue releases the previous task queue dispatch patch', async () => {
+  const fixture = nativeLintFixture();
+  const bridge = await bootLinterBridgeOverNativeFetch(fixture);
+  bridge.linter.setEnabled(true);
+  await Promise.resolve();
+  const firstQueue = fixture.lintHook.queue;
+  assert.notEqual(firstQueue.dispatch, fixture.renderIssues, 'the mounted queue is augmented');
+  const secondDispatch = action => fixture.renderIssues(action);
+  fixture.lintHook.queue = { dispatch: secondDispatch, lastRenderedState: [] };
+  fixture.props.reviewActionId = 'next-task';
+  fixture.setText('Да — нет.');
+  fixture.renderIssues([]);
+  bridge.tickLatestTimeout();
+  assert.notEqual(fixture.lintHook.queue.dispatch, secondDispatch, 'the remounted queue is augmented');
+  assert.equal(firstQueue.dispatch, fixture.renderIssues, 'the replaced queue gets its own dispatch back');
+  bridge.window.dispatchEvent(new CustomEvent(BRIDGE_TEARDOWN_EVENT));
+  assert.equal(fixture.lintHook.queue.dispatch, secondDispatch);
+});
+
 test('unrelated playback DOM does not repaint lint highlights when no transcript row is hovered', async () => {
   const fixture = nativeLintFixture();
   const bridge = await bootLinterBridgeOverNativeFetch(fixture);
