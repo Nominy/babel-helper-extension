@@ -200,6 +200,37 @@ test('contract disagreement disables only mapping and native errors cannot leak 
   run.adapter.release();
 });
 
+test('task data that disagrees with a fast path keeps Babel’s own path as a fallback, never a failure', () => {
+  const run = setup(), playhead = clock();
+  function ClosedIntervalPanel(props) {
+    return run.React.useMemo(() => new Map(props.turns.map(turn => [turn.id, props.machineWords.filter(word => {
+      const midpoint = (word.start + word.end) / 2;
+      return midpoint >= turn.startTimeInSeconds && midpoint <= turn.endTimeInSeconds;
+    })])), [props.machineWords, props.turns]);
+  }
+  const props = { turns: [{ id: 'one', startTimeInSeconds: 0, endTimeInSeconds: 2 }],
+    machineWords: [{ start: 1, end: 1 }, { start: 2, end: 2 }], ghosts: [], handlers: {}, lowConfidence: {}, playhead };
+  const panel = run.instance(run.jsx(ClosedIntervalPanel, props).type);
+  assert.deepEqual(panel.render(props).get('one'), props.machineWords, 'Babel’s own word map stays in use');
+  playhead.update(0.5);
+  function OtherSnapshotTurn(props) {
+    const words = run.React.useMemo(() => [{ startTime: 0, endTime: 1 }, { startTime: 1, endTime: 2 }],
+      [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.machineWords]);
+    // A word index, but not the first half-open interval Helper would pick.
+    const snapshot = () => words.length;
+    return run.React.useSyncExternalStore(props.playhead.subscribe, snapshot, snapshot);
+  }
+  const turnProps = rowProps(playhead, 'other');
+  const row = run.instance(run.jsx(OtherSnapshotTurn, turnProps, 'other').props.children.type);
+  assert.equal(row.render(turnProps), 2, 'Babel’s own playhead store stays in use');
+  const states = run.reports.map(report => `${report.boundary}:${report.state}`);
+  assert.ok(states.includes('transcript-word-index:fallback'));
+  assert.ok(states.includes('turn-playhead:fallback'));
+  assert.equal(run.reports.some(report => report.state === 'unsupported'), false);
+  row.release();
+  run.adapter.release();
+});
+
 test('Editable forwards refs/native props and uses only the latest committed beforeinput callback', () => {
   const run = setup(), calls = [], ref = {};
   function Editable() {}

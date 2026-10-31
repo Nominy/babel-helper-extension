@@ -1,6 +1,11 @@
 // @ts-nocheck
 import { findBabelEditorFiber, readBabelPlaybackBindings, subscribeBabelEditorCommits, readBabelTurnIdentity } from '@nominy/babel-babel-runtime';
 import { getActiveEditorMode, isSplitEditorMode } from '../../core/editor-mode';
+import {
+  CLASSIC_ROW_SELECTOR, CLASSIC_SPEAKER_SELECTOR, NATIVE_SPEAKER_SELECT_SELECTOR,
+  getRegionsPlugin, isObjectLike, isVisibleWaveHost, normalizeColor, readStyleValue, resolveWaveLane, safe
+} from './wave-lanes';
+import { WAVEFORM_THEME_BRIDGE_KEY } from '../../content/website-appearance-contract';
 // Wavesurfer paints the waveform into a canvas and the regions plugin writes its colours as
 // inline styles inside a shadow root, so neither can be themed from a page stylesheet. This
 // page-world bridge reads the workbench's native WaveSurfer registry and drives only its
@@ -25,10 +30,8 @@ import { getActiveEditorMode, isSplitEditorMode } from '../../core/editor-mode';
 (function waveformThemeBridge() {
   const CONFIG_EVENT = 'babel-helper-waveform-theme-config';
   const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
-  const GLOBAL_KEY = '__babelHelperWaveformThemeBridge';
+  const GLOBAL_KEY = WAVEFORM_THEME_BRIDGE_KEY;
   const RESCAN_DELAY_MS = 160;
-  const MAX_LANE_ROOT_HOPS = 6;
-  const MAX_PLUGINS = 16;
   const LANE_SLOT_COUNT = 3;
   // The app renders its own region fill as `rgba(r, g, b, 0.25)`; a lane slot carries an
   // opaque hex, so the bridge reproduces that translucency instead of asking for a second dial.
@@ -94,28 +97,6 @@ import { getActiveEditorMode, isSplitEditorMode } from '../../core/editor-mode';
   // Speaker-column cells belong to a lane by label, not to any one wavesurfer instance, so
   // their stamps live beside the records and are restored with them.
   let speakerCellStamps = [];
-
-  function safe(callback, fallbackValue) {
-    try {
-      const value = callback();
-      return value == null ? fallbackValue : value;
-    } catch (error) {
-      return fallbackValue;
-    }
-  }
-
-  function normalizeColor(value) {
-    if (typeof value !== 'string') {
-      return null;
-    }
-
-    const trimmed = value.trim();
-    return trimmed ? trimmed : null;
-  }
-
-  function isObjectLike(value) {
-    return Boolean(value) && (typeof value === 'object' || typeof value === 'function');
-  }
 
   // A lane slot ships opaque hex; the region fill has to read as the app's translucent wash.
   // Anything that is not plain hex is handed through untouched so a future rgba/color-mix
@@ -220,155 +201,17 @@ import { getActiveEditorMode, isSplitEditorMode } from '../../core/editor-mode';
     return config.lanes[(Math.floor(laneIndex) - 1) % LANE_SLOT_COUNT];
   }
 
-  function isVisibleElement(element) {
-    if (!(element instanceof HTMLElement) || !element.isConnected) {
-      return false;
-    }
-
-    const style = safe(() => window.getComputedStyle(element), null);
-    if (style && (style.display === 'none' || style.visibility === 'hidden')) {
-      return false;
-    }
-
-    const rect = safe(() => element.getBoundingClientRect(), null);
-    return Boolean(rect) && rect.width > 0 && rect.height > 0;
-  }
-
-  function isVisibleWaveHost(host) {
-    if (!(host instanceof HTMLElement)) {
-      return false;
-    }
-
-    // Shadow-part probing first: getComputedStyle/getBoundingClientRect flush style and
-    // layout, so plain page divs must be rejected before any measurement happens.
-    const shadowRoot = safe(() => host.shadowRoot, null);
-    if (!shadowRoot || typeof shadowRoot.querySelector !== 'function') {
-      return false;
-    }
-
-    const wrapper = safe(() => shadowRoot.querySelector('[part="wrapper"]'), null);
-    const scroll = safe(() => shadowRoot.querySelector('[part="scroll"]'), null);
-    if (!(wrapper instanceof HTMLElement) || !(scroll instanceof HTMLElement)) {
-      return false;
-    }
-
-    return isVisibleElement(host) && isVisibleElement(scroll);
-  }
-
-
-  function getInstanceContainer(instance) {
-    const direct = safe(() => instance.container, null);
-    if (direct instanceof HTMLElement) {
-      return direct;
-    }
-
-    const rendererContainer = safe(() => instance.renderer.container, null);
-    if (rendererContainer instanceof HTMLElement) {
-      return rendererContainer;
-    }
-
-    const optionContainer = safe(() => instance.options.container, null);
-    if (optionContainer instanceof HTMLElement) {
-      return optionContainer;
-    }
-
-    return null;
-  }
-
-  function containerMatchesHost(host, container) {
-    if (!(host instanceof HTMLElement) || !(container instanceof HTMLElement)) {
-      return false;
-    }
-
-    if (host === container || safe(() => host.contains(container), false) || safe(() => container.contains(host), false)) {
-      return true;
-    }
-
-    const hostShadow = safe(() => host.shadowRoot, null);
-    if (hostShadow && safe(() => hostShadow.contains(container), false)) {
-      return true;
-    }
-
-    const containerShadow = safe(() => container.shadowRoot, null);
-    if (containerShadow && safe(() => containerShadow.contains(host), false)) {
-      return true;
-    }
-
-    const hostRoot = safe(() => host.getRootNode(), null);
-    if (hostRoot && hostRoot.host === container) {
-      return true;
-    }
-
-    const containerRoot = safe(() => container.getRootNode(), null);
-    return Boolean(containerRoot && containerRoot.host === host);
-  }
-
-  function isThemableInstance(value, host) {
-    // Wavesurfer signals: setOptions plus getDuration, an options bag, and a container that
-    // resolves back to this host. Dashboard-side objects that merely expose setOptions must
-    // never be adopted, so an unresolvable container is a rejection, not a pass.
-    if (!isObjectLike(value) || typeof value.setOptions !== 'function' || typeof value.getDuration !== 'function') {
-      return false;
-    }
-
-    if (!isObjectLike(safe(() => value.options, null))) {
-      return false;
-    }
-
-    const container = getInstanceContainer(value);
-    return Boolean(container) && containerMatchesHost(host, container);
-  }
   function readWaveMetadata(instance, trackId, bindings) {
-    const position = bindings.recordingTracks.findIndex((track) => track.id === trackId);
-    if (position < 0) return null;
-    const container = getInstanceContainer(instance);
-    const wrapper = safe(() => instance.getWrapper(), null);
-    const wrapperHost = safe(() => wrapper.getRootNode().host, null);
-    const host = wrapperHost instanceof HTMLElement ? wrapperHost : container;
-    if (!host || !isThemableInstance(instance, host)) return null;
-    const media = safe(() => instance.getMediaElement(), null);
-    const source = media?.currentSrc || media?.src || instance.options?.url || '';
-    const decoded = safe(() => instance.getDecodedData(), null);
-    const label = normalizeColor(bindings.recordingTracks[position].label);
-    const laneRoot = getLaneRoot(host);
-    const regionsPlugin = getRegionsPlugin(instance);
+    const lane = resolveWaveLane(instance, trackId, bindings);
+    if (!lane) return null;
     const previous = waveMetadata.get(instance);
-    if (previous && previous.host === host && previous.laneRoot === laneRoot &&
-        previous.trackId === trackId && previous.laneIndex === position + 1 &&
-        previous.label === label && previous.media === media &&
-        previous.source === source && previous.decoded === decoded &&
-        previous.regionsPlugin === regionsPlugin) return previous;
-    const meta = { host, laneRoot, trackId, laneIndex: position + 1, label, media, source, decoded, regionsPlugin };
-    waveMetadata.set(instance, meta);
-    return meta;
-  }
-
-
-  // The lane root is the app's frame node: a flex row carrying inline
-  // `border-left: 2.5px solid <progress>` / `border-right`. Reading the inline style bag
-  // never flushes layout, so this stays free next to the host probe. There is deliberately
-  // no fallback: a generic ancestor can be shared by several lanes, and stamping one lane's
-  // identity onto a shared node would be worse than leaving the frame unthemed.
-  function getLaneRoot(host) {
-    let current = safe(() => host.parentElement, null);
-    let hops = 0;
-
-    while (current instanceof HTMLElement && hops < MAX_LANE_ROOT_HOPS) {
-      const style = safe(() => current.style, null);
-      if (style && (readStyleValue(style, 'border-left-color') || readStyleValue(style, 'border-right-color'))) {
-        return current;
-      }
-
-      current = safe(() => current.parentElement, null);
-      hops += 1;
-    }
-
-    return null;
-  }
-
-  function readStyleValue(style, property) {
-    const value = safe(() => style.getPropertyValue(property), '');
-    return typeof value === 'string' ? value : '';
+    if (previous && previous.host === lane.host && previous.laneRoot === lane.laneRoot &&
+        previous.trackId === trackId && previous.laneIndex === lane.laneIndex &&
+        previous.label === lane.label && previous.media === lane.media &&
+        previous.source === lane.source && previous.decoded === lane.decoded &&
+        previous.regionsPlugin === lane.regionsPlugin) return previous;
+    waveMetadata.set(instance, lane);
+    return lane;
   }
 
   function readStylePriority(style, property) {
@@ -465,7 +308,7 @@ import { getActiveEditorMode, isSplitEditorMode } from '../../core/editor-mode';
       return;
     }
 
-    const cells = safe(() => Array.from(document.querySelectorAll('section[data-annotation-id] select[id^="speaker-"]')), []);
+    const cells = safe(() => Array.from(document.querySelectorAll(NATIVE_SPEAKER_SELECT_SELECTOR)), []);
     const stamped = new Set();
 
     for (const cell of cells) {
@@ -489,11 +332,11 @@ import { getActiveEditorMode, isSplitEditorMode } from '../../core/editor-mode';
       });
     }
     const editorMode = getActiveEditorMode();
-    if (editorMode === 'classic' || isSplitEditorMode(editorMode)) for (const row of document.querySelectorAll('[data-babel-classic-row="true"][data-annotation-id]')) {
+    if (editorMode === 'classic' || isSplitEditorMode(editorMode)) for (const row of document.querySelectorAll(CLASSIC_ROW_SELECTOR)) {
       const identity = readBabelTurnIdentity(row.getAttribute('data-annotation-id'));
       const lane = identity && laneByTrackId[identity.processedRecordingId];
       if (!lane) continue;
-      const cell = row.querySelector('[data-babel-classic-speaker="true"]');
+      const cell = row.querySelector(CLASSIC_SPEAKER_SELECTOR);
       stamped.add(row);
       if (cell) stamped.add(cell);
       stampElements(speakerCellStamps, [row, cell], {
@@ -509,30 +352,6 @@ import { getActiveEditorMode, isSplitEditorMode } from '../../core/editor-mode';
       restoreStamps(stale);
       speakerCellStamps = speakerCellStamps.filter((stamp) => stamped.has(stamp.element));
     }
-  }
-
-  function getRegionsPlugin(instance) {
-    const plugins = safe(() => instance.plugins, null);
-    const candidates = [];
-
-    if (Array.isArray(plugins)) {
-      for (const plugin of plugins) {
-        if (candidates.length >= MAX_PLUGINS) {
-          break;
-        }
-        candidates.push(plugin);
-      }
-    } else if (isObjectLike(plugins)) {
-      candidates.push(safe(() => plugins.regions, null));
-    }
-
-    for (const plugin of candidates) {
-      if (isObjectLike(plugin) && typeof safe(() => plugin.getRegions, null) === 'function') {
-        return plugin;
-      }
-    }
-
-    return null;
   }
 
   function getRegionList(plugin) {
@@ -1154,7 +973,7 @@ import { getActiveEditorMode, isSplitEditorMode } from '../../core/editor-mode';
   }
 
   function handleSpeakerChange(event) {
-    if (event.target instanceof Element && event.target.matches('section[data-annotation-id] select[id^="speaker-"]')) {
+    if (event.target instanceof Element && event.target.matches(NATIVE_SPEAKER_SELECT_SELECTOR)) {
       scheduleRescan();
     }
   }

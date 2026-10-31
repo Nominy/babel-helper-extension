@@ -1,5 +1,6 @@
 // @ts-nocheck
-import { showNativeAutomationFailure } from '../ui/native-automation-failure';
+import { reportCompatibilityFailure } from '../ui/native-automation-failure';
+import { showHelperNotice } from '../ui/helper-notice';
 import { readNativeSessionState } from './editor-control';
 
 export function createPlaybackSiteApi(helper: any) {
@@ -12,6 +13,16 @@ export function createPlaybackSiteApi(helper: any) {
   const PLAYBACK_BRIDGE_TIMEOUT_MS = 750;
 
   const PLAYBACK_SPEED_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2];
+
+  // A play/pause the user asked for that didn't happen for a reason other than compatibility.
+  const PLAYBACK_OUTCOME_NOTICES = {
+    'stale-task': 'The task changed. Try again.',
+    'playback-replaced': 'The task changed. Try again.',
+    'playback-disposed': 'The task changed. Try again.',
+    'playback-loading': 'Audio is still loading. Try again in a moment.',
+    'playback-unavailable': 'Playback didn’t respond. Try again.',
+    'native-playback-timeout': 'Playback didn’t respond. Try again.'
+  };
 
 
   let playbackBridgeInjected = false;
@@ -145,7 +156,9 @@ export function createPlaybackSiteApi(helper: any) {
 
   helper.reportPlaybackFailure = function reportPlaybackFailure(result) {
     helper.analytics?.record?.('playback:subscription-failed', { reason: result?.reason, message: result?.message });
-    showNativeAutomationFailure('Playback', result?.message || result?.reason || 'Native playback failed');
+    const notice = Object.hasOwn(PLAYBACK_OUTCOME_NOTICES, result?.reason) ? PLAYBACK_OUTCOME_NOTICES[result.reason] : null;
+    if (notice) showHelperNotice(notice);
+    else reportCompatibilityFailure('Playback', result?.message || result?.reason || 'Native playback failed');
   };
 
   helper.subscribePlayback = function subscribePlayback(listener) {
@@ -210,7 +223,9 @@ export function createPlaybackSiteApi(helper: any) {
     void callPlaybackBridge('subscribe', { subscriptionId, href, lifecycleRevision }).then(result => {
       if (disposed) { unsubscribeNative(); return; }
       if (!current()) { dispose(); return; }
-      if (!result?.ok) fail(result || { reason: 'native-playback-subscription-unavailable' });
+      // No answer in time is not a refusal: MAIN subscribes on receipt and its samples still
+      // arrive on this subscription id. Only an explicit refusal stops it.
+      if (result && !result.ok) fail(result);
     }, error => fail({ reason: 'native-playback-subscription-failed', message: String(error) }));
     return dispose;
   };

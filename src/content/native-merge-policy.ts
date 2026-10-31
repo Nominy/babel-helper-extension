@@ -98,13 +98,14 @@ export function executeSameLaneMerge(binding, pair, capability) {
 
 const mergePolicyKey = Symbol.for('babel-helper.native-merge-policy/v1');
 
-function installedMergeLease() {
+/** The page's installed policy (shared by every Helper bundle), or null. */
+export function installedMergeLease() {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, mergePolicyKey);
   if (!descriptor) return null;
   const lease = descriptor.value;
   if (!descriptor.configurable || !('value' in descriptor) || lease?.version !== 1 ||
       typeof lease.owner !== 'symbol' || !lease.policy ||
-      !['merge', 'reconcile', 'handleInteraction', 'dispose'].every(key => typeof lease.policy[key] === 'function')) {
+      !['merge', 'reconcile', 'handleInteraction', 'inspect', 'dispose'].every(key => typeof lease.policy[key] === 'function')) {
     throw new Error('native-merge-policy-registry-unsupported');
   }
   return lease;
@@ -125,16 +126,23 @@ function elementText(value) {
   return value?.props ? elementText(value.props.children) : '';
 }
 
-function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMerge, route, readBindings, findEditor, onFailure, closeMenus,
-  annotationId = null, keyboardOnly = false }) {
+const isMenuRoot = props => typeof props?.open === 'boolean' && typeof props.triggerId === 'string' &&
+  Boolean(props.triggerRef) && typeof props.onOpenChange === 'function';
+const isOpenMenu = props => props?.open === true && isMenuRoot(props);
+const isMenuItem = props => typeof props.disabled === 'boolean' && typeof props.onClick === 'function';
+
+function findMergePanel(editor, binding) {
   const panel = findNativeDescendant(editor, fiber => fiber.memoizedProps === binding.panel);
   if (!panel) throw new Error('native-merge-panel-unsupported');
-  let capabilityValidated = false, eligibilityFound = false;
+  return panel;
+}
+
+/**
+ * The native panel's eligibility useMemo owns the menu records. Its inputs are
+ * the current sorted transcription annotations and the real lock flag.
+ */
+function findMergeEligibility(panel, binding) {
   const transcriptionCount = binding.annotations.filter(turn => turn.type === 'transcription').length;
-  // The native panel's eligibility useMemo owns the menu records. Its inputs are
-  // the current sorted transcription annotations and the real lock flag.
-  // Keeping these records adapted preserves eligibility on playback renders
-  // without touching the React commit hot path.
   for (let hook = panel.memoizedState; hook; hook = hook.next) {
     const state = hook.memoizedState;
     if (!Array.isArray(state) || state.length !== 2) continue;
@@ -148,9 +156,117 @@ function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMe
     if (!turns.length || Object.keys(records).length !== turns.length ||
         !turns.every(turn => typeof records[turn.id]?.canMergeAbove === 'boolean' &&
           typeof records[turn.id]?.canMergeBelow === 'boolean')) continue;
-    eligibilityFound = true;
-    for (const turn of turns) {
-      const record = records[turn.id];
+    return { records, turns };
+  }
+  return null;
+}
+
+/** Row action menus (one per mounted row), or only the given row's menu. */
+function findMergeMenus(panel, annotationId = null) {
+  const menus = [];
+  findNativeDescendant(panel, fiber => {
+    const props = fiber.memoizedProps;
+    if (typeof props?.annotationId === 'string' && (!annotationId || props.annotationId === annotationId) &&
+        typeof props.onMergeAbove === 'function' && typeof props.onMergeBelow === 'function' &&
+        typeof props.canMergeAbove === 'boolean' && typeof props.canMergeBelow === 'boolean' &&
+        typeof props.onDelete === 'function') menus.push(fiber);
+    return Boolean(annotationId && menus.length);
+  });
+  return menus;
+}
+
+/** Element props declared by a row menu (closed or open), and its Radix dropdown roots. */
+function readMenuElements(menu) {
+  const elements = [], roots = [], visited = new Set();
+  function collect(value) {
+    if (!value || typeof value !== 'object' || visited.has(value)) return;
+    visited.add(value);
+    if (Array.isArray(value)) { for (const child of value) collect(child); return; }
+    const props = value.props;
+    if (!props) return;
+    elements.push(props);
+    collect(props.children);
+  }
+  findNativeDescendant(menu, fiber => {
+    collect(fiber.memoizedProps?.children);
+    if (isMenuRoot(fiber.memoizedProps)) roots.push(fiber.memoizedProps);
+    return false;
+  });
+  return { elements, roots };
+}
+
+/** The row menu owning a menu trigger or item element (walks up from its React fiber). */
+export function findNativeRowMenuOwner(element) {
+  const fiberKey = Object.getOwnPropertyNames(element).find(key => key.startsWith('__reactFiber$'));
+  let owner = fiberKey ? element[fiberKey] : null;
+  while (owner && !(typeof owner.memoizedProps?.annotationId === 'string' &&
+      typeof owner.memoizedProps.onMergeAbove === 'function' && typeof owner.memoizedProps.onMergeBelow === 'function')) {
+    owner = owner.return;
+  }
+  return owner;
+}
+
+/** Labels of the clickable items a row menu declares, whether or not it is open. */
+export function readNativeRowMenuLabels(menu) {
+  return readMenuElements(menu).elements.filter(isMenuItem).map(props => elementText(props.children));
+}
+
+/** The native Backspace merge entrypoint, or null when this transcript has none. */
+function readMergeKeyboard(binding, original) {
+  const handlers = binding.transcript?.handlers;
+  if (!Object.hasOwn(handlers || {}, 'onMergeUp')) return null;
+  const callback = original(handlers, 'onMergeUp');
+  const callbackSource = typeof callback === 'function' ? Function.prototype.toString.call(callback) : '';
+  if (!callbackSource.includes('"above"') || !callbackSource.includes("There's no ") ||
+      !callbackSource.includes('within ')) {
+    throw new Error('native-merge-keyboard-unsupported');
+  }
+  const currentOperation = binding.controller?.mergeUp;
+  // The committed transcript owns this entrypoint, but may retain an older
+  // closure. Match its native role, then execute only the current controller.
+  if (typeof currentOperation !== 'function' ||
+      Function.prototype.toString.call(currentOperation) !== callbackSource) {
+    throw new Error('native-merge-keyboard-unsupported');
+  }
+  return { handlers, callbackSource };
+}
+
+/**
+ * Everything gap merging resolves at runtime, proven without opening a menu or
+ * needing a > 2 s gap. `original` reads values beneath the live policy's patches.
+ */
+export function inspectNativeMergePolicy(binding, editor, original = (object, key) => object[key]) {
+  const panel = findMergePanel(editor, binding);
+  const turns = binding.annotations.filter(turn => turn.type === 'transcription').length;
+  if (turns && !findMergeEligibility(panel, binding)) throw new Error('native-merge-eligibility-unsupported');
+  resolveNativeAnnotationTransaction(editor, binding);
+  const keyboard = Boolean(readMergeKeyboard(binding, original));
+  const menus = findMergeMenus(panel);
+  for (const menu of menus) {
+    const { elements, roots } = readMenuElements(menu);
+    for (const label of ['Merge With Above', 'Merge With Below']) {
+      if (!elements.some(props => elementText(props.children) === label && isMenuItem(props))) {
+        throw new Error('native-merge-menu-elements-unsupported');
+      }
+    }
+    if (!roots.length) throw new Error('native-merge-open-menu-unsupported');
+    if (!findNativeDescendant(menu, fiber => fiber.stateNode?.getAttribute?.('aria-haspopup') === 'menu')) {
+      throw new Error('native-merge-menu-trigger-unsupported');
+    }
+  }
+  return { turns, menus: menus.length, keyboard };
+}
+
+function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMerge, route, readBindings, findEditor, onFailure, closeMenus,
+  annotationId = null, keyboardOnly = false }) {
+  const panel = findMergePanel(editor, binding);
+  let capabilityValidated = false;
+  // Keeping these records adapted preserves eligibility on playback renders
+  // without touching the React commit hot path.
+  const eligibility = findMergeEligibility(panel, binding);
+  if (eligibility) {
+    for (const turn of eligibility.turns) {
+      const record = eligibility.records[turn.id];
       for (const direction of ['above', 'below']) {
         const suffix = direction === 'above' ? 'Above' : 'Below';
         if (original(record, `merge${suffix}Hint`) !== gapHints[direction]) continue;
@@ -164,17 +280,8 @@ function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMe
         patch(record, `merge${suffix}Hint`, undefined);
       }
     }
-    break;
   }
-  const menus = [];
-  if (!keyboardOnly) findNativeDescendant(panel, fiber => {
-    const props = fiber.memoizedProps;
-    if (typeof props?.annotationId === 'string' && (!annotationId || props.annotationId === annotationId) &&
-        typeof props.onMergeAbove === 'function' && typeof props.onMergeBelow === 'function' &&
-        typeof props.canMergeAbove === 'boolean' && typeof props.canMergeBelow === 'boolean' &&
-        typeof props.onDelete === 'function') menus.push(fiber);
-    return Boolean(annotationId && menus.length);
-  });
+  const menus = keyboardOnly ? [] : findMergeMenus(panel, annotationId);
   for (const menu of menus) {
     const menuProps = menu.memoizedProps;
     const actions = {};
@@ -183,7 +290,7 @@ function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMe
       const suffix = direction === 'above' ? 'Above' : 'Below';
       if (pair.reason || pair.gap <= 2 || original(menuProps, `canMerge${suffix}`) ||
           original(menuProps, `merge${suffix}Hint`) !== gapHints[direction]) continue;
-      if (!eligibilityFound) throw new Error('native-merge-eligibility-unsupported');
+      if (!eligibility) throw new Error('native-merge-eligibility-unsupported');
       if (!capabilityValidated) {
         resolveNativeAnnotationTransaction(editor, binding);
         capabilityValidated = true;
@@ -191,29 +298,19 @@ function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMe
       actions[`Merge With ${suffix}`] = direction;
     }
     if (!Object.keys(actions).length) continue;
-    const itemProps = new Set(), hintProps = new Set(), visited = new Set();
-    function collect(value) {
-      if (!value || typeof value !== 'object' || visited.has(value)) return;
-      visited.add(value);
-      if (Array.isArray(value)) { for (const child of value) collect(child); return; }
-      const props = value.props;
-      if (!props) return;
+    const itemProps = new Set(), hintProps = new Set();
+    const { elements, roots } = readMenuElements(menu);
+    for (const props of elements) {
       const label = elementText(props.children);
-      if (actions[label] && typeof props.disabled === 'boolean' && typeof props.onClick === 'function') itemProps.add(props);
+      if (actions[label] && isMenuItem(props)) itemProps.add(props);
       if (actions[label] && Object.values(gapHints).includes(props.title)) hintProps.add(props);
-      collect(props.children);
     }
     let openMenu = null;
-    findNativeDescendant(menu, fiber => {
-      collect(fiber.memoizedProps?.children);
-      const props = fiber.memoizedProps;
-      if (props?.open === true && typeof props.triggerId === 'string' && props.triggerRef &&
-          typeof props.onOpenChange === 'function') {
-        openMenu = props;
-        closeMenus.add(props.onOpenChange);
-      }
-      return false;
-    });
+    for (const props of roots) {
+      if (!isOpenMenu(props)) continue;
+      openMenu = props;
+      closeMenus.add(props.onOpenChange);
+    }
     for (const label of Object.keys(actions)) {
       if (![...itemProps].some(props => elementText(props.children) === label)) {
         throw new Error('native-merge-menu-elements-unsupported');
@@ -244,29 +341,16 @@ function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMe
       openMenu.onOpenChange(false);
     }
   }
-  const handlers = binding.transcript?.handlers;
-  const key = 'onMergeUp';
-  if (Object.hasOwn(handlers || {}, key)) {
-    const callback = original(handlers, key);
-    const callbackSource = typeof callback === 'function' ? Function.prototype.toString.call(callback) : '';
+  const keyboard = readMergeKeyboard(binding, original);
+  if (keyboard) {
+    const { handlers, callbackSource } = keyboard;
     const direction = 'above';
-    if (!callbackSource.includes(`"${direction}"`) || !callbackSource.includes("There's no ") ||
-        !callbackSource.includes('within ')) {
-      throw new Error('native-merge-keyboard-unsupported');
-    }
     const nativeOperation = 'mergeUp';
-    const currentOperation = binding.controller?.[nativeOperation];
-    // The committed transcript owns this entrypoint, but may retain an older
-    // closure. Match its native role, then execute only the current controller.
-    if (typeof currentOperation !== 'function' ||
-        Function.prototype.toString.call(currentOperation) !== callbackSource) {
-      throw new Error('native-merge-keyboard-unsupported');
-    }
     if (!capabilityValidated) {
       resolveNativeAnnotationTransaction(editor, binding);
       capabilityValidated = true;
     }
-    patch(handlers, key, annotationId => {
+    patch(handlers, 'onMergeUp', annotationId => {
       const current = readBindings();
       const currentEditor = findEditor();
       if (current?.reviewActionId !== binding.reviewActionId ||
@@ -443,12 +527,7 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
       ['Enter', ' ', 'ArrowDown'].includes(event.key))) ? target.closest('[aria-haspopup="menu"]') : null;
     const element = item || trigger;
     if (!element) return;
-    const fiberKey = Object.getOwnPropertyNames(element).find(key => key.startsWith('__reactFiber$'));
-    let owner = fiberKey ? element[fiberKey] : null;
-    while (owner && !(typeof owner.memoizedProps?.annotationId === 'string' &&
-        typeof owner.memoizedProps.onMergeAbove === 'function' && typeof owner.memoizedProps.onMergeBelow === 'function')) {
-      owner = owner.return;
-    }
+    const owner = findNativeRowMenuOwner(element);
     if (!owner) return;
     const annotationId = owner.memoizedProps.annotationId;
     try {
@@ -466,11 +545,7 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
       if (pair.reason) { event.preventDefault(); event.stopImmediatePropagation(); return; }
       if (pair.gap <= 2) return;
       resolveNativeAnnotationTransaction(editor, binding);
-      const dropdown = findNativeDescendant(menu, fiber => {
-        const props = fiber.memoizedProps;
-        return props?.open === true && typeof props.triggerId === 'string' && props.triggerRef &&
-          typeof props.onOpenChange === 'function';
-      })?.memoizedProps;
+      const dropdown = findNativeDescendant(menu, fiber => isOpenMenu(fiber.memoizedProps))?.memoizedProps;
       if (!dropdown) throw new Error('native-merge-open-menu-unsupported');
       // Radix has already translated pointer/Enter/Space selection into click.
       // Route only this owned gap action, then use its native close/focus path.
@@ -492,9 +567,7 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
       if (typeof menu.memoizedProps?.annotationId !== 'string' ||
           typeof menu.memoizedProps.onMergeAbove !== 'function') return false;
       findNativeDescendant(menu, fiber => {
-        const props = fiber.memoizedProps;
-        if (props?.open === true && typeof props.triggerId === 'string' && props.triggerRef &&
-            typeof props.onOpenChange === 'function') closeMenus.add(props.onOpenChange);
+        if (isOpenMenu(fiber.memoizedProps)) closeMenus.add(fiber.memoizedProps.onOpenChange);
         return false;
       });
       return false;
@@ -513,6 +586,12 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
       closeMenus.clear();
       if (!enabled) return;
       prepare();
+    },
+    /** Startup check: the current task's merge contract, read beneath this policy's own patches. */
+    inspect() {
+      const binding = readBindings(), editor = findEditor();
+      if (disposed || !binding || !editor) throw new Error('native-merge-task-unavailable');
+      return inspectNativeMergePolicy(binding, editor, original);
     },
     dispose() {
       if (disposed) return;

@@ -195,7 +195,12 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
             const original = calculate();
             if (!sameNativeWordMap(original, indexed)) {
               current.state.mapping = 'unsupported';
-              notice('transcript-word-index', 'unsupported', 'Native machine-word map disagrees with half-open midpoint assignment');
+              // A well-formed map that only disagrees for this task's words is data, not a contract
+              // change: Babel's own map stays in use for this transcript.
+              const wellFormed = original instanceof Map && [...original.values()].every(Array.isArray);
+              notice('transcript-word-index', wellFormed ? 'fallback' : 'unsupported', wellFormed
+                ? 'Native machine-word map disagrees with half-open midpoint assignment'
+                : 'Native machine-word memo no longer returns a word map');
               return original;
             }
             current.state.mapping = 'installed';
@@ -221,14 +226,19 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
             return namespace.useSyncExternalStore(record.subscribe, record.snapshot, serverSnapshot ? record.snapshot : undefined);
           }
           current.state.wordUnsupported = true;
-          notice('turn-playhead', 'unsupported', 'Native word snapshot disagrees with first half-open interval');
+          // A numeric snapshot that disagrees only for this row's words is data: the row keeps
+          // Babel's own playhead store. Any other snapshot shape is a contract change.
+          const numeric = typeof snapshot() === 'number' && (!serverSnapshot || typeof serverSnapshot() === 'number');
+          notice('turn-playhead', numeric ? 'fallback' : 'unsupported', numeric
+            ? 'Native word snapshot disagrees with first half-open interval'
+            : 'Native word snapshot is no longer a word index');
         }
         return namespace.useSyncExternalStore(subscribe, snapshot, serverSnapshot);
       }
     });
   }
 
-  function adaptHistory(namespace) {
+  function adaptHistory(namespace, moduleId) {
     const keys = Object.keys(namespace);
     const apis = keys.map(key => namespace[key]).filter(value => objectLike(value) &&
       Object.hasOwn(value, 'isHistoryEditor') && Object.hasOwn(value, 'withNewBatch') &&
@@ -238,6 +248,9 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
     const key = typeof namespace.withHistory === 'function' ? 'withHistory' : functions.length === 1 ? functions[0] : null;
     if (!key) { notice('slate-history', 'unsupported', 'Cannot identify the unique native withHistory export'); return namespace; }
     const original = namespace[key], api = apis[0];
+    // Editors mount only while a row is edited; this proves the wrap exists at task load.
+    // `moduleId/export` lets the startup check confirm Babel creates every editor through it.
+    notice('slate-history-import', 'installed', `${moduleId}/${key}`);
     return facade(namespace, { [key]: function(...args) {
       const editor = original.apply(this, args);
       if (api.isHistoryEditor(editor)) {
@@ -249,7 +262,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
   }
 
   return {
-    adaptImport(namespace) {
+    adaptImport(namespace, moduleId) {
       if (!objectLike(namespace)) return namespace;
       if (imports.has(namespace)) return imports.get(namespace);
       if (released) return namespace;
@@ -260,7 +273,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
         typeof namespace.memo === 'function' && typeof namespace.forwardRef === 'function') result = adaptReact(namespace);
       else if (Object.hasOwn(namespace, 'jsx') && Object.hasOwn(namespace, 'jsxs') &&
         typeof namespace.jsx === 'function' && typeof namespace.jsxs === 'function') result = adaptJsx(namespace);
-      else result = adaptHistory(namespace);
+      else result = adaptHistory(namespace, moduleId);
       result = wave.adaptImport(result);
       imports.set(namespace, result);
       return result;

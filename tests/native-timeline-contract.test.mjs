@@ -9,21 +9,13 @@ async function loadEntry(entryPoint, plugins = []) {
 
 const { createRowTimeApi } = await loadEntry('src/site/row-time.ts');
 const { createTimelineSiteApi } = await loadEntry('src/site/timeline.ts');
+const { installWaveformQueryResponder } = await loadEntry('src/site/waveform-query.ts');
 const { registerSmartSplit } = await loadEntry('src/features/smart-split.ts');
 const { registerSelectionLoop } = await loadEntry('src/features/selection-loop.ts');
 const { registerSegmentTranscription } = await loadEntry('src/features/segment-transcription.ts');
 
 const { registerAutoSegmentation } = await loadEntry('src/features/auto-segmentation.ts');
 const { registerTimelineEdgeAdjustment } = await loadEntry('src/features/timeline-edge-adjustment.ts');
-const committedTimeline = await loadEntry('src/site/timeline.ts', [{
-  name: 'committed-timeline-bindings', setup(build) {
-    build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'timeline' }));
-    build.onLoad({ filter: /.*/, namespace: 'timeline' }, () => ({ contents: `
-      export const readBabelPlaybackBindings = () => globalThis.timelineFixture.playback;
-      export const readBabelTrackBindings = () => globalThis.timelineFixture.controls;
-    ` }));
-  }
-}]);
 class Section {
   constructor(annotationId, speakerKey, startSeconds, endSeconds) {
     this.isConnected = true;
@@ -174,38 +166,38 @@ test('Alt-click timing response cannot move a boundary after task navigation', a
   );
 });
 
-test('timeline uses committed recording and wrapper ownership instead of stale ancestor registries', t => {
-  class Element {
-    constructor(root = null) { this.root = root; this.isConnected = true; }
+test('timeline reads lane identity and scale from the MAIN bridge, never from isolated fibers', t => {
+  const listeners = new Set();
+  class Element extends EventTarget {
+    constructor(root = null) { super(); this.root = root; this.isConnected = true; this.attributes = new Map(); }
     getRootNode() { return this.root; }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
+    setAttribute(name, value) { this.attributes.set(name, String(value)); }
+    removeAttribute(name) { this.attributes.delete(name); }
+    dispatchEvent(event) {
+      Object.defineProperty(event, 'target', { value: this });
+      for (const listener of listeners) listener(event);
+      return true;
+    }
   }
   class Root { constructor(host) { this.host = host; } }
   const host = new Element(), otherHost = new Element();
-  const root = new Root(host), otherRoot = new Root(otherHost);
-  const container = new Element(root), otherContainer = new Element(otherRoot);
-  const wave = { getWrapper: () => new Element(root) };
-  const otherWave = { getWrapper: () => new Element(otherRoot) };
-  const playback = { recordingTracks: [{ id: 'one', label: 'Speaker 1' }, { id: 'two', label: 'Speaker 2' }],
-    waveTracks: [{ trackId: 'one', wave }, { trackId: 'two', wave: otherWave }], isCurrent: () => true };
-  const controls = { tracks: [{ id: 'one', label: 'Speaker 1', collapsed: true }, { id: 'two', label: 'Speaker 2', collapsed: false }] };
-  for (const [name, value] of Object.entries({ HTMLElement: Element, ShadowRoot: Root, timelineFixture: { playback, controls } })) {
+  const container = new Element(new Root(host)), otherContainer = new Element(new Root(otherHost));
+  const pageWindow = { addEventListener: (_type, listener) => listeners.add(listener), removeEventListener: (_type, listener) => listeners.delete(listener) };
+  for (const [name, value] of Object.entries({ HTMLElement: Element, Element, ShadowRoot: Root,
+    document: { documentElement: new Element() } })) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { configurable: true, value });
     t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : delete globalThis[name]);
   }
-  const timeline = committedTimeline.createTimelineSiteApi({ state: {} });
-  assert.equal(timeline.getWaveformEntryForContainer(container).wavesurfer, wave);
-  assert.equal(timeline.getWaveformEntryForContainer(otherContainer).wavesurfer, otherWave);
-  assert.equal(timeline.getSpeakerKeyForContainer(container), 'Speaker 1');
-  assert.equal(timeline.isAutoInsertLaneSemanticallyVisible({ trackLabel: 'Speaker 1' }), false);
-  assert.equal(timeline.isAutoInsertLaneSemanticallyVisible({ trackLabel: 'Speaker 2' }), true);
-  playback.waveTracks = [{ trackId: 'one', wave: otherWave }];
-  assert.equal(timeline.getWaveformEntryForContainer(container), null, 'an ID match cannot cross to another host');
-  playback.waveTracks = [{ trackId: 'retired-recording', wave }];
-  assert.equal(timeline.getWaveformEntryForContainer(container), null, 'a wrapper match cannot admit a retired recording');
-  playback.waveTracks = [{ trackId: 'one', wave }, { trackId: 'two', wave }];
-  assert.equal(timeline.getWaveformEntryForContainer(container), null, 'ambiguous lane ownership must not choose the first match');
-  playback.waveTracks = [{ trackId: 'one', wave }];
-  playback.isCurrent = () => false;
-  assert.equal(timeline.getWaveformEntryForContainer(container), null, 'a retired same-task membership cannot drive timeline gestures');
+  const timeline = createTimelineSiteApi({ state: {} });
+  assert.equal(timeline.getSpeakerKeyForContainer(container), '', 'no MAIN bridge yet: no lane');
+  const dispose = installWaveformQueryResponder(pageWindow, target =>
+    target === host ? { trackId: 'recording-one', pixelsPerSecond: 80 } : null);
+  assert.equal(timeline.getSpeakerKeyForContainer(container), 'recording-one', 'rows carry the processed recording ID as speaker key');
+  assert.equal(timeline.getWaveformPixelsPerSecond(container), 80);
+  assert.equal(timeline.getSpeakerKeyForContainer(otherContainer), '');
+  assert.equal(host.getAttribute('data-babel-helper-waveform-query'), null, 'the reply attribute never lingers');
+  dispose();
+  assert.equal(timeline.getWaveformPixelsPerSecond(container), 0);
 });

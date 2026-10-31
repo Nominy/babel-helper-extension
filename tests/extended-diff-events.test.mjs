@@ -164,36 +164,65 @@ test('same-task Compare levels remain available and historical resource URLs nev
   h.helper.unbindExtendedDiffView();
 });
 
-test('unsupported native readiness and observer failures remain actionable without event-driven retries', async () => {
+test('unsupported native readiness and observer failures stop automation and are reported without UI or retries', async () => {
   for (const options of [{ read: () => ({ ok: false, reason: 'transcription-diff-query-not-found' }) }, { observeFailure: true }]) {
-    const h = harness(options); await h.settle();
-    const failure = h.document.getElementById('babel-helper-native-failure-Extended-diff-view');
-    assert.ok(failure);
-    assert.equal(failure.getAttribute('role'), 'alert');
-    const action = name => failure.querySelectorAll('button')
-      .find(button => name.test(button.getAttribute('aria-label') || button.textContent));
-    const reload = action(/reload/i);
-    assert.ok(reload, 'the failure exposes an accessible reload action');
-    reload.dispatchEvent(new Event('click'));
-    assert.equal(h.reloads, 1);
-    const reads = h.reads; h.event(); h.mutation(); await h.settle();
-    assert.equal(h.reads, reads);
-    assert.equal(h.observers[0].connected, false);
-    assert.equal(h.document.getElementById(failure.id), failure, 'failure events do not replace the alert');
-    const dismiss = action(/dismiss/i);
-    assert.ok(dismiss, 'the failure exposes an accessible dismiss action');
-    dismiss.dispatchEvent(new Event('click'));
-    assert.equal(h.document.getElementById(failure.id), null, 'dismiss removes the alert');
-    h.native.status = 'ready';
-    h.event(); h.mutation(); await h.settle();
-    assert.equal(h.document.getElementById(failure.id), null, 'events do not restore a dismissed failure');
-    assert.equal(h.reloads, 1, 'dismiss does not reload the page');
-    assert.equal(h.reads, reads, 'dismiss does not restart failed automation');
+    const h = harness(options);
+    await h.settle();
+    // Read as the startup check does: the shared record covers reports made before anyone listened.
+    const recorded = () => JSON.parse(h.document.documentElement.getAttribute('data-babel-helper-compat-failures') || '[]');
+    assert.equal(recorded().length, 1);
+    assert.equal(recorded()[0].feature, 'Extended diff view');
+    assert.equal(recorded()[0].title, 'Extended diff view stopped working.');
+    assert.equal(h.document.body.querySelectorAll('div').length, 0, 'no failure UI is rendered');
+    const later = [];
+    h.window.addEventListener('babel-helper:native-automation-failure', event => later.push(event.detail));
+    const reads = h.reads; h.native.status = 'ready'; h.event(); h.mutation(); await h.settle();
+    assert.equal(h.reads, reads, 'stopped automation does not restart on events');
     assert.equal(h.observers[0].connected, false);
     assert.equal(h.calls.length, 0, 'failed automation never applies a projection');
     assert.equal(h.fetches.length, 0, 'failed automation never falls back to network requests');
+    assert.deepEqual(later, [], 'it is reported once');
     h.helper.unbindExtendedDiffView();
   }
+});
+
+test('a slow bridge, Babel’s own failed diff request and a failed comparison preload wait for the next native signal', async () => {
+  const responses = [null, { ok: false, transient: true, reason: 'HTTP 502' }];
+  const h = harness({
+    read: native => responses.length ? responses.shift() : structuredClone(native),
+    fetch: async () => new Response('busy', { status: 503 })
+  });
+  const reported = [];
+  h.window.addEventListener('babel-helper:native-automation-failure', event => reported.push(JSON.parse(event.detail)));
+  h.native.availableReviewActions.push({ id: 'older', level: 0 });
+  await h.settle();
+  assert.equal(h.calls.length, 0, 'no answer: nothing applied');
+  h.event(); await h.settle();
+  assert.equal(h.calls.length, 0, 'Babel’s own request failed: nothing applied');
+  h.event(); await h.settle();
+  assert.equal(h.calls.length, 1, 'the next native signal applies the diff');
+  assert.equal(h.fetches.length, 1);
+  assert.equal(h.debug().renderableCount, 1, 'a failed extra comparison leaves the current diff working');
+  assert.equal(h.observers[0].connected, true);
+  assert.deepEqual(reported, []);
+  h.helper.unbindExtendedDiffView();
+});
+
+test('an unanswered or stale projection is applied again on the next render, not reported', async () => {
+  const results = [null, { ok: false, reason: 'stale-task' }];
+  const h = harness({ status: 'loading' });
+  const reported = [];
+  h.window.addEventListener('babel-helper:native-automation-failure', event => reported.push(JSON.parse(event.detail)));
+  const apply = h.helper.applyRecoveredEditorDiffState;
+  h.helper.applyRecoveredEditorDiffState = async state => results.length ? (h.calls.push(state), results.shift()) : apply(state);
+  await h.settle();
+  h.native.status = 'ready';
+  for (let attempt = 0; attempt < 3; attempt++) { h.event(); await h.settle(); }
+  assert.equal(h.calls.length, 3, 'each render re-applies until Babel accepts it');
+  h.event(); await h.settle();
+  assert.equal(h.calls.length, 3, 'once applied, the same diff is not written again');
+  assert.deepEqual(reported, []);
+  h.helper.unbindExtendedDiffView();
 });
 
 test('an in-flight native read cannot repaint after task navigation or teardown', async () => {

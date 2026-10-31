@@ -6,6 +6,7 @@ import {
 } from './native-render-algorithms';
 import { createPitchPreservingMedia } from './pitch-preserving-media';
 import { readNativeActiveQuery } from './native-active-query';
+import { nativeWaveClassKind } from './native-wave-classes';
 
 const identifier = '[A-Za-z_$][\\w$]*';
 // Inspect only the small method being replaced. No source is executed or rewritten.
@@ -258,9 +259,7 @@ export function createNativeWaveAdapters(report) {
     const prototype = Object.getOwnPropertyDescriptor(value, 'prototype')?.value;
     if (typeof createDescriptor?.value !== 'function' || !prototype) return value;
     if (classes.has(value)) return classes.get(value);
-    const bind = methods(prototype, ['getRegions', 'addRegion', 'enableDragSelection']) ? bindRegions
-      : methods(prototype, ['initTimeline', 'updateVisibleNotches', 'defaultTimeInterval']) ? bindTimeline
-        : methods(prototype, ['registerPlugin', 'getDuration', 'getCurrentTime', 'getWrapper']) ? bindWave : null;
+    const bind = { regions: bindRegions, timeline: bindTimeline, wave: bindWave }[nativeWaveClassKind(prototype)] ?? null;
     if (!bind) return value;
     const pitchPlayer = bind === bindWave &&
       methods(prototype, ['loadAudio', 'loadBlob', 'getMediaElement', 'setMediaElement', 'setPlaybackRate']);

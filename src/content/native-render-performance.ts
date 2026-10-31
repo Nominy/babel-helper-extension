@@ -22,12 +22,16 @@ export function installNativeRenderPerformance({ windowRef = window, onStatus = 
   const registrations = [];
   const adapters = new Set();
   const statuses = new Map();
+  const sources = new Map();
   const wrappers = new WeakMap();
   const inspected = new WeakSet();
   let disposed = false;
+  // An unsupported boundary stays unsupported for this document: a later
+  // healthy row must never hide that another row fell off the adapter.
   const report = (moduleId, status) => {
     const key = `${moduleId}:${status.boundary}`;
-    if (statuses.get(key)?.state === status.state) return;
+    const previous = statuses.get(key)?.state;
+    if (previous === status.state || previous === 'unsupported') return;
     statuses.set(key, status.reason ? { state: status.state, reason: status.reason } : { state: status.state });
     onStatus({ moduleId, ...status });
   };
@@ -51,6 +55,7 @@ export function installNativeRenderPerformance({ windowRef = window, onStatus = 
         const source = Function.prototype.toString.call(original);
         if (!source.includes('data-turn-issues') || !source.includes('data-annotation-id') ||
             !source.includes('onDraftTag')) continue;
+        sources.set(Number(id), source);
         replacement = function(module, exports, webpackRequire) {
           if (disposed) return original.call(this, module, exports, webpackRequire);
           if (typeof webpackRequire !== 'function') {
@@ -111,6 +116,8 @@ export function installNativeRenderPerformance({ windowRef = window, onStatus = 
   };
   /** `{ 'moduleId:boundary': { state, reason? } }`, read by the MAIN self-test. */
   release.status = () => Object.fromEntries(statuses);
+  /** Source text of each recognized editor factory, for contracts of lazily mounted components. */
+  release.sources = () => Object.fromEntries(sources);
   windowRef[leaseKey] = release;
   try {
     for (const payload of chunk) inspect(payload);

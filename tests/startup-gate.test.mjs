@@ -5,7 +5,13 @@ import { importBundle } from './fixtures/bundle.mjs';
 const bundle = entryPoint => importBundle({
   entryPoints: [entryPoint], bundle: true, write: false, format: 'esm', platform: 'node', target: 'node20', logLevel: 'silent'
 });
-const { createStartupGateController, STARTUP_GATE_CONTINUED_PREFIX } = await bundle('src/content/startup-gate.ts');
+const { createStartupGateController, STARTUP_GATE_CONTINUED_PREFIX, readCompatRoute } = await bundle('src/content/startup-gate.ts');
+
+const DEFAULT_CHECKS = [
+  { id: 'transcript', group: 'Helper' },
+  { id: 'playback', group: 'Helper' },
+  { id: 'streaming-audio', group: 'Denoise audio' }
+];
 
 const flush = async () => { for (let index = 0; index < 8; index += 1) await Promise.resolve(); };
 
@@ -25,16 +31,18 @@ function audio(status, extra = {}) {
 
 const editable = (reviewActionId = 'task-a') => ({ status: 'ready', reviewActionId, readOnly: false, error: '' });
 
-function harness({ storage = memoryStorage(), startupCheck = {}, features = {}, signals = {}, reportedFailures = [] } = {}) {
+function harness({ storage = memoryStorage(), startupCheck = {}, features = {}, signals = {}, reportedFailures = [], checks = DEFAULT_CHECKS } = {}) {
   const settings = {
-    startupCheck: { enabled: true, waitForTimestamps: true, waitForDenoising: true, selfTest: true, ...startupCheck },
-    features: { audioEnhancement: true, ...features }
+    startupCheck: { enabled: true, waitForTimestamps: true, waitForDenoising: true, ...startupCheck },
+    features: { audioEnhancement: true, ...features },
+    editorMode: 'native'
   };
   const state = {
-    transcriptionRoute: true, routeKey: '/transcription?reviewActionId=task-a', routeReviewActionId: '',
+    route: 'task', routeKey: '/transcription?reviewActionId=task-a', routeReviewActionId: '',
     session: null, helperSessionReviewActionId: '', documentComplete: false, goldVersion: '0.3.10',
     timing: null, audio: null, ...signals
   };
+  const selections = [];
   const view = { open: false, model: null, shows: 0, disposed: false };
   const selfTests = [];
   const updateChecks = [];
@@ -50,6 +58,7 @@ function harness({ storage = memoryStorage(), startupCheck = {}, features = {}, 
     subscribe(listener) { onChange = listener; return () => { onChange = null; }; },
     helperVersion: '1.0.313',
     storage,
+    selectChecks(gateSettings, route, readOnly) { selections.push({ route, readOnly }); return checks; },
     selfTest: {
       start(request, onResult, onError) {
         const run = { request, onResult, onError, cancelled: false };
@@ -81,7 +90,7 @@ function harness({ storage = memoryStorage(), startupCheck = {}, features = {}, 
     }
   });
   return {
-    gate, settings, view, selfTests, updateChecks, replays, copies, storage,
+    gate, settings, view, selfTests, selections, updateChecks, replays, copies, storage,
     get applied() { return applied; },
     get actions() { return actions; },
     get subscribed() { return onChange !== null; },
@@ -92,7 +101,7 @@ function harness({ storage = memoryStorage(), startupCheck = {}, features = {}, 
       await flush();
     },
     async fail(feature, reason, title = `${feature} stopped working.`) {
-      reportFailure?.({ feature, reason, title, advice: 'Reload.' });
+      reportFailure?.({ feature, reason, title });
       await flush();
     },
     async refresh() {
@@ -103,28 +112,32 @@ function harness({ storage = memoryStorage(), startupCheck = {}, features = {}, 
 }
 
 function bridgeResult(run, checks, done) {
+  const groups = new Map(run.request.checks.map(({ id, group }) => [id, group]));
   run.onResult({ requestId: 'request', reviewActionId: run.request.reviewActionId, done,
-    checks: checks.map(([id, status, detail = '', impact = '']) => ({ id, title: id, status, detail, impact })) });
+    checks: checks.map(([id, status, detail = '', impact = '']) => ({ id, group: groups.get(id) ?? 'Helper', title: id, status, detail, impact })) });
+}
+
+function passAll(run) {
+  bridgeResult(run, run.request.checks.map(({ id }) => [id, 'pass']), true);
 }
 
 test('Helper automation failures from either world fail the waiting steps instead of leaving the gate waiting', async () => {
   const early = harness({ reportedFailures: [{ feature: 'Classic classic transcript', reason: 'unsupported FiberRoot descriptor',
-    title: 'Classic editor stopped working.', advice: 'Reload.' }] });
+    title: 'Classic editor stopped working.' }] });
   early.gate.start();
   assert.equal(early.view.model.phase, 'failed', 'a failure reported before the gate existed still counts');
   assert.equal(early.view.model.failures[0].id, 'helper-runtime');
   assert.equal(early.view.model.failures[0].title, 'Classic editor stopped working.', 'cards show the plain title, never the internal name');
-  assert.equal(early.view.model.failures[0].detail, 'Reload.');
   assert.equal(early.step('babel').status, 'fail', 'Babel loading no longer waits once Helper stopped');
   assert.equal(early.updateChecks.length, 1, 'the failure leads to the update guidance');
   early.actions.continueTask();
   await early.change({ session: editable('task-b'), routeKey: '/transcription?reviewActionId=task-b' });
   assert.equal(early.view.open, true);
   assert.equal(early.view.model.failures[0].title, 'Classic editor stopped working.', 'page-scoped failures apply to every later task');
-  await early.change({ transcriptionRoute: false });
+  await early.change({ route: null });
   await early.fail('Helper', 'kernel start failed');
   await early.fail('Classic split transcript', 'other boundary', 'Classic editor stopped working.');
-  await early.change({ transcriptionRoute: true, session: editable('task-c'), routeKey: '/transcription?reviewActionId=task-c' });
+  await early.change({ route: 'task', session: editable('task-c'), routeKey: '/transcription?reviewActionId=task-c' });
   assert.deepEqual(early.view.model.failures.filter(failure => failure.id === 'helper-runtime').map(failure => failure.title),
     ['Classic editor stopped working.', 'Helper stopped working.'], 'page-scoped too; one card per plain title');
   early.actions.copyDiagnostics();
@@ -149,9 +162,14 @@ test('Helper automation failures from either world fail the waiting steps instea
   h.actions.continueTask();
   await h.fail('Playback', 'late failure');
   assert.equal(h.view.open, false, 'failures after the user continued never re-cover the task');
+  h.actions.copyDiagnostics();
+  await flush();
+  assert.ok(h.copies[1].checks.some(check => check.id === 'helper-runtime' && check.title === 'Playback'),
+    'a failure after the check is in this task\'s diagnostics');
   await h.change({ session: editable('task-b'), routeKey: '/transcription?reviewActionId=task-b', audio: audio('idle', { taskId: 'task-b' }) });
   assert.equal(h.view.open, true);
-  assert.equal(h.view.model.phase, 'waiting', 'failures reported during a task gate stay with that task');
+  assert.deepEqual(h.view.model.failures.filter(failure => failure.id === 'helper-runtime').map(failure => failure.title),
+    ['Playback stopped working.'], 'a failure after the check carries to the next task; one reported during the gate does not');
 });
 
 test('the gate covers loading with live progress and closes by itself once every step is ready', async () => {
@@ -163,12 +181,18 @@ test('the gate covers loading with live progress and closes by itself once every
   assert.equal(h.selfTests.length, 0, 'the self-test waits for Helper to attach to the task');
   await h.change({ helperSessionReviewActionId: 'task-a', audio: audio('idle') });
   assert.equal(h.selfTests.length, 1);
-  assert.deepEqual(h.selfTests[0].request, { reviewActionId: 'task-a', features: { audioEnhancement: true } });
+  assert.deepEqual(h.selfTests[0].request, { reviewActionId: 'task-a', mode: 'native', route: 'task', checks: DEFAULT_CHECKS });
+  assert.deepEqual(h.selections, [{ route: 'task', readOnly: false }]);
   assert.deepEqual(h.step('timestamps').progress, { completed: 3, total: 10 });
   bridgeResult(h.selfTests[0], [['playback', 'pending'], ['streaming-audio', 'pending'], ['transcript', 'pass']], false);
   await flush();
   assert.equal(h.step('babel').status, 'running', 'Babel audio is still loading');
-  assert.deepEqual(h.step('self-test').progress, { completed: 1, total: 3 });
+  assert.deepEqual(h.step('self-test').progress, { completed: 0, total: 2 }, 'progress counts features, not checks');
+  assert.deepEqual(h.step('self-test').items, [{ title: 'Helper', status: 'pending' }, { title: 'Denoise audio', status: 'pending' }]);
+  bridgeResult(h.selfTests[0], [['playback', 'pass'], ['streaming-audio', 'pending'], ['transcript', 'pass']], false);
+  await flush();
+  assert.deepEqual(h.step('self-test').progress, { completed: 1, total: 2 });
+  assert.match(h.step('self-test').detail, /Denoise audio/, 'the feature being checked is named');
   bridgeResult(h.selfTests[0], [['playback', 'pass'], ['streaming-audio', 'pass'], ['transcript', 'pass']], true);
   await h.change({ timing: timing('available'), audio: audio('processing', { desiredStrength: 100,
     progress: { phase: 'enhancing', trackId: 'one', trackIndex: 0, trackCount: 2, completedChunks: 4, totalChunks: 8 } }) });
@@ -185,9 +209,10 @@ test('the gate covers loading with live progress and closes by itself once every
 });
 
 test('denoising is ready only when the committed enhanced strength matches a nonzero desired strength', async () => {
-  const h = harness({ startupCheck: { selfTest: false, waitForTimestamps: false },
-    signals: { session: editable(), helperSessionReviewActionId: 'task-a' } });
+  const h = harness({ startupCheck: { waitForTimestamps: false },
+    signals: { session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle') } });
   h.gate.start();
+  passAll(h.selfTests[0]);
   for (const state of [
     audio('ready', { strength: 0, desiredStrength: 0 }),
     audio('ready', { strength: 50, desiredStrength: 100 }),
@@ -240,13 +265,13 @@ test('no_update and failed update checks keep the explanation with the checked v
     { ok: true, status: 'no_update', installedVersion: '1.0.313' },
     { ok: true, status: 'throttled', installedVersion: '1.0.313' }
   ]) {
-    const h = harness({ startupCheck: { selfTest: false }, signals: { session: editable(), audio: audio('error', { message: 'Gold broker refused the job.' }) } });
+    const h = harness({ signals: { session: editable(), audio: audio('error', { message: 'Gold broker refused the job.' }) } });
     h.gate.start();
     h.updateChecks[0].resolve(result);
     await flush();
     assert.deepEqual(h.view.model.update, { state: 'checked', result });
   }
-  const h = harness({ startupCheck: { selfTest: false }, signals: { session: editable(), audio: audio('error') } });
+  const h = harness({ signals: { session: editable(), audio: audio('error') } });
   h.gate.start();
   h.updateChecks[0].reject(new Error('Extension context invalidated.'));
   await flush();
@@ -270,35 +295,68 @@ test('continue is always available, closes the gate and is remembered for that t
   const reloaded = harness({ storage, signals: { routeReviewActionId: 'task-a' } });
   reloaded.gate.start();
   assert.equal(reloaded.view.shows, 0, 'a reload of a continued task is not blocked again');
+  await reloaded.change({ session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle') });
+  assert.equal(reloaded.selfTests.length, 1, 'its features are still checked');
+  bridgeResult(reloaded.selfTests[0], [['playback', 'fail', 'broken']], true);
+  await flush();
+  assert.equal(reloaded.view.open, true, 'a failing check is shown even for a continued task');
   const other = harness({ storage, signals: { routeReviewActionId: 'task-b', routeKey: '/transcription?reviewActionId=task-b' } });
   other.gate.start();
-  assert.equal(other.view.open, true, 'another task is still checked');
+  assert.equal(other.view.open, true, 'another task is still held');
 });
 
-test('read-only tasks, non-transcription routes and a disabled setting never block', async () => {
-  const readOnly = harness();
-  readOnly.gate.start();
-  assert.equal(readOnly.view.open, true);
-  await readOnly.change({ session: { ...editable(), readOnly: true }, helperSessionReviewActionId: 'task-a', audio: audio('idle') });
-  assert.equal(readOnly.view.open, false);
-  assert.equal(readOnly.selfTests.length, 0);
+test('review pages, a disabled setting and non-task routes are checked without being held', async () => {
+  const review = harness({ signals: { route: 'review' }, checks: [{ id: 'linter-bridge', group: 'Custom linter' }] });
+  review.gate.start();
+  assert.equal(review.view.shows, 0, 'review pages are never held');
+  await review.change({ session: { ...editable(), readOnly: true } });
+  assert.equal(review.selfTests.length, 1, 'review checks start with Babel\'s session, without Helper\'s task features');
+  assert.deepEqual(review.selections, [{ route: 'review', readOnly: true }]);
+  passAll(review.selfTests[0]);
+  await flush();
+  assert.equal(review.view.shows, 0, 'a passing review page shows nothing');
+  const failing = harness({ signals: { route: 'review', session: { ...editable(), readOnly: true } },
+    checks: [{ id: 'linter-bridge', group: 'Custom linter' }] });
+  failing.gate.start();
+  bridgeResult(failing.selfTests[0], [['linter-bridge', 'fail', 'Helper couldn’t reach Babel’s linter.']], true);
+  await flush();
+  assert.equal(failing.view.open, true);
+  assert.deepEqual(failing.view.model.failures.map(({ title }) => title), ['Custom linter'], 'cards are named after the feature');
 
-  const route = harness({ signals: { transcriptionRoute: false } });
+  const route = harness({ signals: { route: null } });
   route.gate.start();
   assert.equal(route.view.shows, 0);
+  assert.equal(route.selfTests.length, 0);
 
   const disabled = harness({ startupCheck: { enabled: false } });
   disabled.gate.start();
   assert.equal(disabled.view.shows, 0);
-  disabled.settings.startupCheck = { ...disabled.settings.startupCheck, enabled: true };
-  await disabled.refresh();
-  assert.equal(disabled.view.open, true);
-  disabled.settings.startupCheck = { ...disabled.settings.startupCheck, enabled: false };
-  await disabled.refresh();
-  assert.equal(disabled.view.open, false);
+  await disabled.change({ session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle') });
+  assert.equal(disabled.selfTests.length, 1, 'checks run with the startup check off');
+  assert.equal(disabled.view.shows, 0, 'nothing is held or shown while they pass');
+  bridgeResult(disabled.selfTests[0], [['transcript', 'fail', 'broken']], false);
+  await flush();
+  assert.equal(disabled.view.open, true, 'a failure opens the dialog');
   disabled.gate.dispose();
   assert.equal(disabled.subscribed, false);
   assert.equal(disabled.view.disposed, true);
+});
+
+test('a page with nothing to check finishes without running the bridge', async () => {
+  const h = harness({ startupCheck: { waitForTimestamps: false, waitForDenoising: false },
+    signals: { session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle') }, checks: [] });
+  h.gate.start();
+  assert.equal(h.selfTests.length, 0);
+  assert.equal(h.view.open, false);
+});
+
+test('review pages are read-only transcription routes; the session decides once it is published', () => {
+  const params = query => new URLSearchParams(query);
+  assert.equal(readCompatRoute(false, editable(), params('')), null);
+  assert.equal(readCompatRoute(true, null, params('reviewActionId=a')), 'task');
+  assert.equal(readCompatRoute(true, null, params('reviewActionId=a&readOnly=true')), 'review');
+  assert.equal(readCompatRoute(true, { ...editable(), readOnly: true }, params('reviewActionId=a')), 'review');
+  assert.equal(readCompatRoute(true, editable(), params('readOnly=true')), 'task');
 });
 
 test('a task change restarts the gate for the new task and cancels the previous self-test', async () => {
@@ -316,7 +374,7 @@ test('a task change restarts the gate for the new task and cancels the previous 
   assert.equal(h.selfTests[1].request.reviewActionId, 'task-b');
   assert.equal(h.updateChecks.length, 1);
   h.selfTests[0].onResult({ requestId: 'request', reviewActionId: 'task-a', done: true,
-    checks: [{ id: 'playback', title: 'playback', status: 'fail', detail: 'stale', impact: '' }] });
+    checks: [{ id: 'playback', group: 'Helper', title: 'playback', status: 'fail', detail: 'stale', impact: '' }] });
   await flush();
   assert.equal(h.view.model.phase, 'waiting', 'results from the previous task are ignored');
   await h.change({ session: editable('task-c'), routeKey: '/transcription?reviewActionId=task-c' });
@@ -324,7 +382,7 @@ test('a task change restarts the gate for the new task and cancels the previous 
 });
 
 test('missing Gold Drafting fails timestamps and denoising only once the page has finished loading', async () => {
-  const h = harness({ startupCheck: { selfTest: false }, signals: { session: editable(), goldVersion: null } });
+  const h = harness({ signals: { session: editable(), goldVersion: null } });
   h.gate.start();
   assert.equal(h.step('timestamps').status, 'waiting');
   assert.equal(h.step('denoising').status, 'waiting');
@@ -334,17 +392,19 @@ test('missing Gold Drafting fails timestamps and denoising only once the page ha
   }
   assert.equal(h.view.model.goldVersion, null);
 
-  const notWaiting = harness({ startupCheck: { selfTest: false, waitForTimestamps: false, waitForDenoising: false },
-    signals: { session: editable(), goldVersion: null, documentComplete: true } });
+  const notWaiting = harness({ startupCheck: { waitForTimestamps: false, waitForDenoising: false },
+    signals: { session: editable(), goldVersion: null, documentComplete: true, helperSessionReviewActionId: 'task-a', audio: audio('idle') } });
   notWaiting.gate.start();
-  assert.equal(notWaiting.view.shows, 0, 'Gold is only required for the steps the user waits for');
+  passAll(notWaiting.selfTests[0]);
+  await flush();
+  assert.equal(notWaiting.view.open, false, 'Gold is only required for the steps the user waits for');
 });
 
 test('a self-test that cannot run is reported as a failure', async () => {
   const h = harness({ startupCheck: { waitForTimestamps: false, waitForDenoising: false },
     signals: { session: editable(), helperSessionReviewActionId: 'task-a' }, features: { audioEnhancement: false } });
   h.gate.start();
-  assert.deepEqual(h.selfTests[0].request.features, { audioEnhancement: false });
+  assert.deepEqual(h.selfTests[0].request.checks, DEFAULT_CHECKS);
   h.selfTests[0].onError('Helper\'s self-test script failed to load.');
   await flush();
   assert.equal(h.step('self-test').status, 'fail');
@@ -352,9 +412,9 @@ test('a self-test that cannot run is reported as a failure', async () => {
 
 test('startup check settings default on and keep only boolean overrides', async () => {
   const { normalizeExtensionSettings, DEFAULT_EXTENSION_SETTINGS } = await bundle('src/core/settings.ts');
-  const defaults = { enabled: true, waitForTimestamps: true, waitForDenoising: true, selfTest: true };
+  const defaults = { enabled: true, waitForTimestamps: true, waitForDenoising: true };
   assert.deepEqual(DEFAULT_EXTENSION_SETTINGS.startupCheck, defaults);
-  for (const value of [undefined, null, true, 'off', { enabled: 'false', selfTest: 0 }]) {
+  for (const value of [undefined, null, true, 'off', { enabled: 'false', selfTest: false }]) {
     assert.deepEqual(normalizeExtensionSettings({ startupCheck: value }).startupCheck, defaults);
   }
   assert.deepEqual(normalizeExtensionSettings({ startupCheck: { enabled: false, waitForDenoising: false } }).startupCheck,

@@ -12,15 +12,10 @@ async function loadBoot() {
       builder.onResolve({ filter: /^\.\.\/(core\/kernel|features\/custom-linter)$/ }, args => ({
         path: args.path, namespace: 'entry-boundary'
       }));
-      builder.onResolve({ filter: /^@nominy\/babel-extension-frontend$/ }, () => ({
-        path: 'frontend', namespace: 'entry-boundary'
-      }));
       builder.onLoad({ filter: /.*/, namespace: 'entry-boundary' }, args => ({
         contents: args.path.endsWith('/kernel')
           ? 'export function createHelperKernel() { window.probe.calls.push("new-kernel"); return window.probe.nextKernel; }'
-          : args.path === 'frontend'
-            ? 'export function themeRoot() {} export function applyComponent() {}'
-            : 'export function preloadCustomLinterBridge() { window.probe.calls.push("preload"); return Promise.resolve(true); } export function bootstrapCustomLinterBridge() { window.probe.calls.push("bootstrap"); return true; }',
+          : 'export function preloadCustomLinterBridge() { window.probe.calls.push("preload"); return Promise.resolve(true); } export function bootstrapCustomLinterBridge() { window.probe.calls.push("bootstrap"); return true; }',
         loader: 'js'
       }));
     } }]
@@ -47,23 +42,23 @@ async function bootFixture() {
     nativeListenerAlive = false;
     calls.push('bridge-teardown');
   });
-  const notices = [];
-  class NoticeElement extends EventTarget {
-    style = {}; dataset = {}; attributes = {}; children = [];
-    setAttribute(name, value) { this.attributes[name] = value; }
-    append(...children) { this.children.push(...children); }
-  }
+  const compatibility = new Map();
   const document = {
-    getElementById: id => notices.find(node => node.id === id),
-    createElement: () => new NoticeElement(),
-    body: { appendChild(node) { notices.push(node); } },
+    documentElement: {
+      getAttribute: name => compatibility.get(name) ?? null,
+      setAttribute: (name, value) => compatibility.set(name, String(value))
+    },
+    createElement: () => { throw new Error('Startup failures never render UI'); },
     querySelectorAll() {
       calls.push('find-old-scripts');
       return [{ remove() { calls.push('remove-old-script'); } }];
     }
   };
-  new Function('window', 'document', 'CustomEvent', await loadBoot())(window, document, CustomEvent);
-  return { window, oldKernel, nextKernel, calls, retries, drain, notices, listenerAlive: () => nativeListenerAlive };
+  const reported = [];
+  window.addEventListener('babel-helper:native-automation-failure', event => reported.push(JSON.parse(event.detail)));
+  new Function('window', 'document', 'CustomEvent', 'console', await loadBoot())(window, document, CustomEvent,
+    { ...console, error() {} });
+  return { window, oldKernel, nextKernel, calls, retries, drain, reported, compatibility, listenerAlive: () => nativeListenerAlive };
 }
 
 test('entry waits for correlated native restoration drain before teardown or replacement injection', async () => {
@@ -91,7 +86,8 @@ test('entry retains the prior owner and listeners when its stop rejects', async 
   assert.equal(fixture.listenerAlive(), true);
   assert.equal(fixture.window.__babelHelperKernel, fixture.oldKernel);
   assert.equal(fixture.retries.length, 0, 'failed native cleanup must not start another kernel over the retained owner');
-  assert.equal(fixture.notices.length, 1);
-  assert.equal(fixture.notices[0].attributes.role, 'alert');
-  assert.match(fixture.notices[0].attributes['data-babel-helper-automation-failure'], /Native Original restoration remains unavailable/);
+  const failure = { feature: 'Helper', reason: 'Native Original restoration remains unavailable', title: 'Helper stopped working.' };
+  assert.deepEqual(fixture.reported, [failure]);
+  assert.deepEqual(JSON.parse(fixture.compatibility.get('data-babel-helper-compat-failures')), [failure],
+    'the startup check can read the failure even if it starts later');
 });

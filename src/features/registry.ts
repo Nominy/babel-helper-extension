@@ -1,4 +1,5 @@
 import type { FeatureModule } from '../core/types';
+import type { FeatureCompat } from '../core/compat';
 import { formatShortcut, type ShortcutSettings } from '../core/shortcuts';
 import { createAudioEnhancementFeature } from './audio-enhancement-feature';
 import { createBaselineResetFeature } from './baseline-reset-feature';
@@ -26,6 +27,11 @@ export type HotkeysHelpProvider =
 
 export type FeatureRegistration = {
   id: string;
+  /**
+   * Startup compatibility checks covering every Babel internal this feature uses at runtime
+   * (src/core/compat/*, probes in src/content/compat/*), or `{ none: why }` when it uses none.
+   */
+  compat: FeatureCompat;
   setting: {
     key: string;
     defaultEnabled: boolean;
@@ -46,6 +52,7 @@ function defineFeature<TRegistration extends FeatureRegistration>(registration: 
 export const FEATURE_REGISTRATIONS = [
   defineFeature({
     id: 'audio-enhancement',
+    compat: ['streaming-audio', 'isolated-audio-switch', 'denoise-players', 'denoise-source', 'denoise-mix', 'denoise-controls'],
     setting: {
       key: 'audioEnhancement',
       defaultEnabled: true,
@@ -57,6 +64,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'baseline-reset',
+    compat: ['baseline-reset', 'annotation-transaction'],
     setting: {
       key: 'baselineReset',
       defaultEnabled: true,
@@ -68,6 +76,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'hotkeys-help',
+    compat: ['hotkeys-dialog'],
     setting: {
       key: 'hotkeysHelp',
       defaultEnabled: true,
@@ -79,6 +88,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'row-actions',
+    compat: ['segment-edits', 'segment-menu', 'text-editing', 'lint-warnings', 'playback'],
     setting: {
       key: 'rowActions',
       defaultEnabled: true,
@@ -115,6 +125,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'native-merge-across-gaps',
+    compat: ['merge-across-gaps', 'annotation-transaction', 'segment-edits'],
     setting: {
       key: 'nativeMergeAcrossGaps',
       defaultEnabled: true,
@@ -126,6 +137,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'native-find-replace',
+    compat: ['find-replace', 'annotation-transaction'],
     setting: {
       key: 'nativeFindReplace',
       defaultEnabled: true,
@@ -137,6 +149,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'hide-inline-issues',
+    compat: ['inline-issues'],
     setting: {
       key: 'hideInlineIssues',
       defaultEnabled: true,
@@ -148,6 +161,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'playback-speed-hotkeys',
+    compat: ['playback-speed'],
     setting: {
       key: 'playbackSpeedHotkeys',
       defaultEnabled: true,
@@ -157,6 +171,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'speaker-workflow-hotkeys',
+    compat: ['speaker-tracks'],
     setting: {
       key: 'speakerWorkflowHotkeys',
       defaultEnabled: true,
@@ -166,6 +181,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'selected-number-to-skaz',
+    compat: ['text-editing'],
     setting: {
       key: 'selectedNumberToSkaz',
       defaultEnabled: true,
@@ -181,6 +197,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'text-move',
+    compat: ['text-editing', 'annotation-transaction'],
     setting: {
       key: 'textMove',
       defaultEnabled: true,
@@ -197,6 +214,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'quick-region-autocomplete',
+    compat: ['quick-region-autocomplete', 'text-editing'],
     setting: {
       key: 'quickRegionAutocomplete',
       defaultEnabled: true,
@@ -209,6 +227,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'native-tag-dropdown-keyboard',
+    compat: ['tag-dropdown-keyboard'],
     setting: {
       key: 'nativeTagDropdownKeyboard',
       defaultEnabled: true,
@@ -220,6 +239,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'disable-native-arrow-seek',
+    compat: ['arrow-seek'],
     setting: {
       key: 'disableNativeArrowSeek',
       defaultEnabled: true,
@@ -229,6 +249,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'disable-native-segment-click-seek',
+    compat: ['segment-click-seek'],
     setting: {
       key: 'disableNativeSegmentClickSeek',
       defaultEnabled: true,
@@ -240,6 +261,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'disable-native-timeline-double-click',
+    compat: ['timeline-double-click'],
     setting: {
       key: 'disableNativeTimelineDoubleClick',
       defaultEnabled: true,
@@ -249,6 +271,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'focus-toggle',
+    compat: ['text-editing', 'playback'],
     setting: {
       key: 'focusToggle',
       defaultEnabled: true,
@@ -268,6 +291,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'timeline-selection',
+    compat: ['waveform-site', 'timeline-selection', 'selection-loop', 'waveform-audio', 'segment-edits'],
     setting: {
       key: 'timelineSelection',
       defaultEnabled: true,
@@ -292,6 +316,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'audio-trim-outward-pass',
+    compat: ['waveform-site', 'waveform-audio', 'segment-edits'],
     setting: {
       key: 'audioTrimOutwardPass',
       defaultEnabled: true,
@@ -302,6 +327,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'timeline-zoom-defaults',
+    compat: ['waveform-site', 'timeline-zoom'],
     setting: {
       key: 'timelineZoomDefaults',
       defaultEnabled: true,
@@ -311,6 +337,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'waveform-scale-unlock',
+    compat: ['waveform-site', 'waveform-scale'],
     setting: {
       key: 'waveformScaleUnlock',
       defaultEnabled: true,
@@ -321,6 +348,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'magnifier',
+    compat: ['waveform-site', 'magnifier'],
     setting: {
       key: 'magnifier',
       defaultEnabled: true,
@@ -332,6 +360,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'minimap',
+    compat: ['waveform-site', 'minimap'],
     setting: {
       key: 'minimap',
       defaultEnabled: true,
@@ -343,6 +372,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'custom-linter',
+    compat: ['linter-bridge', 'linter-state', 'lint-warnings'],
     setting: {
       key: 'customLinter',
       defaultEnabled: true,
@@ -359,6 +389,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'proportional-cursor-restore',
+    compat: ['text-editing', 'playback'],
     setting: {
       key: 'proportionalCursorRestore',
       defaultEnabled: true,
@@ -369,6 +400,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'wavesurfer-tooltip-ellipsis',
+    compat: ['region-label-tooltip'],
     setting: {
       key: 'wavesurferTooltipEllipsis',
       defaultEnabled: true,
@@ -381,6 +413,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'extended-diff-view',
+    compat: ['extended-diff', 'extended-diff-lanes'],
     setting: {
       key: 'extendedDiffView',
       defaultEnabled: true,
@@ -391,6 +424,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'feedback-draft-restore',
+    compat: ['linter-bridge', 'feedback-draft'],
     setting: {
       key: 'feedbackDraftRestore',
       defaultEnabled: true,

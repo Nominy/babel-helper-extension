@@ -3,18 +3,21 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 
 const source = await fs.readFile(new URL('../src/site/page-waveforms.ts', import.meta.url), 'utf8');
+const resolverSource = (await fs.readFile(new URL('../src/site/waveform-resolvers.ts', import.meta.url), 'utf8'))
+  .replaceAll('export function', 'function');
 function section(start, end) { return source.slice(source.indexOf(start), source.indexOf(end)); }
+function resolverSection(start, end) { return resolverSource.slice(resolverSource.indexOf(start), resolverSource.indexOf(end)); }
 
 class Element { constructor(host = null) { this.host = host; this.isConnected = true; } getRootNode() { return { host: this.host }; } }
 
-const registrySource = section('  function collectRegistryCandidates(', '  function getCandidateContainer(');
-const exactSource = section('  function findExactWaveCandidate(', '  function getVisibleWaveHosts(');
+const registrySource = resolverSection('function collectRegistryCandidates(', '/** The one current native recording');
+const exactSource = resolverSection('function findExactWaveCandidate(', '/** Plain lane facts');
 
 test('native renderer shadow host, not the outer React options container, owns a local waveform gesture', () => {
   const host = new Element(), peer = new Element();
   const usable = new Function('HTMLElement', 'getDuration', 'getSourcePixelsPerSecond',
-    `${section('  function getCandidateContainer(', '  function elementsOverlapContext(')}
-     ${section('  function isUsableWaveCandidate(', '  function summarizeCandidateRecord(')}
+    `${resolverSection('function getCandidateContainer(', 'function isUsableWaveCandidate(')}
+     ${resolverSection('function isUsableWaveCandidate(', 'function collectRegistryCandidates(')}
      return isUsableWaveCandidate;`)(Element, () => 10, () => 100);
   const wave = { renderer: { container: peer }, options: { container: host },
     getDuration() { return 10; }, setOptions() {}, getWrapper() {} };

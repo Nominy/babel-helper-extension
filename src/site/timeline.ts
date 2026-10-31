@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { parseTimeValue } from '../hooks/parsing';
-import { readBabelPlaybackBindings, readBabelTrackBindings } from '@nominy/babel-babel-runtime';
+import { queryWaveformLane } from './waveform-query';
+import { getRegionsContainer, getZoomSliderElement, isRegionBody, isRegionHandle } from './waveform-resolvers';
 
 export function createTimelineSiteApi(helper: any) {
   const BRIDGE_REQUEST_EVENT = 'babel-helper-magnifier-request';
@@ -71,46 +72,6 @@ export function createTimelineSiteApi(helper: any) {
   }
 
 
-  function getReactInternalValue(element, prefix) {
-    if (!(element instanceof HTMLElement)) {
-      return null;
-    }
-
-    for (const name of Object.getOwnPropertyNames(element)) {
-      if (typeof name === 'string' && name.indexOf(prefix) === 0) {
-        return element[name];
-      }
-    }
-
-    return null;
-  }
-
-
-  function getReactFiber(element) {
-    return getReactInternalValue(element, '__reactFiber$');
-  }
-
-
-  function getRegionPartTokens(element) {
-    const part = element instanceof Element ? element.getAttribute('part') : '';
-    return part ? part.split(/\s+/).filter(Boolean) : [];
-  }
-
-
-  function isRegionHandle(element) {
-    if (!(element instanceof HTMLElement)) {
-      return false;
-    }
-
-    const tokens = getRegionPartTokens(element);
-    return (
-      tokens.includes('region-handle') ||
-      tokens.includes('region-handle-left') ||
-      tokens.includes('region-handle-right')
-    );
-  }
-
-
   function getRegionHandleElement(element) {
     let current = element instanceof HTMLElement ? element : null;
     while (current instanceof HTMLElement) {
@@ -122,16 +83,6 @@ export function createTimelineSiteApi(helper: any) {
     }
 
     return null;
-  }
-
-
-  function isRegionBody(element) {
-    if (!(element instanceof HTMLElement)) {
-      return false;
-    }
-
-    const tokens = getRegionPartTokens(element);
-    return tokens.includes('region');
   }
 
 
@@ -276,14 +227,6 @@ export function createTimelineSiteApi(helper: any) {
     }
 
     return root && typeof root.querySelector === 'function' ? root : null;
-  }
-
-
-  function getZoomSliderElement() {
-    const selector =
-      '[role="slider"][data-orientation="horizontal"][aria-valuemin="10"][aria-valuemax="2000"]';
-    const slider = document.querySelector(selector);
-    return slider instanceof HTMLElement ? slider : null;
   }
 
 
@@ -631,12 +574,7 @@ export function createTimelineSiteApi(helper: any) {
         continue;
       }
 
-      const container =
-        node.shadowRoot.querySelector('[part="regions-container"]') ||
-        (() => {
-          const region = node.shadowRoot.querySelector('[part~="region"]');
-          return region instanceof HTMLElement ? region.parentElement : null;
-        })();
+      const container = getRegionsContainer(node);
       if (
         !(container instanceof HTMLElement) ||
         seen.has(container) ||
@@ -653,147 +591,22 @@ export function createTimelineSiteApi(helper: any) {
   }
 
 
+  // React fibers and WaveSurfer instances are MAIN-world expandos this isolated script
+  // cannot see; the MAIN magnifier bridge resolves the lane (see waveform-query.ts).
+  function getWaveformLane(container) {
+    const host = getWaveformHostFromContainer(container);
+    return host instanceof HTMLElement ? queryWaveformLane(host) : null;
+  }
+
+
+  /** The lane's processed recording ID, the speaker key transcript rows carry. */
   function getSpeakerKeyForContainer(container) {
-    const entry = getWaveformEntryForContainer(container);
-    if (!entry) return '';
-    const playback = readBabelPlaybackBindings();
-    const track = playback?.recordingTracks.find(track => track.id === entry.trackId);
-    if (track && typeof track.label === 'string' && track.label.trim()) {
-      return track.label.trim();
-    }
-
-    return track?.id || '';
+    return getWaveformLane(container)?.trackId || '';
   }
 
 
-  function normalizeSpeakerLaneLabel(value) {
-    const text = typeof value === 'string' ? value : String(value ?? '');
-    const match = text.match(/\bspeaker\s*([12])\b/i);
-    return match ? 'Speaker ' + match[1] : '';
-  }
-
-
-  function getSpeakerLaneVisibilityForLabel(label) {
-    const normalizedTarget = normalizeSpeakerLaneLabel(label);
-    if (!normalizedTarget) return '';
-    const lane = readBabelTrackBindings()?.tracks.find(track => track.label === normalizedTarget);
-    return lane ? (lane.collapsed ? 'hidden' : 'visible') : '';
-  }
-
-
-  function isAutoInsertLaneSemanticallyVisible(target) {
-    const labels = [
-      target && target.trackLabel,
-      target && target.speakerKey
-    ]
-      .map(normalizeSpeakerLaneLabel)
-      .filter(Boolean);
-    const uniqueLabels = Array.from(new Set(labels));
-    if (!uniqueLabels.length) {
-      return true;
-    }
-
-    for (const label of uniqueLabels) {
-      const state = getSpeakerLaneVisibilityForLabel(label);
-      if (state === 'hidden') {
-        return false;
-      }
-      if (state === 'visible') {
-        return true;
-      }
-    }
-
-    return true;
-  }
-
-
-
-  function getWaveformEntryForContainer(container) {
-    const host = getWaveformHostFromContainer(container);
-    if (!(host instanceof HTMLElement)) return null;
-    const playback = readBabelPlaybackBindings();
-    if (!playback?.isCurrent()) return null;
-    let match = null;
-    for (const { wave, trackId } of playback.waveTracks) {
-      if (!playback.recordingTracks.some(track => track.id === trackId) ||
-          typeof wave.getWrapper !== 'function') continue;
-      const wrapper = wave.getWrapper();
-      if (!(wrapper instanceof HTMLElement) || wrapper.getRootNode()?.host !== host) continue;
-      // A host belongs to one current native recording, never a track-ID-only
-      // or nearest-wrapper candidate retained from another render.
-      if (match) return null;
-      match = { wavesurfer: wave, trackId };
-    }
-    return match;
-  }
-
-
-  function getWaveformDurationSeconds(wavesurfer) {
-    if (!wavesurfer || typeof wavesurfer !== 'object') {
-      return 0;
-    }
-
-    const direct =
-      typeof wavesurfer.getDuration === 'function' ? Number(wavesurfer.getDuration()) : NaN;
-    if (Number.isFinite(direct) && direct > 0) {
-      return direct;
-    }
-
-    const optionValue = Number(
-      wavesurfer.options && typeof wavesurfer.options === 'object'
-        ? wavesurfer.options.duration
-        : NaN
-    );
-    return Number.isFinite(optionValue) && optionValue > 0 ? optionValue : 0;
-  }
-
-
-  function getWaveformWrapperForEntry(entry, container) {
-    const wavesurfer =
-      entry && typeof entry === 'object' && entry.wavesurfer ? entry.wavesurfer : null;
-    const directWrapper =
-      wavesurfer && typeof wavesurfer.getWrapper === 'function' ? wavesurfer.getWrapper() : null;
-    if (directWrapper instanceof HTMLElement) {
-      return directWrapper;
-    }
-
-    const host = getWaveformHostFromContainer(container);
-    const shadowWrapper =
-      host && host.shadowRoot ? host.shadowRoot.querySelector('[part="wrapper"]') : null;
-    return shadowWrapper instanceof HTMLElement ? shadowWrapper : null;
-  }
-
-
-  function getWaveformPixelsPerSecond(entry, container) {
-    const wavesurfer =
-      entry && typeof entry === 'object' && entry.wavesurfer ? entry.wavesurfer : null;
-    const renderer =
-      wavesurfer && wavesurfer.renderer && typeof wavesurfer.renderer === 'object'
-        ? wavesurfer.renderer
-        : null;
-    const rendererWrapper =
-      renderer && renderer.wrapper instanceof HTMLElement ? renderer.wrapper : null;
-    const duration = getWaveformDurationSeconds(wavesurfer);
-    const fullWidth =
-      rendererWrapper instanceof HTMLElement
-        ? Number(rendererWrapper.scrollWidth) ||
-        parsePixels(rendererWrapper.style.width || '') ||
-        Number(rendererWrapper.clientWidth)
-        : NaN;
-    if (Number.isFinite(fullWidth) && fullWidth > 0 && duration > 0) {
-      return fullWidth / duration;
-    }
-
-    const optionValue = Number(
-      wavesurfer && wavesurfer.options && typeof wavesurfer.options === 'object'
-        ? wavesurfer.options.minPxPerSec
-        : NaN
-    );
-    if (Number.isFinite(optionValue) && optionValue > 0) {
-      return optionValue;
-    }
-
-    return 0;
+  function getWaveformPixelsPerSecond(container) {
+    return getWaveformLane(container)?.pixelsPerSecond || 0;
   }
 
 
@@ -1139,5 +952,8 @@ export function createTimelineSiteApi(helper: any) {
     };
   }
 
-  return { isFeatureEnabled, getWaveformHostFromContainer, clamp, isRegionHandle, isRegionBody, getRegionHandleElement, getOwningRegionBody, getZoomSliderElement, getReactFiber, callSelectionBridge, getWaveformEntryForContainer, getWaveformPixelsPerSecond, getLaneZoomSignature, rememberCutContainer, getRegionElements, discoverWaveformContainers, getRowTimeLabels, getRowTimeRange, getSpeakerKeyForContainer, isAutoInsertLaneSemanticallyVisible, findRowByTimeLabels, findRowByTimeRange, rememberTimelineSegmentTarget, findRegionEntryForRow, isVisibleWaveformContainer, getLaneTimeScale, collectRegionSnapshot, findCurrentSegmentTarget, collectAllSegmentTargets, captureTimelineSegmentTarget };
+  // Load the MAIN bridge now: lane queries answer only once it is installed.
+  void injectSelectionBridge();
+
+  return { isFeatureEnabled, getWaveformHostFromContainer, clamp, isRegionHandle, isRegionBody, getRegionHandleElement, getOwningRegionBody, getZoomSliderElement, callSelectionBridge, getWaveformPixelsPerSecond, getLaneZoomSignature, rememberCutContainer, getRegionElements, discoverWaveformContainers, getRowTimeLabels, getRowTimeRange, getSpeakerKeyForContainer, findRowByTimeLabels, findRowByTimeRange, rememberTimelineSegmentTarget, findRegionEntryForRow, isVisibleWaveformContainer, getLaneTimeScale, collectRegionSnapshot, findCurrentSegmentTarget, collectAllSegmentTargets, captureTimelineSegmentTarget };
 }

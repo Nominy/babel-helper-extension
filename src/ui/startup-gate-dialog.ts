@@ -1,5 +1,6 @@
 import { applyComponent, themeRoot } from '@nominy/babel-extension-frontend';
 import type {
+  SelfTestCheckStatus,
   StartupGateActions,
   StartupGateModel,
   StartupGateView,
@@ -10,6 +11,8 @@ const KEY_EVENTS = ['keydown', 'keypress', 'keyup'];
 const STATUS_LABELS: Record<StartupStepStatus, string> = {
   waiting: 'Waiting', running: 'Working', pass: 'Ready', fail: 'Failed', skip: 'Skipped'
 };
+const ITEM_MARKS: Record<SelfTestCheckStatus, string> = { pending: '•', pass: '✓', fail: '✕', skip: '–' };
+const ITEM_LABELS: Record<SelfTestCheckStatus, string> = { pending: 'checking', pass: 'ready', fail: 'not working', skip: 'not needed' };
 const STYLES = `
   .steps, .failures ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
   .step { display: grid; gap: 4px; }
@@ -19,6 +22,16 @@ const STYLES = `
   .failures, .guidance { margin-top: 12px; }
   .failures { display: grid; gap: 8px; }
   [hidden] { display: none !important; }
+  .items { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 2px 12px; }
+  .item { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+  .item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item-mark { flex: none; width: 1em; text-align: center; }
+  .item[data-status="pass"] .item-mark { color: var(--bui-success, currentColor); }
+  .item[data-status="fail"] .item-mark, .item[data-status="fail"] .item-name { color: var(--bui-danger); }
+  .item[data-status="skip"] { opacity: 0.6; }
+  .item[data-status="pending"] .item-mark { animation: item-pulse 1.2s ease-in-out infinite; }
+  @keyframes item-pulse { 50% { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { .item[data-status="pending"] .item-mark { animation: none; } }
 `;
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -139,6 +152,26 @@ export function createStartupGateDialog(doc: Document, actions: StartupGateActio
         }
         track.append(fill);
         row.append(track);
+      }
+      if (item.items?.length) {
+        const list = element(doc, 'ul');
+        list.className = 'items';
+        list.setAttribute('aria-label', `${item.title} checks`);
+        list.append(...item.items.map(entry => {
+          const entryRow = element(doc, 'li', 'hint');
+          entryRow.className += ' item';
+          entryRow.setAttribute('data-status', entry.status);
+          const mark = element(doc, 'span', undefined, ITEM_MARKS[entry.status]);
+          mark.className = 'item-mark';
+          mark.setAttribute('aria-hidden', 'true');
+          const name = element(doc, 'span', undefined, entry.title);
+          name.className = 'item-name';
+          name.title = entry.title;
+          entryRow.setAttribute('aria-label', `${entry.title}: ${ITEM_LABELS[entry.status]}`);
+          entryRow.append(mark, name);
+          return entryRow;
+        }));
+        row.append(list);
       }
       return row;
     }));

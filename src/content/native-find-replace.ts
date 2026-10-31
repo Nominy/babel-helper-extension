@@ -194,6 +194,17 @@ function refreshRecovery(context: ReplacementContext, owned: ReplacementSession)
   catch { owned.recovery = null; return false; }
 }
 
+/** Startup check: every Babel read a replacement run makes (task, rows, Slate text, Undo command), without writing. */
+export function inspectNativeReplacement(): { segmentCount: number } {
+  const context = currentContext();
+  const structure = readStructure(context.binding);
+  for (const annotation of context.binding.annotations) {
+    if (annotation.type === 'transcription') readSource(annotation, context.binding);
+  }
+  resolveNativeAnnotationTransaction(context.root, context.binding);
+  return { segmentCount: structure.length };
+}
+
 export function getNativeReplacementStatus(): ReplacementStatus {
   const context = currentContext();
   const owned = session!;

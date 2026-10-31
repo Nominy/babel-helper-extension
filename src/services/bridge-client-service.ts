@@ -76,7 +76,7 @@ export function createMagnifierBridgeClient(requestPrefix: string) {
     return bridgeLoadPromise;
   }
 
-  return async function callBridge(operation: string, payload?: unknown): Promise<unknown> {
+  async function callBridge(operation: string, payload?: unknown): Promise<unknown> {
     const ready = await injectBridge();
     if (!ready) {
       return null;
@@ -109,5 +109,8 @@ export function createMagnifierBridgeClient(requestPrefix: string) {
         })
       );
     });
-  };
+  }
+
+  /** `inject` loads the MAIN bridge ahead of the first request (the startup check expects it loaded). */
+  return Object.assign(callBridge, { inject: injectBridge });
 }

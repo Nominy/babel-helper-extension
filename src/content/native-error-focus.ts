@@ -65,7 +65,8 @@ export function createNativeErrorFocus(report) {
       nativeProps.annotations, nativeProps.transcriptionChunkProcessedRecordings,
       nativeProps.playerBar?.props?.diff, nativeProps.features?.editing]);
     React.useEffect(() => {
-      if (selection.error) report({ boundary: 'error-categorization-focus', state: 'unsupported', reason: selection.error });
+      // This error's data can't be focused: Babel's full workbench stays as is.
+      if (selection.error) report({ boundary: 'error-categorization-focus', state: 'fallback', reason: selection.error });
       else if (selection.focus) report({ boundary: 'error-categorization-focus', state: 'installed' });
     }, [selection]);
     React.useEffect(() => {

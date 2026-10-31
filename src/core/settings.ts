@@ -82,19 +82,17 @@ export interface ExtensionSettings {
   websiteAppearance: WebsiteAppearanceSettings;
 }
 
-/** Task-start gate: keep Babel covered until the enabled readiness steps finish. */
+/** Task-start gate: keep Babel covered until the enabled readiness steps finish. Compatibility checks always run. */
 export interface StartupCheckSettings {
   enabled: boolean;
   waitForTimestamps: boolean;
   waitForDenoising: boolean;
-  selfTest: boolean;
 }
 
 export const DEFAULT_STARTUP_CHECK_SETTINGS: StartupCheckSettings = {
   enabled: true,
   waitForTimestamps: true,
-  waitForDenoising: true,
-  selfTest: true
+  waitForDenoising: true
 };
 
 export function normalizeStartupCheckSettings(source: unknown): StartupCheckSettings {

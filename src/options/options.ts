@@ -41,8 +41,7 @@ type StartupCheckInputMap = Record<keyof StartupCheckSettings, HTMLInputElement>
 const STARTUP_CHECK_ROLES: Record<keyof StartupCheckSettings, string> = {
   enabled: 'startup-check-enabled',
   waitForTimestamps: 'startup-check-wait-timestamps',
-  waitForDenoising: 'startup-check-wait-denoising',
-  selfTest: 'startup-check-self-test'
+  waitForDenoising: 'startup-check-wait-denoising'
 };
 
 function requireElement<T extends HTMLElement>(selector: string): T {
@@ -81,8 +80,7 @@ function readStartupCheckInputs(inputs: StartupCheckInputMap): StartupCheckSetti
   return {
     enabled: inputs.enabled.checked,
     waitForTimestamps: inputs.waitForTimestamps.checked,
-    waitForDenoising: inputs.waitForDenoising.checked,
-    selfTest: inputs.selfTest.checked
+    waitForDenoising: inputs.waitForDenoising.checked
   };
 }
 

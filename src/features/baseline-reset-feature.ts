@@ -1,4 +1,5 @@
 import { applyComponent, confirmDialog, themeRoot } from '@nominy/babel-extension-frontend';
+import { BABEL_PLAY_ALL_SELECTOR } from '../core/babel-editor-contract';
 import type { FeatureContext, FeatureModule } from '../core/types';
 import { BABEL_MOD_CONTROLLER_EVENT } from '../mod-platform/protocol';
 import type { PreparedBaselineReset } from '../services/native-baseline-reset-client';
@@ -6,7 +7,7 @@ import { readNativeSessionState } from '../site/editor-control';
 
 const HOST_SELECTOR = '[data-babel-helper-baseline-reset]';
 const APPEARANCE_SELECTOR = '[data-babel-helper-appearance-button]';
-const TOOLBAR_ANCHOR_SELECTOR = '#babel-gold-drafting-magic-button, [aria-label="Play all tracks"], [aria-label="Pause all tracks"]';
+const TOOLBAR_ANCHOR_SELECTOR = `#babel-gold-drafting-magic-button, ${BABEL_PLAY_ALL_SELECTOR}`;
 const SESSION_EVENTS = ['babel-helper:native-session-change', 'babel-helper:native-route-change', 'popstate', 'hashchange', 'pageshow', BABEL_MOD_CONTROLLER_EVENT];
 const TEARDOWN_EVENTS = ['pagehide', 'babel-helper-bridge-teardown'];
 

@@ -22,21 +22,28 @@ Load `babel-helper-extension/` unpacked in `chrome://extensions`. Run `npm run b
 
 **Check before each task** is on by default. On an editable transcription task,
 Helper covers Babel from the start of task loading with a modal check while Babel
-stays mounted underneath. It waits for Babel's task and audio, the self-test, Gold
-Drafting timestamps and ZipEnhancer denoising, then closes by itself. Waiting for
-denoising starts ZipEnhancer automatically with Gold's configured processing choice;
-Remote processing uploads the Original audio. **Continue now** is always
-available. Babel may already have claimed the task and started its clock.
+stays mounted underneath. It waits for Babel's task and audio, Helper's feature
+checks, Gold Drafting timestamps and ZipEnhancer denoising, then closes by itself.
+Waiting for denoising starts ZipEnhancer automatically with Gold's configured
+processing choice; Remote processing uploads the Original audio. **Continue now**
+is always available. Babel may already have claimed the task and started its clock.
 
-A failed step shows what failed, why, and what stops working. Helper then asks
+The feature checks always run, on every task, even with the startup check off or on
+a read-only task; then nothing is held and the dialog appears only if a check fails.
+Each registered feature declares its checks next to its registration
+(`compat` in `src/features/registry.ts`; specs in `src/core/compat/`, probes in
+`src/content/compat/`). A new feature must declare checks or say why it needs none.
+Checks resolve Babel's internals with the same code the features use, so after a
+pass Helper shows no runtime "stopped working" messages; a failure that still slips
+through is recorded for **Copy diagnostics** and shown when the next task starts.
+
+A failed step shows what failed and what stops working. Helper then asks
 Chrome for an update: an available update offers **Update Helper** (then reload the
 page); otherwise the installed Helper and Gold versions are shown with guidance that
 a Babel change is the likely cause. **Continue anyway** proceeds at the user's
 discretion and is remembered for that task in this tab. **Copy diagnostics** copies
-versions and check results only, never transcript or audio content. Helper automation
-failures from either page world also fail the check instead of leaving it waiting.
-Read-only tasks are never covered. Options → **Startup check** controls the gate,
-timestamp/denoising waits and the self-test.
+versions and check results only, never transcript or audio content.
+Options → **Startup check** controls holding the task and the timestamp/denoising waits.
 
 Gold Drafting 0.3.10+ publishes its version and the current task's timestamp status
 on `<html>` (`data-babel-gold-drafting-version`, `data-babel-gold-l0-timing`) and
@@ -343,7 +350,7 @@ context and stalled state, not HTML `readyState` or whole-file completion; audib
 partial streams count normally. Old media listeners and owned descriptors are
 released at handoff, and PCM selection changes reset the listening baseline.
 
-The startup self-test (`dist/content/self-test-bridge.js`, MAIN world) only reads the
+The feature checks (`dist/content/self-test-bridge.js`, MAIN world) only read the
 live task: native session, transcript and playback bindings, Helper's render-hook
 statuses and the listening observer's status (`Symbol.for('babel-helper/native-coverage')`).
 Its audio checks construct private instances from the live streaming classes

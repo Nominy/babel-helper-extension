@@ -1,6 +1,6 @@
 import { createHelperKernel } from '../core/kernel';
 import { bootstrapCustomLinterBridge, preloadCustomLinterBridge } from '../features/custom-linter';
-import { showNativeAutomationFailure } from '../ui/native-automation-failure';
+import { reportCompatibilityFailure } from '../ui/native-automation-failure';
 
 declare global {
   interface Window {
@@ -28,9 +28,10 @@ async function boot() {
       'script[data-babel-helper-linter-bridge="true"], script[data-babel-helper-quick-region-autocomplete-bridge="true"], script[data-babel-helper-recovered-editor-bridge="true"]'
     )
     .forEach((script) => script.remove());
+  // linter-bridge.js publishes its own load/start outcome (custom-linter/bridge-status.ts);
+  // the startup check reports it only for enabled features that use the bridge.
   const linterBridgePreload = preloadCustomLinterBridge().catch(error => {
     console.error('[Babel Helper] Linter bridge preload failed:', error);
-    showNativeAutomationFailure('Custom linter', String(error));
     return false;
   });
 
@@ -52,21 +53,9 @@ async function boot() {
   });
 
   const enableLinter = Boolean(kernel.helper?.isFeatureEnabled?.('customLinter'));
-  if (!await linterBridgePreload) {
-    showNativeAutomationFailure('Custom linter', 'The MAIN-world linter bridge could not be loaded');
-    return;
-  }
-  try {
-    if (!await bootstrapCustomLinterBridge({ helper: kernel.helper }, { enableLinter })) {
-      throw new Error('The MAIN-world linter bridge could not be configured');
-    }
-  } catch (error) {
-    console.error('[Babel Helper] Linter bootstrap failed:', error);
-    showNativeAutomationFailure('Custom linter', String(error));
-  }
+  if (await linterBridgePreload) await bootstrapCustomLinterBridge({ helper: kernel.helper }, { enableLinter });
 }
 
 void boot().catch(error => {
-  console.error('[Babel Helper] Startup stopped:', error);
-  showNativeAutomationFailure('Helper', error instanceof Error ? error.message : String(error));
+  reportCompatibilityFailure('Helper', error instanceof Error ? error.message : String(error));
 });

@@ -6,7 +6,13 @@ import type { RowModules } from '../services/row-service';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
 import { readNativeSessionState } from '../site/editor-control';
-import { showNativeAutomationFailure } from '../ui/native-automation-failure';
+import { reportCompatibilityFailure } from '../ui/native-automation-failure';
+import { showHelperNotice } from '../ui/helper-notice';
+
+const WARNING_OUTCOME_NOTICES: Record<string, string> = {
+  changed: 'The task changed. Try again.',
+  'read-only': 'This task is read-only.'
+};
 
 export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
 
@@ -436,8 +442,7 @@ export function registerRowActionInput(helper: any, hooks: EditorHooks, input: E
   async function acceptAllWarnings() {
     const session = readNativeSessionState();
     if (!session) {
-      showNativeAutomationFailure('Accept all warnings', 'No current task.',
-        { title: 'The task changed.', advice: 'Try again.' });
+      showHelperNotice('The task changed. Try again.');
       return;
     }
     if (session.readOnly) return;
@@ -447,11 +452,23 @@ export function registerRowActionInput(helper: any, hooks: EditorHooks, input: E
         throw new Error('The native warning acknowledgement bridge is unavailable');
       }
       const result = await helper.acceptAllNativeWarnings({ reviewActionId: session.reviewActionId });
-      if (!result?.ok) {
-        throw new Error(result?.error || 'Native warning acknowledgement did not complete');
+      if (!result) {
+        // No answer from Helper's page bridge in time; nothing was confirmed.
+        showHelperNotice('Couldn’t accept the warnings. Try again.');
+        return;
+      }
+      if (!result.ok) {
+        // 'busy': the run already in progress continues.
+        if (result.outcome === 'busy') return;
+        const notice = WARNING_OUTCOME_NOTICES[result.outcome];
+        if (notice) {
+          showHelperNotice(notice);
+          return;
+        }
+        throw new Error(result.error || 'Native warning acknowledgement did not complete');
       }
     } catch (error) {
-      showNativeAutomationFailure('Accept all warnings', error instanceof Error ? error.message : String(error));
+      reportCompatibilityFailure('Accept all warnings', error instanceof Error ? error.message : String(error));
     } finally {
       acceptingWarnings = false;
     }

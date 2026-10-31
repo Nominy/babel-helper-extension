@@ -3,6 +3,7 @@ import {
   BABEL_EDITOR_CONTRACT_VERSION,
   BABEL_TRANSCRIPT_ROW_SELECTOR
 } from '../core/babel-editor-contract';
+import { RECOVERED_EDITOR_REQUEST_EVENT, RECOVERED_EDITOR_RESPONSE_EVENT } from '../core/native-compatibility';
 import { readNativeSessionState } from '../site/editor-control';
 import { createNativeFindReplaceClient } from './native-find-replace-client';
 import { createNativeBaselineResetClient } from './native-baseline-reset-client';
@@ -14,8 +15,6 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
 
   helper.__recoveredEditorSnapshotRegistered = true;
 
-  const BRIDGE_REQUEST_EVENT = 'babel-helper-recovered-editor-request';
-  const BRIDGE_RESPONSE_EVENT = 'babel-helper-recovered-editor-response';
   const BRIDGE_SCRIPT_PATH = 'dist/content/recovered-editor-bridge.js';
   const BRIDGE_TIMEOUT_MS = 700;
   const SNAPSHOT_MAX_AGE_MS = 750;
@@ -90,7 +89,7 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
         (helper.state.sessionLifecycleRevision !== revision ||
           readNativeSessionState()?.reviewActionId !== payload?.reviewActionId ||
           !helper.runtime.isSessionInteractive() || !helper.isFeatureEnabled('rowActions'))) {
-      return { ok: false, error: 'The native warning acknowledgement session changed', acceptedCount: 0 };
+      return { ok: false, error: 'The native warning acknowledgement session changed', outcome: 'changed', acceptedCount: 0 };
     }
 
     return new Promise((resolve) => {
@@ -103,7 +102,7 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
           return;
         }
         settled = true;
-        window.removeEventListener(BRIDGE_RESPONSE_EVENT, handleResponse, true);
+        window.removeEventListener(RECOVERED_EDITOR_RESPONSE_EVENT, handleResponse, true);
         window.clearTimeout(timeoutId);
         resolve(result || null);
       };
@@ -121,9 +120,9 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
         bridgeLoadPromise = null;
         finish(null);
       }, timeoutMs);
-      window.addEventListener(BRIDGE_RESPONSE_EVENT, handleResponse, true);
+      window.addEventListener(RECOVERED_EDITOR_RESPONSE_EVENT, handleResponse, true);
       window.dispatchEvent(
-        new CustomEvent(BRIDGE_REQUEST_EVENT, {
+        new CustomEvent(RECOVERED_EDITOR_REQUEST_EVENT, {
           detail: {
             id,
             operation,

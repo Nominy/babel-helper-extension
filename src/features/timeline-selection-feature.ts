@@ -136,8 +136,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     if (!preview || !(preview.container instanceof HTMLElement)) {
       return CUT_PREVIEW_SAFETY_MIN_SECONDS;
     }
-    const waveformEntry = api.site.getWaveformEntryForContainer(preview.container);
-    const pixelsPerSecond = api.site.getWaveformPixelsPerSecond(waveformEntry, preview.container);
+    const pixelsPerSecond = api.site.getWaveformPixelsPerSecond(preview.container);
     if (!(Number.isFinite(pixelsPerSecond) && pixelsPerSecond > 0)) {
       return CUT_PREVIEW_SAFETY_MIN_SECONDS;
     }

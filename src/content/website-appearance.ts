@@ -4,6 +4,9 @@ import {
   validateWebsiteCustomCss,
   type WebsiteAppearanceSettings
 } from '../core/settings';
+import {
+  APPEARANCE_ATTRIBUTE, ENABLED_VALUE, THEME_ATTRIBUTE, TRANSCRIPT_MAIN_SELECTOR, TRANSCRIPT_TURNS_SELECTOR
+} from './website-appearance-contract';
 
 const CUSTOM_STYLE_ID = 'babel-helper-website-custom-css';
 const OWNER_ATTRIBUTE = 'data-babel-helper-owner';
@@ -16,13 +19,9 @@ const WAVEFORM_CONFIG_EVENT = 'babel-helper-waveform-theme-config';
 // One attribute per switch. The stylesheet gates every rule on the master attribute plus
 // the attribute of the group that owns the rule, so a group that is off leaves the page
 // untouched even while another group paints.
-const APPEARANCE_ATTRIBUTE = 'data-babel-helper-appearance';
 const TEXT_ATTRIBUTE = 'data-babel-helper-appearance-text';
-const THEME_ATTRIBUTE = 'data-babel-helper-appearance-theme';
 const GRADIENT_ATTRIBUTE = 'data-babel-helper-appearance-gradient';
 const GRADIENT_SPEED_ATTRIBUTE = 'data-babel-helper-appearance-gradient-speed';
-
-const ENABLED_VALUE = 'enabled';
 
 // The transcript scope, stamped by this controller so the stylesheet can gate on a plain
 // attribute. A `:has()` gate re-walks the transcript subtree for every rule it guards, and
@@ -32,11 +31,6 @@ const ENABLED_VALUE = 'enabled';
 const SCOPE_ATTRIBUTE = 'data-babel-helper-scope';
 const TRANSCRIPT_SCOPE_VALUE = 'transcript';
 const TRANSCRIPT_TURNS_SCOPE_VALUE = 'transcript-turns';
-
-// The native scroll container remains mounted when all turns are filtered or
-// deleted. Scope the panel without depending on editable text or row count.
-const TRANSCRIPT_MAIN_SELECTOR = 'main, [role="main"]';
-const TRANSCRIPT_TURNS_SELECTOR = '[data-transcript-scroll]';
 
 // A route change swaps the transcript wholesale, so the marks are reconciled from a
 // debounced observer instead of from apply: a burst of mutations coalesces into one

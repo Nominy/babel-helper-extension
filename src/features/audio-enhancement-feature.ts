@@ -8,6 +8,7 @@ import {
   AUDIO_ENHANCEMENT_COMMAND_SOURCE, AUDIO_ENHANCEMENT_EVENT_SOURCE,
   AudioEnhancementStreamAssembler, isAudioEnhancementState, isEnhancementSourceTrack, type EnhancementSourceTrack
 } from '../services/audio-enhancement-stream';
+import { findAudioEnhancementToolbar } from '../content/audio-enhancement-native';
 
 const SCRIPT_PATH = 'dist/content/audio-enhancement-bridge.js';
 const WORKER_PATH = 'dist/content/audio-enhancement-worker.js';
@@ -270,10 +271,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
 
   function render(): void {
     if (!active || !panel) return;
-    const anchor = document.querySelector('[data-babel-helper-appearance-button]') ??
-      document.querySelector('#babel-gold-drafting-magic-button') ??
-      document.querySelector('[aria-label="Play all tracks"], [aria-label="Pause all tracks"]');
-    const toolbar = anchor?.parentElement;
+    const toolbar = findAudioEnhancementToolbar();
     if (toolbar && panel.parentElement !== toolbar) toolbar.appendChild(panel);
     const shadow = panel.shadowRoot!;
     const status = shadow.querySelector<HTMLElement>('[data-status]')!;

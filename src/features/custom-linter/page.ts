@@ -17,8 +17,10 @@ import {
 import { createCustomLinterRules } from "./linter/rules";
 import { getUnnecessaryYoMatches, fixUnnecessaryYo } from "./linter/yo-orthography";
 import { acquireFeedbackDraftGate, findBabelEditorFiber, readBabelTranscriptBindings } from '@nominy/babel-babel-runtime';
+import { getNativeReviewHooks, isLintIssueLike, readStringProp, LINT_ANNOTATION_ID_KEYS, LINT_ANNOTATION_TEXT_KEYS } from './native-review-hooks';
+import { LINTER_BRIDGE_INIT_ERROR } from './bridge-status';
 import { readNativeTurn, replaceNativeTurn, TRANSCRIPT_ROW_SELECTOR, TRANSCRIPT_EDITOR_SELECTOR } from '../../content/native-transcript';
-import { showNativeAutomationFailure } from '../../ui/native-automation-failure';
+import { reportCompatibilityFailure } from '../../ui/native-automation-failure';
 
 export function initLinterBridge() {
   if (window.__babelHelperLinterBridge) {
@@ -305,17 +307,6 @@ export function initLinterBridge() {
     }
   }
 
-  function readStringProp(source, keys) {
-    for (const key of keys) {
-      const value = source && typeof source === "object" ? source[key] : null;
-      if (typeof value === "string" && value) {
-        return value;
-      }
-    }
-
-    return null;
-  }
-
   function readStringArrayProp(source, keys) {
     for (const key of keys) {
       const value = source && typeof source === "object" ? source[key] : null;
@@ -477,8 +468,8 @@ export function initLinterBridge() {
     // This is the verified native annotations array, not a request payload.
     // Compare its values even if Babel reuses an object; never derive text from DOM.
     for (const annotation of hooks.annotationHook.hook.memoizedState) {
-      const annotationId = readStringProp(annotation, ["annotationId", "id"]);
-      const text = readStringProp(annotation, ["text", "content", "value", "segmentText"]);
+      const annotationId = readStringProp(annotation, LINT_ANNOTATION_ID_KEYS);
+      const text = readStringProp(annotation, LINT_ANNOTATION_TEXT_KEYS);
       if (!annotationId || typeof text !== "string") continue;
       const reviewActionId = readStringProp(annotation, ["reviewActionId", "actionId"]) || "";
       const speakerKey = readSpeakerKey(annotation);
@@ -2680,32 +2671,6 @@ export function initLinterBridge() {
     return fiber;
   }
 
-  function getNativeReviewHooks(fiber) {
-    const binding = readBabelTranscriptBindings();
-    if (!fiber || !binding || fiber.memoizedProps?.reviewActionId !== binding.reviewActionId) return null;
-    let hook = fiber.memoizedState;
-    let index = 0;
-    const seen = new Set();
-    while (hook && !seen.has(hook)) {
-      seen.add(hook);
-      // The committed panel and the native annotationsRef prove ownership.
-      // The controller's incidental memo storage is not part of this contract:
-      // current Babel can expose the same state without that controller memo.
-      const dirty = hook.next, issues = dirty?.next, version = issues?.next, ref = version?.next;
-      if (hook.memoizedState === binding.annotations && typeof hook.queue?.dispatch === 'function' &&
-          typeof dirty?.memoizedState === 'boolean' && typeof dirty.queue?.dispatch === 'function' &&
-          Array.isArray(issues?.memoizedState) && typeof issues.queue?.dispatch === 'function' &&
-          typeof version?.memoizedState === 'number' &&
-          ref?.memoizedState?.current === binding.annotations) {
-        return { annotationHook: { hook, index }, lintHook: { hook: issues, index: index + 2 },
-          reviewActionId: binding.reviewActionId };
-      }
-      hook = hook.next;
-      index += 1;
-    }
-    return null;
-  }
-
   function augmentNativeLintDispatchValue(value, hooks, reason) {
     if (!isPageLinterEnabled() || !Array.isArray(value) || !hooks || !hooks.annotationHook) {
       return value;
@@ -2839,10 +2804,8 @@ export function initLinterBridge() {
   }
 
   function stopNativeLintAutomation(error) {
-    const reason = error instanceof Error ? error.message : String(error);
     setBuiltInEnabled(false);
-    console.error('[Babel Helper] Custom linter automation stopped:', reason);
-    showNativeAutomationFailure('Custom linter', reason);
+    reportCompatibilityFailure('Custom linter', error instanceof Error ? error.message : String(error));
   }
 
   function syncNativeLintState(reason) {
@@ -2851,6 +2814,14 @@ export function initLinterBridge() {
     }
 
     const fiber = findNativeReviewFiber();
+    const binding = readBabelTranscriptBindings();
+    // Babel mid-mount or mid-swap: the editor and its committed task don't agree yet. Nothing is
+    // bound and nothing changes; the next native commit or session signal syncs again.
+    if (!fiber || !binding || fiber.memoizedProps?.reviewActionId !== binding.reviewActionId) {
+      debugState.nativeLint = { changed: false, reason: "native-task-not-committed", source: reason,
+        route: getRouteKey(), syncedAt: Date.now() };
+      return false;
+    }
     const hooks = getNativeReviewHooks(fiber);
     if (!hooks) {
       debugState.nativeLint = {
@@ -2921,16 +2892,6 @@ export function initLinterBridge() {
       nativeLintStateTimer = 0;
       syncNativeLintState(reason);
     }, delay);
-  }
-
-  function isLintIssueLike(value) {
-    return Boolean(
-      value &&
-      typeof value === "object" &&
-      typeof value.annotationId === "string" &&
-      typeof value.reason === "string" &&
-      typeof value.severity === "string",
-    );
   }
 
   function isDoubleDashOutsideQuoteOrTagReason(reason) {
@@ -5438,4 +5399,11 @@ export function initLinterBridge() {
   };
 }
 
-initLinterBridge();
+// The startup compatibility check reads a start-up exception here (bridge-status.ts).
+delete window[LINTER_BRIDGE_INIT_ERROR];
+try {
+  initLinterBridge();
+} catch (error) {
+  window[LINTER_BRIDGE_INIT_ERROR] = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  throw error;
+}

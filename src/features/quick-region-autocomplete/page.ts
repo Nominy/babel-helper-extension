@@ -4,7 +4,7 @@ import {
   shouldHandleAngleTagPartBackspaceEvent
 } from '../../content/tag-part-backspace';
 import { type EditorControl, isEditorControl, getEditorControlFromTarget } from '../../site/editor-control';
-import { readBabelTranscriptBindings } from '@nominy/babel-babel-runtime';
+import { QUICK_REGION_TEXTAREA_SELECTOR, readQuickRegionVocabulary, type QuickRegionVocabulary } from './vocabulary';
 
 type TextControl = HTMLTextAreaElement | EditorControl;
 const controlElement = (control: TextControl): HTMLElement =>
@@ -20,7 +20,6 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
   const TOGGLE_EVENT = 'babel-helper-quick-region-autocomplete-toggle';
   const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
   const SERVICE_ID = 'page.quickRegionAutocomplete';
-  const QUICK_TEXTAREA_SELECTOR = 'textarea[placeholder^="Enter text for this region"]';
   const LISTBOX_ATTR = 'data-babel-helper-quick-region-listbox';
   const DISMISS_DELAY_MS = 150;
   const MAX_SUGGESTIONS = 100;
@@ -80,35 +79,8 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
 
   let listboxRoot: HTMLUListElement | null = null;
 
-  function getBridgeData() {
-    const bindings = readBabelTranscriptBindings(document);
-    if (!bindings || bindings.readOnly) return null;
-    const config = bindings.transcript as {
-      vocabulary?: { bracketTypes: Array<{ open: string; close: string }> };
-      tagOptions?: { bracket: Array<{ name: string }>; style: Array<{ name: string }>; curly: Array<{ name: string }> };
-    };
-    if (!config?.vocabulary || !config?.tagOptions) return null;
-    const { vocabulary, tagOptions } = config;
-    const names = (options: Array<{ name: string }> = []) =>
-      [...new Set(options.map((option) => option.name))].sort((a, b) => a.localeCompare(b));
-    const bracketTags = names(tagOptions.bracket);
-    const styleTags = names(tagOptions.style);
-    const curlyTags = names(tagOptions.curly).map((name) => `${name.replace(/:\s*$/, '')}: `);
-    const openMap = new Map<string, { type: string; open: string; close: string }>();
-    const stopSet = new Set<string>();
-    for (const { open, close } of vocabulary.bracketTypes) {
-      openMap.set(open, { type: 'bracket', open, close });
-      stopSet.add(close);
-    }
-    openMap.set('<', { type: 'style', open: '<', close: '>' });
-    openMap.set('{', { type: 'curly', open: '{', close: '}' });
-    stopSet.add('>');
-    stopSet.add('}');
-    return { bracketTags, styleTags, curlyTags, openMap, stopSet };
-  }
-
   function isQuickTextarea(target: EventTarget | null): target is HTMLTextAreaElement {
-    return target instanceof HTMLTextAreaElement && target.matches(QUICK_TEXTAREA_SELECTOR);
+    return target instanceof HTMLTextAreaElement && target.matches(QUICK_REGION_TEXTAREA_SELECTOR);
   }
 
   function getSupportedControl(target: EventTarget | null): TextControl | null {
@@ -482,7 +454,7 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
   function getSuggestions(
     context: { type: string; open: string; close: string },
     partial: string,
-    data: NonNullable<ReturnType<typeof getBridgeData>>
+    data: QuickRegionVocabulary
   ) {
     const startsWith = (values: string[], query: string, limit: number) => {
       const lowerQuery = query.toLowerCase();
@@ -615,7 +587,7 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
   }
 
   function openWrapSuggestions(textarea: TextControl, wrapSelection: NonNullable<typeof pendingWrapSelection.current>) {
-    const data = getBridgeData();
+    const data = readQuickRegionVocabulary();
     if (!data) {
       dismiss();
       return false;
@@ -667,7 +639,7 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
 
   function openForTextarea(textarea: TextControl) {
     if (textarea.readOnly || !textarea.isConnected) { dismiss(); return; }
-    const data = getBridgeData();
+    const data = readQuickRegionVocabulary();
     if (!data) {
       dismiss();
       return;

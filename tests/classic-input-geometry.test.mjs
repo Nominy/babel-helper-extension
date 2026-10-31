@@ -10,7 +10,7 @@ const bundled = await build({
   bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent',
   plugins: [{ name: 'owned-classic-controls', setup(build) {
     build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'fixture' }));
-    build.onResolve({ filter: /ui\/native-automation-failure$/ }, () => ({ path: 'failure', namespace: 'fixture' }));
+    build.onResolve({ filter: /ui\/helper-notice$/ }, () => ({ path: 'notice', namespace: 'fixture' }));
     build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path === 'runtime' ? `
       export function registerBabelClassicInput(row, lease) {
         globalThis.classicGeometryLeases.set(row, lease);
@@ -22,7 +22,7 @@ const bundled = await build({
       }
       export function flushBabelClassicInputs() { return true; }
       export function readBabelTranscriptBindings() { return null; }
-    ` : 'export function showNativeAutomationFailure() { throw new Error("Unexpected native failure"); }' }));
+    ` : 'export function showHelperNotice(text) { throw new Error(`Unexpected notice: ${text}`); }' }));
   } }]
 });
 const api = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`);

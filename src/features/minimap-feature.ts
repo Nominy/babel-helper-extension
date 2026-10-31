@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { applyComponent } from '@nominy/babel-extension-frontend';
 import { createMagnifierBridgeClient } from '../services/bridge-client-service';
+import { getZoomToolbarElement } from '../site/waveform-resolvers';
 import type { FeatureModule } from '../core/types';
 
 export function registerMinimapService(helper: any) {
@@ -49,8 +50,7 @@ export function registerMinimapService(helper: any) {
   }
 
   function findPlaceholder() {
-    const zoomSlider = document.querySelector('[role="slider"][data-orientation="horizontal"][aria-valuemin="10"][aria-valuemax="2000"]');
-    const toolbar = zoomSlider?.closest('.flex.items-center.justify-start.gap-2');
+    const toolbar = getZoomToolbarElement();
     if (!(toolbar instanceof HTMLElement)) {
       return null;
     }

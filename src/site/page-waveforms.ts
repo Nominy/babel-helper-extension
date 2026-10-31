@@ -1,5 +1,14 @@
 // @ts-nocheck
 import { AUDIO_ENHANCEMENT_STATE_EVENT, readAudioEnhancementState, readBabelAnnotationBindings, readBabelPlaybackBindings, readBabelTrackBindings, readBabelTranscriptBindings, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
+import { MAGNIFIER_BRIDGE_READY_EVENT, installWaveformQueryResponder } from './waveform-query';
+import {
+  WAVEFORM_SCALE_DEFAULT_MIN, WAVEFORM_SCALE_SELECTOR, buildLensOptions, collectRegistryCandidates, findExactWaveCandidate,
+  getCandidateContainer, getDecodedAudioChannelsForTrim, getDecodedAudioForPeaks, getDuration, getElementSearchSeeds,
+  getRawExportPeaks, getReactFiber, getReactInternalValue, getRegionsPlugin, getSliderNumericProp, getSourcePixelsPerSecond,
+  getSourceRenderMetrics, getTrackIdFromTrack, getTrackLabelFromTrack, getTrackPropsForHost, getVisibleWaveHosts,
+  getWaveRenderWidth, getZoomSliderElement, isUsableWaveCandidate, isVisibleElement, isVisibleWaveHost,
+  isWaveformScaleSlider, normalizeExportPeaksChannels, parsePixels, readWaveformLane, scoreCandidate
+} from './waveform-resolvers';
 
 export function initMagnifierBridge() {
   const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
@@ -27,9 +36,7 @@ export function initMagnifierBridge() {
   const loops = new Map();
   const selectionTargets = new WeakMap();
   const MAX_CANDIDATES = 12;
-  const WAVEFORM_SCALE_SELECTOR = '[role="slider"][data-orientation="vertical"]';
   const WAVEFORM_SCALE_PATCH_ATTR = 'data-babel-helper-waveform-scale-max';
-  const WAVEFORM_SCALE_DEFAULT_MIN = 0.3;
   const WAVEFORM_SCALE_DEFAULT_MAX = 20;
   const WAVEFORM_SCALE_DEFAULT_STEP = 0.001;
   const AUTO_SEGMENT_PROMPT_SESSION_OPTIONS = {
@@ -77,20 +84,6 @@ export function initMagnifierBridge() {
 
   function clamp(value, min, max) {
     return Math.min(Math.max(value, min), max);
-  }
-
-  function parsePixels(value) {
-    if (typeof value !== 'string') {
-      return null;
-    }
-
-    const match = value.match(/(-?\d+(?:\.\d+)?)px/i);
-    if (!match) {
-      return null;
-    }
-
-    const numeric = Number(match[1]);
-    return Number.isFinite(numeric) ? numeric : null;
   }
 
   function respond(id, result) {
@@ -154,30 +147,6 @@ export function initMagnifierBridge() {
       .slice(0, 14);
   }
 
-  function scoreCandidate(value) {
-    if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
-      return 0;
-    }
-
-    let score = 0;
-    if (typeof value.zoom === 'function') score += 4;
-    if (typeof value.getDuration === 'function') score += 4;
-    if (typeof value.exportPeaks === 'function') score += 3;
-    if (typeof value.setOptions === 'function') score += 2;
-    if (typeof value.setTime === 'function') score += 2;
-    if (typeof value.getCurrentTime === 'function') score += 2;
-    if (typeof value.registerPlugin === 'function') score += 2;
-    if (typeof value.play === 'function') score += 1;
-    if (typeof value.pause === 'function') score += 1;
-    if (value.options && typeof value.options === 'object') score += 3;
-    if (value.renderer && typeof value.renderer === 'object') score += 1;
-    if (value.plugins && typeof value.plugins === 'object') score += 1;
-    if (value.regions && typeof value.regions === 'object') score += 1;
-    if (value.container instanceof HTMLElement) score += 1;
-    if (value.constructor && typeof value.constructor.create === 'function') score += 2;
-    return score;
-  }
-
   function getOwnValues(target) {
     if (!target || (typeof target !== 'object' && typeof target !== 'function')) {
       return [];
@@ -219,35 +188,6 @@ export function initMagnifierBridge() {
     return host instanceof HTMLElement ? host : null;
   }
 
-  function isVisibleElement(element) {
-    if (!(element instanceof HTMLElement) || !element.isConnected) {
-      return false;
-    }
-
-    const style = window.getComputedStyle(element);
-    if (style.display === 'none' || style.visibility === 'hidden') {
-      return false;
-    }
-
-    const rect = element.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-  }
-
-  function isVisibleWaveHost(host) {
-    if (!(host instanceof HTMLElement) || !isVisibleElement(host) || !(host.shadowRoot instanceof ShadowRoot)) {
-      return false;
-    }
-
-    const wrapper = host.shadowRoot.querySelector('[part="wrapper"]');
-    const scroll = host.shadowRoot.querySelector('[part="scroll"]');
-    return Boolean(
-      wrapper instanceof HTMLElement &&
-        scroll instanceof HTMLElement &&
-        isVisibleElement(scroll)
-    );
-  }
-
-
   function findMountElement(host, mountMarker) {
     let mount = queryMarker(document, MOUNT_ATTR, mountMarker);
     if (mount instanceof HTMLElement) {
@@ -270,58 +210,6 @@ export function initMagnifierBridge() {
     }
 
     return null;
-  }
-
-  function getElementSearchSeeds(host) {
-    if (!(host instanceof HTMLElement)) {
-      return [];
-    }
-
-    const seeds = [];
-    let current = host;
-    let depth = 0;
-
-    while (current instanceof HTMLElement && depth < 8) {
-      seeds.push({
-        value: current,
-        path: depth === 0 ? 'host' : 'host^' + depth
-      });
-
-      if (current.parentElement instanceof HTMLElement) {
-        current = current.parentElement;
-        depth += 1;
-        continue;
-      }
-
-      const root = current.getRootNode();
-      if (root instanceof ShadowRoot && root.host instanceof HTMLElement && root.host !== current) {
-        current = root.host;
-        depth += 1;
-        continue;
-      }
-
-      break;
-    }
-
-    return seeds;
-  }
-
-  function getReactInternalValue(element, prefix) {
-    if (!(element instanceof HTMLElement)) {
-      return null;
-    }
-
-    for (const name of safe(() => Object.getOwnPropertyNames(element), [])) {
-      if (typeof name === 'string' && name.indexOf(prefix) === 0) {
-        return safe(() => element[name], null);
-      }
-    }
-
-    return null;
-  }
-
-  function getReactFiber(element) {
-    return getReactInternalValue(element, '__reactFiber$');
   }
 
   function getReactProps(element) {
@@ -472,28 +360,6 @@ export function initMagnifierBridge() {
     return seeds;
   }
 
-  function collectRegistryCandidates(host) {
-    if (!(host instanceof HTMLElement)) return [];
-    const bindings = readBabelPlaybackBindings();
-    if (!bindings?.isCurrent()) return [];
-    return bindings.waveTracks.filter(({ trackId }) =>
-      bindings.recordingTracks.some(track => track.id === trackId)
-    ).map(({ wave, trackId }) => ({
-      value: wave,
-      trackId,
-      path: 'native.tracks[' + JSON.stringify(trackId) + '].wavesurfer',
-      depth: 0,
-      score: scoreCandidate(wave) + 10
-    }));
-  }
-
-  function getCandidateContainer(value) {
-    // Native 99407 renders its shadow tree on renderer.container, not on
-    // options.container (the outer React ref that may contain another lane).
-    const container = value?.renderer?.container;
-    return container instanceof HTMLElement ? container : null;
-  }
-
   function elementsOverlapContext(host, element) {
     if (!(host instanceof HTMLElement) || !(element instanceof HTMLElement)) {
       return false;
@@ -521,32 +387,6 @@ export function initMagnifierBridge() {
     }
 
     return false;
-  }
-
-  function isUsableWaveCandidate(value, host) {
-    if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
-      return false;
-    }
-
-    if (typeof value.getDuration !== 'function' || typeof value.setOptions !== 'function' ||
-        typeof value.getWrapper !== 'function') return false;
-
-    const container = getCandidateContainer(value);
-    if (container !== host) {
-      return false;
-    }
-
-    const duration = getDuration(value);
-    if (!(duration > 0)) {
-      return false;
-    }
-
-    const pixelsPerSecond = getSourcePixelsPerSecond(value);
-    if (!(pixelsPerSecond > 0)) {
-      return false;
-    }
-
-    return true;
   }
 
   function summarizeCandidateRecord(record, host) {
@@ -715,61 +555,6 @@ export function initMagnifierBridge() {
     };
   }
 
-  function getDuration(wave) {
-    return safe(() => wave.getDuration(), 0) || safe(() => wave.options.duration, 0) || 0;
-  }
-
-  function getWaveRenderWidth(wave, wrapper, pixelsPerSecondOverride) {
-    const duration = getDuration(wave);
-    const fallbackPixelsPerSecond = Number(pixelsPerSecondOverride);
-    const candidateWidths = [];
-
-    if (wrapper instanceof HTMLElement) {
-      candidateWidths.push(Number(wrapper.scrollWidth) || 0);
-      candidateWidths.push(parsePixels(wrapper.style.width || '') || 0);
-      candidateWidths.push(safe(() => wrapper.getBoundingClientRect().width, 0) || 0);
-    }
-
-    if (duration > 0 && Number.isFinite(fallbackPixelsPerSecond) && fallbackPixelsPerSecond > 0) {
-      candidateWidths.push(fallbackPixelsPerSecond * duration);
-    }
-
-    for (const width of candidateWidths) {
-      if (Number.isFinite(width) && width > 0) {
-        return width;
-      }
-    }
-
-    return 0;
-  }
-
-  function getSourcePixelsPerSecond(wave) {
-    const duration = getDuration(wave);
-    if (!(duration > 0)) {
-      return 0;
-    }
-
-    const rendererWrapper =
-      safe(() => (wave && wave.renderer ? wave.renderer.wrapper : null), null);
-    const rendererWidth = getWaveRenderWidth(wave, rendererWrapper, null);
-
-    if (rendererWidth > 0) {
-      return rendererWidth / duration;
-    }
-
-    const container = wave.container instanceof HTMLElement ? wave.container : null;
-    const scope = container && container.shadowRoot ? container.shadowRoot : null;
-    const wrapper = scope && scope.querySelector ? scope.querySelector('[part="wrapper"]') : null;
-    const width = getWaveRenderWidth(wave, wrapper, null);
-
-    if (width > 0) {
-      return width / duration;
-    }
-
-    const optionValue = Number(wave.options && wave.options.minPxPerSec);
-    return Number.isFinite(optionValue) && optionValue > 0 ? optionValue : 0;
-  }
-
   function resolveSelectionHost(hostMarker) {
     if (typeof hostMarker !== 'string' || !hostMarker) return { ok: false, reason: 'missing-selection-host' };
     const hosts = Array.from(document.querySelectorAll('[' + LOOP_HOST_ATTR + ']'))
@@ -893,67 +678,6 @@ export function initMagnifierBridge() {
     };
   }
 
-  function findTrackFiber(startFiber) {
-    let current = startFiber;
-    let depth = 0;
-
-    while (current && typeof current === 'object' && depth < 20) {
-      const props = safe(() => current.memoizedProps, null);
-      if (props && typeof props === 'object' && props.track) {
-        return current;
-      }
-
-      current = safe(() => current.return, null);
-      depth += 1;
-    }
-
-    return null;
-  }
-
-  function getTrackPropsForHost(host) {
-    if (!(host instanceof HTMLElement)) {
-      return null;
-    }
-
-    for (const seed of getElementSearchSeeds(host)) {
-      const fiber = getReactFiber(seed.value);
-      const trackFiber = findTrackFiber(fiber);
-      const props = safe(() => trackFiber.memoizedProps, null);
-      if (props && typeof props === 'object') {
-        return props;
-      }
-    }
-
-    return null;
-  }
-
-  function getTrackIdFromTrack(track) {
-    if (!track || typeof track !== 'object') {
-      return null;
-    }
-
-    if (track.processedRecordingId != null) {
-      return String(track.processedRecordingId);
-    }
-
-    return track.id != null ? String(track.id) : null;
-  }
-
-  function getTrackLabelFromTrack(track) {
-    if (!track || typeof track !== 'object') {
-      return '';
-    }
-
-    for (const key of ['label', 'trackLabel', 'name', 'speakerName', 'title']) {
-      const value = track[key];
-      if (typeof value === 'string' && value.trim()) {
-        return value.trim();
-      }
-    }
-
-    return '';
-  }
-
   function normalizeSpeakerLaneLabel(value) {
     const text = typeof value === 'string' ? value : String(value ?? '');
     const match = text.match(/\bspeaker\s*([12])\b/i);
@@ -1014,98 +738,6 @@ export function initMagnifierBridge() {
     return getSpeakerLaneVisibilityForLabel(normalized) !== 'hidden';
   }
 
-
-  function getSourceCanvasMetrics(wave) {
-    const container = getCandidateContainer(wave);
-    const scope = container && container.shadowRoot ? container.shadowRoot : null;
-    const canvas =
-      scope && typeof scope.querySelector === 'function'
-        ? scope.querySelector('[part="canvases"] canvas')
-        : null;
-
-    const cssHeight =
-      canvas instanceof HTMLCanvasElement
-        ? parsePixels(canvas.style.height || '') || safe(() => canvas.getBoundingClientRect().height, 0)
-        : 0;
-    const intrinsicHeight =
-      canvas instanceof HTMLCanvasElement && Number.isFinite(canvas.height) ? canvas.height : 0;
-
-    return {
-      cssHeight: cssHeight > 0 ? cssHeight : 0,
-      intrinsicHeight: intrinsicHeight > 0 ? intrinsicHeight : 0,
-      pixelRatio:
-        cssHeight > 0 && intrinsicHeight > 0 ? intrinsicHeight / cssHeight : window.devicePixelRatio || 1
-    };
-  }
-
-  function getSourceRenderMetrics(sourceWave, host) {
-    const optionHeight = Number(safe(() => sourceWave.options.height, 0));
-    const rendererHeight = Number(
-      safe(() => {
-        const renderer = sourceWave && sourceWave.renderer;
-        if (!renderer || typeof renderer.getHeight !== 'function') {
-          return 0;
-        }
-
-        return renderer.getHeight();
-      }, 0)
-    );
-    const canvasMetrics = getSourceCanvasMetrics(sourceWave);
-    const trackProps = getTrackPropsForHost(host);
-    const trackHeight = Number(trackProps && trackProps.defaultTrackHeight);
-    const hostHeight = safe(() => host.getBoundingClientRect().height, 0);
-
-    const renderHeight =
-      (rendererHeight > 0 && rendererHeight) ||
-      (canvasMetrics.cssHeight > 0 && canvasMetrics.cssHeight) ||
-      (optionHeight > 0 && optionHeight) ||
-      (trackHeight > 0 && trackHeight) ||
-      (hostHeight > 0 && hostHeight) ||
-      1;
-
-    return {
-      renderHeight,
-      rendererHeight: rendererHeight > 0 ? rendererHeight : null,
-      optionHeight: optionHeight > 0 ? optionHeight : null,
-      canvasCssHeight: canvasMetrics.cssHeight > 0 ? canvasMetrics.cssHeight : null,
-      canvasIntrinsicHeight: canvasMetrics.intrinsicHeight > 0 ? canvasMetrics.intrinsicHeight : null,
-      pixelRatio:
-        Number.isFinite(canvasMetrics.pixelRatio) && canvasMetrics.pixelRatio > 0
-          ? canvasMetrics.pixelRatio
-          : 1,
-      verticalZoom: Number(trackProps && trackProps.verticalZoom) || null,
-      defaultTrackHeight: trackHeight > 0 ? trackHeight : null
-    };
-  }
-
-  function buildLensOptions(sourceWave, mount, scale, sourceMetrics) {
-    const options =
-      sourceWave && sourceWave.options && typeof sourceWave.options === 'object'
-        ? Object.assign({}, sourceWave.options)
-        : {};
-
-    delete options.container;
-    delete options.plugins;
-    delete options.media;
-    delete options.url;
-
-    options.container = mount;
-    options.interact = false;
-    options.dragToSeek = false;
-    options.autoScroll = false;
-    options.autoCenter = false;
-    options.hideScrollbar = true;
-    options.height =
-      Number(sourceMetrics && sourceMetrics.renderHeight) > 0
-        ? Number(sourceMetrics.renderHeight)
-        : Math.max(1, Number(safe(() => sourceWave.options.height, 0)) || 1);
-    options.minPxPerSec = Math.max(1, (getSourcePixelsPerSecond(sourceWave) || 1) * scale);
-    options.duration = getDuration(sourceWave);
-
-    delete options.peaks;
-
-    return options;
-  }
 
   function syncLensDecodedAudio(record, options) {
     const decodedData = getDecodedAudioForPeaks(record.sourceWave);
@@ -1200,7 +832,7 @@ export function initMagnifierBridge() {
       }));
       for (const event of ['decode', 'load', 'redraw']) subscribe(wave, event, invalidateRendering);
       subscribe(wave, 'destroy', () => { releaseVisualSource(record); invalidate(); });
-      const plugin = Object.values(wave.plugins || {}).find(value => typeof value?.getRegions === 'function');
+      const plugin = getRegionsPlugin(wave);
       record.plugin = plugin;
       if (plugin) {
         for (const event of ['region-created', 'region-removed', 'region-updated']) {
@@ -1273,25 +905,6 @@ export function initMagnifierBridge() {
     return out;
   }
 
-  function normalizeExportPeaksChannels(exported) {
-    if (!exported) {
-      return [];
-    }
-
-    if (Array.isArray(exported) && exported.length) {
-      const first = exported[0];
-      if (ArrayBuffer.isView(first) || Array.isArray(first)) {
-        return exported;
-      }
-    }
-
-    if (ArrayBuffer.isView(exported) || Array.isArray(exported)) {
-      return [exported];
-    }
-
-    return [];
-  }
-
   function peaksFromExportPeaks(wave, binCount) {
     if (!wave || typeof wave.exportPeaks !== 'function') {
       return null;
@@ -1325,49 +938,6 @@ export function initMagnifierBridge() {
     }
 
     return resamplePeaksLinear(merged, binCount);
-  }
-
-  function getRawExportPeaks(wave) {
-    if (!wave || typeof wave.exportPeaks !== 'function') {
-      return null;
-    }
-
-    const exported = safe(() => wave.exportPeaks(), null);
-    const channels = normalizeExportPeaksChannels(exported);
-    if (!channels.length) {
-      return null;
-    }
-
-    const lengths = channels.map((ch) => (ch && ch.length ? ch.length : 0));
-    const maxLen = Math.max(0, ...lengths);
-    if (!(maxLen > 0)) {
-      return null;
-    }
-
-    const merged = new Array(maxLen);
-    for (let i = 0; i < maxLen; i += 1) {
-      let max = 0;
-      for (const ch of channels) {
-        if (!ch || !ch.length) {
-          continue;
-        }
-        const v = Math.abs(Number(ch[i]) || 0);
-        if (v > max) {
-          max = v;
-        }
-      }
-      merged[i] = max;
-    }
-
-    return merged;
-  }
-
-  function getDecodedAudioForPeaks(wave) {
-    return (
-      safe(() => wave.getDecodedData(), null) ||
-      safe(() => wave.decodedData, null) ||
-      safe(() => wave.renderer && wave.renderer.audioData, null)
-    );
   }
 
   function getAudioBufferSignature(audio) {
@@ -1446,24 +1016,6 @@ export function initMagnifierBridge() {
     }
 
     return downsampleAbsPeaksBounded(channelData, binCount);
-  }
-
-  function getDecodedAudioChannelsForTrim(wave) {
-    const audio = getDecodedAudioForPeaks(wave);
-    if (!audio || typeof audio.getChannelData !== 'function') {
-      return null;
-    }
-
-    const channelCount = Math.max(1, Number(audio.numberOfChannels) || 1);
-    const channels = [];
-    for (let index = 0; index < channelCount; index += 1) {
-      const channel = safe(() => audio.getChannelData(index), null);
-      if (channel && channel.length) {
-        channels.push(channel);
-      }
-    }
-
-    return channels.length ? { audio, channels } : null;
   }
 
   async function getPromptApiLanguageModel(options) {
@@ -3318,9 +2870,7 @@ export function initMagnifierBridge() {
     const trackId = getTrackIdFromTrack(trackProps?.track);
     const bindings = readBabelAnnotationBindings();
     if (!bindings || !trackId) return [];
-    const regionPlugin = Object.values(sourceWave.plugins || {}).find(
-      plugin => typeof plugin?.getRegions === 'function'
-    );
+    const regionPlugin = getRegionsPlugin(sourceWave);
     const regionsById = new Map((regionPlugin?.getRegions() || []).map(region => [region.id, region]));
     const entries = [];
     for (const annotation of bindings.annotations) {
@@ -3869,23 +3419,6 @@ export function initMagnifierBridge() {
     return { ok: true };
   }
 
-  function findExactWaveCandidate(host) {
-    if (!(host instanceof HTMLElement)) return null;
-    let match = null;
-    for (const record of collectRegistryCandidates(host)) {
-      const wave = record.value;
-      if (!isUsableWaveCandidate(wave, host) || typeof wave.getWrapper !== 'function' ||
-          wave.getWrapper()?.getRootNode()?.host !== host) continue;
-      if (match) return null;
-      match = record;
-    }
-    return match;
-  }
-
-  function getVisibleWaveHosts() {
-    return Array.from(document.querySelectorAll('div')).filter((element) => isVisibleWaveHost(element));
-  }
-
 
   function getLoopWaveSet(hostMarker) {
     const host = findLoopHostElement(hostMarker);
@@ -3933,49 +3466,6 @@ export function initMagnifierBridge() {
         message: errors.length ? errors.join('; ') : message }
     }));
     return errors.length ? { ok: false, reason: 'loop-cleanup-failed', message: errors.join('; ') } : { ok: true };
-  }
-
-  function getZoomSliderElement() {
-    const selector =
-      '[role="slider"][data-orientation="horizontal"][aria-valuemin="10"][aria-valuemax="2000"]';
-    const slider = document.querySelector(selector);
-    return slider instanceof HTMLElement ? slider : null;
-  }
-
-
-  function getSliderNumericProp(slider, propName, fallbackValue) {
-    if (!(slider instanceof HTMLElement)) {
-      return fallbackValue;
-    }
-
-    let node = getReactFiber(slider);
-    let depth = 0;
-    while (node && typeof node === 'object' && depth < 40) {
-      const props = safe(() => node.memoizedProps, null);
-      const numeric = Number(props && typeof props === 'object' ? props[propName] : NaN);
-      if (Number.isFinite(numeric)) {
-        return numeric;
-      }
-
-      node = safe(() => node.return, null);
-      depth += 1;
-    }
-
-    return fallbackValue;
-  }
-
-
-  function isWaveformScaleSlider(slider) {
-    if (!(slider instanceof HTMLElement)) {
-      return false;
-    }
-
-    if (slider.getAttribute('data-orientation') !== 'vertical') {
-      return false;
-    }
-
-    const min = Number(slider.getAttribute('aria-valuemin'));
-    return Number.isFinite(min) && Math.abs(min - WAVEFORM_SCALE_DEFAULT_MIN) < 0.01;
   }
 
   function getWaveformScaleTrack(slider) {
@@ -4724,6 +4214,16 @@ export function initMagnifierBridge() {
     }
   }
 
+  /** Non-mutating: the current task's visible lanes, as the isolated lane query resolves them. */
+  function readWaveformLanes() {
+    const playback = readBabelPlaybackBindings();
+    return {
+      ok: Boolean(playback?.isCurrent()),
+      reviewActionId: playback?.reviewActionId || '',
+      lanes: getVisibleWaveHosts().map(host => readWaveformLane(host))
+    };
+  }
+
   const magnifierService = {
     ensureLens,
     updateLens,
@@ -4751,7 +4251,8 @@ export function initMagnifierBridge() {
     stopLoop,
     seekSource,
     navigateSource,
-    getMinimapData
+    getMinimapData,
+    readWaveformLanes
   };
 
   function getPageServiceRegistry() {
@@ -5054,6 +4555,11 @@ export function initMagnifierBridge() {
 
     if (operation === 'minimap-data') {
       respond(id, invokeMagnifierService('getMinimapData', payload.hostMarker, payload));
+      return;
+    }
+
+    if (operation === 'waveform-lanes') {
+      respond(id, invokeMagnifierService('readWaveformLanes'));
     }
   }
 
@@ -5074,6 +4580,7 @@ export function initMagnifierBridge() {
       serviceProviderHandle = null;
     }
     unbindWaveformScaleUnlock();
+    disposeLaneQuery();
     window.removeEventListener(REQUEST_EVENT, handleRequest, { capture: true });
     window.removeEventListener(TEARDOWN_EVENT, dispose, true);
     window.removeEventListener('babel-helper-waveform-content-release', releaseMinimapSources);
@@ -5081,6 +4588,7 @@ export function initMagnifierBridge() {
   }
 
   serviceProviderHandle = registerMagnifierService();
+  const disposeLaneQuery = installWaveformQueryResponder(window, readWaveformLane);
 
   window.addEventListener(REQUEST_EVENT, handleRequest, { capture: true });
   window.addEventListener(TEARDOWN_EVENT, dispose, true);
@@ -5095,6 +4603,7 @@ export function initMagnifierBridge() {
       invokeMagnifierService('findNearestSpeechIslandForResolvedWave', ...args),
     dispose
   };
+  window.dispatchEvent(new CustomEvent(MAGNIFIER_BRIDGE_READY_EVENT));
 }
 
 initMagnifierBridge();

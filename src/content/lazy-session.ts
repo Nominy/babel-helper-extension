@@ -63,6 +63,9 @@ function isFeatureEnabled(ctx: FeatureContext, key: string) {
     : true;
 }
 
+/** Features built on the timeline service (site/timeline.ts and its MAIN waveform bridge). */
+const TIMELINE_SERVICE_FEATURES = ['timelineSelection', 'disableNativeTimelineDoubleClick', 'timelineZoomDefaults'];
+
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -104,7 +107,7 @@ async function registerSessionServices(ctx: FeatureContext): Promise<boolean> {
   if (isFeatureEnabled(ctx, 'hotkeysHelp')) {
     register('hotkeys-help', () => installHotkeysHelpServiceProvider(ctx));
   }
-  if (isFeatureEnabled(ctx, 'timelineSelection') || isFeatureEnabled(ctx, 'disableNativeTimelineDoubleClick')) {
+  if (TIMELINE_SERVICE_FEATURES.some(key => isFeatureEnabled(ctx, key))) {
     register('timeline-selection', () => installTimelineSelectionServiceProviders(ctx));
   }
   if (isFeatureEnabled(ctx, 'waveformScaleUnlock')) {

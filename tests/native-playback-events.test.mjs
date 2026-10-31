@@ -153,6 +153,25 @@ test('native play, seek, pause, rate, loading and ready push clocks without time
   assert.equal(f.commits.size, 0);
 });
 
+test('a player load error is not a compatibility failure: sampling continues and loading clears', async t => {
+  const f = fixture(t);
+  const samples = [];
+  const release = subscribeNativePlayback(sample => samples.push(sample));
+  await flush();
+  f.wave.emit('load'); f.wave.emit('loading');
+  await flush();
+  assert.equal(samples.at(-1).reason, 'playback-loading');
+  f.wave.emit('error', new Error('Failed to fetch audio'));
+  await flush();
+  assert.equal(samples.some(sample => sample.fatal), false);
+  assert.equal(samples.at(-1).ok, true, 'the clock is sampled again instead of waiting for a ready that never comes');
+  f.wave.time = 5; f.wave.emit('seeking');
+  await flush();
+  assert.equal(samples.at(-1).currentTime, 5, 'the subscription is still live');
+  release();
+  assert.equal(f.wave.listenerCount(), 0);
+});
+
 test('commits replace native membership and stale source callbacks cannot publish', async t => {
   const f = fixture(t);
   const samples = [];

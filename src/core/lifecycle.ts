@@ -2,7 +2,7 @@
 import { createEditorInput } from '../features/editor-input';
 import { registerPlaybackRowTracking } from '../features/playback-row-tracking';
 import { readNativeSessionState } from '../site/editor-control';
-import { showNativeAutomationFailure } from '../ui/native-automation-failure';
+import { reportCompatibilityFailure } from '../ui/native-automation-failure';
 
 export function registerLifecycle(helper: any) {
   if (!helper || helper.__mainInitialized) {
@@ -53,7 +53,7 @@ export function registerLifecycle(helper: any) {
       await helper.refreshEditorSnapshot?.('native-session-access');
       if (disposed || href !== window.location.href || revision !== helper.state.sessionLifecycleRevision) return;
       if (readNativeSessionState()) helper.runtime.scheduleRouteRefresh('native-session-ready');
-      else if (hasTranscriptSurface()) failSession('native-session-access',
+      else if (hasTranscriptSurface() && !isAwaitingNativeCommit()) failSession('native-session-access',
         new Error(readSessionPublication()?.error || 'Native editor session subscription is unavailable.'));
     }).catch(error => {
       if (!disposed && href === window.location.href && revision === helper.state.sessionLifecycleRevision) {
@@ -70,6 +70,12 @@ export function registerLifecycle(helper: any) {
       const state = JSON.parse(document.documentElement.getAttribute('data-babel-helper-native-session') || 'null');
       return state?.href === window.location.href ? state : null;
     } catch { return null; }
+  }
+
+  /** MAIN is subscribed and Babel has mounted the editor but not yet committed this task: its next commit publishes it. */
+  function isAwaitingNativeCommit() {
+    const publication = readSessionPublication();
+    return publication?.status === 'unmounted' && !publication.error;
   }
 
   function hasTranscriptSurface() {
@@ -340,9 +346,8 @@ export function registerLifecycle(helper: any) {
     if (disposed || sessionFailure) return;
     sessionFailure = getLifecycleErrorMessage(error);
     recordLifecycleError(stage, error);
-    console.error('[babel-helper] Session automation stopped:', sessionFailure);
     clearSessionFeatures(stage);
-    showNativeAutomationFailure('Helper', sessionFailure);
+    reportCompatibilityFailure('Helper', sessionFailure);
   }
 
   function isCurrentSessionSurface(href, reviewActionId) {
@@ -379,7 +384,13 @@ export function registerLifecycle(helper: any) {
         ) {
           return;
         }
-        if (activated === false) throw new Error('Native session feature activation was refused.');
+        if (activated === false) {
+          // The kernel is stopping or a newer session transition owns activation: not a failure.
+          // Retire this admission; the next native session signal admits the task again.
+          recordLifecycleError('on-loaded-superseded', new Error('Native session feature activation was superseded.'));
+          clearSessionFeatures('on-loaded-superseded');
+          return;
+        }
         helper.state.onLoadedCalled = true;
         helper.state.onLoadedCalledRevision = lifecycleRevision;
       })
@@ -423,7 +434,7 @@ export function registerLifecycle(helper: any) {
     } else {
       helper.unbindWaveformScaleUnlock?.();
     }
-    if (isFeatureEnabled('timelineSelection') && isFeatureEnabled('timelineZoomDefaults')) {
+    if (isFeatureEnabled('timelineZoomDefaults')) {
       helper.bindZoomPersistence?.();
     } else {
       helper.unbindZoomPersistence?.();
@@ -494,17 +505,12 @@ export function registerLifecycle(helper: any) {
         helper.bindWaveformScaleUnlock();
       }
 
-      if (
-        isFeatureEnabled('timelineSelection') &&
-        isFeatureEnabled('timelineZoomDefaults') &&
-        typeof helper.bindZoomPersistence === 'function'
-      ) {
+      if (isFeatureEnabled('timelineZoomDefaults') && typeof helper.bindZoomPersistence === 'function') {
         helper.bindZoomPersistence();
       }
 
       if (
         !wasSessionActive &&
-        isFeatureEnabled('timelineSelection') &&
         isFeatureEnabled('timelineZoomDefaults') &&
         typeof helper.applySavedZoomDefault === 'function'
       ) {

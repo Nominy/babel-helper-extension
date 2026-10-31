@@ -11,7 +11,7 @@ const isolatedImplementation = (await transform(
   isolatedSource.slice(isolatedSource.indexOf('export function')).replace('export function', 'function'),
   { loader: 'ts' }
 )).code;
-const stopSource = nativeSource.slice(nativeSource.indexOf('  function stopLoop('), nativeSource.indexOf('  function getZoomSliderElement('));
+const stopSource = nativeSource.slice(nativeSource.indexOf('  function stopLoop('), nativeSource.indexOf('  function getWaveformScaleTrack('));
 const startSource = nativeSource.slice(nativeSource.indexOf('  async function startLoop('), nativeSource.indexOf('  const magnifierService ='));
 
 class DetailEvent extends Event {

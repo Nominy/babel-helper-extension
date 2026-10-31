@@ -1,7 +1,7 @@
 import {
   AUDIO_ENHANCEMENT_ACTIVE_REQUEST, AUDIO_ENHANCEMENT_ACTIVE_RESPONSE,
   AUDIO_ENHANCEMENT_PROTOCOL_VERSION, AUDIO_ENHANCEMENT_STATE_ATTRIBUTE, AUDIO_ENHANCEMENT_STATE_EVENT,
-  findBabelEditorFiber, isAudioEnhancementProgress, isAudioEnhancementStrength, parseBabelRoute, readBabelEditorState, readBabelSessionState, readAudioEnhancementState, subscribeBabelEditorCommits,
+  isAudioEnhancementProgress, isAudioEnhancementStrength, parseBabelRoute, readBabelSessionState, readAudioEnhancementState, subscribeBabelEditorCommits,
   type ActiveAudioResponse, type AudioEnhancementState
 } from '@nominy/babel-babel-runtime';
 import type { BabelModsHost } from '../mod-platform/page-host';
@@ -12,67 +12,14 @@ import {
   type EnhancementCacheMetadata, type EnhancementSourceTrack
 } from '../services/audio-enhancement-stream';
 import { readSourceWavHeader } from './audio-enhancement-mix';
+import {
+  assertCapturedSourceTiming, isRegionsPlugin, nativeSnapshot, serveSelectedAudio,
+  type NativeRegion, type NativeRegionsPlugin, type NativeSnapshot, type NativeWave
+} from './audio-enhancement-native';
 import { AudioEnhancementWorkerClient } from './audio-enhancement-worker-client';
 import { acquireNativeSourceReadiness, acquireNativeZoomReadiness, type NativeSourceReadiness } from './native-waveform-readiness';
 import { readNativeStreamingSource, waitForNativeStreamingDownload, type NativeStreamingSource } from './native-streaming-source';
 
-interface NativeRegionOptions {
-  id: string;
-  start: number;
-  end: number;
-  content?: string | HTMLElement;
-  color?: string;
-  drag?: boolean;
-  resize?: boolean;
-  resizeStart?: boolean;
-  resizeEnd?: boolean;
-  contentEditable?: boolean;
-  channelIdx?: number;
-  minLength?: number;
-  maxLength?: number;
-  data?: unknown;
-}
-interface NativeRegion extends NativeRegionOptions {
-  setOptions(options: NativeRegionOptions): void;
-  remove(): void;
-  element?: HTMLElement | null;
-}
-interface NativeRegionsPlugin {
-  getRegions(): NativeRegion[];
-  addRegion(options: NativeRegionOptions): NativeRegion;
-}
-interface NativeWave {
-  load(url: string, peaks?: (Float32Array | number[])[], duration?: number): Promise<void> | void;
-  loadBlob(blob: Blob, peaks?: (Float32Array | number[])[], duration?: number): Promise<void> | void;
-  getDecodedData(): AudioBuffer | null;
-  getCurrentTime(): number;
-  getPlaybackRate(): number;
-  isPlaying(): boolean;
-  pause(): void;
-  play(start?: number, end?: number): Promise<void> | void;
-  setTime(seconds: number): void;
-  setPlaybackRate(rate: number): void;
-  getMediaElement?(): HTMLMediaElement;
-  getActivePlugins?(): unknown[];
-  getVolume?(): number;
-  getMuted?(): boolean;
-  getScroll?(): number;
-  setVolume?(volume: number): void;
-  setMuted?(muted: boolean): void;
-  setScroll?(scroll: number): void;
-  on?(event: string, listener: (...args: unknown[]) => void): (() => void) | void;
-  once?(event: string, listener: (...args: unknown[]) => void): (() => void) | void;
-  stopAtPosition?: number | null;
-  abortController?: AbortController;
-}
-interface NativeEditorHook {
-  memoizedState?: unknown;
-  next?: unknown;
-  queue?: { dispatch?: unknown } | null;
-}
-interface NativeEditorFiber {
-  memoizedState?: unknown;
-}
 interface AudioEnhancementFacade {
   getState(): AudioEnhancementState;
   getActiveAudio(requestId: string, taskId: string, selection?: string): ActiveAudioResponse;
@@ -80,6 +27,8 @@ interface AudioEnhancementFacade {
   selectStrength(strength: number): Promise<void>;
   setEnabled(enabled: boolean): Promise<void>;
   dispose(): Promise<void>;
+  /** Packaged mix/encode worker this bridge was injected with; startup checks boot a private copy. */
+  readonly workerUrl: string;
 }
 declare global {
   interface Window {
@@ -105,28 +54,6 @@ interface EnhancementBridgeMessage {
   cacheMessage?: unknown;
 }
 
-function isNativeWave(value: unknown): value is NativeWave {
-  if (typeof value !== 'object' || value === null) return false;
-  const wave = value as Partial<NativeWave>;
-  return typeof wave.load === 'function' && typeof wave.loadBlob === 'function' &&
-    typeof wave.getDecodedData === 'function' && typeof wave.getCurrentTime === 'function' &&
-    typeof wave.getPlaybackRate === 'function' && typeof wave.isPlaying === 'function' &&
-    typeof wave.pause === 'function' && typeof wave.play === 'function' &&
-    typeof wave.setTime === 'function' && typeof wave.setPlaybackRate === 'function';
-}
-
-function isRegionsPlugin(value: unknown): value is NativeRegionsPlugin {
-  if (typeof value !== 'object' || value === null) return false;
-  const plugin = value as Partial<NativeRegionsPlugin>;
-  return typeof plugin.getRegions === 'function' && typeof plugin.addRegion === 'function';
-}
-type NativeSelectionState = Record<string, { activeRegionId: string | null; [key: string]: unknown }>;
-type NativeSnapshot = {
-  taskId: string; key: string;
-  readOnly: boolean | null;
-  tracks: { id: string; label: string; audioUrl: string; wave: NativeWave | null }[];
-  selection?: NativeSelectionState;
-};
 type RetainedTrack = EnhancementSourceTrack & {
   audioUrl: string; original: ArrayBuffer; originalBlob: Blob;
   enhanced?: ArrayBuffer; enhancedBlob?: Blob;
@@ -152,54 +79,6 @@ type Session = {
   cache?: EnhancementCacheMetadata;
   regionAddPatches: Map<NativeRegionsPlugin, { add: NativeRegionsPlugin['addRegion']; wrapped: NativeRegionsPlugin['addRegion'] }>;
 };
-
-function nativeSnapshot(restoringOriginal = false, includeSelection = false): NativeSnapshot | null {
-  const route = parseBabelRoute();
-  if (!route.isTranscriptionRoute) return null;
-  const state = readBabelEditorState();
-  const bindings = readBabelSessionState();
-  // New audio work requires known native editability. Owned Original cleanup
-  // remains safe on the same workbench even while its transcript is unmounted.
-  if (!restoringOriginal && (!bindings || bindings.readOnly)) return null;
-  if (!state?.reviewActionId || state.tracks.length !== 2 ||
-      (bindings && bindings.reviewActionId !== state.reviewActionId) ||
-      (route.reviewActionId && route.reviewActionId !== state.reviewActionId) ||
-      state.tracks.some(track => !track.id || !track.audioUrl) || new Set(state.tracks.map(track => track.id)).size !== 2) return null;
-  const fiber = findBabelEditorFiber() as NativeEditorFiber | null;
-  const waves = new Map<string, NativeWave>();
-  let selection: NativeSnapshot['selection'];
-  for (let value: unknown = fiber?.memoizedState; typeof value === 'object' && value !== null;) {
-    const hook = value as NativeEditorHook;
-    const hookState = hook.memoizedState;
-    const registry = typeof hookState === 'object' && hookState !== null && 'current' in hookState ? hookState.current : null;
-    if (typeof registry === 'object' && registry !== null) {
-      for (const track of state.tracks) {
-        if (!(track.id in registry)) continue;
-        const entry: unknown = Reflect.get(registry, track.id);
-        if (typeof entry !== 'object' || entry === null || !('wavesurfer' in entry)) continue;
-        if (isNativeWave(entry.wavesurfer)) waves.set(track.id, entry.wavesurfer);
-      }
-    }
-    const selected = hook.memoizedState;
-    if (includeSelection && typeof selected === 'object' && selected !== null && typeof hook.queue?.dispatch === 'function' &&
-        state.tracks.every(track => {
-          const entry: unknown = Reflect.get(selected, track.id);
-          return typeof entry === 'object' && entry !== null && 'activeRegionId' in entry &&
-            (entry.activeRegionId === null || typeof entry.activeRegionId === 'string');
-        })) {
-      selection = selected as NativeSelectionState;
-    }
-    if (!includeSelection && waves.size === state.tracks.length) break;
-    value = hook.next;
-  }
-  return {
-    taskId: state.reviewActionId,
-    readOnly: bindings?.readOnly ?? null,
-    key: JSON.stringify([state.reviewActionId, state.tracks.map(track => [track.id, track.audioUrl])]),
-    tracks: state.tracks.map(track => ({ ...track, wave: waves.get(track.id) ?? null })),
-    selection
-  };
-}
 
 function sourceWavTiming(bytes: ArrayBuffer): { sampleRate: number; frameCount: number } {
   const { sampleRate, frameCount } = readSourceWavHeader(bytes);
@@ -311,23 +190,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       if (!enabled || disposing || disposed || !ownsBridge() || !target || !current(target)) return nativeFetch.call(window, input, init);
       if (init?.signal?.aborted || (input instanceof Request && input.signal.aborted)) throw new DOMException('Aborted', 'AbortError');
       const blob = target.selected?.tracks[target.tracks.indexOf(track)]?.blob;
-      if (blob) {
-        const headers = new Headers({ 'Content-Type': 'audio/wav', 'Content-Length': String(blob.size), 'Accept-Ranges': 'bytes' });
-        const range = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get('Range');
-        if (!range) return new Response(blob, { status: 200, headers });
-        // The streaming PCM reader seeks with byte ranges, not whole WAVs.
-        const match = /^bytes=(\d+)-(\d*)$/.exec(range);
-        const start = match ? Number(match[1]) : NaN;
-        const end = match?.[2] ? Math.min(Number(match[2]), blob.size - 1) : blob.size - 1;
-        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= blob.size || end < start) {
-          headers.set('Content-Range', `bytes */${blob.size}`);
-          headers.set('Content-Length', '0');
-          return new Response(null, { status: 416, headers });
-        }
-        headers.set('Content-Range', `bytes ${start}-${end}/${blob.size}`);
-        headers.set('Content-Length', String(end - start + 1));
-        return new Response(blob.slice(start, end + 1), { status: 206, headers });
-      }
+      if (blob) return serveSelectedAudio(blob, input, init);
     }
     return nativeFetch.call(window, input, init);
   };
@@ -802,14 +665,8 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
           timing = { sampleRate: audio.sampleRate, frameCount: audio.length };
           target.sourceNotice = '';
         }
-        if (Math.abs(timing.frameCount / timing.sampleRate - audio.duration) > 1 / audio.sampleRate + 0.000001) {
-          throw new Error('Source WAV duration does not match the loaded native player.');
-        }
         const stream = streams[index];
-        stream?.assertCurrent();
-        if (stream && (timing.sampleRate !== stream.context.sampleRate || timing.frameCount !== stream.pcm.totalFrames)) {
-          throw new Error('Source WAV duration does not match the loaded native player.');
-        }
+        assertCapturedSourceTiming(timing, audio, stream);
         return {
           trackId: native.id, speakerKey: native.id, trackLabel: native.label, audioUrl: native.audioUrl,
           ...timing, sourceSha256: await audioSha256(bytes),
@@ -1239,7 +1096,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     if (session) publish({ status: 'error', message: error instanceof Error ? error.message : String(error) });
   }); };
   const teardown = () => { if (!restorationFailed) void dispose(); };
-  facade = { getState, getActiveAudio, generate, selectStrength, setEnabled, dispose };
+  facade = { getState, getActiveAudio, generate, selectStrength, setEnabled, dispose, workerUrl };
   page.__babelHelperAudioEnhancementBridge = facade;
   window.addEventListener('message', listener);
   window.addEventListener('babel-helper:native-session-change', handleNativeSessionChange, true);

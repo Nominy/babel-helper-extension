@@ -1,7 +1,7 @@
 // @ts-nocheck
 
 /** Dependency identity is meaningful only in the current workbench's hooks. */
-function currentMemoDependencies(editor, value) {
+export function currentMemoDependencies(editor, value) {
   for (let hook = editor?.memoizedState; hook; hook = hook.next) {
     const state = hook.memoizedState;
     if (Array.isArray(state) && state[0] === value && Array.isArray(state[1])) return state[1];

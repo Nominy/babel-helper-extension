@@ -48,6 +48,35 @@ function readPicker(turn: NativePickerFiber | null): NativeInsertion | undefined
   })?.memoizedProps?.insertion;
 }
 
+/**
+ * The picker only mounts inside a turn being edited. Babel's editor source
+ * proves its shape for every other turn: wrap state fields (a mouse-opened
+ * menu starts at -1), the insertion controller, the pickers' list props and
+ * the role=list element this keyboard handler scrolls.
+ */
+const NATIVE_TAG_PICKER_CONTRACT: Array<[RegExp, string]> = [
+  [/\{kind:\w+,span:\w+,filter:"",highlighted:\w+\?0:-1,anchor:[^,]+,byKeyboard:\w+\}/, 'wrap state'],
+  [/\{tags:\w+,wrap:\w+,pickTag:\w+,pickWrap:\w+/, 'insertion controller'],
+  [/\{insertion:\w+\}=\w+,\{tags:\w+,wrap:\w+\}=\w+/, 'picker owner'],
+  [/options:\w+\.query\.options,highlighted:\w+\.highlighted,anchor:[\w.]+,onPick:\w+\.pickTag/, 'tag list'],
+  [/options:\w+\.options,highlighted:\w+\.state\.highlighted,anchor:[\w.]+,onPick:\w+\.pickWrap/, 'wrap list'],
+  [/"ul",\{role:"list"/, 'list element']
+];
+
+/** Parts of the picker contract missing from Babel's editor source. */
+export function missingNativeTagPickerContract(source: string): string[] {
+  return NATIVE_TAG_PICKER_CONTRACT.filter(([pattern]) => !pattern.test(source)).map(([, part]) => part);
+}
+
+/** A mounted picker controller (open or closed), for a turn being edited. */
+export function findNativePickerInsertion(turn: NativePickerFiber | null): NativeInsertion | undefined {
+  return findNativeDescendant(turn, (fiber: NativePickerFiber) => {
+    const insertion = fiber.memoizedProps?.insertion;
+    return Boolean(insertion?.wrap && insertion.tags && typeof insertion.pickWrap === 'function' &&
+      typeof insertion.pickTag === 'function');
+  })?.memoizedProps?.insertion;
+}
+
 /** One post-key frame, not a polling loop. React owns selection and rendering. */
 function schedulePickerScroll(editable: Element, annotationId: string, task: string, picker: NativeInsertion): void {
   const wrap = picker.wrap?.state;

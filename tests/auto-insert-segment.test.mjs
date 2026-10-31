@@ -69,7 +69,6 @@ function fixture(t, options = {}) {
     site: {
       discoverWaveformContainers: () => lanes,
       getWaveformHostFromContainer: target => target,
-      isAutoInsertLaneSemanticallyVisible: () => true,
       callSelectionBridge: async (operation, payload) => operation === 'resolve-visible-lane-targets'
         ? { targets: [
           { hostMarker: 'host', hasWave: true, processedRecordingId: 'track', speakerKey: 'speaker' },

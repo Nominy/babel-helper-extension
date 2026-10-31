@@ -10,13 +10,16 @@ import {
   type L0TimingStatus
 } from '@nominy/babel-babel-runtime';
 import type { ExtensionSettings } from '../core/settings';
+import { CORE_COMPAT_GROUP, SUBSYSTEM_COMPAT, selectCompatChecks, type CompatCheckRequest, type CompatRoute } from '../core/compat';
+import type { EditorMode } from '../core/editor-mode';
+import { FEATURE_REGISTRATIONS } from '../features/registry';
 import { createStartupGateDialog } from '../ui/startup-gate-dialog';
 import { requestL0TimingReplay, type TimingState } from './l0-timing-listener';
 import { BABEL_MOD_CONTROLLER_EVENT } from '../mod-platform/protocol';
 import {
-  NATIVE_AUTOMATION_FAILURE_ATTRIBUTE,
   NATIVE_AUTOMATION_FAILURE_EVENT,
   parseNativeAutomationFailure,
+  readCompatibilityFailures,
   type NativeAutomationFailure
 } from '../ui/native-automation-failure';
 
@@ -33,10 +36,13 @@ export const STARTUP_GATE_CONTINUED_PREFIX = 'babel-helper:startup-gate:continue
 /** Bridge checks that finish only once Babel's players have their audio. */
 const AUDIO_CHECK_IDS = ['playback', 'streaming-audio'];
 const GOLD_MISSING = 'Gold Drafting isn’t running. Install or turn on Gold Drafting 0.3.10 or newer.';
+const RUNTIME_FAILURE_DETAIL = 'Reload the page. If it keeps happening, update Helper.';
 
 export type SelfTestCheckStatus = 'pending' | 'pass' | 'fail' | 'skip';
 export interface SelfTestCheck {
   id: string;
+  /** Feature (or Helper core) the check belongs to. */
+  group: string;
   title: string;
   status: SelfTestCheckStatus;
   detail: string;
@@ -60,7 +66,8 @@ export interface NativeSessionPublication {
 }
 
 export interface StartupGateSignals {
-  transcriptionRoute: boolean;
+  /** Kind of Babel page: a task (held while checks run), a review page (checked, never held), or neither. */
+  route: CompatRoute | null;
   /** pathname + search; identifies the task only until a review action id is known. */
   routeKey: string;
   routeReviewActionId: string;
@@ -92,6 +99,12 @@ export interface StartupStep {
   detail: string;
   impact: string;
   progress: { completed: number; total: number } | null;
+  /** Per-feature check states, in request order (self-check step only). */
+  items?: StartupStepItem[];
+}
+export interface StartupStepItem {
+  title: string;
+  status: SelfTestCheckStatus;
 }
 export interface StartupFailure {
   id: string;
@@ -120,15 +133,21 @@ export interface StartupGateView {
   hide(): void;
   dispose(): void;
 }
+export interface SelfTestRequest {
+  reviewActionId: string;
+  mode: EditorMode;
+  route: CompatRoute;
+  checks: CompatCheckRequest[];
+}
 export interface SelfTestPort {
   start(
-    request: { reviewActionId: string; features: { audioEnhancement: boolean } },
+    request: SelfTestRequest,
     onResult: (result: SelfTestResult) => void,
     onError: (message: string) => void
   ): () => void;
 }
 
-type GateSettings = Pick<ExtensionSettings, 'startupCheck' | 'features'>;
+type GateSettings = Pick<ExtensionSettings, 'startupCheck' | 'features' | 'editorMode' | 'websiteAppearance'>;
 
 export interface StartupGateDeps {
   getSettings(): GateSettings;
@@ -138,6 +157,8 @@ export interface StartupGateDeps {
   helperVersion: string;
   storage: Pick<Storage, 'getItem' | 'setItem'> | null;
   selfTest: SelfTestPort;
+  /** Compatibility checks for the enabled features in this editor mode and route. */
+  selectChecks(settings: GateSettings, route: CompatRoute, readOnly: boolean): CompatCheckRequest[];
   checkForUpdate(): Promise<UpdateCheckResult>;
   applyUpdate(): Promise<void>;
   requestTimingReplay(status: L0TimingStatus): void;
@@ -153,6 +174,7 @@ export interface StartupGateDeps {
 
 interface GateRun {
   routeKey: string;
+  route: CompatRoute;
   reviewActionId: string;
   selfTest: { result: SelfTestResult | null; error: string; cancel: (() => void) | null } | null;
   replayRequested: boolean;
@@ -173,7 +195,7 @@ function step(
   return { id, title, status, detail, impact, progress };
 }
 
-function babelStep(signals: StartupGateSignals, run: GateRun, settings: GateSettings): StartupStep {
+function babelStep(signals: StartupGateSignals, run: GateRun): StartupStep {
   const title = 'Task and audio';
   const session = signals.session;
   const off = 'Helper stays off for this task.';
@@ -187,47 +209,59 @@ function babelStep(signals: StartupGateSignals, run: GateRun, settings: GateSett
       : step('babel', title, 'running', 'Loading the task…');
   }
   const selfTest = run.selfTest;
-  if (settings.startupCheck.selfTest && !selfTest) {
+  if (!selfTest) {
     return stopped
       ? step('babel', title, 'fail', 'Helper couldn’t connect to the task.', off)
       : step('babel', title, 'running', 'Connecting to the task…');
   }
-  if (settings.startupCheck.selfTest && selfTest && !selfTest.error && !selfTest.result?.done) {
+  if (!selfTest.error && !selfTest.result?.done) {
     const audio = (selfTest.result?.checks ?? []).filter(check => AUDIO_CHECK_IDS.includes(check.id));
-    if (!audio.length || audio.some(check => check.status === 'pending')) {
-      return step('babel', title, 'running', 'Loading audio…');
-    }
+    if (!audio.length) return step('babel', title, 'running', 'Checking the task…');
+    if (audio.some(check => check.status === 'pending')) return step('babel', title, 'running', 'Loading audio…');
   }
-  return step('babel', title, 'pass', settings.startupCheck.selfTest ? 'Task and audio loaded.' : 'Task loaded.');
+  return step('babel', title, 'pass', 'Task and audio loaded.');
 }
 
-function selfTestStep(run: GateRun, settings: GateSettings): StartupStep {
-  const title = 'Self-check';
-  if (!settings.startupCheck.selfTest) return step('self-test', title, 'skip', 'Off in settings.');
+/** One row per feature: failed if any of its checks failed, pending while any runs, skipped if all skipped. */
+function featureItems(checks: SelfTestCheck[]): StartupStepItem[] {
+  const groups = new Map<string, SelfTestCheck[]>();
+  for (const check of checks) groups.set(check.group, [...(groups.get(check.group) ?? []), check]);
+  return [...groups].map(([title, items]) => ({
+    title,
+    status: items.some(item => item.status === 'fail') ? 'fail'
+      : items.some(item => item.status === 'pending') ? 'pending'
+        : items.every(item => item.status === 'skip') ? 'skip' : 'pass'
+  }));
+}
+
+function selfTestStep(run: GateRun): StartupStep {
+  const title = 'Features';
   const impact = 'Editing, playback and shortcuts may not work.';
   const selfTest = run.selfTest;
   if (!selfTest) {
     return run.automationFailures.length
-      ? step('self-test', title, 'fail', 'Couldn’t run because Helper stopped.', impact)
+      ? step('self-test', title, 'fail', 'Couldn’t check because Helper stopped.', impact)
       : step('self-test', title, 'waiting', 'Waiting for the task…');
   }
   if (selfTest.error) {
-    return step('self-test', title, 'fail', 'Couldn’t run the self-check.', impact);
+    return step('self-test', title, 'fail', 'Couldn’t check Helper’s features.', impact);
   }
   const result = selfTest.result;
   if (!result) return step('self-test', title, 'running', 'Starting…');
-  const total = result.checks.length;
-  const finished = result.checks.filter(check => check.status !== 'pending');
-  const failed = result.checks.filter(check => check.status === 'fail').length;
+  const items = featureItems(result.checks);
+  const total = items.length;
+  const finished = items.filter(item => item.status !== 'pending').length;
+  const failed = items.filter(item => item.status === 'fail').length;
+  const progress = { completed: finished, total };
   if (!result.done) {
-    const pending = result.checks.filter(check => check.status === 'pending').map(check => check.title);
-    return step('self-test', title, 'running',
-      pending.length ? `Checking ${pending.join(', ')}…` : 'Finishing…', '', { completed: finished.length, total });
+    const current = items.find(item => item.status === 'pending');
+    return { ...step('self-test', title, 'running', current ? `Checking ${current.title}…` : 'Finishing…', '', progress), items };
   }
-  if (failed) return step('self-test', title, 'fail', `${failed} of ${total} checks failed.`, '', { completed: total, total });
-  const skipped = result.checks.filter(check => check.status === 'skip').length;
-  return step('self-test', title, 'pass',
-    `${total - skipped} checks passed${skipped ? `, ${skipped} skipped` : ''}.`, '', { completed: total, total });
+  if (failed) {
+    return { ...step('self-test', title, 'fail', `${failed} of ${total} ${total === 1 ? 'feature' : 'features'} won’t work.`, '', progress), items };
+  }
+  if (!total) return step('self-test', title, 'skip', 'Nothing to check here.');
+  return { ...step('self-test', title, 'pass', `${total} ${total === 1 ? 'feature' : 'features'} ready.`, '', progress), items };
 }
 
 function timestampsStep(signals: StartupGateSignals, run: GateRun, settings: GateSettings): StartupStep {
@@ -302,31 +336,32 @@ function denoisingStep(signals: StartupGateSignals, run: GateRun, settings: Gate
   return step('denoising', title, 'running', 'Preparing denoised audio…');
 }
 
+/** Failure card for a check: named after its feature, or after the check itself for Helper's own checks. */
+function checkFailure(check: SelfTestCheck): StartupFailure {
+  return { id: check.id, title: check.group === CORE_COMPAT_GROUP ? check.title : check.group, detail: check.detail, impact: check.impact };
+}
+
 function buildModel(signals: StartupGateSignals, run: GateRun, settings: GateSettings, helperVersion: string): StartupGateModel {
   const steps = [
-    babelStep(signals, run, settings),
-    selfTestStep(run, settings),
+    babelStep(signals, run),
+    selfTestStep(run),
     timestampsStep(signals, run, settings),
     denoisingStep(signals, run, settings)
   ];
   // Several internal failures can share one plain title; the user sees it once.
   const failures: StartupFailure[] = [...new Map(run.automationFailures.map(failure => [failure.title, failure])).values()]
-    .map(failure => ({ id: 'helper-runtime', title: failure.title, detail: failure.advice, impact: '' }));
+    .map(failure => ({ id: 'helper-runtime', title: failure.title, detail: RUNTIME_FAILURE_DETAIL, impact: '' }));
   for (const item of steps) {
     if (item.status !== 'fail') continue;
     if (item.id === 'self-test' && run.selfTest?.result) {
-      for (const check of run.selfTest.result.checks) {
-        if (check.status === 'fail') failures.push({ id: check.id, title: check.title, detail: check.detail, impact: check.impact });
-      }
+      for (const check of run.selfTest.result.checks) if (check.status === 'fail') failures.push(checkFailure(check));
     } else {
       failures.push({ id: item.id, title: item.title, detail: item.detail, impact: item.impact });
     }
   }
-  // Live bridge failures are reported as they arrive, before the whole run is done.
+  // Live check failures are reported as they arrive, before the whole run is done.
   if (steps[1].status === 'running' && run.selfTest?.result) {
-    for (const check of run.selfTest.result.checks) {
-      if (check.status === 'fail') failures.push({ id: check.id, title: check.title, detail: check.detail, impact: check.impact });
-    }
+    for (const check of run.selfTest.result.checks) if (check.status === 'fail') failures.push(checkFailure(check));
   }
   return {
     phase: failures.length ? 'failed' : 'waiting',
@@ -447,12 +482,17 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     view.hide();
   }
 
-  function startSelfTest(target: GateRun, reviewActionId: string, settings: GateSettings): void {
+  function startSelfTest(target: GateRun, reviewActionId: string, settings: GateSettings, readOnly: boolean): void {
     const selfTest: NonNullable<GateRun['selfTest']> = { result: null, error: '', cancel: null };
     target.selfTest = selfTest;
     const current = () => run === target && target.selfTest === selfTest && !disposed;
+    const checks = deps.selectChecks(settings, target.route, readOnly);
+    if (!checks.length) {
+      selfTest.result = { requestId: '', reviewActionId, done: true, checks: [] };
+      return;
+    }
     selfTest.cancel = deps.selfTest.start(
-      { reviewActionId, features: { audioEnhancement: settings.features.audioEnhancement } },
+      { reviewActionId, mode: settings.editorMode, route: target.route, checks },
       result => {
         if (!current() || result.reviewActionId !== reviewActionId) return;
         selfTest.result = result;
@@ -484,38 +524,42 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     if (disposed || !started) return;
     const settings = deps.getSettings();
     const signals = deps.readSignals();
-    if (!settings.startupCheck.enabled || !signals.transcriptionRoute) {
+    if (!signals.route) {
       endRun();
       hide();
       return;
     }
     const session = signals.session?.status === 'ready' ? signals.session : null;
     const identity = session?.reviewActionId || signals.routeReviewActionId;
-    if (run && (run.reviewActionId ? Boolean(identity) && identity !== run.reviewActionId : signals.routeKey !== run.routeKey)) {
+    if (run && (run.route !== signals.route ||
+        (run.reviewActionId ? Boolean(identity) && identity !== run.reviewActionId : signals.routeKey !== run.routeKey))) {
       endRun();
     }
     if (!run) {
-      run = { routeKey: signals.routeKey, reviewActionId: identity, selfTest: null, replayRequested: false,
+      run = { routeKey: signals.routeKey, route: signals.route, reviewActionId: identity, selfTest: null, replayRequested: false,
         update: { state: 'idle' }, copyStatus: '', closed: false, automationFailures: [...pageFailures] };
     } else if (!run.reviewActionId && identity) {
       run.reviewActionId = identity;
     }
     const target = run;
-    if (!target.closed && (continued(target.reviewActionId) || session?.readOnly === true)) target.closed = true;
     if (target.closed) {
       cancelSelfTest(target);
       hide();
       return;
     }
-    // The bridge checks Helper's own bridges, so it runs once Helper's session features (and,
-    // when enabled, ZipEnhancer's native audio bridge) are attached to this task.
-    if (settings.startupCheck.selfTest && session && !target.selfTest &&
-        signals.helperSessionReviewActionId === session.reviewActionId &&
-        (!settings.features.audioEnhancement || signals.audio?.taskId === session.reviewActionId)) {
-      startSelfTest(target, session.reviewActionId, settings);
-    } else if (!settings.startupCheck.selfTest && target.selfTest) {
-      cancelSelfTest(target);
-      target.selfTest = null;
+    // Checks always run; the task is held only on editable task pages with the startup check on
+    // that the user hasn't already continued. Otherwise the dialog appears only when something fails.
+    const holding = settings.startupCheck.enabled && target.route === 'task' && !continued(target.reviewActionId);
+    const effective: GateSettings = holding ? settings : {
+      ...settings, startupCheck: { ...settings.startupCheck, waitForTimestamps: false, waitForDenoising: false }
+    };
+    // Task checks cover Helper's own bridges, so they run once Helper's session features (and,
+    // with denoising on, ZipEnhancer's native audio bridge) are attached to this task. Review
+    // pages run no session features; their checks start with Babel's session.
+    if (session && !target.selfTest && (target.route === 'review' ||
+        (signals.helperSessionReviewActionId === session.reviewActionId &&
+          (!settings.features.audioEnhancement || signals.audio?.taskId === session.reviewActionId)))) {
+      startSelfTest(target, session.reviewActionId, settings, session.readOnly === true);
     }
     const timing = signals.timing;
     if (!target.replayRequested && timing?.status === 'available' && target.reviewActionId &&
@@ -523,7 +567,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
       target.replayRequested = true;
       deps.requestTimingReplay(timing);
     }
-    const model = buildModel(signals, target, settings, deps.helperVersion);
+    const model = buildModel(signals, target, effective, deps.helperVersion);
     if (model.steps.every(item => item.status === 'pass' || item.status === 'skip')) {
       target.closed = true;
       finished.add(target.reviewActionId);
@@ -534,6 +578,10 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     if (model.phase === 'failed' && target.update.state === 'idle') {
       checkForUpdate(target);
       model.update = target.update;
+    }
+    if (!holding && model.phase !== 'failed') {
+      hide();
+      return;
     }
     open = true;
     view.show(model);
@@ -589,9 +637,12 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
       releaseFailures = deps.watchAutomationFailures(failure => {
         if (disposed) return;
         const target = run;
-        const failures = target ? target.automationFailures : pageFailures;
-        if (target?.closed || failures.some(item => item.feature === failure.feature && item.reason === failure.reason)) return;
+        // A failure after this task's check finished is a gap in the checks; it is shown when
+        // the next task starts on this page (and is in this task's diagnostics until then).
+        const failures = target && !target.closed ? target.automationFailures : pageFailures;
+        if (failures.some(item => item.feature === failure.feature && item.reason === failure.reason)) return;
         failures.push(failure);
+        if (target?.closed && !target.automationFailures.includes(failure)) target.automationFailures.push(failure);
         schedule();
       });
       evaluate();
@@ -609,6 +660,18 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
       view.dispose();
     }
   };
+}
+
+/**
+ * Review/feedback pages are transcription routes whose editor is read-only. Babel's session is
+ * authoritative; before it publishes, the URL's `readOnly=true` keeps the run from flipping.
+ */
+export function readCompatRoute(
+  transcriptionRoute: boolean, session: NativeSessionPublication | null, search: URLSearchParams
+): CompatRoute | null {
+  if (!transcriptionRoute) return null;
+  if (session?.status === 'ready' && session.readOnly !== null) return session.readOnly ? 'review' : 'task';
+  return search.get('readOnly') === 'true' ? 'review' : 'task';
 }
 
 function parseSessionPublication(raw: string | null, href: string): NativeSessionPublication | null {
@@ -640,10 +703,10 @@ function parseSelfTestResult(raw: unknown): SelfTestResult | null {
   const checks: SelfTestCheck[] = [];
   for (const item of rawChecks as unknown[]) {
     if (!item || typeof item !== 'object') return null;
-    const { id, title, status, detail, impact, debug } = item as Record<string, unknown>;
-    if (typeof id !== 'string' || typeof title !== 'string' || typeof detail !== 'string' || typeof impact !== 'string' ||
-        (status !== 'pending' && status !== 'pass' && status !== 'fail' && status !== 'skip')) return null;
-    checks.push(typeof debug === 'string' ? { id, title, status, detail, impact, debug } : { id, title, status, detail, impact });
+    const { id, group, title, status, detail, impact, debug } = item as Record<string, unknown>;
+    if (typeof id !== 'string' || typeof group !== 'string' || typeof title !== 'string' || typeof detail !== 'string' ||
+        typeof impact !== 'string' || (status !== 'pending' && status !== 'pass' && status !== 'fail' && status !== 'skip')) return null;
+    checks.push(typeof debug === 'string' ? { id, group, title, status, detail, impact, debug } : { id, group, title, status, detail, impact });
   }
   return { requestId, reviewActionId, done, checks };
 }
@@ -728,7 +791,7 @@ function createSelfTestPort(runtime: ChromeRuntime | null, preparePlayback: () =
         if (!active) return;
         requested = true;
         window.dispatchEvent(new CustomEvent(SELF_TEST_REQUEST_EVENT, {
-          detail: JSON.stringify({ requestId, reviewActionId: request.reviewActionId, features: request.features })
+          detail: JSON.stringify({ requestId, ...request })
         }));
       }, (error: unknown) => {
         if (!active) return;
@@ -763,11 +826,12 @@ export function createStartupGate(options: {
     getSettings: options.getSettings,
     readSignals() {
       const route = parseBabelRoute(window.location.href);
+      const session = parseSessionPublication(document.documentElement.getAttribute(SESSION_ATTRIBUTE), window.location.href);
       return {
-        transcriptionRoute: route.isTranscriptionRoute,
+        route: readCompatRoute(route.isTranscriptionRoute, session, new URL(window.location.href).searchParams),
         routeKey: `${window.location.pathname}${window.location.search}`,
         routeReviewActionId: route.reviewActionId,
-        session: parseSessionPublication(document.documentElement.getAttribute(SESSION_ATTRIBUTE), window.location.href),
+        session,
         helperSessionReviewActionId: options.readHelperSessionReviewActionId(),
         documentComplete: document.readyState === 'complete',
         goldVersion: readGoldDraftingVersion(document),
@@ -795,6 +859,9 @@ export function createStartupGate(options: {
     helperVersion: runtime?.getManifest().version ?? '',
     storage: readSessionStorage(),
     selfTest: createSelfTestPort(runtime, options.preparePlayback),
+    selectChecks: (settings, route, readOnly) => selectCompatChecks([...FEATURE_REGISTRATIONS, ...SUBSYSTEM_COMPAT], {
+      features: { ...settings.features, websiteAppearance: settings.websiteAppearance.enabled }, mode: settings.editorMode, route, readOnly
+    }),
     async checkForUpdate() {
       if (!runtime) return { ok: false, error: 'Helper\'s extension context is unavailable; reload the page.' };
       return parseUpdateResponse(await runtime.sendMessage({ type: UPDATE_CHECK_MESSAGE }));
@@ -810,10 +877,7 @@ export function createStartupGate(options: {
     reloadPage: () => window.location.reload(),
     createView: actions => createStartupGateDialog(document, actions),
     watchAutomationFailures(onFailure) {
-      document.querySelectorAll(`[${NATIVE_AUTOMATION_FAILURE_ATTRIBUTE}]`).forEach(toast => {
-        const failure = parseNativeAutomationFailure(toast.getAttribute(NATIVE_AUTOMATION_FAILURE_ATTRIBUTE));
-        if (failure) onFailure(failure);
-      });
+      for (const failure of readCompatibilityFailures(document)) onFailure(failure);
       const listener = (event: Event) => {
         const failure = parseNativeAutomationFailure((event as CustomEvent<unknown>).detail);
         if (failure) onFailure(failure);

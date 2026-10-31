@@ -8,13 +8,35 @@ export const TRANSCRIPT_EDITOR_SELECTOR = BABEL_ROW_EDITOR_SELECTOR;
 
 // The exact native factory supplies its own slate-history module. Keep this
 // editor-local so independently emitted MAIN bundles share the same lease.
-const NATIVE_SLATE_HISTORY = Symbol.for('babel-helper/native-slate-history/oct15');
+export const NATIVE_SLATE_HISTORY = Symbol.for('babel-helper/native-slate-history/oct15');
 
 export function bindNativeSlateHistory(editor, historyEditor) {
   if (typeof historyEditor?.withNewBatch === 'function' && historyEditor.isHistoryEditor?.(editor)) {
     Object.defineProperty(editor, NATIVE_SLATE_HISTORY, { value: historyEditor });
   }
   return editor;
+}
+
+/**
+ * Each Slate editor mounts only while its row is edited, so per-editor history
+ * is proven from Babel's editor source instead: every editor creation must be
+ * `withHistory(withReact(createEditor()))` through the history import Helper
+ * wrapped (`identity` = "moduleId/export" from the slate-history-import boundary).
+ * Returns what does not hold, or ''.
+ */
+export function missingNativeSlateHistoryContract(source, identity) {
+  const [moduleId, key] = String(identity).split('/');
+  const alias = new RegExp(`(?:^|[,;{\\s])([\\w$]+)=[\\w$]+\\(${moduleId}\\)`).exec(source)?.[1];
+  if (!/^\d+$/.test(moduleId) || !alias) return 'history import not found';
+  const created = [...source.matchAll(/\(0,([\w$]+)\.([\w$]+)\)\(\(0,[\w$]+\.[\w$]+\)\(\(0,([\w$]+\.[\w$]+)\)\(\)\)\)/g)];
+  if (!created.length) return 'editor creation not found';
+  if (created.some(match => match[1] !== alias || match[2] !== key)) return 'an editor is created without the history wrap';
+  const factories = new Set(created.map(match => match[3]));
+  for (const factory of factories) {
+    const calls = source.split(`(0,${factory})(`).length - 1;
+    if (calls !== created.filter(match => match[3] === factory).length) return 'an editor is created outside the history wrap';
+  }
+  return '';
 }
 
 /** Slate's DOM ref depends on this callback. Replacing it during a sibling
@@ -41,6 +63,12 @@ export function findNativeDescendant(root, predicate) {
 export function findNativeTurnFiber(annotationId) {
   return findNativeDescendant(findBabelEditorFiber(), fiber =>
     fiber.memoizedProps?.turn?.id === annotationId && fiber.memoizedProps?.handlers);
+}
+
+/** A static (not edited) turn's native entry into editing. */
+export function findNativeStartEdit(annotationId) {
+  return findNativeDescendant(findNativeTurnFiber(annotationId),
+    fiber => typeof fiber.memoizedProps?.onStartEdit === 'function')?.memoizedProps.onStartEdit;
 }
 
 export function getNativeSlateEditor(annotationId) {

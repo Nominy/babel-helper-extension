@@ -1,0 +1,420 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { importBundle } from './fixtures/bundle.mjs';
+import { nativeEditorModuleId, nativeFactorySource } from './fixtures/native-factory-source.mjs';
+
+const RENDER_LEASE = Symbol.for('babel-helper/native-render-performance');
+const MERGE_LEASE = Symbol.for('babel-helper.native-merge-policy/v1');
+const EDITOR_MODE = '__babelHelperEditorMode';
+const editorSource = nativeFactorySource(nativeEditorModuleId);
+
+// The real runtime, with the editor readers pointed at the current fake task.
+const realRuntime = fileURLToPath(new URL('../node_modules/@nominy/babel-babel-runtime/src/index.mjs', import.meta.url));
+const runtime = { name: 'compat-editor-runtime', setup(build) {
+  build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'compat-editor' }));
+  build.onLoad({ filter: /.*/, namespace: 'compat-editor' }, () => ({ resolveDir: process.cwd(), contents: `
+    export * from ${JSON.stringify(realRuntime)};
+    const task = () => globalThis.compatTask;
+    export const findBabelEditorFiber = () => task()?.editor ?? null;
+    export const readBabelTranscriptBindings = () => task()?.binding ?? null;
+    export const readBabelClassicInput = id => task()?.classicInputs?.get(id) ?? null;
+    export const subscribeBabelEditorCommits = () => {
+      if (task().commitError) throw new Error(task().commitError);
+      task().subscriptions++;
+      return () => { task().subscriptions--; };
+    };
+  ` }));
+} };
+const bundle = entry => importBundle({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser',
+  write: false, logLevel: 'silent', plugins: [runtime] }, { key: `${runtime.name}:${entry}` });
+
+/** Minimal element: attributes, explicit query results, and a React fiber link. */
+class Element extends EventTarget {
+  constructor(attributes = {}, queries = {}) {
+    super();
+    this.attributes = new Map(Object.entries(attributes));
+    this.queries = queries;
+    this.isConnected = true;
+  }
+  getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  removeAttribute(name) { this.attributes.delete(name); }
+  hasAttribute(name) { return this.attributes.has(name); }
+  get dataset() { return { annotationId: this.getAttribute('data-annotation-id') }; }
+  matches(selector) { return selector.includes('section[data-annotation-id]') && this.attributes.has('data-annotation-id'); }
+  querySelectorAll(selector) { return this.queries[selector] ?? []; }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+}
+
+const location = { href: 'https://dashboard.babel.audio/transcription?reviewActionId=task-a', pathname: '/transcription', search: '?reviewActionId=task-a' };
+const documentElement = new Element();
+const pageDocument = Object.assign(new Element(), { documentElement, location });
+documentElement.ownerDocument = pageDocument;
+const pageWindow = Object.assign(new EventTarget(), { location, getSelection: () => null });
+Object.assign(globalThis, { window: pageWindow, document: pageDocument, location, HTMLElement: Element, Element });
+
+const { EDITOR_COMPAT_PROBES } = await bundle('src/content/compat/editor-probes.ts');
+const { installNativeRenderPerformance } = await bundle('src/content/native-render-performance.ts');
+const { missingNativeWarningAssertionContract } = await bundle('src/content/native-warning-actions.ts');
+
+/** A task whose transcript, controller, history and Undo command look like Babel's current workbench. */
+function nativeTask({ mode = 'native', readOnly = false } = {}) {
+  const annotations = [
+    { id: 'turn-1', type: 'transcription', processedRecordingId: 'rec-a', startTimeInSeconds: 0, endTimeInSeconds: 2, content: 'one' },
+    { id: 'turn-2', type: 'transcription', processedRecordingId: 'rec-a', startTimeInSeconds: 5, endTimeInSeconds: 6, content: 'two' }
+  ];
+  const history = { undoStack: [], redoStack: [], undo() {}, redo() {}, executeAndPush() {} };
+  const execute = command => { history.executeAndPush(command); };
+  const state = { isSyncingAnnotationsToWaveSurferRef: { current: false } };
+  const writer = update => { if (!state.isSyncingAnnotationsToWaveSurferRef.current && "function" == typeof update) update(annotations); };
+  const nativeMerge = (id, direction) => ({ content: direction === "above" ? 'a' : 'b',
+    start: Math.min(1, 2), end: Math.max(3, 4), lowConfidenceResolved: true, do: () => {}, undo: () => {} });
+  const onMergeUp = id => { nativeMerge(id, "above"); return "There's no earlier turn within "; };
+  const controller = { split() {}, mergeUp: onMergeUp, toggleWarningAssertion(_id, _reason) {} };
+  const handlers = { onChangeText() {}, onActivate() {}, onSelect() {}, onMergeUp };
+  const panel = { annotations, tracks: [{ id: 'rec-a', label: 'Speaker 1' }], mode: 'transcription', lockSegments: false,
+    onCreateAnnotation() {}, onDeleteAnnotation() {}, onMergeAnnotations() {}, onChangeAnnotationTime() {} };
+  const binding = { reviewActionId: 'task-a', readOnly, annotations, panel, controller, history, tracks: panel.tracks,
+    pendingTextById: {}, transcript: { handlers, lintIssues: [], lowConfidence: { getLowConfidenceIndices: () => [] },
+      vocabulary: { bracketTypes: [{ open: '[', close: ']' }] }, tagOptions: { bracket: [{ name: 'noise' }], style: [], curly: [] } } };
+  // Row menus: Radix provider (closed), trigger button, and the declared items.
+  const items = ['Merge With Above', 'Merge With Below', 'Delete'].map(label => ({ props: { disabled: false, onClick() {}, children: label } }));
+  const triggers = [];
+  const menus = annotations.map(turn => {
+    const trigger = new Element({ 'aria-haspopup': 'menu' });
+    triggers.push(trigger);
+    const menu = { memoizedProps: { annotationId: turn.id, canMergeAbove: true, canMergeBelow: true, onMergeAbove() {}, onMergeBelow() {}, onDelete() {} } };
+    const root = { return: menu, memoizedProps: { open: false, triggerId: `trigger-${turn.id}`, triggerRef: { current: null }, onOpenChange() {}, children: items } };
+    const button = { return: root, stateNode: trigger, memoizedProps: {} };
+    root.child = button;
+    menu.child = root;
+    Object.defineProperty(trigger, '__reactFiber$test', { value: button });
+    return menu;
+  });
+  for (let index = 0; index < menus.length - 1; index++) menus[index].sibling = menus[index + 1];
+  const turns = annotations.map((turn, index) => ({ memoizedProps: { turn, handlers },
+    child: { memoizedProps: { onStartEdit() {} }, child: menus[index] } }));
+  turns[0].sibling = turns[1];
+  const eligibility = Object.fromEntries(annotations.map(turn => [turn.id, { canMergeAbove: false, canMergeBelow: false }]));
+  const panelFiber = { memoizedProps: panel, child: turns[0],
+    memoizedState: { memoizedState: [eligibility, [annotations, false]], next: null } };
+  const hooks = [[nativeMerge, [annotations, execute, writer]], [execute, [history]],
+    [controller, [nativeMerge]], [controller.toggleWarningAssertion, [annotations, () => {}, () => {}]]];
+  const editor = { memoizedProps: { reviewActionId: 'task-a', projectCategory: 'transcription' }, child: panelFiber,
+    memoizedState: hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null) };
+  const rows = annotations.map((turn, index) => new Element({ 'data-annotation-id': turn.id },
+    { 'button[aria-haspopup="menu"]': [triggers[index]], '[data-offset]': [new Element()] }));
+  for (const row of rows) row.ownerDocument = pageDocument;
+  return { binding, editor, rows, items, menus, panelFiber, handlers, mode, subscriptions: 0, classicInputs: new Map() };
+}
+
+function lease({ states = {}, sources = { [nativeEditorModuleId]: editorSource } } = {}) {
+  const release = () => {};
+  release.status = () => Object.fromEntries(Object.entries(states).map(([boundary, status]) => [`${nativeEditorModuleId}:${boundary}`, status]));
+  release.sources = () => sources;
+  return release;
+}
+const HEALTHY = { 'editor-imports': { state: 'installed' }, 'slate-history-import': { state: 'installed', reason: '66333/VC' },
+  'transcript-native-body': { state: 'installed' }, 'transcript-word-index': { state: 'fallback' },
+  'turn-memo': { state: 'installed' }, 'turn-playhead': { state: 'installed' } };
+
+/** Installs the task and page state; waitFor evaluates once, then (as at the deadline) its timeout. */
+function context(task, { mode = task.mode, renderLease = lease({ states: HEALTHY }), activeMode = mode, playback = null } = {}) {
+  globalThis.compatTask = task;
+  for (const key of [RENDER_LEASE, EDITOR_MODE]) delete pageWindow[key];
+  if (renderLease) pageWindow[RENDER_LEASE] = renderLease;
+  if (activeMode) Object.defineProperty(pageWindow, EDITOR_MODE, { value: activeMode, configurable: true });
+  pageDocument.queries = { 'section[data-annotation-id], [data-babel-classic-row="true"][data-annotation-id]': task.rows,
+    '[aria-label="Play all tracks"], [aria-label="Pause all tracks"]': [new Element()] };
+  return { reviewActionId: 'task-a', readOnly: task.binding.readOnly, mode, route: 'task', documentRef: pageDocument,
+    windowRef: pageWindow, session: { reviewActionId: 'task-a', readOnly: task.binding.readOnly }, playback, waves: null,
+    async waitFor(evaluate, _deadline, onTimeout) { return evaluate() ?? onTimeout(); },
+    progress() {}, cancelled: false };
+}
+const probe = (id, ctx) => EDITOR_COMPAT_PROBES[id](ctx);
+
+test('editor: a healthy page passes; fallback rendering counts as working', async () => {
+  const result = await probe('native-editor', context(nativeTask()));
+  assert.equal(result.status, 'pass');
+  assert.match(result.debug, /transcript-word-index/);
+});
+
+test('editor: a page opened before Helper loaded asks for a reload', async () => {
+  const result = await probe('native-editor', context(nativeTask(), { renderLease: null }));
+  assert.deepEqual([result.status, result.detail], ['fail', 'Helper isn’t connected to this page. Reload the page.']);
+});
+
+test('editor: a required boundary that never reported fails instead of reading as healthy', async () => {
+  const { 'turn-playhead': _missing, ...states } = HEALTHY;
+  const result = await probe('native-editor', context(nativeTask(), { renderLease: lease({ states }) }));
+  assert.equal(result.status, 'fail');
+  assert.match(result.debug, /turn-playhead/);
+});
+
+test('editor: an unsupported boundary fails with its cause; wave boundaries belong to the audio check', async () => {
+  const states = { ...HEALTHY, 'wave-scroll': { state: 'unsupported', reason: 'wave' } };
+  assert.equal((await probe('native-editor', context(nativeTask(), { renderLease: lease({ states }) }))).status, 'pass');
+  states['slate-history'] = { state: 'unsupported', reason: 'Native withHistory did not return a history editor' };
+  const result = await probe('native-editor', context(nativeTask(), { renderLease: lease({ states }) }));
+  assert.equal(result.detail, 'Helper couldn’t connect to Babel’s editor.');
+  assert.match(result.debug, /withHistory/);
+});
+
+test('editor: every Slate editor must get the wrapped history, in source and when mounted', async () => {
+  const unwrapped = editorSource.replace('(0,o3.VC)((0,ox.BU)((0,ov.Jh)()))', '(0,ox.BU)((0,ov.Jh)())');
+  let result = await probe('native-editor', context(nativeTask(), { renderLease: lease({ states: HEALTHY, sources: { 1: unwrapped } }) }));
+  assert.equal(result.status, 'fail');
+  assert.match(result.debug, /slate history/);
+  const task = nativeTask();
+  task.editor.child.child.child = { memoizedProps: { editor: { children: [], insertData() {}, apply() {} } } };
+  result = await probe('native-editor', context(task));
+  assert.match(result.debug, /without history/);
+});
+
+test('editor: the lease remembers an unsupported boundary even after another row reports installed', () => {
+  const windowRef = { webpackChunk_N_E: [] };
+  const statuses = [];
+  installNativeRenderPerformance({ windowRef, onStatus: status => { if (status.boundary === 'turn-playhead') statuses.push(status.state); },
+    adapterFactory: report => {
+      report({ boundary: 'turn-playhead', state: 'installed' });
+      report({ boundary: 'turn-playhead', state: 'unsupported', reason: 'row 2' });
+      report({ boundary: 'turn-playhead', state: 'installed' });
+      report({ boundary: 'turn-playhead', state: 'fallback' });
+      return { adaptImport: value => value, release() {} };
+    } });
+  const factory = function editor() { return 'data-turn-issues data-annotation-id onDraftTag'; };
+  const modules = { 7: factory };
+  windowRef.webpackChunk_N_E.push([[7], modules]);
+  modules[7]({}, {}, () => ({}));
+  const release = windowRef[RENDER_LEASE];
+  assert.deepEqual(release.status()['7:turn-playhead'], { state: 'unsupported', reason: 'row 2' });
+  assert.deepEqual(statuses, ['installed', 'unsupported']);
+  assert.match(release.sources()[7], /onDraftTag/);
+  release();
+});
+
+test('editor: a page still running another editor mode asks for a reload', async () => {
+  const result = await probe('native-editor', context(nativeTask(), { activeMode: 'classic' }));
+  assert.match(result.detail, /Classic editor\. Reload the page/);
+});
+
+test('editor updates: a commit hook that cannot attach fails', () => {
+  const task = nativeTask();
+  assert.equal(probe('editor-commits', context(task)).status, 'pass');
+  assert.equal(task.subscriptions, 0);
+  task.commitError = 'Native editor commit hook ownership was replaced.';
+  const result = probe('editor-commits', context(task));
+  assert.deepEqual([result.status, result.debug], ['fail', task.commitError]);
+});
+
+test('undoable segment changes resolve Babel’s current merge command, history and region writer', () => {
+  const task = nativeTask();
+  assert.equal(probe('annotation-transaction', context(task)).status, 'pass');
+  task.editor.memoizedState = null;
+  const result = probe('annotation-transaction', context(task));
+  assert.deepEqual([result.status, result.debug], ['fail', 'native-annotation-controller-unsupported']);
+});
+
+test('segment actions require every panel callback the timestamp bridge calls', () => {
+  const task = nativeTask();
+  assert.equal(probe('segment-edits', context(task)).status, 'pass');
+  delete task.binding.panel.onChangeAnnotationTime;
+  delete task.binding.controller.split;
+  assert.match(probe('segment-edits', context(task)).debug, /panel\.onChangeAnnotationTime, controller\.split/);
+});
+
+test('segment menu: the menu button and its Delete/Merge items are found without opening it', async () => {
+  const task = nativeTask();
+  assert.equal((await probe('segment-menu', context(task))).status, 'pass');
+  task.items.pop();
+  const result = await probe('segment-menu', context(task));
+  assert.equal(result.status, 'fail');
+  assert.match(result.debug, /Delete/);
+});
+
+test('merge across gaps: closed menus prove item, dropdown and trigger shapes; a missing piece names its cause', async () => {
+  const task = nativeTask();
+  const healthy = await probe('merge-across-gaps', context(task));
+  // Babel's contract holds; only the page's own policy is missing.
+  assert.deepEqual([healthy.status, healthy.debug], ['fail', 'The page has no merge policy.']);
+  for (const menu of task.menus) menu.child.memoizedProps.triggerId = undefined;
+  const result = await probe('merge-across-gaps', context(task));
+  assert.deepEqual([result.detail, result.debug], ['Helper can’t merge segments across gaps.', 'native-merge-open-menu-unsupported']);
+});
+
+test('merge across gaps: the page’s installed policy is asked to inspect beneath its own patches', async () => {
+  const task = nativeTask();
+  const calls = [];
+  const policy = { merge() {}, reconcile() {}, handleInteraction() {}, dispose() {},
+    inspect() { calls.push('inspect'); return { turns: 2, menus: 2, keyboard: true }; } };
+  Object.defineProperty(globalThis, MERGE_LEASE, { configurable: true, value: { version: 1, owner: Symbol('owner'), policy } });
+  try {
+    assert.equal((await probe('merge-across-gaps', context(task))).status, 'pass');
+    assert.deepEqual(calls, ['inspect']);
+    policy.inspect = () => { throw new Error('native-merge-keyboard-unsupported'); };
+    assert.equal((await probe('merge-across-gaps', context(task))).debug, 'native-merge-keyboard-unsupported');
+  } finally { delete globalThis[MERGE_LEASE]; }
+});
+
+test('find and replace: reads every segment and answers the popup’s status request', async () => {
+  const task = nativeTask();
+  const ctx = context(task);
+  let request = null;
+  const respond = event => {
+    request = event.detail;
+    pageWindow.dispatchEvent(new CustomEvent('babel-helper-recovered-editor-response', { detail: { id: event.detail.id,
+      result: { ok: true, sessionId: 'session', segmentCount: 2, canRecover: false } } }));
+  };
+  documentElement.setAttribute('data-babel-helper-native-find-replace', 'true');
+  // Node's EventTarget does not remove boolean-capture listeners; the bridge's phase is irrelevant here.
+  pageWindow.addEventListener('babel-helper-recovered-editor-request', respond);
+  try {
+    assert.equal((await probe('find-replace', ctx)).status, 'pass');
+    assert.equal(request.operation, 'native-replacement-status');
+    pageWindow.removeEventListener('babel-helper-recovered-editor-request', respond);
+    assert.equal((await probe('find-replace', ctx)).detail, 'Find and replace isn’t connected. Reload the page.');
+    task.editor.memoizedState = null;
+    assert.equal((await probe('find-replace', ctx)).debug, 'native-annotation-controller-unsupported');
+  } finally {
+    pageWindow.removeEventListener('babel-helper-recovered-editor-request', respond);
+    documentElement.removeAttribute('data-babel-helper-native-find-replace');
+  }
+});
+
+test('tag menu keys: Babel’s picker contract is proven from its editor source while no turn is edited', () => {
+  const task = nativeTask();
+  assert.equal(probe('tag-dropdown-keyboard', context(task)).status, 'pass');
+  const changed = editorSource.replaceAll('byKeyboard', 'viaKeys');
+  const result = probe('tag-dropdown-keyboard', context(task, { renderLease: lease({ states: HEALTHY, sources: { 1: changed } }) }));
+  assert.deepEqual([result.status, result.debug], ['fail', 'Changed: wrap state']);
+});
+
+test('arrow keys: Babel’s bubbling window seek listener is required', () => {
+  const task = nativeTask();
+  assert.equal(probe('arrow-seek', context(task)).status, 'pass');
+  const capture = editorSource.replace('window.addEventListener("keydown",e),', 'window.addEventListener("keydown",e,!0),');
+  assert.equal(probe('arrow-seek', context(task, { renderLease: lease({ states: HEALTHY, sources: { 1: capture } }) })).status, 'fail');
+});
+
+test('quick region tags: vocabulary and the region text box are found', () => {
+  const task = nativeTask();
+  assert.equal(probe('quick-region-autocomplete', context(task)).status, 'pass');
+  delete task.binding.transcript.tagOptions;
+  assert.equal(probe('quick-region-autocomplete', context(task)).detail, 'Helper can’t read Babel’s tag list.');
+});
+
+test('click without seeking: frozen handlers or players fail', () => {
+  const task = nativeTask();
+  const playback = { waves: [{ seekTo() {} }] };
+  assert.equal(probe('segment-click-seek', context(task, { playback })).status, 'pass');
+  Object.freeze(playback.waves[0]);
+  assert.match(probe('segment-click-seek', context(task, { playback })).debug, /seekTo/);
+  Object.defineProperty(task.handlers, 'onSelect', { value() {}, writable: false });
+  assert.match(probe('segment-click-seek', context(task, { playback })).debug, /onSelect/);
+});
+
+test('text editing: the editor-control protocol answers and a static row can start editing', async () => {
+  const task = nativeTask();
+  const ctx = context(task);
+  const answer = (target, request) => {
+    const base = { id: request.id, ok: true, reviewActionId: 'task-a', readOnly: false };
+    const result = request.operation === 'session' ? { ...base, routeKey: '/transcription?reviewActionId=task-a' }
+      : request.operation === 'identities' ? { ...base, href: location.href, identities: [] }
+        : { ...base, annotationId: request.annotationId, text: 'one', start: 0, end: 0, direction: 'none' };
+    target.setAttribute('data-babel-helper-editor-result', JSON.stringify(result));
+  };
+  for (const element of [documentElement, ...task.rows]) element.dispatchEvent = event => { answer(element, JSON.parse(event.detail)); return true; };
+  documentElement.matches = () => false;
+  assert.equal((await probe('text-editing', ctx)).status, 'pass');
+  task.editor.child.child.child.memoizedProps = {};
+  const result = await probe('text-editing', ctx);
+  assert.deepEqual([result.status, result.debug], ['fail', 'onStartEdit']);
+  documentElement.dispatchEvent = () => true;
+  assert.equal((await probe('text-editing', ctx)).detail, 'Helper can’t read the task from Babel’s editor.');
+});
+
+test('helper connection: Helper’s session error is reported plainly', async () => {
+  const task = nativeTask();
+  pageWindow.__babelHelperRecoveredEditorBridge = { getEditorSnapshot() {} };
+  pageWindow.__babelHelperPlaybackBridge = {};
+  try {
+    documentElement.setAttribute('data-babel-helper-native-session',
+      JSON.stringify({ href: location.href, status: 'ready', reviewActionId: 'task-a', readOnly: false, error: '' }));
+    assert.equal((await probe('helper-bridges', context(task))).status, 'pass');
+    documentElement.setAttribute('data-babel-helper-native-session',
+      JSON.stringify({ href: location.href, status: 'error', reviewActionId: '', readOnly: null, error: 'Native editor commit root is unavailable.' }));
+    const result = await probe('helper-bridges', context(task));
+    assert.deepEqual([result.detail, result.debug], ['Helper lost track of Babel’s editor. Reload the page.', 'Native editor commit root is unavailable.']);
+  } finally {
+    delete pageWindow.__babelHelperRecoveredEditorBridge;
+    delete pageWindow.__babelHelperPlaybackBridge;
+    documentElement.removeAttribute('data-babel-helper-native-session');
+  }
+});
+
+test('error focus: only error tasks are checked', async () => {
+  assert.equal((await probe('error-focus', context(nativeTask()))).status, 'skip');
+});
+
+test('accept all warnings: Babel’s acknowledgement callback writes the given reason over the current list', () => {
+  const start = editorSource.indexOf('K=(0,a.useCallback)(') + 'K=(0,a.useCallback)('.length;
+  const toggle = (0, eval)(`(${editorSource.slice(start, editorSource.indexOf(',[c,U,M])', start))})`);
+  const task = nativeTask();
+  task.binding.controller.toggleWarningAssertion = toggle;
+  task.editor.memoizedState = { memoizedState: [toggle, [task.binding.annotations]], next: null };
+  assert.equal(missingNativeWarningAssertionContract(task.editor, task.binding), '');
+  task.editor.memoizedState.memoizedState[1] = [[...task.binding.annotations]];
+  assert.equal(missingNativeWarningAssertionContract(task.editor, task.binding), 'current annotation list');
+  task.binding.controller.toggleWarningAssertion = (id, reason) => [id, reason];
+  assert.match(missingNativeWarningAssertionContract(task.editor, task.binding), /assertedWarnings write/);
+});
+
+/** Adds Babel's query-client provider, recording list and waveform region registry to a task. */
+function baselineTask(query) {
+  const task = nativeTask();
+  const registry = { 'rec-a': { plugins: { regions: { getRegions: () => [] } } } };
+  const readRegistry = () => registry;
+  const remove = id => readRegistry()[id]?.plugins.regions.getRegions();
+  const helpers = { isSyncingAnnotationsToWaveSurferRef: { current: false }, deleteRegionFromWaveSurfer: remove };
+  const writer = task.editor.memoizedState.memoizedState[1][2];
+  let last = task.editor.memoizedState;
+  while (last.next) last = last.next;
+  last.next = { memoizedState: [writer, [helpers]], next: { memoizedState: [remove, [readRegistry]], next: null } };
+  Object.assign(task.editor.memoizedProps, { mode: 'transcription', transcriptionChunkProcessedRecordings: [{ processedRecordingId: 'rec-a' }] });
+  const client = Object.create({ query, mutation() {}, requestAsPromise() {} });
+  task.editor.return = { memoizedProps: { value: { client, queryClient: {} } } };
+  return task;
+}
+const baselineRows = {
+  'transcriptions.getReviewActionsForChunk': [{ id: 'task-a', level: 2, createdAt: '2026-10-30T00:00:00Z', workerId: null },
+    { id: 'base', level: 1, createdAt: '2026-10-29T00:00:00Z', workerId: 'w' }],
+  'transcriptions.getAnnotationsByReviewActionId': { lintErrors: [], annotations: [{ id: 'old', reviewActionId: 'base', type: 'transcription',
+    content: 'old', intensity: null, processedRecordingId: 'rec-a', startTimeInSeconds: 0, endTimeInSeconds: 1 }] }
+};
+
+test('reset to earlier version: unreachable Babel skips; a changed endpoint or response fails', async () => {
+  const calls = [];
+  const healthy = await probe('baseline-reset', context(baselineTask(async path => { calls.push(path); return baselineRows[path]; })));
+  assert.equal(healthy.status, 'pass');
+  assert.deepEqual(calls, Object.keys(baselineRows));
+  const trpcError = (message, data) => Object.assign(new Error(message), { data });
+  const unreachable = 'Couldn’t reach Babel to check this. It will be checked next time.';
+  for (const [error, status, detail, debug] of [
+    [new TypeError('Failed to fetch'), 'skip', unreachable, 'Failed to fetch'],
+    [trpcError('Bad gateway', { httpStatus: 502, code: 'BAD_GATEWAY' }), 'skip', unreachable, 'Bad gateway · 502 · BAD_GATEWAY'],
+    [trpcError('Slow down', { code: 'TOO_MANY_REQUESTS' }), 'skip', unreachable, 'Slow down · TOO_MANY_REQUESTS'],
+    [trpcError('No procedure found', { httpStatus: 404, code: 'NOT_FOUND' }), 'fail', 'Babel’s earlier-version data changed.',
+      'No procedure found · 404 · NOT_FOUND'],
+    [trpcError('Invalid input', { code: 'BAD_REQUEST' }), 'fail', 'Babel’s earlier-version data changed.', 'Invalid input · BAD_REQUEST']
+  ]) {
+    const result = await probe('baseline-reset', context(baselineTask(async () => { throw error; })));
+    assert.deepEqual([result.status, result.detail, result.debug], [status, detail, debug]);
+  }
+  const changed = await probe('baseline-reset', context(baselineTask(async path =>
+    path === 'transcriptions.getAnnotationsByReviewActionId' ? { rows: [] } : baselineRows[path])));
+  assert.deepEqual([changed.status, changed.debug], ['fail', 'baseline-response-incomplete']);
+  const regionless = baselineTask(async path => baselineRows[path]);
+  regionless.editor.memoizedState.next.next.next.next.next.memoizedState[1] = [() => ({})];
+  assert.deepEqual((await probe('baseline-reset', context(regionless))).debug, 'baseline-regions-unavailable');
+});

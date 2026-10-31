@@ -2,6 +2,8 @@ export const BABEL_EDITOR_CONTRACT_VERSION = 'native-72857-2026-10-24';
 
 export const BABEL_TRANSCRIPT_ROW_SELECTOR = 'section[data-annotation-id], [data-babel-classic-row="true"][data-annotation-id]';
 export const BABEL_ROW_EDITOR_SELECTOR = '[role="textbox"][aria-label="Edit turn text"], [data-slate-editor="true"], textarea[data-babel-classic-input="true"]';
+/** Babel's play-all toolbar button; Helper mounts toolbar controls beside it. */
+export const BABEL_PLAY_ALL_SELECTOR = '[aria-label="Play all tracks"], [aria-label="Pause all tracks"]';
 
 export const BABEL_ACTIVE_ROW_CLASS_TOKENS = [
   'border-orange-300',
@@ -15,6 +17,16 @@ export const BABEL_ROW_ACTION_LABELS = {
   mergeNext: 'Merge With Below',
   deleteSegment: 'Delete'
 } as const;
+
+/** Text that identifies Babel's keyboard-shortcuts dialog; Helper appends its shortcuts there. */
+export const BABEL_HOTKEYS_DIALOG_PATTERNS: readonly RegExp[] = [
+  /\bkeyboard shortcuts\b/i,
+  /\buse these shortcuts to navigate and control the transcription workbench\b/i,
+  /\bhotkeys\b/i
+];
+
+/** Babel's comparison (diff) mode switch, rendered by its comparison toolbar. */
+export const BABEL_DIFF_SWITCH_SELECTOR = '#diff-mode[role="switch"], #show-answer[role="switch"]';
 
 export type BabelRowActionName = keyof typeof BABEL_ROW_ACTION_LABELS;
 

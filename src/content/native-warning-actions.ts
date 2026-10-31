@@ -1,5 +1,6 @@
 import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits,
   type BabelNativeAnnotation, type BabelNativeTranscriptBindings } from '@nominy/babel-babel-runtime';
+import { currentMemoDependencies } from './native-annotation-transaction';
 
 interface Warning { annotationId: string; reason: string; severity: string; signal?: unknown }
 interface Root { alternate?: unknown }
@@ -10,6 +11,11 @@ interface LinterWindow extends Window {
   };
 }
 let running = false;
+
+/** The user's request no longer applies (task, permission or segment changed): not a compatibility failure. */
+class WarningOutcome extends Error {
+  constructor(message: string, readonly outcome: 'changed' | 'read-only' | 'busy') { super(message); }
+}
 
 function assertions(annotation: BabelNativeAnnotation): string[] {
   const metadata = annotation.metadata as { assertedWarnings?: string[] } | undefined;
@@ -24,11 +30,35 @@ function source(binding: BabelNativeTranscriptBindings, annotation: BabelNativeA
     recording: annotation.processedRecordingId, start: annotation.startTimeInSeconds, end: annotation.endTimeInSeconds };
 }
 
+const WARNING_ASSERTION_CONTRACT: Array<[RegExp, string]> = [
+  [/\.find\(\(?\w+\)?=>\w+\.id===\w+\)/, 'segment lookup'],
+  [/\(\w+=\w+\)\?\w+:/, 'explicit reason'],
+  [/\.asserted\.includes\(\w+\)\)\{?\w+=\[\.\.\.\w+\.asserted,\w+\]/, 'reason added'],
+  [/metadata:\{\.\.\.\w+\.metadata,assertedWarnings:\w+/, 'assertedWarnings write']
+];
+/**
+ * What acceptAllNativeWarnings relies on, proven without calling it: Babel's
+ * acknowledgement callback looks the segment up in the current annotation list,
+ * uses the reason it is given, and writes it into metadata.assertedWarnings,
+ * which is the commit acceptAll waits for. Returns what does not hold, or ''.
+ */
+export function missingNativeWarningAssertionContract(editor: unknown, binding: BabelNativeTranscriptBindings): string {
+  if (!Array.isArray(binding.transcript.lintIssues)) return 'transcript.lintIssues';
+  const toggle = binding.controller?.toggleWarningAssertion;
+  if (typeof toggle !== 'function') return 'controller.toggleWarningAssertion';
+  if (toggle.length !== 2) return 'toggleWarningAssertion(annotationId, reason)';
+  const callback = Function.prototype.toString.call(toggle);
+  const missing = WARNING_ASSERTION_CONTRACT.filter(([pattern]) => !pattern.test(callback)).map(([, part]) => part);
+  if (missing.length) return missing.join(', ');
+  if (currentMemoDependencies(editor, toggle)?.[0] !== binding.annotations) return 'current annotation list';
+  return '';
+}
+
 /** Use the native history-backed assertion callback, even for unmounted issue cards.
  * Each callback closes over one committed annotation list: await its real commit
  * before resolving the next callback, never batch stale closures or toggle a reason twice. */
 export async function acceptAllNativeWarnings(payload: { reviewActionId: string }) {
-  if (running) return { ok: false, error: 'Native warning acknowledgement is already running', acceptedCount: 0 };
+  if (running) return { ok: false, error: 'Native warning acknowledgement is already running', outcome: 'busy', acceptedCount: 0 };
   running = true;
   let acceptedCount = 0;
   let unsubscribe: (() => void) | undefined;
@@ -36,7 +66,7 @@ export async function acceptAllNativeWarnings(payload: { reviewActionId: string 
   let waiting: { check(): void; reject(error: Error): void } | null = null;
   let stopped: Error | null = null;
   const stop = (error: Error) => { stopped = error; waiting?.reject(error); };
-  const teardown = () => stop(new Error('Native warning acknowledgement was interrupted'));
+  const teardown = () => stop(new WarningOutcome('Native warning acknowledgement was interrupted', 'changed'));
   const route = window.location.href;
   const root = findBabelEditorFiber() as Root | null;
   const current = () => {
@@ -45,10 +75,10 @@ export async function acceptAllNativeWarnings(payload: { reviewActionId: string 
     const binding = readBabelTranscriptBindings();
     if (!root || !liveRoot || (root !== liveRoot && root.alternate !== liveRoot && liveRoot.alternate !== root) ||
         window.location.href !== route || !payload?.reviewActionId || binding?.reviewActionId !== payload.reviewActionId) {
-      throw new Error('The native task changed during warning acknowledgement');
+      throw new WarningOutcome('The native task changed during warning acknowledgement', 'changed');
     }
     if (binding.readOnly || binding.panel.readOnly || binding.transcript.readOnly) {
-      throw new Error('Native warning acknowledgement is unavailable in read-only mode');
+      throw new WarningOutcome('Native warning acknowledgement is unavailable in read-only mode', 'read-only');
     }
     if (typeof binding.controller?.toggleWarningAssertion !== 'function') {
       throw new Error('The native warning acknowledgement callback is unavailable');
@@ -78,10 +108,10 @@ export async function acceptAllNativeWarnings(payload: { reviewActionId: string 
       const binding = current();
       const annotation = binding.annotations.find(entry => entry.id === id);
       const requireSource = (live: BabelNativeTranscriptBindings, value: BabelNativeAnnotation | undefined) => {
-        if (!value) throw new Error('A warning annotation was removed');
+        if (!value) throw new WarningOutcome('A warning annotation was removed', 'changed');
         const now = source(live, value), expected = row.source;
         if (now.text !== expected.text || now.recording !== expected.recording || now.start !== expected.start || now.end !== expected.end) {
-          throw new Error('A warning annotation changed during acknowledgement');
+          throw new WarningOutcome('A warning annotation changed during acknowledgement', 'changed');
         }
       };
       requireSource(binding, annotation);
@@ -105,7 +135,8 @@ export async function acceptAllNativeWarnings(payload: { reviewActionId: string 
     }
     return { ok: true, acceptedCount };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error), acceptedCount };
+    return { ok: false, error: error instanceof Error ? error.message : String(error),
+      ...(error instanceof WarningOutcome ? { outcome: error.outcome } : {}), acceptedCount };
   } finally {
     waiting = null;
     window.clearTimeout(timer);

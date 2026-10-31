@@ -22,8 +22,11 @@ const bundled = await build({
     name: 'capture-native-failure',
     setup(build) {
       build.onResolve({ filter: /ui\/native-automation-failure$/ }, () => ({ path: 'native-failure', namespace: 'test' }));
-      build.onLoad({ filter: /.*/, namespace: 'test' }, () => ({
-        contents: 'export function showNativeAutomationFailure(feature, reason) { globalThis.nativeAutomationFailures.push({feature, reason}); }'
+      build.onResolve({ filter: /ui\/helper-notice$/ }, () => ({ path: 'helper-notice', namespace: 'test' }));
+      build.onLoad({ filter: /.*/, namespace: 'test' }, ({ path }) => ({
+        contents: path === 'helper-notice'
+          ? 'export function showHelperNotice(text) { globalThis.helperNotices.push(text); }'
+          : 'export function reportCompatibilityFailure(feature, reason) { globalThis.nativeAutomationFailures.push({feature, reason}); }'
       }));
     }
   }]
@@ -536,6 +539,7 @@ test('accept-all uses native task authority without rendered cards, gates repeat
   };
   h.install('window', { location: h.doc.location });
   h.install('nativeAutomationFailures', []);
+  h.install('helperNotices', []);
   row.querySelectorAll = () => { assert.fail('No DOM issue-card discovery'); };
   const requests = [];
   let finish;
@@ -556,12 +560,25 @@ test('accept-all uses native task authority without rendered cards, gates repeat
   assert.deepEqual(requests, [{ reviewActionId: 'native-task' }]);
   accept(event);
   assert.equal(requests.length, 1);
-  finish({ ok: false, error: 'Native task changed' });
+  finish({ ok: false, error: 'The native task changed during warning acknowledgement', outcome: 'changed' });
   await Promise.resolve();
-  assert.deepEqual(globalThis.nativeAutomationFailures, [{ feature: 'Accept all warnings', reason: 'Native task changed' }]);
+  assert.deepEqual(globalThis.helperNotices, ['The task changed. Try again.'], 'a task change is told plainly');
+  assert.deepEqual(globalThis.nativeAutomationFailures, [], 'a task change is not a compatibility failure');
+  accept(event);
+  assert.equal(requests.length, 2, 'the user can try again at once');
+  finish({ ok: false, error: 'The native warning acknowledgement callback is unavailable' });
+  await Promise.resolve();
+  assert.deepEqual(globalThis.nativeAutomationFailures, [
+    { feature: 'Accept all warnings', reason: 'The native warning acknowledgement callback is unavailable' }
+  ]);
+  accept(event);
+  finish(null);
+  await Promise.resolve();
+  assert.deepEqual(globalThis.helperNotices.at(-1), 'Couldn’t accept the warnings. Try again.', 'no answer is retried by the user, not reported');
+  assert.equal(globalThis.nativeAutomationFailures.length, 1);
   readOnly = true;
   accept(event);
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 3);
   assert.equal(row.state.text, 'unchanged transcript');
 });
 
@@ -1171,6 +1188,25 @@ test('settings reconciliation keeps one hotkeys observer until its feature is di
   assert.equal(h.helper.state.hotkeysObserver, null);
 });
 
+test('Remember zoom binds and applies the saved zoom without Timeline selection, and unbinds when turned off', async t => {
+  const h = nativeSessionHarness(t);
+  const zoom = { bind: 0, apply: 0, unbind: 0 };
+  let enabled = true;
+  h.helper.isFeatureEnabled = key => enabled && key === 'timelineZoomDefaults';
+  h.helper.bindZoomPersistence = () => { zoom.bind++; };
+  h.helper.unbindZoomPersistence = () => { zoom.unbind++; };
+  h.helper.applySavedZoomDefault = async () => { zoom.apply++; };
+  h.helper.runtime.refreshRouteSession('interactive');
+  await settleNativeSession();
+  assert.equal(h.helper.state.sessionActive, true);
+  assert.deepEqual(zoom, { bind: 1, apply: 1, unbind: 0 });
+  h.helper.runtime.reconcileSessionSettings();
+  assert.equal(zoom.bind, 2);
+  enabled = false;
+  h.helper.runtime.reconcileSessionSettings();
+  assert.equal(zoom.unbind, 1);
+});
+
 test('native Navigation API and hash changes retire routes without patching isolated history or timers', async t => {
   const h = nativeSessionHarness(t);
   const external = function () { return 'external-result'; };
@@ -1257,13 +1293,52 @@ test('a missing MAIN bridge after explicit bootstrap fails visibly instead of re
   assert.equal(h.helper.runtime.isSessionInteractive(), false);
 });
 
-test('refused feature activation clears admitted session and reports the failure once', async t => {
+test('a mounted editor whose task props are not committed yet waits for the native commit without a failure', async t => {
+  const h = nativeSessionHarness(t, { known: false });
+  h.helper.refreshEditorSnapshot = async () => {
+    h.calls.refresh++;
+    h.publish({ status: 'unmounted', reviewActionId: '', readOnly: null });
+    return null;
+  };
+  h.helper.init();
+  await settleNativeSession();
+  assert.equal(h.calls.refresh, 1);
+  assert.deepEqual(h.failures, [], 'a skeleton mount is not a compatibility failure');
+  assert.equal(h.helper.runtime.isSessionInteractive(), false);
+  h.setStatus({ ...h.writable });
+  h.publish({ reviewActionId: 'task-one', readOnly: false });
+  await settleNativeSession();
+  assert.deepEqual(h.calls.activationIds, ['task-one']);
+  assert.equal(h.helper.state.sessionActive, true);
+  assert.equal(h.timers.size, 0);
+});
+
+test('superseded feature activation retires the admission without a failure and readmits on the next native signal', async t => {
   const h = nativeSessionHarness(t);
-  h.helper.runtime.onLoaded = async () => false;
+  const activate = h.helper.runtime.onLoaded;
+  let refusals = 1;
+  h.helper.runtime.onLoaded = async reason => refusals-- > 0 ? false : activate(reason);
   h.helper.init();
   await settleNativeSession();
   assert.equal(h.helper.state.sessionActive, false);
-  assert.match(h.failures[0].reason, /activation was refused/);
+  assert.equal(h.helper.state.nativeSessionAdmission, null);
+  assert.deepEqual(h.failures, []);
+  assert.equal(h.timers.size, 0, 'no polling retry');
+  h.emit('babel-helper:native-session-change');
+  await settleNativeSession();
+  assert.equal(h.calls.ensure, 2);
+  assert.deepEqual(h.calls.activationIds, ['task-one']);
+  assert.equal(h.helper.state.sessionActive, true);
+  assert.deepEqual(h.failures, []);
+});
+
+test('a throwing feature activation is still reported once', async t => {
+  const h = nativeSessionHarness(t);
+  h.helper.runtime.onLoaded = async () => { throw new Error('feature activate threw'); };
+  h.helper.init();
+  await settleNativeSession();
+  assert.equal(h.helper.state.sessionActive, false);
+  assert.match(h.failures[0].reason, /feature activate threw/);
   h.emit('pageshow');
   await settleNativeSession();
   assert.equal(h.calls.ensure, 1);

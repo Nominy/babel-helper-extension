@@ -165,6 +165,8 @@ function fixture(t) {
   }
   commit(); Context.current = context;
   const fail = reason => { throw new Error(reason); };
+  const notices = [];
+  const refuse = text => { notices.push(text); return null; };
   const sameCollection = evaluate(declaration(adapterSource, 'sameCollection'), {});
   const useStableCollection = evaluate(declaration(adapterSource, 'useStableCollection'), { React, sameCollection });
   const lintExports = {};
@@ -172,7 +174,7 @@ function fixture(t) {
     for (const [key, value] of Object.entries(values)) Object.defineProperty(target, key, { get: value });
   } });
   const runtime = { view: { Row: 'captured-row' }, applyLintFix: lintExports.C1 };
-  const host = evaluate(declaration(adapterSource, 'ClassicRowHost'), { React, Context, fail, released: false,
+  const host = evaluate(declaration(adapterSource, 'ClassicRowHost'), { React, Context, fail, refuse, released: false,
     emptyIssues: [], useStableCollection, runtime, jsx, revealJumpTarget: () => true });
   const debounceExports = {}, require = id => { assert.equal(id, 24289); return React; };
   require.d = (target, values) => { for (const [key, value] of Object.entries(values)) Object.defineProperty(target, key, { get: value }); };
@@ -198,7 +200,7 @@ function fixture(t) {
     input.value = text; input.selectionStart = text.length;
     node.props.onChange({ target: input, currentTarget: input });
   };
-  return { context, calls, original, history, frames, input, type, rowRender, hostRender,
+  return { context, calls, original, history, frames, input, type, rowRender, hostRender, notices,
     get binding() { return binding; }, get annotation() { return annotations[0]; },
     get props() { return props; }, rerenderHost() { props = hostRender(); } };
 }
@@ -254,10 +256,14 @@ test('Classic current row handlers keep committed owner, acknowledgement, TTS an
   originalProps.onSeekToTime(4);
   assert.deepEqual(f.calls.map(call => call[0]), ['onChangeSpeaker', 'onChangeTime', 'onConfirmWarnings', 'onAnswerPrompt', 'onJumpTo', 'onSeek', 'onPlayFrom']);
   f.context.panelProps.readOnly = true;
-  assert.throws(() => originalProps.onAcknowledgeWord('turn', 1), /read-only/);
+  assert.equal(originalProps.onAcknowledgeWord('turn', 1), undefined);
+  assert.deepEqual(f.notices, ['This task is read-only.'], 'a write racing read-only is refused calmly, not as a failure');
   f.context.panelProps.readOnly = false;
   f.context.taskOwner.current = { reviewActionId: 'different' };
-  assert.throws(() => originalProps.onLabelChange('turn', 'stale'), /no longer owns/);
+  const callCount = f.calls.length;
+  assert.equal(originalProps.onLabelChange('turn', 'stale'), undefined);
+  assert.deepEqual(f.notices.at(-1), 'The task changed. Try again.');
+  assert.equal(f.calls.length, callCount, 'no native handler runs for a stale task');
   assert.equal(f.annotation, f.original);
 });
 

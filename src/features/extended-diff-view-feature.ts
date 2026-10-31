@@ -1,5 +1,14 @@
 import { themeRoot, applyComponent } from '@nominy/babel-extension-frontend';
-import { showNativeAutomationFailure } from '../ui/native-automation-failure';
+import { reportCompatibilityFailure } from '../ui/native-automation-failure';
+import { BABEL_DIFF_SWITCH_SELECTOR } from '../core/babel-editor-contract';
+import { queryWaveformLane } from '../site/waveform-query';
+import { createMagnifierBridgeClient } from '../services/bridge-client-service';
+import { getTimelinePixelsPerSecond, getWaveformOverlayContainer } from './extended-diff-lanes';
+
+// Lane identity for overlays comes from the MAIN waveform responder in the magnifier bridge,
+// which no other enabled feature may have loaded.
+const waveformBridge = createMagnifierBridgeClient('extended-diff-');
+
 type SegmentRecord = {
   startTimeInSeconds?: unknown;
   endTimeInSeconds?: unknown;
@@ -166,65 +175,9 @@ function parseDisplayedTime(text: string): number | null {
   return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 }
 
-function parseSecondsLabel(text: string): number | null {
-  const trimmed = text.trim().toLowerCase();
-  if (!trimmed) return null;
-  const explicit = trimmed.match(/(-?\d+(?:\.\d+)?)\s*s\b/);
-  if (explicit) {
-    const value = Number(explicit[1]);
-    return Number.isFinite(value) ? value : null;
-  }
-  const timestamp = trimmed.match(/-?\d+(?::\d+)+(?:\.\d+)?/);
-  if (timestamp) {
-    const parts = timestamp[0].split(':').map(Number);
-    if (parts.some((part) => !Number.isFinite(part))) return null;
-    return parts.reduce((total, part) => total * 60 + part, 0);
-  }
-  const numeric = Number((trimmed.match(/-?\d+(?:\.\d+)?/) || [])[0]);
-  return Number.isFinite(numeric) ? numeric : null;
-}
-
-function parsePixels(value: string): number | null {
-  const match = value.match(/-?\d+(?:\.\d+)?/);
-  const number = match ? Number(match[0]) : NaN;
-  return Number.isFinite(number) ? number : null;
-}
-
-function getReactInternalValue(element: unknown, prefix: string): unknown {
-  if (!(element instanceof HTMLElement)) return null;
-  for (const name of Object.getOwnPropertyNames(element)) {
-    if (typeof name === 'string' && name.startsWith(prefix)) {
-      return (element as unknown as Record<string, unknown>)[name];
-    }
-  }
-  return null;
-}
-
-function getReactFiber(element: unknown): unknown {
-  return getReactInternalValue(element, '__reactFiber$');
-}
-
 function getWaveformHostFromContainer(container: HTMLElement): HTMLElement | null {
   const root = typeof container.getRootNode === 'function' ? container.getRootNode() : null;
   return root instanceof ShadowRoot && root.host instanceof HTMLElement ? root.host : null;
-}
-
-function getTrackDetailsForHost(host: HTMLElement): Record<string, unknown> | null {
-  let fiber = getReactFiber(host);
-  if (!fiber && host.parentElement instanceof HTMLElement) {
-    fiber = getReactFiber(host.parentElement);
-  }
-
-  let owner = asRecord(fiber);
-  let ownerDepth = 0;
-  while (owner && ownerDepth < 25) {
-    const props = asRecord(owner.memoizedProps);
-    const track = asRecord(props?.track);
-    if (track) return track;
-    owner = asRecord(owner.return);
-    ownerDepth += 1;
-  }
-  return null;
 }
 
 function getDomSpeakerLabelForHost(host: HTMLElement): string {
@@ -482,7 +435,7 @@ function isFeedbackRoute(): boolean {
 }
 
 export function isDiffViewEnabled(): boolean {
-  const switchElement = document.querySelector('#diff-mode[role="switch"], #show-answer[role="switch"]');
+  const switchElement = document.querySelector(BABEL_DIFF_SWITCH_SELECTOR);
   return switchElement?.getAttribute('aria-checked') === 'true';
 }
 
@@ -692,7 +645,7 @@ function renderSegmentationModeControls(state: ExtendedDiffState) {
   }
 
   injectStyles();
-  const switchElement = document.querySelector('#diff-mode[role="switch"], #show-answer[role="switch"]');
+  const switchElement = document.querySelector(BABEL_DIFF_SWITCH_SELECTOR);
   const anchor = switchElement?.parentElement || switchElement;
   if (!(anchor instanceof HTMLElement)) return;
 
@@ -808,8 +761,13 @@ function reconcileRecoveredEditorTextDiffState(state: ExtendedDiffState) {
           state.pendingRecoveredDiffSignature = '';
           state.appliedRecoveredDiffActionId = actionId;
           state.appliedRecoveredDiffSignature = textDiffSignature;
+        } else if (!result || result.reason === 'stale-task') {
+          // No answer in time, or the task moved on mid-apply: nothing is applied and the next
+          // render applies the current diff again.
+          state.pendingRecoveredDiffActionId = '';
+          state.pendingRecoveredDiffSignature = '';
         } else {
-          stopDiffAutomation(state, result?.reason || 'Native diff projection was rejected');
+          stopDiffAutomation(state, result.reason || 'Native diff projection was rejected');
         }
         if (helper?.state && typeof helper.state === 'object') {
           helper.state.extendedDiffTextApplyResult = result || null;
@@ -852,79 +810,6 @@ function reconcileRecoveredEditorTextDiffState(state: ExtendedDiffState) {
   return textState;
 }
 
-function getWaveformOverlayContainer(root: ShadowRoot): HTMLElement | null {
-  const regions =
-    root.querySelector('[part="regions-container"]') ||
-    (() => {
-      const region = root.querySelector('[part~="region"]');
-      return region instanceof HTMLElement ? region.parentElement : null;
-    })();
-  if (regions instanceof HTMLElement) return regions;
-  const wrapper = root.querySelector('[part="wrapper"]');
-  return wrapper instanceof HTMLElement ? wrapper : null;
-}
-
-function getTimelinePixelsPerSecond(root: ShadowRoot, container: HTMLElement): number {
-  const collectPoints = (selector: string) =>
-    Array.from(root.querySelectorAll(selector))
-      .map((notch) => {
-        if (!(notch instanceof HTMLElement)) return null;
-        const seconds = parseSecondsLabel(notch.textContent || '');
-        const leftPx = parsePixels(notch.style.left || '');
-        if (seconds == null || leftPx == null) return null;
-        return { seconds, leftPx };
-      })
-      .filter((point): point is { seconds: number; leftPx: number } => Boolean(point))
-      .sort((left, right) => left.leftPx - right.leftPx);
-
-  const getMedianPxPerSecond = (points: { seconds: number; leftPx: number }[]): number => {
-    const ratios: number[] = [];
-    for (let index = 1; index < points.length; index += 1) {
-      const previous = points[index - 1];
-      const current = points[index];
-      const dt = current.seconds - previous.seconds;
-      const dx = current.leftPx - previous.leftPx;
-      if (dt > 0 && dx > 0) ratios.push(dx / dt);
-    }
-    ratios.sort((left, right) => left - right);
-    if (!ratios.length) return 0;
-    const middle = Math.floor(ratios.length / 2);
-    return ratios.length % 2 === 1 ? ratios[middle] : (ratios[middle - 1] + ratios[middle]) / 2;
-  };
-
-  const primaryScale = getMedianPxPerSecond(collectPoints('[part~="timeline-notch-primary"]'));
-  if (primaryScale > 0) return primaryScale;
-
-  const allScale = getMedianPxPerSecond(collectPoints('[part~="timeline-notch-primary"], [part~="timeline-notch-secondary"]'));
-  if (allScale > 0) return allScale;
-
-  const points = Array.from(root.querySelectorAll('[part~="timeline-notch-primary"], [part~="timeline-notch-secondary"]'))
-    .map((notch) => {
-      if (!(notch instanceof HTMLElement)) return null;
-      const seconds = parseSecondsLabel(notch.textContent || '');
-      const leftPx = parsePixels(notch.style.left || '');
-      if (seconds == null || leftPx == null) return null;
-      return { seconds, leftPx };
-    })
-    .filter((point): point is { seconds: number; leftPx: number } => Boolean(point))
-    .sort((left, right) => left.leftPx - right.leftPx);
-
-  if (points.length >= 2) {
-    const first = points[0];
-    const last = points[points.length - 1];
-    const dx = last.leftPx - first.leftPx;
-    const dt = last.seconds - first.seconds;
-    if (dx > 0 && dt > 0) return dx / dt;
-  }
-
-  const wrapper = root.querySelector('[part="wrapper"]');
-  const width =
-    wrapper instanceof HTMLElement
-      ? parsePixels(wrapper.style.width || '') || wrapper.scrollWidth || wrapper.getBoundingClientRect().width
-      : container.scrollWidth || container.getBoundingClientRect().width;
-  return width > 0 ? width / 120 : 0;
-}
-
 function getWaveformLanes(): WaveformLane[] {
   const hosts = Array.from(document.querySelectorAll('div')).filter(
     (node): node is HTMLDivElement => node instanceof HTMLDivElement && node.shadowRoot instanceof ShadowRoot
@@ -937,14 +822,12 @@ function getWaveformLanes(): WaveformLane[] {
       if (!(container instanceof HTMLElement)) return null;
       const pxPerSecond = getTimelinePixelsPerSecond(root, container);
       const waveformHost = getWaveformHostFromContainer(container);
-      const track = waveformHost ? getTrackDetailsForHost(waveformHost) : null;
+      // React fibers are MAIN-world expandos this content script cannot read; the MAIN
+      // waveform responder names the lane's recording when it is installed.
+      const trackId = waveformHost ? queryWaveformLane(waveformHost)?.trackId ?? '' : '';
       const domLabel = waveformHost ? getDomSpeakerLabelForHost(waveformHost) : '';
-      const trackLabel = asString(track?.label).trim();
-      const fallbackLabel = `Speaker ${index + 1}`;
-      const speakerLabel = domLabel || trackLabel || fallbackLabel;
-      const speakerKeys = track
-        ? collectSpeakerKeys(track.processedRecordingId, track.id, track.label, domLabel, speakerLabel)
-        : collectSpeakerKeys(speakerLabel);
+      const speakerLabel = domLabel || `Speaker ${index + 1}`;
+      const speakerKeys = collectSpeakerKeys(trackId, domLabel, speakerLabel);
       return {
         speakerLabel,
         speakerKeys,
@@ -1162,7 +1045,13 @@ async function loadAvailableDiffs(state: ExtendedDiffState) {
     if (state.disposed || state.failed || generation !== state.loadGeneration || state.routeKey !== getRouteKey()) return;
     // An actual notification received during this read supersedes its snapshot.
     if (state.refreshPending) return;
-    if (!native?.ok) throw new Error(native?.reason || 'Native diff state bridge did not respond');
+    // No answer in time (the page was busy) or Babel's own diff request failed: Babel shows its own
+    // state, and the next native notification reads the diff again.
+    if (!native || native.transient) {
+      state.lifecycle = 'waiting';
+      return;
+    }
+    if (!native.ok) throw new Error(native.reason || 'Native diff state is unavailable');
     if (native.routeKey !== state.routeKey) return;
     const sessionKey = `${native.generation}:${native.reviewActionId}`;
     if ((state.nativeSessionKey && state.nativeSessionKey !== sessionKey) ||
@@ -1185,7 +1074,12 @@ async function loadAvailableDiffs(state: ExtendedDiffState) {
     }
     if (typeof state.helper.applyRecoveredEditorDiffState !== 'function') throw new Error('Native diff projection hook is unavailable');
     const payload = asRecord(native.payload) as DiffPayload | null;
-    if (!payload || !payloadMentionsPageAction(payload)) throw new Error('Native diff does not match the current task');
+    // The bridge only returns a diff of the task its editor shows. During a task switch the page URL
+    // can already name the next task; the switch's own notifications read the diff again.
+    if (!payload || !payloadMentionsPageAction(payload)) {
+      state.lifecycle = 'waiting';
+      return;
+    }
     const nativeUrl = buildDiffUrl(asString(payload.referenceReviewActionId), asString(payload.currentReviewActionId));
     const signature = JSON.stringify(payload);
     state.activeNativeUrl = nativeUrl;
@@ -1227,8 +1121,18 @@ function preloadNativeComparisons(state: ExtendedDiffState, availableActions: un
     // Preserve all same-task comparisons, but never infer their ownership from old resource entries.
     void (async () => {
       try {
-        const response = await fetch(url, { credentials: 'include' });
-        if (!response.ok) throw new Error(`Diff fetch failed: HTTP ${response.status}`);
+        let response: Response;
+        try {
+          response = await fetch(url, { credentials: 'include' });
+        } catch (error) {
+          // Network: this extra comparison is skipped for this page; Babel loads it itself when selected.
+          console.warn('[Babel Helper] Extended diff comparison not loaded:', error);
+          return;
+        }
+        if (!response.ok) {
+          console.warn('[Babel Helper] Extended diff comparison not loaded: HTTP', response.status);
+          return;
+        }
         const text = await response.text();
         if (state.disposed || state.failed || generation !== state.loadGeneration) return;
         const payloads: DiffPayload[] = [];
@@ -1239,12 +1143,22 @@ function preloadNativeComparisons(state: ExtendedDiffState, availableActions: un
                 [json.referenceReviewActionId, json.currentReviewActionId].includes(actionId)) payloads.push(json);
           }
         };
+        // An extra comparison Babel itself loads when it is selected: an unreadable answer only
+        // leaves it out of the overlays, like a network failure.
         try {
           collect(JSON.parse(text));
         } catch {
-          for (const line of text.split(/\r?\n/).filter((part) => part.trim())) collect(JSON.parse(line));
+          try {
+            for (const line of text.split(/\r?\n/).filter((part) => part.trim())) collect(JSON.parse(line));
+          } catch (error) {
+            console.warn('[Babel Helper] Extended diff comparison not readable:', error);
+            return;
+          }
         }
-        if (!payloads.length) throw new Error('Native comparison response does not match the current task');
+        if (!payloads.length) {
+          console.warn('[Babel Helper] Extended diff comparison response has no diff for this task.');
+          return;
+        }
         if (!state.diffs.some((diff) => diff.url === url && diff.source === 'native')) {
           state.diffs.push(...payloads.map((payload) => buildLoadedDiff(url, payload, 'generated')));
         }
@@ -1265,7 +1179,7 @@ function stopDiffAutomation(state: ExtendedDiffState, error: unknown) {
   clearRecoveredEditorTextDiffState(state);
   clearWaveformOverlays();
   removeSegmentationModeControls();
-  showNativeAutomationFailure('Extended diff view', state.lastLoadError);
+  reportCompatibilityFailure('Extended diff view', state.lastLoadError);
 }
 
 function resetForRoute(state: ExtendedDiffState) {
@@ -1403,6 +1317,10 @@ export function registerExtendedDiffViewService(helper: any) {
       window.addEventListener(event, onChange);
       state.listenerCleanup.push(() => window.removeEventListener(event, onChange));
     }
+    // Overlays computed before the responder answered repaint with lane identity once it loads.
+    void waveformBridge.inject().then((ready) => {
+      if (ready) scheduleObservedTick(state);
+    });
     tick(state);
   } catch (error) {
     stopDiffAutomation(state, error);

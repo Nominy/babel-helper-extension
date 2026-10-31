@@ -10,7 +10,13 @@ let activePlan = null;
 const composing = new Set();
 const fail = reason => { throw new Error(reason); };
 const own = (value, key) => value && typeof value === 'object' ? Object.getOwnPropertyDescriptor(value, key)?.value : undefined;
-const resultError = error => ({ ok: false, reason: error instanceof Error ? error.message : String(error) });
+/** Babel's tRPC client errors carry `data.httpStatus`/`data.code`; keep them so callers can tell an
+ * unreachable server from a changed endpoint. Transport failures have neither. */
+const resultError = error => {
+  const httpStatus = error?.data?.httpStatus, code = error?.data?.code;
+  return { ok: false, reason: error instanceof Error ? error.message : String(error),
+    ...(Number.isInteger(httpStatus) ? { httpStatus } : {}), ...(typeof code === 'string' ? { code } : {}) };
+};
 const sameRoot = (a, b) => a === b || a?.alternate === b || b?.alternate === a;
 
 function canonical(value) {
@@ -267,6 +273,14 @@ function regionReader(root, transaction, ids) {
       region.start === row.startTimeInSeconds && region.end === row.endTimeInSeconds && region.data?.label === (row.content ?? '')).length === 1) &&
       removed.every(row => ![...regions.values()].some(list => list.some(region => region.id === row.id)));
   };
+}
+
+/** Startup check for the apply step: the Undo command and the waveform region registry it verifies against. */
+export function inspectBaselineRegions(reviewActionId) {
+  const current = context(reviewActionId);
+  const transaction = resolveNativeAnnotationTransaction(current.root, current.binding);
+  regionReader(current.root, transaction, current.recordings.ids);
+  return { tracks: current.recordings.ids.size };
 }
 
 /** Wait on real commits, with a deadline rather than optimistic setter success. */

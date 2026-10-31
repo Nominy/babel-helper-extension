@@ -132,6 +132,27 @@ test('all visual registry features enable from disabled boot and remove surfaces
   await sessionModule.stopSessionRuntime(ctx);
 });
 
+test('the timeline service registers for each feature built on it, including Remember zoom on its own', async () => {
+  const timelineService = 'installTimelineSelectionServiceProviders';
+  for (const key of ['timelineSelection', 'disableNativeTimelineDoubleClick', 'timelineZoomDefaults']) {
+    const features = { [key]: true };
+    const installedServices = [];
+    const ctx = { helper: { settings: { features }, installedServices, isFeatureEnabled: name => !!features[name] } };
+    await sessionModule.activateSessionFeatures(ctx);
+    assert.equal(installedServices.filter(name => name === timelineService).length, 1, key);
+    await sessionModule.stopSessionRuntime(ctx);
+  }
+  const features = {};
+  const installedServices = [];
+  const ctx = { helper: { settings: { features }, installedServices, isFeatureEnabled: name => !!features[name] } };
+  await sessionModule.activateSessionFeatures(ctx);
+  assert.equal(installedServices.includes(timelineService), false, 'No timeline feature, no timeline service');
+  features.timelineZoomDefaults = true;
+  await sessionModule.reconcileSessionFeatureAccess(ctx);
+  assert.equal(installedServices.filter(name => name === timelineService).length, 1, 'Turning on Remember zoom live registers it');
+  await sessionModule.stopSessionRuntime(ctx);
+});
+
 class Element {
   constructor(tag = 'div') {
     this.tagName = tag; this.children = []; this.dataset = {}; this.style = {}; this.listeners = new Map();

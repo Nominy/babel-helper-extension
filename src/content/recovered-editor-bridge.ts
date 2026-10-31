@@ -2,10 +2,13 @@
 import { findBabelEditorFiber, subscribeBabelEditorCommits, readBabelTranscriptBindings, readBabelTrackBindings, readBabelPlaybackBindings, readBabelSessionState, readBabelTurnIdentity, createBabelRowIdentityIndex, readBabelClassicInput, flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
 import { BABEL_EDITOR_CONTRACT_VERSION } from '../core/babel-editor-contract';
 import {
-  findNativeDescendant, findNativeTurnFiber, readNativeTurn, readNativeSlateSelection, replaceNativeTurn, replaceClassicTurns, selectNativeSlate, nativeDomPointOffset,
+  findNativeDescendant, findNativeStartEdit, readNativeTurn, readNativeSlateSelection, replaceNativeTurn, replaceClassicTurns, selectNativeSlate, nativeDomPointOffset,
   TRANSCRIPT_ROW_SELECTOR, TRANSCRIPT_EDITOR_SELECTOR
 } from './native-transcript';
-import { SEGMENT_CLICK_SEEK_ATTRIBUTE } from '../features/native-segment-click-seek-feature';
+import {
+  getRootFiber, getTranscriptionDiffToolbarProps, matchesCurrentTranscriptionDiffResult, findCurrentTranscriptionDiffObserver
+} from './native-transcription-diff';
+import { SEGMENT_CLICK_SEEK_ATTRIBUTE, SEGMENT_CLICK_SEEK_HANDLER_KEYS } from '../features/native-segment-click-seek-feature';
 import { handleNativeTagDropdownKeydown } from './native-tag-dropdown-keyboard';
 import { acceptAllNativeWarnings } from './native-warning-actions';
 import { installNativeMergePolicy } from './native-merge-policy';
@@ -14,8 +17,12 @@ import {
   getNativeReplacementStatus, runNativeReplacementRules, recoverNativeReplacementRules,
   invalidateNativeReplacementSession, installNativeReplacementTracking
 } from './native-find-replace';
-import { NATIVE_COMPATIBILITY_CHANGE_EVENT, NATIVE_MERGE_GAPS_ATTRIBUTE, NATIVE_FIND_REPLACE_ATTRIBUTE } from '../core/native-compatibility';
-import { showNativeAutomationFailure } from '../ui/native-automation-failure';
+import {
+  NATIVE_COMPATIBILITY_CHANGE_EVENT, NATIVE_MERGE_GAPS_ATTRIBUTE, NATIVE_FIND_REPLACE_ATTRIBUTE,
+  RECOVERED_EDITOR_REQUEST_EVENT, RECOVERED_EDITOR_RESPONSE_EVENT
+} from '../core/native-compatibility';
+import { reportCompatibilityFailure } from '../ui/native-automation-failure';
+import { showHelperNotice } from '../ui/helper-notice';
 import {
   prepareBaselineReset, applyBaselineReset, discardBaselineReset,
   invalidateBaselineReset, reconcileBaselineReset, installBaselineResetTracking
@@ -32,12 +39,25 @@ const REPLACEMENT_METHODS = {
   'run-native-replacement-rules': 'runNativeReplacementRules',
   'recover-native-replacement-rules': 'recoverNativeReplacementRules'
 };
-const NATIVE_ACTIVATION_KEYS = ['onSelect'];
+// A merge the user asked for that the current task, permission or text no longer allows.
+// These are outcomes of the user's action, not compatibility failures: the policy stays installed.
+const MERGE_OUTCOME_NOTICES = {
+  'native-merge-stale-task': 'The task changed. Try again.',
+  'native-merge-disposed': 'The task changed. Try again.',
+  'native-merge-stale-neighbor': 'That segment changed. Try again.',
+  'native-merge-stale-transcript': 'That segment changed. Try again.',
+  'row-not-found': 'That segment changed. Try again.',
+  'merge-disabled': 'That segment changed. Try again.',
+  'invalid-segment': 'That segment changed. Try again.',
+  'native-merge-pending-text': 'Finish typing first. Your text is kept.',
+  'native-merge-pending-text-timeout': 'Finish typing first. Your text is kept.',
+  'read-only': 'This task is read-only.',
+  'segments-locked': 'Segments are locked in this task.',
+  'unsupported-mode': 'Merging isn’t available in this view.'
+};
 
 export function initRecoveredEditorBridge() {
   const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
-  const REQUEST_EVENT = 'babel-helper-recovered-editor-request';
-  const RESPONSE_EVENT = 'babel-helper-recovered-editor-response';
   const SERVICE_ID = 'page.recoveredEditor';
   let serviceRegistry = null;
   let serviceProviderHandle = null;
@@ -86,8 +106,7 @@ export function initRecoveredEditorBridge() {
       stop?.();
       if (state && !sessionError && !disposed) stopNativeCoverage = installNativeCoveragePerformance();
     } catch (error) {
-      console.error('[Babel Helper] Timeline coverage optimization stopped:', error);
-      showNativeAutomationFailure('Listening progress', error instanceof Error ? error.message : String(error));
+      reportCompatibilityFailure('Listening progress', error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -102,6 +121,14 @@ export function initRecoveredEditorBridge() {
 
   function compatibilityFailure(feature, error) {
     if (disposed) return;
+    const reason = error instanceof Error ? error.message : String(error);
+    const outcome = feature === 'Merge across gaps' && Object.hasOwn(MERGE_OUTCOME_NOTICES, reason)
+      ? MERGE_OUTCOME_NOTICES[reason] : null;
+    if (outcome) {
+      console.warn('[Babel Helper] Merge not applied:', reason);
+      showHelperNotice(outcome);
+      return;
+    }
     if (feature === 'Merge across gaps') {
       const previous = mergePolicy;
       mergePolicy = null;
@@ -114,8 +141,7 @@ export function initRecoveredEditorBridge() {
       stopTracking?.();
       invalidateNativeReplacementSession();
     }
-    console.error(`[Babel Helper] ${feature} stopped:`, error);
-    showNativeAutomationFailure(feature, error instanceof Error ? error.message : String(error));
+    reportCompatibilityFailure(feature, reason);
   }
 
   function reconcileNativeCompatibility() {
@@ -215,8 +241,9 @@ export function initRecoveredEditorBridge() {
           reconcileNativeSession();
           if (!disposed && generation === sessionGeneration) publishEditorCommit(true);
         });
+        // Babel can mount the editor surface before it commits the task's props. Keep the
+        // subscription: the next native commit publishes the session once it exists.
         state = readBabelSessionState();
-        if (!state) throw new Error('Native editor committed session metadata is unavailable.');
       } catch (error) {
         sessionUnsubscribe?.();
         sessionUnsubscribe = null;
@@ -324,15 +351,15 @@ export function initRecoveredEditorBridge() {
     if (!target?.closest(TRANSCRIPT_ROW_SELECTOR)) return;
     const binding = readBabelTranscriptBindings();
     const handlers = binding?.transcript?.handlers;
-    if (!handlers || !NATIVE_ACTIVATION_KEYS.some(key => typeof handlers[key] === 'function')) return;
-    if (nativeActivationPatch?.handlers === handlers && NATIVE_ACTIVATION_KEYS.every(key =>
+    if (!handlers || !SEGMENT_CLICK_SEEK_HANDLER_KEYS.some(key => typeof handlers[key] === 'function')) return;
+    if (nativeActivationPatch?.handlers === handlers && SEGMENT_CLICK_SEEK_HANDLER_KEYS.every(key =>
       typeof handlers[key] !== 'function' ||
       nativeActivationPatch.patches.some(patch => patch.key === key && handlers[key] === patch.wrapped))) return;
     restoreNativeActivation();
     const reviewActionId = binding.reviewActionId;
     const owner = { handlers, patches: [] };
     nativeActivationPatch = owner;
-    for (const key of NATIVE_ACTIVATION_KEYS) {
+    for (const key of SEGMENT_CLICK_SEEK_HANDLER_KEYS) {
       const original = handlers[key];
       if (typeof original !== 'function') continue;
       const wrapped = function (...args) {
@@ -369,59 +396,12 @@ export function initRecoveredEditorBridge() {
 
   function respond(id, result) {
     window.dispatchEvent(
-      new CustomEvent(RESPONSE_EVENT, {
+      new CustomEvent(RECOVERED_EDITOR_RESPONSE_EVENT, {
         detail: {
           id,
           result
         }
       })
-    );
-  }
-
-
-  function getFiberProps(fiber) {
-    return fiber && typeof fiber === 'object' ? fiber.memoizedProps || null : null;
-  }
-
-  function getRootFiber() {
-    let current = findBabelEditorFiber();
-    while (current?.return) current = current.return;
-    return current?.stateNode?.current || null;
-  }
-
-  function findFiberProps(predicate) {
-    const root = getRootFiber();
-    if (!root) {
-      return null;
-    }
-
-    const stack = [root];
-    const seen = new Set();
-    while (stack.length) {
-      const fiber = stack.pop();
-      if (!fiber || seen.has(fiber)) {
-        continue;
-      }
-      seen.add(fiber);
-
-      const props = getFiberProps(fiber);
-      if (props && typeof props === 'object' && predicate(props)) {
-        return props;
-      }
-
-      if (fiber.child) stack.push(fiber.child);
-      if (fiber.sibling) stack.push(fiber.sibling);
-    }
-    return null;
-  }
-
-  function getTranscriptionDiffToolbarProps() {
-    return findFiberProps(
-      (props) =>
-        Array.isArray(props.availableReviewActions) &&
-        typeof props.onToggleDiffMode === 'function' &&
-        typeof props.onSelectCompareAction === 'function' &&
-        ('diffResult' in props || 'referenceLabel' in props || 'hypothesisLabel' in props)
     );
   }
 
@@ -455,7 +435,8 @@ export function initRecoveredEditorBridge() {
     if (!observer) return { ...state, ok: false, reason: 'transcription-diff-query-not-found' };
     const result = observer.getCurrentResult();
     if (result?.isError || result?.status === 'error') {
-      return { ...state, ok: false, reason: result.error?.message || 'transcription-diff-query-failed' };
+      // Babel's own diff request failed (network/server). Babel shows that itself; Helper waits for its refetch.
+      return { ...state, ok: false, transient: true, reason: result.error?.message || 'transcription-diff-query-failed' };
     }
     const query = observer.getCurrentQuery();
     const data = result?.data;
@@ -472,12 +453,6 @@ export function initRecoveredEditorBridge() {
     return { ...state, status: 'ready', payload };
   }
 
-  function matchesCurrentTranscriptionDiffResult(data, action, reviewActionId = readBabelTranscriptBindings()?.reviewActionId) {
-    if (!data || !Array.isArray(data.speakerDiffs) || !reviewActionId || !action?.id) return false;
-    return (data.referenceReviewActionId === action.id && data.currentReviewActionId === reviewActionId) ||
-      (data.currentReviewActionId === action.id && data.referenceReviewActionId === reviewActionId);
-  }
-
   function isCurrentExtendedDiffPatch(patch) {
     const editor = findBabelEditorFiber();
     return Boolean(patch && extendedDiffPatch === patch && patch.routeKey === getRouteKey() &&
@@ -485,59 +460,8 @@ export function initRecoveredEditorBridge() {
       (editor === patch.editorFiber || editor?.alternate === patch.editorFiber));
   }
 
-  function findCurrentTranscriptionDiffObserver(action) {
-    const root = findBabelEditorFiber();
-    if (!root) {
-      return null;
-    }
-
-    const stack = [root];
-    const seenFibers = new Set();
-    while (stack.length) {
-      const fiber = stack.pop();
-      if (!fiber || seenFibers.has(fiber)) {
-        continue;
-      }
-      seenFibers.add(fiber);
-
-      let hook = fiber.memoizedState;
-      const seenHooks = new Set();
-      let depth = 0;
-      while (hook && typeof hook === 'object' && !seenHooks.has(hook) && depth < 700) {
-        seenHooks.add(hook);
-        const memoizedState = hook.memoizedState;
-        if (typeof memoizedState?.getCurrentResult === 'function' &&
-            typeof memoizedState.getCurrentQuery === 'function' &&
-            typeof memoizedState.refetch === 'function' &&
-            (matchesCurrentTranscriptionDiffResult(memoizedState.getCurrentResult()?.data, action) ||
-              matchesTranscriptionDiffQuery(memoizedState.options?.queryKey || memoizedState.getCurrentQuery()?.queryKey, action))) {
-          return memoizedState;
-        }
-
-        hook = hook.next;
-        depth += 1;
-      }
-
-      if (fiber.child) stack.push(fiber.child);
-      if (fiber !== root && fiber.sibling) stack.push(fiber.sibling);
-    }
-
-    return null;
-  }
-
   function findCurrentTranscriptionDiffQueryResult(action) {
     return findCurrentTranscriptionDiffObserver(action)?.getCurrentResult() || null;
-  }
-
-  function matchesTranscriptionDiffQuery(key, action) {
-    if (!Array.isArray(key) || !action?.id) return false;
-    const [path, options] = key;
-    if (!Array.isArray(path) || path.join('.') !== 'transcriptions.getTranscriptionDiff') return false;
-    const input = options?.input;
-    const reviewActionId = readBabelTranscriptBindings()?.reviewActionId;
-    return Boolean(reviewActionId && input &&
-      ((input.referenceReviewActionId === reviewActionId && input.currentReviewActionId === action.id) ||
-       (input.currentReviewActionId === reviewActionId && input.referenceReviewActionId === action.id)));
   }
 
   function getRouteKey() {
@@ -1129,11 +1053,6 @@ export function initRecoveredEditorBridge() {
     return readNativeSlateSelection(state.editor);
   }
 
-  function getStartNativeEdit(annotationId) {
-    return findNativeDescendant(findNativeTurnFiber(annotationId),
-      fiber => typeof fiber.memoizedProps?.onStartEdit === 'function')?.memoizedProps.onStartEdit;
-  }
-
   function handleEditorControl(event) {
     if (disposed) return;
     let request;
@@ -1203,7 +1122,7 @@ export function initRecoveredEditorBridge() {
       } catch (error) {
         ok = false;
         reason = error instanceof Error ? error.message : String(error);
-        showNativeAutomationFailure('Text editing', reason);
+        reportCompatibilityFailure('Text editing', reason);
       }
       owned = readBabelClassicInput(annotationId);
       identity = readBabelTurnIdentity(annotationId);
@@ -1290,20 +1209,20 @@ export function initRecoveredEditorBridge() {
           if (activating) row.querySelector('[data-slate-editor="true"]')?.focus({ preventScroll: true });
           ok = selectNativeSlate(state.editor, start, end, request.direction);
         } else {
-          const startEdit = getStartNativeEdit(annotationId);
+          const startEdit = findNativeStartEdit(annotationId);
           ok = Boolean(startEdit);
           startEdit?.({ anchor: request.direction === 'backward' ? end : start, focus: request.direction === 'backward' ? start : end });
         }
         if (ok) acceptedSelection = (state.editor && readNativeSlateSelection(state.editor)) ||
           { start, end, direction: request.direction || 'none' };
       } else if (operation === 'replace') {
-        const startEdit = !state.editor && request.focus ? getStartNativeEdit(annotationId) : null;
+        const startEdit = !state.editor && request.focus ? findNativeStartEdit(annotationId) : null;
         try {
           ok = (!request.focus || state.editor || startEdit) && replaceNativeTurn(annotationId, request.text, request);
         } catch (error) {
           ok = false;
           reason = error instanceof Error ? error.message : String(error);
-          showNativeAutomationFailure('Text editing', reason);
+          reportCompatibilityFailure('Text editing', reason);
         }
         if (ok) {
           const nextStart = Math.max(0, Math.min(request.start ?? request.text.length, request.text.length));
@@ -1718,7 +1637,7 @@ export function initRecoveredEditorBridge() {
     }
     serviceProviderHandle = null;
     serviceRegistry = null;
-    window.removeEventListener(REQUEST_EVENT, handleRequest, true);
+    window.removeEventListener(RECOVERED_EDITOR_REQUEST_EVENT, handleRequest, true);
     window.removeEventListener(TEARDOWN_EVENT, dispose, true);
     window.removeEventListener('babel-helper:editor-control', handleEditorControl, true);
     window.removeEventListener('mousedown', handleNativeActivationCapture, true);
@@ -1732,7 +1651,7 @@ export function initRecoveredEditorBridge() {
   }
 
   ensureServiceProvider();
-  window.addEventListener(REQUEST_EVENT, handleRequest, true);
+  window.addEventListener(RECOVERED_EDITOR_REQUEST_EVENT, handleRequest, true);
   window.addEventListener(TEARDOWN_EVENT, dispose, true);
   window.addEventListener('babel-helper:editor-control', handleEditorControl, true);
   window.addEventListener('mousedown', handleNativeActivationCapture, true);

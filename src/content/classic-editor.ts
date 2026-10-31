@@ -9,6 +9,7 @@ import { revealSplitRow } from '../core/split-layout';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
 import { isSplitEditorMode, type SplitEditorMode } from '../core/editor-mode';
 import { createClassicTagPanel } from './classic-tag-panel';
+import { showHelperNotice } from '../ui/helper-notice';
 
 const objectLike = value => value !== null && (typeof value === 'object' || typeof value === 'function');
 const emptyIssues = Object.freeze([]);
@@ -60,6 +61,12 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     const error = new Error(reason);
     unsupported(error);
     throw error;
+  };
+  // The user's action raced a task, permission or segment change: it doesn't happen,
+  // the adapter keeps working, and the user is told plainly.
+  const refuse = (text: string) => {
+    showHelperNotice(text);
+    return null;
   };
   function revealJumpTarget(annotation) {
     if (!split) return true;
@@ -127,20 +134,23 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     React.useLayoutEffect(() => () => { owner.current = null; }, []);
     const owned = (write = true) => {
       const state = owner.current;
-      if (released || !state || !state.context.taskOwner.current || state.context.reviewActionId !== state.context.taskOwner.current.reviewActionId) return fail('Classic input no longer owns this task');
-      if (write && (state.readOnly || state.context.panelProps.readOnly || state.context.panelProps.assessment?.isAssessmentReadOnly)) return fail('This Classic transcript is read-only');
+      if (released || !state || !state.context.taskOwner.current || state.context.reviewActionId !== state.context.taskOwner.current.reviewActionId) return refuse('The task changed. Try again.');
+      if (write && (state.readOnly || state.context.panelProps.readOnly || state.context.panelProps.assessment?.isAssessmentReadOnly)) return refuse('This task is read-only.');
       const current = state.context.annotationById.get(turn.id);
-      if (!current || current.processedRecordingId !== state.turn.processedRecordingId) return fail('Classic annotation no longer belongs to this recording');
+      if (!current || current.processedRecordingId !== state.turn.processedRecordingId) return refuse('That segment changed. Try again.');
       return state;
     };
     const mutation = key => (...args) => {
       const state = owned();
+      if (!state) return;
       const fn = state.handlers[key];
       if (typeof fn !== 'function') return fail(`Classic requires the current ${key} handler`);
       return fn(...args);
     };
     const action = key => (...args) => {
-      const state = owned(), current = state.context.transcriptProps.renderActions(state.turn)?.props;
+      const state = owned();
+      if (!state) return;
+      const current = state.context.transcriptProps.renderActions(state.turn)?.props;
       if (typeof current?.[key] !== 'function') return fail(`Classic row action ${key} is not available for this segment`);
       return current[key](...args);
     };
@@ -166,7 +176,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     const rowProps = {
       annotation: turn, index, isActive: transcript.activeIds.has(turn.id), isPlaying: Boolean(panel.playingState[turn.processedRecordingId]),
       colors, tracks: panel.tracks,
-      regionRowRef, onSeek: (...args) => owned(false).handlers.onSeek(...args),
+      regionRowRef, onSeek: (...args) => owned(false)?.handlers.onSeek(...args),
       onLabelChange: mutation('onChangeText'), onTrackChange: mutation('onChangeSpeaker'), onTimeChange: mutation('onChangeTime'),
       onDelete: action('onDelete'), onMergeAbove: action('onMergeAbove'), onMergeBelow: action('onMergeBelow'),
       canMergeAbove: !readOnly && Boolean(actionProps?.canMergeAbove), canMergeBelow: !readOnly && Boolean(actionProps?.canMergeBelow),
@@ -177,7 +187,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       onToggleAssertion: mutation('onConfirmWarnings'), onAnswerSignalPrompt: mutation('onAnswerPrompt'),
       onJumpToAnnotation: id => {
         if (!revealJumpTarget(id)) return;
-        return owned(false).handlers.onJumpTo(id);
+        return owned(false)?.handlers.onJumpTo(id);
       },
       resolveJumpTarget: id => {
         const target = owner.current?.context.annotationById.get(id);
@@ -187,7 +197,8 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       },
       onApplyLintFix: (id, edits) => {
         const state = owned();
-        if (id !== state.turn.id || typeof state.turn.content !== 'string') return fail('Classic lint fix source changed');
+        if (!state) return;
+        if (id !== state.turn.id || typeof state.turn.content !== 'string') return refuse('That segment changed. Try again.');
         return mutation('onChangeText')(id, runtime.applyLintFix(state.turn.content, edits));
       },
       diffMode: Boolean(transcript.diffMap), annotationDiffMap: transcript.diffMap,
@@ -198,6 +209,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       reviewerColorMap: panel.reviewerColorMap, isTtsProject: panel.isTtsProject,
       ttsTranscriptWords: transcript.machineWords, onSeekToTime: time => {
         const state = owned(false);
+        if (!state) return;
         if (typeof state.handlers.onPlayFrom !== 'function') return fail('Classic TTS requires the current word playback handler');
         return state.handlers.onPlayFrom(state.turn, time);
       },

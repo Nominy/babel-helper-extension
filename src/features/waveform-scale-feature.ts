@@ -2,6 +2,7 @@
 import { themeRoot, applyComponent } from '@nominy/babel-extension-frontend';
 
 import { createMagnifierBridgeClient } from '../services/bridge-client-service';
+import { WAVEFORM_SCALE_SELECTOR, getWaveformScaleLane } from '../site/waveform-resolvers';
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
 import {
   loadWorkflowDefaults,
@@ -65,14 +66,13 @@ export function registerWaveformScaleService(helper: any) {
   function getWaveformScaleRows() {
     const snapshot = helper.getEditorSnapshot();
     const sliders = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="slider"][data-orientation="vertical"]')
+      document.querySelectorAll<HTMLElement>(WAVEFORM_SCALE_SELECTOR)
     );
 
     return sliders
       .map((slider, index) => {
-        const lane = slider.closest('div.flex.h-full') || slider.closest('div');
-        const heading = lane?.querySelector('h3');
-        const label = heading instanceof HTMLElement ? helper.normalizeText(heading) : '';
+        const { lane, heading } = getWaveformScaleLane(slider);
+        const label = heading ? helper.normalizeText(heading) : '';
         const key = label || 'lane-' + index;
         const tracks = (snapshot?.tracks || []).filter(track => track.label === label);
         return {
@@ -82,7 +82,7 @@ export function registerWaveformScaleService(helper: any) {
           reviewActionId: snapshot?.reviewActionId || '',
           label: label || 'Lane ' + (index + 1),
           slider,
-          lane: lane instanceof HTMLElement ? lane : slider.parentElement
+          lane
         };
       })
       .filter((row) => row.slider instanceof HTMLElement && row.lane instanceof HTMLElement);

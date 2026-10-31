@@ -129,7 +129,9 @@ export function subscribeNativePlayback(listener, onBindingsChanged = () => {}, 
         leases.delete(wave);
         queueSample('destroy');
       });
-      on('error', error => fail(error));
+      // A load/decode error is network or file data, not compatibility: Babel reports it itself,
+      // and the subscription keeps sampling this task's remaining players.
+      on('error', () => { loading.delete(wave); queueSample('error'); });
       // Native media rate changes do not seek or necessarily move the clock.
       const media = wave.getMediaElement?.();
       if (typeof media?.addEventListener !== 'function' || typeof media.removeEventListener !== 'function') {

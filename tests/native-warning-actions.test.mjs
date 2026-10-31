@@ -101,6 +101,8 @@ for (const change of ['task', 'root', 'route', 'readonly', 'pending', 'recording
     else h.notify();
     const failure = await result;
     assert.equal(failure.ok, false); assert.ok(failure.error); assert.equal(h.calls.length, 1);
+    assert.equal(failure.outcome, change === 'readonly' ? 'read-only' : 'changed',
+      'a race with the user’s request is an outcome, not a compatibility failure');
     assert.equal(h.listeners.size, 0); assert.equal(h.timers.size, 0);
   });
 }
@@ -108,21 +110,27 @@ for (const change of ['task', 'root', 'route', 'readonly', 'pending', 'recording
 test('accept-all rejects readonly, stale task and missing contracts before writes', async t => {
   const h = fixture(t);
   h.binding.readOnly = true;
-  assert.equal((await acceptAllNativeWarnings({ reviewActionId: 'task' })).ok, false);
+  assert.equal((await acceptAllNativeWarnings({ reviewActionId: 'task' })).outcome, 'read-only');
   h.binding.readOnly = false;
-  assert.equal((await acceptAllNativeWarnings({ reviewActionId: 'old-task' })).ok, false);
+  assert.equal((await acceptAllNativeWarnings({ reviewActionId: 'old-task' })).outcome, 'changed');
   h.binding.controller = null;
-  assert.equal((await acceptAllNativeWarnings({ reviewActionId: 'task' })).ok, false);
+  const missingCallback = await acceptAllNativeWarnings({ reviewActionId: 'task' });
+  assert.equal(missingCallback.ok, false);
+  assert.equal(missingCallback.outcome, undefined, 'a missing Babel callback is a compatibility failure');
   h.render(); h.binding.transcript.lintIssues = null;
-  assert.equal((await acceptAllNativeWarnings({ reviewActionId: 'task' })).ok, false);
+  const missingIssues = await acceptAllNativeWarnings({ reviewActionId: 'task' });
+  assert.equal(missingIssues.ok, false);
+  assert.equal(missingIssues.outcome, undefined);
   assert.equal(h.calls.length, 0);
 });
 
 test('accept-all rejects concurrent actions and stops on commit timeout without retry', async t => {
   const h = fixture(t);
   const result = acceptAllNativeWarnings({ reviewActionId: 'task' });
-  assert.equal((await acceptAllNativeWarnings({ reviewActionId: 'task' })).ok, false);
+  assert.equal((await acceptAllNativeWarnings({ reviewActionId: 'task' })).outcome, 'busy');
   h.timers.get(1)();
-  assert.match((await result).error, /timed out/);
+  const timedOut = await result;
+  assert.match(timedOut.error, /timed out/);
+  assert.equal(timedOut.outcome, undefined);
   assert.equal(h.calls.length, 1); assert.equal(h.listeners.size, 0);
 });

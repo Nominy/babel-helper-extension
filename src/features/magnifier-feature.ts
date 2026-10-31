@@ -2,6 +2,7 @@
 import { themeRoot, applyComponent } from '@nominy/babel-extension-frontend';
 
 import { createMagnifierBridgeClient } from '../services/bridge-client-service';
+import { isMagnifierScope } from '../site/waveform-resolvers';
 import type { FeatureModule } from '../core/types';
 
 export function registerMagnifierService(helper: any) {
@@ -79,27 +80,14 @@ export function registerMagnifierService(helper: any) {
     return null;
   }
 
-  function isWaveformScope(scope) {
-    if (!scope || typeof scope.querySelector !== "function") {
-      return false;
-    }
-
-    return Boolean(
-      scope.querySelector('[part="regions-container"]') &&
-      scope.querySelector('[part="hover"]') &&
-      scope.querySelector('[part="wrapper"]') &&
-      scope.querySelector('[part="scroll"]'),
-    );
-  }
-
   function getWaveformScopeFromNode(node) {
     let current = node instanceof HTMLElement ? node : null;
     while (current instanceof HTMLElement) {
-      if (current.shadowRoot && isWaveformScope(current.shadowRoot)) {
+      if (current.shadowRoot && isMagnifierScope(current.shadowRoot)) {
         return current.shadowRoot;
       }
 
-      if (isWaveformScope(current)) {
+      if (isMagnifierScope(current)) {
         return current;
       }
 
@@ -110,7 +98,7 @@ export function registerMagnifierService(helper: any) {
       node && typeof node.getRootNode === "function"
         ? node.getRootNode()
         : null;
-    if (root instanceof ShadowRoot && isWaveformScope(root)) {
+    if (root instanceof ShadowRoot && isMagnifierScope(root)) {
       return root;
     }
 
@@ -576,6 +564,8 @@ export function registerMagnifierService(helper: any) {
     if (helper.state.magnifierListenersBound) {
       return;
     }
+
+    void callBridge.inject();
 
     document.addEventListener("pointerdown", handlePointerDown, true);
     document.addEventListener("pointermove", handlePointerMove, true);

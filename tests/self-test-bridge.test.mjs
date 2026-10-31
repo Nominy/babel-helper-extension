@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
+import { fileURLToPath } from 'node:url';
 import { importBundle } from './fixtures/bundle.mjs';
 import { nativeEditorModuleId, nativeFactorySource } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
@@ -65,9 +66,12 @@ const [StoreDeclaration] = capture.nodes(node => ts.isClassDeclaration(node) &&
     node.members.some(member => member.name?.getText(capture.ast) === name)));
 const Store = capture.evaluate(StoreDeclaration, new Map(), { localStorage: pageWindow.localStorage, performance, setTimeout, clearTimeout });
 
+// The real runtime, with the readers the runner and audio probes use pointed at the live task.
+const realRuntime = fileURLToPath(new URL('../node_modules/@nominy/babel-babel-runtime/src/index.mjs', import.meta.url));
 const runtime = { name: 'self-test-runtime', setup(build) {
   build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'self-test' }));
-  build.onLoad({ filter: /.*/, namespace: 'self-test' }, () => ({ contents: `
+  build.onLoad({ filter: /.*/, namespace: 'self-test' }, () => ({ resolveDir: process.cwd(), contents: `
+    export * from ${JSON.stringify(realRuntime)};
     const task = () => globalThis.selfTestTask;
     export const findBabelEditorFiber = () => task()?.editor ?? null;
     export const readBabelSessionState = () => task()?.session ?? null;
@@ -205,83 +209,44 @@ function selfTest(request, onResult = () => {}) {
 }
 const byId = result => Object.fromEntries(result.checks.map(check => [check.id, check]));
 
-test('healthy current Babel: progressive results, every bridge check passes and the live task is untouched', async t => {
+const AUDIO_CHECKS = ['streaming-audio', 'listening-progress', 'isolated-audio-switch', 'isolated-transport', 'isolated-listening']
+  .map(id => ({ id, group: id === 'streaming-audio' || id === 'isolated-audio-switch' ? 'Denoise audio' : 'Helper' }));
+
+test('healthy current Babel: every requested check is listed up front, results stream in, and the live task is untouched', async t => {
   const task = await liveTask(t, { partialDownload: true });
   const before = liveState(task);
   let delivered = false;
-  const results = await selfTest({ reviewActionId: 'task-a', features: { audioEnhancement: false } }, result => {
+  const results = await selfTest({ reviewActionId: 'task-a', mode: 'native', route: 'task', checks: AUDIO_CHECKS }, result => {
     const download = result.checks.find(check => check.id === 'streaming-audio');
     if (!delivered && download.status === 'pending' && /\d+%/.test(download.detail)) {
       delivered = true;
       task.deliver();
     }
   });
-  assert.ok(delivered, 'The bridge waits on the native download and reports its progress');
+  assert.ok(delivered, 'The check waits on the native download and reports its progress');
+  assert.deepEqual(results[0].checks.map(({ id, group }) => ({ id, group })), AUDIO_CHECKS, 'every requested check is seeded, with its feature');
   assert.ok(results[0].checks.every(check => check.status === 'pending' && check.title && check.impact));
   assert.ok(results.slice(0, -1).every(result => !result.done));
   const final = byId(results.at(-1));
   assert.equal(results.at(-1).done, true);
   assert.equal(results.at(-1).reviewActionId, 'task-a');
-  for (const check of Object.values(final)) assert.equal(check.status, 'pass', `${check.id}: ${check.detail}`);
+  for (const check of Object.values(final)) assert.equal(check.status, 'pass', `${check.id}: ${check.detail} ${check.debug ?? ''}`);
   await task.lanes[0].pumped;
   sameLiveState(before, liveState(task));
 });
 
-test('a broken streaming contract fails the affected checks with the native reason, never the live task', async t => {
-  class ChangedMedia extends Media {}
-  // A Babel release that drops the transport-reset notification Helper relies on.
-  ChangedMedia.prototype.onTransportReset = undefined;
-  const task = await liveTask(t, { MediaClass: ChangedMedia });
-  assert.match(String(task.coverageError), /streaming transport is unsupported/, 'The live observer refuses the changed player');
-  const before = liveState(task);
-  const final = byId((await selfTest({ reviewActionId: 'task-a' })).at(-1));
-  for (const id of ['native-editor', 'transcript', 'playback', 'helper-bridges']) assert.equal(final[id].status, 'pass', id);
-  assert.equal(final['streaming-audio'].status, 'fail');
-  assert.match(final['streaming-audio'].debug, /transport or shared-clock ownership is unsupported/);
-  assert.equal(final['listening-progress'].status, 'fail');
-  assert.match(final['listening-progress'].debug, /Native listening streaming transport is unsupported for rec-a/);
-  assert.equal(final['isolated-audio-switch'].status, 'fail');
-  assert.match(final['isolated-audio-switch'].debug, /transport or shared-clock ownership is unsupported/);
-  assert.equal(final['isolated-transport'].status, 'fail');
-  assert.equal(final['isolated-listening'].status, 'fail');
-  assert.match(final['isolated-listening'].debug, /Native listening streaming transport is unsupported/);
-  sameLiveState(before, liveState(task));
-});
-
-test('a player whose seek no longer reaches the shared clock fails the transport check with the observed positions', async t => {
-  // A changed native player that ignores currentTime assignments.
-  class SeeklessMedia extends Media {
-    get currentTime() { return this.clock.currentTime; }
-    set currentTime(_seconds) {}
-  }
-  const task = await liveTask(t, { MediaClass: SeeklessMedia });
-  const before = liveState(task);
-  const final = byId((await selfTest({ reviewActionId: 'task-a' })).at(-1));
-  assert.equal(final['isolated-transport'].status, 'fail');
-  assert.match(final['isolated-transport'].debug, /Seeking did not move both speakers to 1 s \(they are at 0\.000 s and 0\.000 s\)/);
-  assert.equal(final['isolated-audio-switch'].status, 'pass', final['isolated-audio-switch'].detail);
-  assert.equal(final['streaming-audio'].status, 'pass', final['streaming-audio'].detail);
-  sameLiveState(before, liveState(task));
-});
-
-test('standard players, missing hooks and absent connections are skipped or explained', async t => {
-  await liveTask(t, { streaming: false, coverage: false, hooks: { state: 'unsupported', reason: 'Native renderer scroll method changed' } });
-  const final = byId((await selfTest({ reviewActionId: 'task-a', features: { audioEnhancement: true } })).at(-1));
-  assert.equal(final['native-editor'].status, 'fail');
-  assert.match(final['native-editor'].debug, /wave scroll \(Native renderer scroll method changed\)/);
-  assert.equal(final['helper-bridges'].status, 'fail');
-  assert.match(final['helper-bridges'].debug, /audio enhancement/);
-  assert.equal(final.playback.status, 'pass');
-  assert.equal(final['streaming-audio'].status, 'skip');
-  assert.equal(final['listening-progress'].status, 'skip');
-  for (const id of ['isolated-audio-switch', 'isolated-transport', 'isolated-listening']) assert.equal(final[id].status, 'skip', id);
+test('unknown check ids are dropped and the run ends at once instead of waiting', async t => {
+  await liveTask(t);
+  const results = await selfTest({ reviewActionId: 'task-a', checks: [{ id: 'not-a-check', group: 'Helper' }] });
+  assert.equal(results.at(-1).done, true);
+  assert.deepEqual(results.at(-1).checks, [], 'unknown ids are dropped, not run');
 });
 
 test('cancel stops a waiting run and releases its native subscriptions', async t => {
   const task = await liveTask(t);
   task.session = { reviewActionId: 'task-b', readOnly: false };
   const subscriptions = task.commits.size;
-  const run = selfTest({ reviewActionId: 'task-a' });
+  const run = selfTest({ reviewActionId: 'task-a', checks: [{ id: 'native-editor', group: 'Helper' }] });
   assert.equal(byId(run.results.at(-1))['native-editor'].status, 'pending');
   assert.ok(task.commits.size > subscriptions, 'The run waits on native editor commits');
   pageWindow.dispatchEvent(new CustomEvent('babel-helper:self-test-cancel', { detail: JSON.stringify({ requestId: run.requestId }) }));

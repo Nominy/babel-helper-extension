@@ -7,7 +7,8 @@ import { readNativeStreamingSource } from './native-streaming-source';
  * private instances of the page's live Babel classes. The live task's players,
  * clock, PCM, listening store, storage and React state are only read for their
  * constructors; every instance here uses a silent virtual AudioContext that
- * produces no output and needs no user gesture.
+ * produces no output and needs no user gesture. Scenarios take the startup
+ * check's probe context and run one at a time, even when their checks run together.
  */
 const SAMPLE_RATE = 8000;
 const DURATION = 3;
@@ -19,7 +20,7 @@ const STORAGE_PREFIX = 'tx-listen-coverage:';
 
 /** `message` is shown to the user; `debug` goes only to copied diagnostics. */
 export class SelfTestFailure extends Error {
-  constructor(message, debug = undefined) {
+  constructor(message: string, debug?: string) {
     super(message);
     this.debug = debug;
   }
@@ -80,12 +81,13 @@ function virtualContext() {
   return context;
 }
 
-function createScenario(classes, documentRef, run, label) {
+function createScenario(classes, probe, label) {
+  const documentRef = probe.documentRef;
   const context = virtualContext();
   const clock = new classes.Clock(context);
   const lanes = [];
-  const scenario = { context, clock, lanes, wall: 0, id: `babel-helper-self-test:${run.requestId}:${label}` };
-  scenario.checkpoint = () => { if (run.cancelled) throw new SelfTestCancelled('Self-test cancelled'); };
+  const scenario = { context, clock, lanes, wall: 0, id: `babel-helper-self-test:${probe.reviewActionId}:${label}:${++scenarios}` };
+  scenario.checkpoint = () => { if (probe.cancelled) throw new SelfTestCancelled('Self-test cancelled'); };
   scenario.addLane = async (value, handoff = true) => {
     const index = lanes.length;
     const samples = new Float32Array(FRAMES).fill(value);
@@ -146,12 +148,25 @@ function createScenario(classes, documentRef, run, label) {
   return scenario;
 }
 
-/** Runs one scenario on fresh private instances; resolves `{ status, detail }`, rejects only on cancellation. */
-async function within(classes, documentRef, run, label, body) {
+let scenarios = 0;
+let queue = Promise.resolve();
+
+/**
+ * Runs one scenario on fresh private instances after any running one; resolves
+ * `{ status, detail, debug? }`, rejects only on cancellation.
+ */
+function within(classes, probe, label, body) {
+  const result = queue.then(() => runScenario(classes, probe, label, body));
+  queue = result.then(() => {}, () => {});
+  return result;
+}
+
+async function runScenario(classes, probe, label, body) {
+  if (probe.cancelled) throw new SelfTestCancelled('Self-test cancelled');
   const failed = error => ({ status: 'fail', detail: 'The test didn’t pass.',
     debug: error instanceof SelfTestFailure ? [error.message, error.debug].filter(Boolean).join(' ') : errorText(error) });
   let scenario;
-  try { scenario = createScenario(classes, documentRef, run, label); }
+  try { scenario = createScenario(classes, probe, label); }
   catch (error) { return failed(new SelfTestFailure(`Babel's streaming player could not be built for the test: ${errorText(error)}`)); }
   let detail;
   try { detail = await body(scenario); }
@@ -186,8 +201,8 @@ function stillOwned(lane, clock) {
 }
 
 /** Helper's enhancement switch: prepare, commit and roll back PCM without releasing the native stream. */
-export function runIsolatedAudioSwitch(classes, documentRef, run) {
-  return within(classes, documentRef, run, 'audio-switch', async scenario => {
+export function runIsolatedAudioSwitch(classes, probe) {
+  return within(classes, probe, 'audio-switch', async scenario => {
     const lane = await step('Babel\'s streaming player rejected a test recording', () => scenario.addLane(ORIGINAL));
     const source = await step('Helper cannot read Babel\'s streaming audio', () => readNativeStreamingSource(lane.wave));
     expect(source, 'Helper no longer recognizes Babel\'s streaming player, so it cannot switch to enhanced audio.');
@@ -220,8 +235,8 @@ export function runIsolatedAudioSwitch(classes, documentRef, run) {
 }
 
 /** Both speakers share one native clock: Helper's pitch-preserving speed, seek and play/pause stay paired. */
-export function runIsolatedTransport(classes, documentRef, run) {
-  return within(classes, documentRef, run, 'transport', async scenario => {
+export function runIsolatedTransport(classes, probe) {
+  return within(classes, probe, 'transport', async scenario => {
     const [first, second] = await step('Babel\'s streaming player rejected the test recordings', async () =>
       [await scenario.addLane(ORIGINAL), await scenario.addLane(SECOND_LANE)]);
     const sources = await step('Helper cannot read Babel\'s streaming audio',
@@ -260,8 +275,8 @@ export function runIsolatedTransport(classes, documentRef, run) {
 }
 
 /** Helper's listening observer on a private native store, following Babel's streaming handoff. */
-export function runIsolatedListening(classes, Store, documentRef, run) {
-  return within(classes, documentRef, run, 'listening', async scenario => {
+export function runIsolatedListening(classes, Store, probe) {
+  return within(classes, probe, 'listening', async scenario => {
     const [first, second] = await step('Babel\'s streaming player rejected the test recordings', async () =>
       [await scenario.addLane(ORIGINAL, false), await scenario.addLane(SECOND_LANE, false)]);
     const storage = new Map();

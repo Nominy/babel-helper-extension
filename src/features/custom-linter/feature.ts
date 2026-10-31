@@ -4,11 +4,11 @@ import { normalizeHighlightedWords } from '../../core/highlighted-words';
 import { BABEL_MOD_CONTROLLER_EVENT, isControllerTransition } from '../../mod-platform/protocol';
 import type { EditorHooks } from '../../core/editor-hooks';
 import type { EditorInputState } from '../editor-input';
+import { LINTER_BRIDGE_LOAD_FAILURE_ATTRIBUTE, LINTER_BRIDGE_SCRIPT_ATTRIBUTE } from './bridge-status';
 
 const BRIDGE_SCRIPT_PATH = 'dist/content/linter-bridge.js';
 const TOGGLE_EVENT = 'babel-helper-linter-bridge-toggle';
 const CONFIG_EVENT = 'babel-helper-linter-bridge-config';
-const BRIDGE_SCRIPT_ATTR = 'data-babel-helper-linter-bridge';
 const AUTOFIX_REQUEST_EVENT = 'babel-helper-linter-autofix';
 const AUTOFIX_RESPONSE_EVENT = 'babel-helper-linter-autofix-response';
 const AUTOFIX_TIMEOUT_MS = 2000;
@@ -54,18 +54,25 @@ export function registerCustomLinterSettingsForwarding(
   return () => window.removeEventListener(BABEL_MOD_CONTROLLER_EVENT, onControllerTransition);
 }
 
+/** Records why linter-bridge.js could not load, for the startup compatibility check. */
+function recordBridgeLoad(failure: string | null): void {
+  if (failure) document.documentElement?.setAttribute(LINTER_BRIDGE_LOAD_FAILURE_ATTRIBUTE, failure);
+  else document.documentElement?.removeAttribute(LINTER_BRIDGE_LOAD_FAILURE_ATTRIBUTE);
+}
+
 function injectBridge(): Promise<boolean> {
   if (bridgeLoadPromise) {
     return bridgeLoadPromise;
   }
 
-  const existingScript = document.querySelector(`script[${BRIDGE_SCRIPT_ATTR}="true"]`);
+  const existingScript = document.querySelector(`script[${LINTER_BRIDGE_SCRIPT_ATTRIBUTE}="true"]`);
   if (bridgeLoaded && existingScript) {
     return Promise.resolve(true);
   }
 
   const chromeApi = (globalThis as { chrome?: any }).chrome;
   if (!chromeApi || !chromeApi.runtime || typeof chromeApi.runtime.getURL !== 'function') {
+    recordBridgeLoad('The extension runtime is unavailable (chrome.runtime.getURL).');
     return Promise.resolve(false);
   }
 
@@ -76,30 +83,34 @@ function injectBridge(): Promise<boolean> {
 
   bridgeLoadPromise = new Promise((resolve) => {
     const script = document.createElement('script');
-    script.setAttribute(BRIDGE_SCRIPT_ATTR, 'true');
-    try {
-      script.src = chromeApi.runtime.getURL(BRIDGE_SCRIPT_PATH);
-    } catch (_error) {
+    const failed = (reason: string) => {
       script.remove();
       bridgeLoadPromise = null;
       bridgeLoaded = false;
+      recordBridgeLoad(reason);
       resolve(false);
+    };
+    script.setAttribute(LINTER_BRIDGE_SCRIPT_ATTRIBUTE, 'true');
+    try {
+      script.src = chromeApi.runtime.getURL(BRIDGE_SCRIPT_PATH);
+    } catch (error) {
+      failed(`chrome.runtime.getURL threw: ${String(error)}`);
       return;
     }
     script.async = false;
     script.onload = () => {
       bridgeLoaded = true;
       bridgeLoadPromise = null;
+      recordBridgeLoad(null);
       resolve(true);
     };
-    script.onerror = () => {
-      script.remove();
-      bridgeLoadPromise = null;
-      bridgeLoaded = false;
-      resolve(false);
-    };
+    script.onerror = () => failed('linter-bridge.js failed to load (blocked by the page or missing from the extension).');
 
-    root.appendChild(script);
+    try {
+      root.appendChild(script);
+    } catch (error) {
+      failed(`linter-bridge.js could not be added to the page: ${String(error)}`);
+    }
   });
   return bridgeLoadPromise;
 }

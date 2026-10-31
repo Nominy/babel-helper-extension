@@ -2,7 +2,7 @@
 import { registerBabelClassicInput, readBabelClassicInput, flushBabelClassicInputs,
   readBabelTranscriptBindings } from '@nominy/babel-babel-runtime';
 import { classicTextRects, classicOffsetAtPoint, releaseClassicInputGeometry } from './classic-input-geometry';
-import { showNativeAutomationFailure } from '../ui/native-automation-failure';
+import { showHelperNotice } from '../ui/helper-notice';
 
 export const CLASSIC_ROW_SELECTOR = '[data-babel-classic-row="true"][data-annotation-id]';
 export const CLASSIC_INPUT_SELECTOR = 'textarea[data-babel-classic-input="true"]';
@@ -385,9 +385,9 @@ export function createClassicControls(React, useContext) {
     if (!undo && !(event.type === 'pointerdown' && !target?.closest(`${CLASSIC_INPUT_SELECTOR}, [data-slate-editor="true"]`)) &&
         !(event.type === 'click' && target?.closest('button, [role="menuitem"]')) && key !== 's') return;
     if (!flushBabelClassicInputs()) {
+      // A pending composition or a row mid-update: the action waits, the text stays.
       event.preventDefault(); event.stopImmediatePropagation();
-      showNativeAutomationFailure('Classic native input', 'Classic input could not flush before an action.',
-        { title: 'Finish typing first.', advice: 'Your text is kept.' });
+      showHelperNotice('Finish typing first. Your text is kept.');
       return;
     }
     if (undo) {

@@ -2,11 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
-const bundle = await build({ entryPoints: ['src/site/playback.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
+const bundle = await build({ entryPoints: ['src/site/playback.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent',
+  plugins: [{ name: 'record-playback-reports', setup(build) {
+    build.onResolve({ filter: /ui\/(native-automation-failure|helper-notice)$/ }, args => ({ path: args.path, namespace: 'reports' }));
+    build.onLoad({ filter: /.*/, namespace: 'reports' }, args => ({ contents: args.path.endsWith('helper-notice')
+      ? 'export function showHelperNotice(text) { globalThis.playbackReports.push({ notice: text }); }'
+      : 'export function reportCompatibilityFailure(feature, reason) { globalThis.playbackReports.push({ feature, reason }); }' }));
+  } }] });
 const { createPlaybackSiteApi } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
 
 function harness(t) {
-  const saved = new Map(['window', 'document', 'CustomEvent', 'HTMLElement'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const saved = new Map(['window', 'document', 'CustomEvent', 'HTMLElement', 'playbackReports'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   const window = new EventTarget();
   let taskId = 'task-one';
   Object.assign(window, { __babelHelperPlaybackBridge: {}, location: new URL('https://babel.test/transcription/task'), setTimeout, clearTimeout });
@@ -30,7 +36,7 @@ function harness(t) {
     }));
   });
   Object.assign(globalThis, {
-    window, document, HTMLElement: Root,
+    window, document, HTMLElement: Root, playbackReports: [],
     CustomEvent: class extends Event { constructor(type, options) { super(type); this.detail = options.detail; } }
   });
   t.after(() => {
@@ -142,19 +148,59 @@ test('native subscriptions reject hidden, stale source, task, lifecycle and subs
   assert.equal(h.requests.filter(request => request.operation === 'state').length, 0);
 });
 
-test('subscription setup failure is visible and terminal without poll fallback', async t => {
+test('subscription setup failure is reported as a compatibility failure and is terminal without poll fallback', async t => {
   const h = harness(t);
   const received = [];
-  const failures = [];
-  h.helper.reportPlaybackFailure = failure => failures.push(failure);
   h.helper.subscribePlayback(sample => received.push(sample));
   await flush();
   h.respond(0, { ok: false, reason: 'native-playback-subscription-failed', message: 'unsupported FiberRoot' });
   await flush();
-  assert.equal(failures.length, 1);
+  assert.deepEqual(globalThis.playbackReports, [{ feature: 'Playback', reason: 'unsupported FiberRoot' }]);
   assert.equal(received[0].fatal, true);
   assert.equal(received[0].paused, null);
   assert.deepEqual(h.requests.map(request => request.operation), ['subscribe', 'unsubscribe']);
+});
+
+test('an unanswered subscription request keeps listening for its samples instead of failing', async t => {
+  const h = harness(t);
+  const received = [];
+  h.helper.subscribePlayback(sample => received.push(sample));
+  await flush();
+  h.respond(0, null);
+  await flush();
+  assert.deepEqual(globalThis.playbackReports, []);
+  assert.deepEqual(h.requests.map(request => request.operation), ['subscribe']);
+  window.dispatchEvent(new CustomEvent('babel-helper-playback-sample', {
+    detail: { ...h.requests[0].payload, sample: { ok: true, paused: false, currentTime: 3, reviewActionId: 'task-one',
+      sourceRevision: 1, recordingTracks: [{ id: 'recording-one', label: 'Speaker 1' }] } }
+  }));
+  assert.equal(received.at(-1).currentTime, 3, 'MAIN subscribed on receipt; its samples still arrive');
+});
+
+test('a play/pause that raced the task or timed out is told plainly, never reported as a failure', async t => {
+  const h = harness(t);
+  for (const [reason, notice] of [
+    ['stale-task', 'The task changed. Try again.'],
+    ['native-playback-timeout', 'Playback didn’t respond. Try again.'],
+    ['playback-loading', 'Audio is still loading. Try again in a moment.']
+  ]) {
+    const result = h.helper.setPlaybackPaused(true);
+    await flush();
+    h.respond(h.requests.length - 1, { ok: false, reason, paused: null });
+    assert.equal((await result).ok, false);
+    assert.deepEqual(globalThis.playbackReports.at(-1), { notice });
+  }
+  const unanswered = h.helper.setPlaybackPaused(false);
+  await flush();
+  h.respond(h.requests.length - 1, null);
+  assert.equal((await unanswered).reason, 'playback-unavailable');
+  assert.deepEqual(globalThis.playbackReports.at(-1), { notice: 'Playback didn’t respond. Try again.' });
+  const broken = h.helper.setPlaybackPaused(true);
+  await flush();
+  h.respond(h.requests.length - 1, { ok: false, reason: 'native-playback-subscription-failed', message: 'wave.on returned no disposer' });
+  await broken;
+  assert.deepEqual(globalThis.playbackReports.at(-1), { feature: 'Playback', reason: 'wave.on returned no disposer' });
+  assert.equal(globalThis.playbackReports.filter(entry => entry.feature).length, 1);
 });
 
 test('disposing a pending subscription releases it even after its late setup response', async t => {

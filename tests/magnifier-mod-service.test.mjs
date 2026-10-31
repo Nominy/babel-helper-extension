@@ -874,11 +874,11 @@ test('magnifier keeps visible overlay nodes during drag and discards stale async
   };
   let pendingUpdate = null;
   let lensSequence = 0;
-  const bridge = async operation => {
+  const bridge = Object.assign(async operation => {
     if (operation === 'ensure') return { ok: true, id: `lens-${++lensSequence}` };
     if (operation === 'update') return pendingUpdate || result;
     return { ok: true };
-  };
+  }, { inject: async () => true });
   const helper = { state: {}, config: { hotkeysHelpRows: [] } };
   t.after(() => helper.unbindMagnifier?.());
   for (const [name, value] of Object.entries({

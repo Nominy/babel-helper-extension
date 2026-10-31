@@ -83,11 +83,11 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
         trackLabel: typeof resolvedLane.trackLabel === 'string' ? resolvedLane.trackLabel : ''
       };
       const key = target.trackId || target.speakerKey || candidate.hostMarker;
+      // `ok` already requires the MAIN bridge to see the lane as visible (resolveVisibleLaneTargets).
       if (
         !target.trackId ||
         !resolvedOk ||
         !resolvedHasWave ||
-        !api.site.isAutoInsertLaneSemanticallyVisible(target) ||
         seen.has(key)
       ) {
         continue;
