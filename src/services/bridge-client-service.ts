@@ -20,11 +20,11 @@ const MAGNIFIER_REQUEST_EVENT = 'babel-helper-magnifier-request';
 const MAGNIFIER_RESPONSE_EVENT = 'babel-helper-magnifier-response';
 const MAGNIFIER_TIMEOUT_MS = 700;
 
-type MagnifierBridgeResponse = { id?: unknown; result?: unknown; progress?: unknown };
+type MagnifierBridgeResponse = { id?: unknown; result?: unknown };
 
 /**
  * Isolated-world client of the MAIN magnifier bridge. A request may extend the
- * default deadline with `payload.timeoutMs`; progress responses go to `onProgress`.
+ * default deadline with `payload.timeoutMs`.
  */
 export function createMagnifierBridgeClient(requestPrefix: string) {
   const magnifierLoader = createBridgeScriptLoader(
@@ -33,11 +33,7 @@ export function createMagnifierBridgeClient(requestPrefix: string) {
   );
   let bridgeRequestId = 0;
 
-  async function callBridge(
-    operation: string,
-    payload?: unknown,
-    options?: { onProgress?: (progress: unknown) => void }
-  ): Promise<unknown> {
+  async function callBridge(operation: string, payload?: unknown): Promise<unknown> {
     const ready = await magnifierLoader.load();
     if (!ready) {
       return null;
@@ -58,10 +54,6 @@ export function createMagnifierBridgeClient(requestPrefix: string) {
     const handleResponse = (event: Event) => {
       const detail = (event as CustomEvent<MagnifierBridgeResponse>).detail || {};
       if (detail.id !== id) {
-        return;
-      }
-      if (detail.progress) {
-        options?.onProgress?.(detail.progress);
         return;
       }
       finish(detail.result);

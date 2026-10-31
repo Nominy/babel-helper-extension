@@ -90,10 +90,7 @@ const operationMethods = new Map([
   ['find-segment-silence-runs', 'findSegmentSilenceRuns'],
   ['find-nearest-speech-island', 'findNearestSpeechIsland'],
   ['resolve-visible-lane-targets', 'resolveVisibleLaneTargets'],
-  ['prepare-auto-segment-text-redistribution', 'prepareAutoSegmentTextRedistributionSession'],
   ['auto-segment-redistribute-text', 'redistributeAutoSegmentText'],
-  ['transcribe-segment-audio', 'transcribeSegmentAudio'],
-  ['destroy-auto-segment-text-redistribution-session', 'destroyAutoSegmentTextRedistributionSession'],
   ['trim-segment-audio-for-speaker', 'findTrimTargetsForSpeaker'],
   ['extend-segment-audio-to-silence', 'findExtendTargets'],
   ['extend-segment-audio-to-silence-for-speaker', 'findExtendTargetsForSpeaker'],
@@ -102,7 +99,6 @@ const operationMethods = new Map([
   ['waveform-scale-unlock-disable', 'disableWaveformScaleUnlock'],
   ['waveform-scale-set', 'setWaveformScaleByTrackId'],
   ['loop-stop', 'stopLoop'],
-  ['seek-source', 'seekSource'],
   ['navigate-source', 'navigateSource'],
   ['minimap-data', 'getMinimapData']
 ]);
@@ -118,7 +114,7 @@ async function loadBridge() {
   }, { fresh: true });
 }
 
-test('page.magnifier keeps every legacy operation late-bound, preserves progress, and disposes ownership', async () => {
+test('page.magnifier keeps every legacy operation late-bound and disposes ownership', async () => {
   const services = new TestServiceRegistry();
   const pageWindow = new EventTarget();
   const pageDocument = new EventTarget();
@@ -147,12 +143,6 @@ test('page.magnifier keeps every legacy operation late-bound, preserves progress
     {},
     {
       get(_target, method) {
-        if (method === 'transcribeSegmentAudio') {
-          return async (_payload, onProgress) => {
-            onProgress({ phase: 'streaming', completed: 2, total: 3 });
-            return { ok: true, method };
-          };
-        }
         return (...args) => ({ ok: true, method, args });
       }
     }
@@ -199,14 +189,6 @@ test('page.magnifier keeps every legacy operation late-bound, preserves progress
       assert.deepEqual(finalResponse.result.args, ['lens-a', 'region-a', 'right', 180, 80, 3]);
     }
   }
-
-  const transcriptionResponses = responses.filter((entry) => entry.id === 'request-11');
-  assert.deepEqual(transcriptionResponses[0].progress, {
-    phase: 'streaming',
-    completed: 2,
-    total: 3
-  });
-  assert.equal(transcriptionResponses[1].result.method, 'transcribeSegmentAudio');
 
   decorator.dispose();
   const undecorated = pageWindow.__babelHelperMagnifierBridge.findTrimTargetsForSpeaker('speaker-a');
