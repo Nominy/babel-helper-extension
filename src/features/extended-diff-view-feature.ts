@@ -91,7 +91,6 @@ type TimestampAnchor = {
 
 type LoadedDiff = {
   url: string;
-  source: 'native' | 'generated';
   referenceReviewActionId: string;
   currentReviewActionId: string;
   selectedCompareActionId: string;
@@ -130,7 +129,6 @@ type ExtendedDiffState = {
   disposed: boolean;
   loading: boolean;
   lastLoadError: string;
-  loadedUrls: Set<string>;
   activeNativeUrl: string | null;
   appliedRecoveredDiffActionId: string;
   pendingRecoveredDiffActionId: string;
@@ -449,7 +447,7 @@ function payloadMentionsPageAction(payload: DiffPayload): boolean {
   );
 }
 
-function buildLoadedDiff(url: string, payload: DiffPayload, source: LoadedDiff['source']): LoadedDiff {
+function buildLoadedDiff(url: string, payload: DiffPayload): LoadedDiff {
   const textPatches: TextPatch[] = [];
   const overlays: OverlayItem[] = [];
   const timestampAnchors: TimestampAnchor[] = [];
@@ -582,7 +580,6 @@ function buildLoadedDiff(url: string, payload: DiffPayload, source: LoadedDiff['
 
   return {
     url,
-    source,
     referenceReviewActionId: asString(payload.referenceReviewActionId),
     currentReviewActionId: asString(payload.currentReviewActionId),
     selectedCompareActionId: anchorSide === 'current' ? referenceReviewActionId : currentReviewActionId,
@@ -733,7 +730,6 @@ function reconcileRecoveredEditorTextDiffState(state: ExtendedDiffState) {
         compareLevel: recoveredDiff.compareLevel,
         referenceReviewActionId: recoveredDiff.referenceReviewActionId,
         currentReviewActionId: recoveredDiff.currentReviewActionId,
-        source: recoveredDiff.source,
         textMode: state.overlayMode
       }).then((result: any) => {
         if (state.disposed || state.failed || state.routeKey !== getRouteKey() || state.pendingRecoveredDiffSignature !== textDiffSignature) return;
@@ -989,7 +985,6 @@ function renderDiffAugmentations(state: ExtendedDiffState) {
     textMode: state.overlayMode,
     visibleCompareLevel: getVisibleCompareLevel(),
     activeNativeUrl: state.activeNativeUrl,
-    loadedUrlCount: state.loadedUrls.size,
     diffCount: state.diffs.length,
     renderableCount: getRenderableDiffs(state).length,
     lanes: getWaveformLanes().map((lane) => ({
@@ -998,7 +993,6 @@ function renderDiffAugmentations(state: ExtendedDiffState) {
       pxPerSecond: Math.round(lane.pxPerSecond * 100) / 100
     })),
     diffs: state.diffs.map((diff) => ({
-      source: diff.source,
       referenceLevel: diff.referenceLevel,
       currentLevel: diff.currentLevel,
       pageLevel: diff.pageLevel,
@@ -1064,15 +1058,13 @@ async function loadAvailableDiffs(state: ExtendedDiffState) {
     const nativeUrl = buildDiffUrl(asString(payload.referenceReviewActionId), asString(payload.currentReviewActionId));
     const signature = JSON.stringify(payload);
     state.activeNativeUrl = nativeUrl;
-    state.loadedUrls.add(nativeUrl);
     if (signature !== state.nativeDiffSignature) {
       state.nativeDiffSignature = signature;
       state.diffs = state.diffs.filter((diff) => diff.url !== nativeUrl);
-      state.diffs.push(buildLoadedDiff(nativeUrl, payload, 'native'));
+      state.diffs.push(buildLoadedDiff(nativeUrl, payload));
     }
     state.lifecycle = 'mounted';
     renderDiffAugmentations(state);
-    preloadNativeComparisons(state, native.availableReviewActions, native.selectedCompareActionId);
   } catch (error) {
     if (!state.disposed && generation === state.loadGeneration) stopDiffAutomation(state, error);
   } finally {
@@ -1083,70 +1075,6 @@ async function loadAvailableDiffs(state: ExtendedDiffState) {
         scheduleObservedTick(state);
       }
     }
-  }
-}
-
-function preloadNativeComparisons(state: ExtendedDiffState, availableActions: unknown, selectedActionId: string) {
-  const pageActionId = getCurrentReviewActionId();
-  const pageLevel = getRenderableDiffs(state)[0]?.pageLevel;
-  const generation = state.loadGeneration;
-  for (const candidate of asArray(availableActions)) {
-    const action = asRecord(candidate);
-    const actionId = asString(action?.id);
-    if (!actionId || actionId === pageActionId || actionId === selectedActionId) continue;
-    const level = asNumber(action?.level);
-    const url = pageLevel != null && level != null && level < pageLevel
-      ? buildDiffUrl(actionId, pageActionId) : buildDiffUrl(pageActionId, actionId);
-    if (state.loadedUrls.has(url)) continue;
-    state.loadedUrls.add(url);
-    // Preserve all same-task comparisons, but never infer their ownership from old resource entries.
-    void (async () => {
-      try {
-        let response: Response;
-        try {
-          response = await fetch(url, { credentials: 'include' });
-        } catch (error) {
-          // Network: this extra comparison is skipped for this page; Babel loads it itself when selected.
-          console.warn('[Babel Helper] Extended diff comparison not loaded:', error);
-          return;
-        }
-        if (!response.ok) {
-          console.warn('[Babel Helper] Extended diff comparison not loaded: HTTP', response.status);
-          return;
-        }
-        const text = await response.text();
-        if (state.disposed || state.failed || generation !== state.loadGeneration) return;
-        const payloads: DiffPayload[] = [];
-        const collect = (source: unknown) => {
-          for (const item of Array.isArray(source) ? source : [source]) {
-            const json = asRecord(asRecord(asRecord(asRecord(item)?.result)?.data)?.json);
-            if (json && payloadMentionsPageAction(json) &&
-                [json.referenceReviewActionId, json.currentReviewActionId].includes(actionId)) payloads.push(json);
-          }
-        };
-        // An extra comparison Babel itself loads when it is selected: an unreadable answer only
-        // leaves it out of the overlays, like a network failure.
-        try {
-          collect(JSON.parse(text));
-        } catch {
-          try {
-            for (const line of text.split(/\r?\n/).filter((part) => part.trim())) collect(JSON.parse(line));
-          } catch (error) {
-            console.warn('[Babel Helper] Extended diff comparison not readable:', error);
-            return;
-          }
-        }
-        if (!payloads.length) {
-          console.warn('[Babel Helper] Extended diff comparison response has no diff for this task.');
-          return;
-        }
-        if (!state.diffs.some((diff) => diff.url === url && diff.source === 'native')) {
-          state.diffs.push(...payloads.map((payload) => buildLoadedDiff(url, payload, 'generated')));
-        }
-      } catch (error) {
-        if (!state.disposed && generation === state.loadGeneration) stopDiffAutomation(state, error);
-      }
-    })();
   }
 }
 
@@ -1170,7 +1098,6 @@ function resetForRoute(state: ExtendedDiffState) {
   state.nativeGeneration = null;
   state.nativeEditorGeneration = null;
   state.refreshPending = false;
-  state.loadedUrls.clear();
   state.activeNativeUrl = null;
   state.lastLoadError = '';
   state.diffs = [];
@@ -1280,7 +1207,6 @@ export function registerExtendedDiffViewService(helper: any) {
     disposed: false,
     loading: false,
     lastLoadError: '',
-    loadedUrls: new Set<string>(),
     activeNativeUrl: null,
     appliedRecoveredDiffActionId: '',
     pendingRecoveredDiffActionId: '',

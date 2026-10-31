@@ -50,7 +50,7 @@ function payload(task = 'task', comparison = 'comparison', text = 'new words') {
     }] }] };
 }
 
-function harness({ status = 'ready', observeFailure = false, read, fetch: fetchOverride } = {}) {
+function harness({ status = 'ready', observeFailure = false, read } = {}) {
   const root = new Element('html'), body = new Element('body'), toggle = new Element('button');
   root.appendChild(body); body.appendChild(toggle); toggle.id = 'diff-mode';
   toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-checked', 'true');
@@ -91,7 +91,7 @@ function harness({ status = 'ready', observeFailure = false, read, fetch: fetchO
   };
   const context = { window, document, console, URL, URLSearchParams, queueMicrotask, MutationObserver, PerformanceObserver, CustomEvent,
     Element, HTMLElement: Element, HTMLDivElement: Element, ShadowRoot: class {},
-    fetch: async url => { fetches.push(url); if (!fetchOverride) throw new Error('Unexpected network request'); return fetchOverride(url); }
+    fetch: async url => { fetches.push(url); throw new Error('Unexpected network request'); }
   };
   vm.runInNewContext(bundled.outputFiles[0].text, context);
   context.diffFeature.registerExtendedDiffViewService(helper);
@@ -139,22 +139,17 @@ test('native pending data waits for notifications, cached arrival and turn chang
   assert.equal(h.reads, disposedReads);
 });
 
-test('same-task Compare levels remain available and historical resource URLs never choose another task', async () => {
-  const h = harness({ fetch: async url => {
-    const input = JSON.parse(new URL(url).searchParams.get('input'))[0].json;
-    return new Response(JSON.stringify([{ result: { data: { json: payload(input.currentReviewActionId, input.referenceReviewActionId) } } }]));
-  } });
+test('other Compare levels are left to Babel and historical resource URLs never choose another task', async () => {
+  const h = harness();
   h.native.availableReviewActions.push({ id: 'older', level: 0 });
   h.event();
   await h.settle();
-  assert.equal(h.fetches.length, 1);
-  assert.match(decodeURIComponent(h.fetches[0]), /older/);
   h.native.payload = payload('task', 'older'); h.native.selectedCompareActionId = 'older';
   h.event(); await h.settle();
   assert.equal(h.calls.at(-1).selectedCompareActionId, 'older');
   h.performanceObservers[0].emit('https://babel.test/api/trpc/transcriptions.getTranscriptionDiff?input=old-unrelated-task');
   await h.settle();
-  assert.equal(h.fetches.length, 1, 'same-task preloads are deduplicated and resource names do not supply ownership');
+  assert.equal(h.fetches.length, 0, 'Babel loads a selected comparison itself; resource names do not supply ownership');
   h.window.location = new URL('https://babel.test/transcription/next?reviewActionId=next');
   h.native = { ...h.native, generation: 2, routeKey: '/transcription/next?reviewActionId=next', reviewActionId: 'next',
     selectedCompareActionId: 'comparison', availableReviewActions: [{ id: 'comparison', level: 1 }], payload: payload('next') };
@@ -186,23 +181,20 @@ test('unsupported native readiness and observer failures stop automation and are
   }
 });
 
-test('a slow bridge, Babel’s own failed diff request and a failed comparison preload wait for the next native signal', async () => {
+test('a slow bridge and Babel’s own failed diff request wait for the next native signal', async () => {
   const responses = [null, { ok: false, transient: true, reason: 'HTTP 502' }];
   const h = harness({
-    read: native => responses.length ? responses.shift() : structuredClone(native),
-    fetch: async () => new Response('busy', { status: 503 })
+    read: native => responses.length ? responses.shift() : structuredClone(native)
   });
   const reported = [];
   h.window.addEventListener('babel-helper:native-automation-failure', event => reported.push(JSON.parse(event.detail)));
-  h.native.availableReviewActions.push({ id: 'older', level: 0 });
   await h.settle();
   assert.equal(h.calls.length, 0, 'no answer: nothing applied');
   h.event(); await h.settle();
   assert.equal(h.calls.length, 0, 'Babel’s own request failed: nothing applied');
   h.event(); await h.settle();
   assert.equal(h.calls.length, 1, 'the next native signal applies the diff');
-  assert.equal(h.fetches.length, 1);
-  assert.equal(h.debug().renderableCount, 1, 'a failed extra comparison leaves the current diff working');
+  assert.equal(h.debug().renderableCount, 1);
   assert.equal(h.observers[0].connected, true);
   assert.deepEqual(reported, []);
   h.helper.unbindExtendedDiffView();
