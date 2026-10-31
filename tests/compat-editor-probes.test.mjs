@@ -78,8 +78,11 @@ function nativeTask({ mode = 'native', readOnly = false } = {}) {
   const binding = { reviewActionId: 'task-a', readOnly, annotations, panel, controller, history, tracks: panel.tracks,
     pendingTextById: {}, transcript: { handlers, lintIssues: [], lowConfidence: { getLowConfidenceIndices: () => [] },
       vocabulary: { bracketTypes: [{ open: '[', close: ']' }] }, tagOptions: { bracket: [{ name: 'noise' }], style: [], curly: [] } } };
-  // Row menus: Radix provider (closed), trigger button, and the declared items.
-  const items = ['Merge With Above', 'Merge With Below', 'Delete'].map(label => ({ props: { disabled: false, onClick() {}, children: label } }));
+  // Row menus: Radix provider (closed), trigger button, and the declared items. As in Babel, the
+  // merge items sit in title wrappers with `disabled`; Delete is a direct item without it.
+  const icon = { props: { className: 'size-3' } };
+  const merge = label => ({ props: { title: '', children: { props: { disabled: false, onClick() {}, children: [icon, label] } } } });
+  const items = [merge('Merge With Above'), merge('Merge With Below'), { props: { onClick() {}, children: [icon, 'Delete'] } }];
   const triggers = [];
   const menus = annotations.map(turn => {
     const trigger = new Element({ 'aria-haspopup': 'menu' });

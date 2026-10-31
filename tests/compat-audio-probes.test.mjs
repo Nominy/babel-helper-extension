@@ -107,12 +107,13 @@ function renderLease(boundaries) {
 }
 const installed = names => Object.fromEntries(names.map(name => [name, { state: 'installed' }]));
 
-/** Babel's track lanes and its transcript speaker filter (a Select whose options include 'all'). */
+/** Babel's track lanes and its transcript speaker filter: "all", then the lanes from `tracks.map(...)` as a nested array. */
 function trackBindings({ labels = ['Speaker 1', 'Speaker 2'], options = ['all', 'rec-a', 'rec-b'], toggles = true } = {}) {
   const setFilter = () => { throw new Error('the live filter must not change'); };
   const toggle = () => { throw new Error('live lanes must not change'); };
+  const [first, ...rest] = options.map(value => ({ props: { value, children: value } }));
   const filter = { memoizedProps: { value: 'all', onValueChange: setFilter,
-    children: [{ props: {} }, { props: { children: options.map(value => ({ props: { value } })) } }] } };
+    children: [{ props: { children: { props: { placeholder: 'Select track' } } } }, { props: { children: [first, rest] } }] } };
   const bindings = { reviewActionId: 'task-a', isCurrent: () => true, filterValue: 'all', setFilter,
     tracks: ['rec-a', 'rec-b'].map((id, index) => ({ id, label: labels[index], collapsed: false, muted: false,
       verticalZoom: 1, adjustVerticalZoom: toggle, ...(toggles ? { toggleCollapsed: toggle, toggleMuted: toggle } : {}) })) };

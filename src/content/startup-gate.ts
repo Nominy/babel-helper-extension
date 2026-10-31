@@ -32,7 +32,6 @@ const SELF_TEST_RESULT_EVENT = 'babel-helper:self-test-result';
 const SELF_TEST_CANCEL_EVENT = 'babel-helper:self-test-cancel';
 const UPDATE_CHECK_MESSAGE = 'babel-helper:update-check';
 const APPLY_UPDATE_MESSAGE = 'babel-helper:apply-update';
-export const STARTUP_GATE_CONTINUED_PREFIX = 'babel-helper:startup-gate:continued:';
 /** Bridge checks that finish only once Babel's players have their audio. */
 const AUDIO_CHECK_IDS = ['playback', 'streaming-audio'];
 const GOLD_MISSING = 'Gold Drafting isn’t running. Install or turn on Gold Drafting 0.3.10 or newer.';
@@ -155,7 +154,6 @@ export interface StartupGateDeps {
   /** Calls onChange for every native/Gold/route signal change; returns its release. */
   subscribe(onChange: () => void): () => void;
   helperVersion: string;
-  storage: Pick<Storage, 'getItem' | 'setItem'> | null;
   selfTest: SelfTestPort;
   /** Compatibility checks for the enabled features in this editor mode and route. */
   selectChecks(settings: GateSettings, route: CompatRoute, readOnly: boolean): CompatCheckRequest[];
@@ -442,8 +440,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
   const pageFailures: NativeAutomationFailure[] = [];
   let run: GateRun | null = null;
   let open = false;
-  // Tasks completed or continued in this page; continued ones also persist for the tab.
-  const finished = new Set<string>();
+  // Each editor entry is a new run with the full check; Continue only closes the current run.
   const actions: StartupGateActions = { continueTask, applyUpdate, reloadPage: () => deps.reloadPage(), copyDiagnostics };
   const view = deps.createView(actions);
 
@@ -454,16 +451,6 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
       scheduled = false;
       evaluate();
     });
-  }
-
-  function continued(reviewActionId: string): boolean {
-    if (!reviewActionId) return false;
-    if (finished.has(reviewActionId)) return true;
-    try {
-      return deps.storage?.getItem(STARTUP_GATE_CONTINUED_PREFIX + reviewActionId) === '1';
-    } catch {
-      return false;
-    }
   }
 
   function cancelSelfTest(target: GateRun): void {
@@ -547,9 +534,9 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
       hide();
       return;
     }
-    // Checks always run; the task is held only on editable task pages with the startup check on
-    // that the user hasn't already continued. Otherwise the dialog appears only when something fails.
-    const holding = settings.startupCheck.enabled && target.route === 'task' && !continued(target.reviewActionId);
+    // Checks always run; the task is held only on editable task pages with the startup check on.
+    // Otherwise the dialog appears only when something fails.
+    const holding = settings.startupCheck.enabled && target.route === 'task';
     const effective: GateSettings = holding ? settings : {
       ...settings, startupCheck: { ...settings.startupCheck, waitForTimestamps: false, waitForDenoising: false }
     };
@@ -570,7 +557,6 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     const model = buildModel(signals, target, effective, deps.helperVersion);
     if (model.steps.every(item => item.status === 'pass' || item.status === 'skip')) {
       target.closed = true;
-      finished.add(target.reviewActionId);
       cancelSelfTest(target);
       hide();
       return;
@@ -591,14 +577,6 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     const target = run;
     if (!target) return;
     target.closed = true;
-    if (target.reviewActionId) {
-      finished.add(target.reviewActionId);
-      try {
-        deps.storage?.setItem(STARTUP_GATE_CONTINUED_PREFIX + target.reviewActionId, '1');
-      } catch {
-        // This page still remembers the choice when tab storage is unavailable.
-      }
-    }
     cancelSelfTest(target);
     hide();
   }
@@ -803,14 +781,6 @@ function createSelfTestPort(runtime: ChromeRuntime | null, preparePlayback: () =
   };
 }
 
-function readSessionStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null;
-  }
-}
-
 type NavigationTarget = { navigation?: EventTarget };
 
 /** Production gate: page publications, chrome runtime messaging and the modal dialog. */
@@ -857,7 +827,6 @@ export function createStartupGate(options: {
       };
     },
     helperVersion: runtime?.getManifest().version ?? '',
-    storage: readSessionStorage(),
     selfTest: createSelfTestPort(runtime, options.preparePlayback),
     selectChecks: (settings, route, readOnly) => selectCompatChecks([...FEATURE_REGISTRATIONS, ...SUBSYSTEM_COMPAT], {
       features: { ...settings.features, websiteAppearance: settings.websiteAppearance.enabled }, mode: settings.editorMode, route, readOnly

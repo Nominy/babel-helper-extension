@@ -206,9 +206,13 @@ export function findNativeRowMenuOwner(element) {
   return owner;
 }
 
-/** Labels of the clickable items a row menu declares, whether or not it is open. */
+/**
+ * Labels of the clickable items a row menu declares, whether or not it is open. Babel's Delete
+ * item has no `disabled` prop (only the merge items do), so clickability alone identifies items.
+ */
 export function readNativeRowMenuLabels(menu) {
-  return readMenuElements(menu).elements.filter(isMenuItem).map(props => elementText(props.children));
+  return readMenuElements(menu).elements.filter(props => typeof props.onClick === 'function')
+    .map(props => elementText(props.children));
 }
 
 /** The native Backspace merge entrypoint, or null when this transcript has none. */

@@ -123,8 +123,16 @@ function readFilterOptions(documentRef: Document, setFilter: unknown): unknown[]
     if (!fiber) continue;
     const props = fiber.memoizedProps;
     if (props?.onValueChange === setFilter && Array.isArray(props.children)) {
-      return props.children.flatMap((child: Native) => Array.isArray(child?.props?.children) ? child.props.children : [])
-        .map((option: Native) => option?.props?.value);
+      // Babel lists "all" then `tracks.map(...)`, so options sit in nested arrays.
+      const values: unknown[] = [];
+      const collect = (node: Native): void => {
+        if (Array.isArray(node)) { node.forEach(collect); return; }
+        if (!node?.props) return;
+        if ('value' in node.props) values.push(node.props.value);
+        collect(node.props.children);
+      };
+      props.children.forEach((child: Native) => collect(child?.props?.children));
+      return values;
     }
     pending.push(fiber.sibling, fiber.child);
   }

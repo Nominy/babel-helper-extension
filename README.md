@@ -41,7 +41,7 @@ A failed step shows what failed and what stops working. Helper then asks
 Chrome for an update: an available update offers **Update Helper** (then reload the
 page); otherwise the installed Helper and Gold versions are shown with guidance that
 a Babel change is the likely cause. **Continue anyway** proceeds at the user's
-discretion and is remembered for that task in this tab. **Copy diagnostics** copies
+discretion for this visit; every entry to the editor runs the check again. **Copy diagnostics** copies
 versions and check results only, never transcript or audio content.
 Options → **Startup check** controls holding the task and the timestamp/denoising waits.
 

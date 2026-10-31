@@ -5,7 +5,7 @@ import { importBundle } from './fixtures/bundle.mjs';
 const bundle = entryPoint => importBundle({
   entryPoints: [entryPoint], bundle: true, write: false, format: 'esm', platform: 'node', target: 'node20', logLevel: 'silent'
 });
-const { createStartupGateController, STARTUP_GATE_CONTINUED_PREFIX, readCompatRoute } = await bundle('src/content/startup-gate.ts');
+const { createStartupGateController, readCompatRoute } = await bundle('src/content/startup-gate.ts');
 
 const DEFAULT_CHECKS = [
   { id: 'transcript', group: 'Helper' },
@@ -14,11 +14,6 @@ const DEFAULT_CHECKS = [
 ];
 
 const flush = async () => { for (let index = 0; index < 8; index += 1) await Promise.resolve(); };
-
-function memoryStorage() {
-  const items = new Map();
-  return { items, getItem: key => items.get(key) ?? null, setItem: (key, value) => { items.set(key, String(value)); } };
-}
 
 function timing(status, extra = {}) {
   return { version: 1, revision: 1, reviewActionId: 'task-a', taskId: '{"version":1,"baseTaskId":"task-a","stableLaneIds":[]}',
@@ -31,7 +26,7 @@ function audio(status, extra = {}) {
 
 const editable = (reviewActionId = 'task-a') => ({ status: 'ready', reviewActionId, readOnly: false, error: '' });
 
-function harness({ storage = memoryStorage(), startupCheck = {}, features = {}, signals = {}, reportedFailures = [], checks = DEFAULT_CHECKS } = {}) {
+function harness({ startupCheck = {}, features = {}, signals = {}, reportedFailures = [], checks = DEFAULT_CHECKS } = {}) {
   const settings = {
     startupCheck: { enabled: true, waitForTimestamps: true, waitForDenoising: true, ...startupCheck },
     features: { audioEnhancement: true, ...features },
@@ -57,7 +52,6 @@ function harness({ storage = memoryStorage(), startupCheck = {}, features = {}, 
     readSignals: () => ({ ...state }),
     subscribe(listener) { onChange = listener; return () => { onChange = null; }; },
     helperVersion: '1.0.313',
-    storage,
     selectChecks(gateSettings, route, readOnly) { selections.push({ route, readOnly }); return checks; },
     selfTest: {
       start(request, onResult, onError) {
@@ -90,7 +84,7 @@ function harness({ storage = memoryStorage(), startupCheck = {}, features = {}, 
     }
   });
   return {
-    gate, settings, view, selfTests, selections, updateChecks, replays, copies, storage,
+    gate, settings, view, selfTests, selections, updateChecks, replays, copies,
     get applied() { return applied; },
     get actions() { return actions; },
     get subscribed() { return onChange !== null; },
@@ -203,7 +197,6 @@ test('the gate covers loading with live progress and closes by itself once every
   assert.equal(h.view.open, false);
   assert.equal(h.replays.length, 1);
   assert.equal(h.updateChecks.length, 0, 'a passing task never runs an update check');
-  assert.equal(h.storage.items.size, 0, 'only an explicit continue is remembered across reloads');
   await h.change({ audio: audio('error', { message: 'later failure', revision: 4 }) });
   assert.equal(h.view.open, false, 'a completed task is never covered again');
 });
@@ -278,9 +271,8 @@ test('no_update and failed update checks keep the explanation with the checked v
   assert.deepEqual(h.view.model.update, { state: 'checked', result: { ok: false, error: 'Extension context invalidated.' } });
 });
 
-test('continue is always available, closes the gate and is remembered for that task in this tab', async () => {
-  const storage = memoryStorage();
-  const h = harness({ storage });
+test('continue is always available and closes this entry only; every editor entry is checked again', async () => {
+  const h = harness();
   h.gate.start();
   await h.change({ session: editable() });
   assert.equal(h.view.model.phase, 'waiting');
@@ -288,21 +280,19 @@ test('continue is always available, closes the gate and is remembered for that t
   h.actions.continueTask();
   assert.equal(h.view.open, false);
   assert.equal(h.selfTests[0].cancelled, true, 'continuing stops the running self-test');
-  assert.equal(storage.getItem(`${STARTUP_GATE_CONTINUED_PREFIX}task-a`), '1');
   await h.change({ timing: timing('unavailable', { error: 'late failure' }) });
-  assert.equal(h.view.open, false);
+  assert.equal(h.view.open, false, 'the continued entry is not covered again');
 
-  const reloaded = harness({ storage, signals: { routeReviewActionId: 'task-a' } });
-  reloaded.gate.start();
-  assert.equal(reloaded.view.shows, 0, 'a reload of a continued task is not blocked again');
-  await reloaded.change({ session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle') });
-  assert.equal(reloaded.selfTests.length, 1, 'its features are still checked');
-  bridgeResult(reloaded.selfTests[0], [['playback', 'fail', 'broken']], true);
-  await flush();
-  assert.equal(reloaded.view.open, true, 'a failing check is shown even for a continued task');
-  const other = harness({ storage, signals: { routeReviewActionId: 'task-b', routeKey: '/transcription?reviewActionId=task-b' } });
-  other.gate.start();
-  assert.equal(other.view.open, true, 'another task is still held');
+  await h.change({ route: null, session: null, helperSessionReviewActionId: '' });
+  await h.change({ route: 'task', session: editable(), helperSessionReviewActionId: 'task-a', timing: null });
+  assert.equal(h.view.open, true, 'entering the same task again is held and checked again');
+  assert.equal(h.selfTests.length, 2);
+  passAll(h.selfTests[1]);
+  await h.change({ timing: timing('available'), audio: audio('ready', { strength: 100, desiredStrength: 100 }) });
+  assert.equal(h.view.open, false, 'and closes by itself once ready');
+  await h.change({ route: null, session: null, helperSessionReviewActionId: '' });
+  await h.change({ route: 'task', session: editable(), helperSessionReviewActionId: 'task-a' });
+  assert.equal(h.selfTests.length, 3, 'a task that passed before is checked on the next entry too');
 });
 
 test('review pages, a disabled setting and non-task routes are checked without being held', async () => {
