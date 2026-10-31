@@ -399,7 +399,14 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       return { ok: false, reason: 'text-stitch-failed' };
     }
 
-    return { ok: true, changed: true };
+    // The caller deletes the silent row next; if that fails, the neighbour must
+    // not keep a copy of text that still lives in the silent row.
+    const restore = () => {
+      const editor = helper.getRowEditor(nearest.row);
+      return Boolean(editor && helper.getRowTextValue(nearest.row) === nextText &&
+        helper.setEditableValue(editor, nearestText));
+    };
+    return { ok: true, changed: true, restore };
   }
 
 
@@ -536,6 +543,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
     for (let index = 0; index < rowsToDelete.length; index += 1) {
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed' };
       const silent = rowsToDelete[index];
+      let stitchResult = null;
       try {
         if (progressPhase) {
           updateAutoSegmentProgress({
@@ -557,7 +565,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         }
 
         if (nearest) {
-          const stitchResult = stitchAutoSegmentSilentText(silent, nearest);
+          stitchResult = stitchAutoSegmentSilentText(silent, nearest);
           if (!stitchResult || !stitchResult.ok) {
             skippedCount += 1;
             continue;
@@ -580,6 +588,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         });
         if (deleteResult && deleteResult.ok) {
           deleteCount += 1;
+          stitchResult = null;
           await helper.sleep(AUTO_SEGMENT_SPLIT_SETTLE_MS);
         } else {
           skippedCount += 1;
@@ -587,6 +596,12 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       } catch (error) {
         skippedCount += 1;
         lastErrorMessage = getAutoSegmentErrorMessage(error);
+      }
+      // A refused delete that still removed the row keeps the stitched text.
+      if (stitchResult?.restore && isCurrentTask() &&
+          helper.getTranscriptRows().some(row => helper.getRowIdentity(row)?.annotationId === silent.annotationId) &&
+          stitchResult.restore()) {
+        stitchCount -= 1;
       }
     }
 

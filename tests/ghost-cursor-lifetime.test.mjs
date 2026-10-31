@@ -864,15 +864,38 @@ test('auto segmentation uses available exact or paired timestamps without requir
   });
 });
 
-test('auto segmentation addresses each later cut in a segment to the row the previous native split created', async t => {
-  const h = createHarness(t), pair = 'b'.repeat(64);
+const fixtureTime = seconds => `0:${String(seconds).padStart(2, '0')}`;
+
+// Waveform-backed auto segmentation over the harness rows: timing is published,
+// the first trim succeeds and the selection bridge reports `runs(speakerKey)`.
+function registerSegmentationOverWaveform(h, { runs = () => [], postTrim = { ok: false, reason: 'post-trim-stop' }, trim = {} } = {}) {
+  const pair = 'b'.repeat(64);
   h.publish({ strength: 100, desiredStrength: 100, variantKey: pair, pairedVariantKey: pair });
   h.installTiming([{ lane: 'stable-1', tokens: words([0, 1, 2, 10]) }]);
-  const time = seconds => `0:${String(seconds).padStart(2, '0')}`;
-  let created = 0, trims = 0;
-  const splitRequests = [];
+  let trims = 0;
   h.helper.sleep = async () => {};
-  h.helper.trimAllSegmentsToAudio = async () => (++trims === 1 ? { ok: true } : { ok: false, reason: 'post-trim-stop' });
+  h.helper.trimAllSegmentsToAudio = async () => (++trims === 1 ? { ok: true } : postTrim);
+  registerAutoSegmentation(h.helper, {
+    site: {
+      clamp: (value, min, max) => Math.max(min, Math.min(max, value)),
+      discoverWaveformContainers: () => [],
+      getRowTimeLabels: row => ({ startText: row.identity.startText, endText: row.identity.endText }),
+      getRowTimeRange: row => ({ startSeconds: row.identity.startSeconds, endSeconds: row.identity.endSeconds }),
+      callSelectionBridge: async (operation, payload) => ({ ok: true, runs: runs(payload.speakerKey) })
+    },
+    progress: { updateLongTaskProgress() {}, dismissLongTaskProgress() {} },
+    loop: {}, trim,
+    split: {
+      buildSmartSplitPlanForRow: row => ({ sourceText: row.editor.value }),
+      getSmartSplitTextParts: () => ({ firstText: 'alpha', secondText: 'beta' })
+    }
+  });
+}
+
+test('auto segmentation addresses each later cut in a segment to the row the previous native split created', async t => {
+  const h = createHarness(t);
+  let created = 0;
+  const splitRequests = [];
   h.helper.splitSegmentAtTime = async options => {
     splitRequests.push(options.annotationId);
     const row = h.rows.find(item => item.isConnected && item.identity.annotationId === options.annotationId);
@@ -881,7 +904,7 @@ test('auto segmentation addresses each later cut in a segment to the row the pre
     const parts = [[row.identity.startSeconds, options.splitSeconds], [options.splitSeconds, row.identity.endSeconds]]
       .map(([start, end]) => {
         const part = new RowFixture(`split-${++created}`, lane);
-        Object.assign(part.identity, { startSeconds: start, endSeconds: end, startText: time(start), endText: time(end) });
+        Object.assign(part.identity, { startSeconds: start, endSeconds: end, startText: fixtureTime(start), endText: fixtureTime(end) });
         return part;
       });
     const index = h.rows.indexOf(row);
@@ -890,27 +913,35 @@ test('auto segmentation addresses each later cut in a segment to the row the pre
     h.rows.splice(index, 1, ...parts);
     return { ok: true, leftAnnotationId: parts[0].identity.annotationId, rightAnnotationId: parts[1].identity.annotationId };
   };
-  registerAutoSegmentation(h.helper, {
-    site: {
-      clamp: (value, min, max) => Math.max(min, Math.min(max, value)),
-      discoverWaveformContainers: () => [],
-      getRowTimeLabels: row => ({ startText: row.identity.startText, endText: row.identity.endText }),
-      getRowTimeRange: row => ({ startSeconds: row.identity.startSeconds, endSeconds: row.identity.endSeconds }),
-      callSelectionBridge: async (operation, payload) => ({
-        ok: true, runs: payload.speakerKey === 'stable-1' ? [{ splitSeconds: 5 }, { splitSeconds: 15 }] : []
-      })
-    },
-    progress: { updateLongTaskProgress() {}, dismissLongTaskProgress() {} },
-    loop: {}, trim: {},
-    split: {
-      buildSmartSplitPlanForRow: row => ({ sourceText: row.editor.value }),
-      getSmartSplitTextParts: () => ({ firstText: 'alpha', secondText: 'beta' })
-    }
-  });
+  registerSegmentationOverWaveform(h, { runs: speakerKey => speakerKey === 'stable-1' ? [{ splitSeconds: 5 }, { splitSeconds: 15 }] : [] });
   const result = await h.helper.autoSegmentVisibleSilences();
   assert.equal(result.reason, 'post-trim-stop');
   assert.equal(result.splitCount, 2, 'both pauses in one segment are cut');
   assert.deepEqual(splitRequests, ['annotation-one', 'split-1']);
+});
+
+test('silent-row cleanup restores the neighbour text when the native delete is refused', async t => {
+  const h = createHarness(t);
+  const silent = new RowFixture('annotation-silent', 2);
+  Object.assign(silent.identity, { startSeconds: 30, endSeconds: 40, startText: fixtureTime(30), endText: fixtureTime(40) });
+  silent.editor.value = 'tail words';
+  h.rows.push(silent);
+  h.body.appendChild(silent);
+  const neighbour = h.rows[1]; // same lane; redistribution has no timestamps for it
+  const before = neighbour.editor.value;
+  const deletes = [];
+  h.helper.joinSegmentText = (left, right) => `${left} ${right}`;
+  h.helper.setEditableValue = (editor, value) => { editor.value = value; return true; };
+  h.helper.deleteSegmentWithNativeAction = async options => { deletes.push(options.annotationId); return { ok: false, reason: 'native-rejected' }; };
+  h.helper.splitSegmentAtTime = async () => { throw new Error('No pauses, no splits'); };
+  registerSegmentationOverWaveform(h, {
+    postTrim: { ok: true },
+    trim: { requestTrimTargets: async target => ({ ok: true, foundAudio: target.annotationId !== 'annotation-silent' }) }
+  });
+  await h.helper.autoSegmentVisibleSilences();
+  assert.deepEqual(deletes, ['annotation-silent']);
+  assert.equal(silent.editor.value, 'tail words');
+  assert.equal(neighbour.editor.value, before, 'the kept neighbour does not duplicate the undeleted text');
 });
 
 test('auto segmentation accepts timestamps arriving while broker admission is pending and releases that pending port', async t => {
