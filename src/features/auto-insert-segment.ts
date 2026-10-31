@@ -122,79 +122,23 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
     });
   }
 
-
-  function findAutoInsertCreatedRow(target, createResult, islandResult) {
-    const verification = createResult && createResult.verification ? createResult.verification : createResult;
-    const annotationId =
-      verification && typeof verification.annotationId === 'string' ? verification.annotationId : '';
-    const speakerKeys = [];
-    const addSpeakerKey = (value) => {
-      const speakerKey = typeof value === 'string' ? value.trim() : '';
-      if (speakerKey && !speakerKeys.includes(speakerKey)) {
-        speakerKeys.push(speakerKey);
-      }
-    };
-    addSpeakerKey(target && target.trackLabel);
-    addSpeakerKey(target && target.speakerKey);
-    addSpeakerKey(target && target.trackId);
-
-    const startText = verification && typeof verification.startText === 'string' ? verification.startText : '';
-    const endText = verification && typeof verification.endText === 'string' ? verification.endText : '';
-    const lookupSpeakerKeys = speakerKeys.length ? speakerKeys : [''];
-
-    if (annotationId) {
-      // A native create receipt identifies the committed row exactly. Never
-      // substitute a neighboring row with matching labels if it is unavailable.
-      const byIdentity = typeof helper.findRowByIdentity === 'function'
-        ? helper.findRowByIdentity({
-          annotationId,
-          reviewActionId: verification.reviewActionId,
-          processedRecordingId: verification.processedRecordingId || target?.trackId
-        })
-        : null;
-      return byIdentity instanceof HTMLElement && byIdentity.isConnected ? byIdentity : null;
-    }
-
-    if (startText && endText) {
-      for (const speakerKey of lookupSpeakerKeys) {
-        const byLabels = api.site.findRowByTimeLabels(startText, endText, {
-          speakerKey
-        });
-        if (byLabels instanceof HTMLElement) {
-          return byLabels;
-        }
-      }
-    }
-
-    const startSeconds =
-      verification && Number.isFinite(Number(verification.startSeconds))
-        ? Number(verification.startSeconds)
-        : islandResult && Number.isFinite(Number(islandResult.targetStartSeconds))
-          ? Number(islandResult.targetStartSeconds)
-          : null;
-    const endSeconds =
-      verification && Number.isFinite(Number(verification.endSeconds))
-        ? Number(verification.endSeconds)
-        : islandResult && Number.isFinite(Number(islandResult.targetEndSeconds))
-          ? Number(islandResult.targetEndSeconds)
-          : null;
-    if (Number.isFinite(startSeconds) && Number.isFinite(endSeconds) && endSeconds > startSeconds) {
-      for (const speakerKey of lookupSpeakerKeys) {
-        const byRange = api.site.findRowByTimeRange(startSeconds, endSeconds, {
-          speakerKey
-        });
-        if (byRange instanceof HTMLElement) {
-          return byRange;
-        }
-      }
-    }
-
-    return null;
+  // A successful native create always returns the committed row's annotation
+  // ID. Never substitute a neighboring row with matching labels or times.
+  function findAutoInsertCreatedRow(target, createResult) {
+    const verification = createResult.verification || createResult;
+    const byIdentity = typeof helper.findRowByIdentity === 'function'
+      ? helper.findRowByIdentity({
+        annotationId: verification.annotationId,
+        reviewActionId: verification.reviewActionId,
+        processedRecordingId: verification.processedRecordingId || target?.trackId
+      })
+      : null;
+    return byIdentity instanceof HTMLElement && byIdentity.isConnected ? byIdentity : null;
   }
 
 
-  function buildAutoInsertTrimTarget(target, createResult, islandResult) {
-    const row = findAutoInsertCreatedRow(target, createResult, islandResult);
+  function buildAutoInsertTrimTarget(target, createResult) {
+    const row = findAutoInsertCreatedRow(target, createResult);
     if (!(row instanceof HTMLElement)) {
       return null;
     }
@@ -647,7 +591,7 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
         }
 
         createCount += 1;
-        const trimTarget = buildAutoInsertTrimTarget(target, createResult, islandResult);
+        const trimTarget = buildAutoInsertTrimTarget(target, createResult);
         if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount };
         const trimOptions = {
           progressLabel: 'Trimming…',
@@ -680,7 +624,7 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
           focus: null
         };
         results.push(result);
-        focusCandidate = { target, createResult, islandResult, mergeResult, result };
+        focusCandidate = { target, createResult, mergeResult, result };
         api.progress.updateLongTaskProgress({
           label: 'Adding segment…',
           percent: phasedFraction(AUTO_INSERT_SEGMENT_PROGRESS_WEIGHTS, 1, index + 1, scanned.length) * 100,
@@ -693,9 +637,9 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
         // All lanes share one keyboard action. An unchanged covered lane must
         // never undo the focus/scroll of a created or extended segment.
         // Resolve the chosen row only after all mutations have settled.
-        const { target, createResult, islandResult, mergeResult, result } = focusCandidate;
+        const { target, createResult, mergeResult, result } = focusCandidate;
         const row = createResult
-          ? findAutoInsertCreatedRow(target, createResult, islandResult)
+          ? findAutoInsertCreatedRow(target, createResult)
           : focusCandidate.row;
         result.focus = focusAutoInsertResultRow(row, mergeResult, target);
         if (!createResult && result.focus.ok) focusedExistingCount += 1;
