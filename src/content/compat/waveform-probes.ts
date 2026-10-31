@@ -36,6 +36,10 @@ const LOOP_METHODS = ['on', 'un', 'play', 'pause', 'getCurrentTime', 'getMediaEl
 // Babel events the magnifier and minimap follow on every player (getVisualSource).
 const SOURCE_EVENTS = ['decode', 'load', 'redraw', 'destroy'] as const;
 const LABEL_TOOLTIP_SELECTOR = '.wavesurfer-region-label-tooltip';
+// Bound for a lane that is still (re)loading its audio when the check starts (e.g. a denoise switch).
+const LANE_DEADLINE = 30_000;
+// Player events after which decoded audio, peaks or region DOM may have arrived.
+const LANE_EVENTS = ['ready', 'decode', 'redraw', 'redrawcomplete'] as const;
 
 const ignore = (): void => {};
 let requestCounter = 0;
@@ -122,6 +126,41 @@ function regionLanes(context: CompatProbeContext, lanes: Lane[]) {
   });
 }
 
+const laneHasAudio = (lane: Lane): boolean => hasDecodedTrimAudio(getDecodedAudioChannelsForTrim(lane.wave)) ||
+  (getRawExportPeaks(lane.wave)?.length ?? 0) > 1 || Boolean(getDecodedAudioForPeaks(lane.wave));
+
+/**
+ * Visible lanes once each has audio data and draws the segments in its view. A lane may still
+ * be loading when the check starts (startup, a denoise switch), so wait for the player's own
+ * events and region DOM changes, bounded; at the deadline the current lanes are returned and
+ * each probe reports what is still missing.
+ */
+async function settledLanes(context: CompatProbeContext): Promise<Lane[] | CompatProbeOutcome> {
+  const initial = visibleLanes(context);
+  if (!Array.isArray(initial)) return initial;
+  const settled = (): Lane[] | undefined => {
+    const lanes = visibleLanes(context);
+    if (!Array.isArray(lanes)) return undefined;
+    const rendered = regionLanes(context, lanes).every(entry => !(entry.inView > 0 && !entry.regions.length));
+    return lanes.every(laneHasAudio) && rendered ? lanes : undefined;
+  };
+  return context.waitFor<Lane[] | CompatProbeOutcome>(settled, LANE_DEADLINE, () => visibleLanes(context), wake => {
+    const releases: Array<() => void> = [];
+    for (const lane of initial) {
+      for (const event of LANE_EVENTS) {
+        const off = lane.wave.on?.(event, wake);
+        releases.push(typeof off === 'function' ? off : () => lane.wave.un?.(event, wake));
+      }
+      if (lane.host?.shadowRoot) {
+        const observer = new (context.windowRef as Native).MutationObserver(wake);
+        observer.observe(lane.host.shadowRoot, { childList: true, subtree: true });
+        releases.push(() => observer.disconnect());
+      }
+    }
+    return releases;
+  });
+}
+
 /**
  * Lane discovery shared by every waveform tool: each recording's player renders into an
  * open shadow host that maps back to the same recording through Babel's track props, the
@@ -181,7 +220,7 @@ async function probeWaveformSite(context: CompatProbeContext): Promise<CompatPro
  * validates selections through. Segment commits are covered by `segment-edits`.
  */
 async function probeTimelineSelection(context: CompatProbeContext): Promise<CompatProbeOutcome> {
-  const lanes = visibleLanes(context);
+  const lanes = await settledLanes(context);
   if (!Array.isArray(lanes)) return lanes;
   // Lane queries answer only once the bridge (and its responder) is installed.
   if (!await requestBridgeLanes(context)) return BRIDGE_SILENT;
@@ -249,8 +288,8 @@ function probeSelectionLoop(context: CompatProbeContext): CompatProbeOutcome {
 }
 
 /** Trim, outward pass, silence runs and speech islands read decoded samples, else exported peaks. */
-function probeWaveformAudio(context: CompatProbeContext): CompatProbeOutcome {
-  const lanes = visibleLanes(context);
+async function probeWaveformAudio(context: CompatProbeContext): Promise<CompatProbeOutcome> {
+  const lanes = await settledLanes(context);
   if (!Array.isArray(lanes)) return lanes;
   for (const { trackId, wave } of lanes) {
     if (!hasDecodedTrimAudio(getDecodedAudioChannelsForTrim(wave)) && !((getRawExportPeaks(wave)?.length ?? 0) > 1)) {
@@ -312,8 +351,8 @@ function sourceEventsIssue(wave: Native): string {
 }
 
 /** ensureLens/updateLens: shadow parts, the player factory, renderer fields and lens options from Babel's track props. */
-function probeMagnifier(context: CompatProbeContext): CompatProbeOutcome {
-  const lanes = visibleLanes(context);
+async function probeMagnifier(context: CompatProbeContext): Promise<CompatProbeOutcome> {
+  const lanes = await settledLanes(context);
   if (!Array.isArray(lanes)) return lanes;
   for (const { trackId, wave, host } of lanes) {
     if (!isMagnifierScope(host!.shadowRoot)) {
@@ -337,8 +376,8 @@ function probeMagnifier(context: CompatProbeContext): CompatProbeOutcome {
 }
 
 /** Minimap: its toolbar slot, seeking, and the peaks and viewport getMinimapData reads. */
-function probeMinimap(context: CompatProbeContext): CompatProbeOutcome {
-  const lanes = visibleLanes(context);
+async function probeMinimap(context: CompatProbeContext): Promise<CompatProbeOutcome> {
+  const lanes = await settledLanes(context);
   if (!Array.isArray(lanes)) return lanes;
   if (!getZoomToolbarElement(context.documentRef)) {
     return fail('Helper couldn’t find the toolbar the minimap goes in.', 'Zoom slider has no .flex.items-center.justify-start.gap-2 ancestor.');
@@ -361,8 +400,8 @@ function probeMinimap(context: CompatProbeContext): CompatProbeOutcome {
  * Babel appends each segment's label tooltip to document.body (start/end tooltips go into
  * the region inside the shadow root), so Helper's document stylesheet reaches its span.
  */
-function probeRegionLabelTooltip(context: CompatProbeContext): CompatProbeOutcome {
-  const lanes = visibleLanes(context);
+async function probeRegionLabelTooltip(context: CompatProbeContext): Promise<CompatProbeOutcome> {
+  const lanes = await settledLanes(context);
   if (!Array.isArray(lanes)) return lanes;
   if (lanes.some(lane => lane.host!.shadowRoot!.querySelector(LABEL_TOOLTIP_SELECTOR))) {
     return fail('Babel moved segment tooltips where Helper’s style can’t reach them.', 'Label tooltip found inside a wave host shadow root.');
@@ -380,8 +419,8 @@ function probeRegionLabelTooltip(context: CompatProbeContext): CompatProbeOutcom
 }
 
 /** The dblclick blocker matches region and region-handle part tokens through open shadow roots. */
-function probeTimelineDoubleClick(context: CompatProbeContext): CompatProbeOutcome {
-  const lanes = visibleLanes(context);
+async function probeTimelineDoubleClick(context: CompatProbeContext): Promise<CompatProbeOutcome> {
+  const lanes = await settledLanes(context);
   if (!Array.isArray(lanes)) return lanes;
   const shown = regionLanes(context, lanes);
   if (shown.some(entry => entry.inView > 0 && !entry.regions.length)) {

@@ -95,6 +95,8 @@ const pageDocument = new FakeDocument();
 const pageWindow = {
   devicePixelRatio: 1,
   setTimeout, clearTimeout,
+  // Region DOM observation (settledLanes); tests wake waits through player events instead.
+  MutationObserver: class { observe() {} disconnect() {} },
   addEventListener(type, listener) {
     if (!windowListeners.has(type)) windowListeners.set(type, new Set());
     windowListeners.get(type).add(listener);
@@ -355,8 +357,8 @@ test('timeline selection fails on unreadable segment times or a missing selectio
 test('timeline selection and double-click fail when segments in view are not rendered', async t => {
   await reset(t);
   page.region.remove();
-  assert.equal((await probes['timeline-selection'](context())).detail, 'Helper couldn’t find segments on the timeline.');
-  assert.equal((await probes['timeline-double-click'](context())).detail, 'Helper couldn’t find segments on the timeline.');
+  assert.equal((await probes['timeline-selection'](context({ deadline: 20 }))).detail, 'Helper couldn’t find segments on the timeline.');
+  assert.equal((await probes['timeline-double-click'](context({ deadline: 20 }))).detail, 'Helper couldn’t find segments on the timeline.');
   page.annotationBindings.annotations = [];
   const outcome = await probes['timeline-double-click'](context());
   assert.equal(outcome.status, 'pass');
@@ -378,7 +380,22 @@ test('silence detection fails without decoded audio or exported peaks', async t 
   wave.decoded = null;
   assert.equal((await probes['waveform-audio'](context())).status, 'pass', 'exported peaks are the runtime fallback');
   wave.exportPeaks = () => [];
-  assert.equal((await probes['waveform-audio'](context())).detail, 'Helper couldn’t read the audio behind a waveform.');
+  assert.equal((await probes['waveform-audio'](context({ deadline: 20 }))).detail, 'Helper couldn’t read the audio behind a waveform.');
+});
+
+test('waveform tools wait for a lane that is still loading its audio, then pass on its ready event', async t => {
+  await reset(t);
+  const wave = page.lanes[0].wave;
+  const decoded = wave.decoded, exportPeaks = wave.exportPeaks;
+  wave.decoded = null;
+  wave.exportPeaks = () => [];
+  const pending = Promise.all(['waveform-audio', 'magnifier', 'minimap'].map(id => probes[id](context())));
+  await new Promise(resolve => setImmediate(resolve));
+  wave.decoded = decoded;
+  wave.exportPeaks = exportPeaks;
+  for (const listener of [...(wave.listeners.get('ready') ?? [])]) listener();
+  for (const outcome of await pending) assert.equal(outcome.status, 'pass', outcome.detail);
+  assert.equal(wave.listenerCount(), 0, 'the wait releases every player listener');
 });
 
 test('timeline zoom fails without the slider or the native zoom callback', async t => {
