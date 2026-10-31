@@ -141,7 +141,7 @@ export async function bootstrapCustomLinterBridge(
   return true;
 }
 
-export function requestAutoFix(scope: 'current' | 'all'): Promise<{ ok: boolean;[key: string]: unknown }> {
+function requestAutoFix(scope: 'current' | 'all'): Promise<{ ok: boolean;[key: string]: unknown }> {
   return new Promise((resolve) => {
     let settled = false;
 

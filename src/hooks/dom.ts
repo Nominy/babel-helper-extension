@@ -69,17 +69,3 @@ export async function waitFor<T>(getValue: () => T | null, timeoutMs?: number, i
 
   return null;
 }
-
-function getReactInternalValue(element: unknown, prefix: string) {
-  if (!(element instanceof HTMLElement)) {
-    return null;
-  }
-
-  for (const name of Object.getOwnPropertyNames(element)) {
-    if (typeof name === 'string' && name.indexOf(prefix) === 0) {
-      return (element as unknown as Record<string, unknown>)[name];
-    }
-  }
-
-  return null;
-}

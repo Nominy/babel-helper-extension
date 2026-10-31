@@ -1,5 +1,5 @@
 import { createHelperKernel } from '../core/kernel';
-import { bootstrapCustomLinterBridge, preloadCustomLinterBridge } from '../features/custom-linter';
+import { bootstrapCustomLinterBridge, preloadCustomLinterBridge } from '../features/custom-linter/feature';
 import { reportCompatibilityFailure } from '../ui/native-automation-failure';
 
 declare global {

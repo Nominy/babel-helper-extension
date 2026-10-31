@@ -3,11 +3,11 @@ import { AUDIO_ENHANCEMENT_STATE_EVENT, readAudioEnhancementState, readBabelAnno
 import { MAGNIFIER_BRIDGE_READY_EVENT, installWaveformQueryResponder } from './waveform-query';
 import {
   WAVEFORM_SCALE_DEFAULT_MIN, WAVEFORM_SCALE_SELECTOR, buildLensOptions, collectRegistryCandidates, findExactWaveCandidate,
-  getCandidateContainer, getDecodedAudioChannelsForTrim, getDecodedAudioForPeaks, getDuration, getElementSearchSeeds,
-  getRawExportPeaks, getReactFiber, getReactInternalValue, getRegionsPlugin, getSliderNumericProp, getSourcePixelsPerSecond,
+  getCandidateContainer, getDecodedAudioChannelsForTrim, getDecodedAudioForPeaks, getDuration,
+  getRawExportPeaks, getRegionsPlugin, getSliderNumericProp, getSourcePixelsPerSecond,
   getSourceRenderMetrics, getTrackIdFromTrack, getTrackLabelFromTrack, getTrackPropsForHost, getVisibleWaveHosts,
   getWaveRenderWidth, getZoomSliderElement, isUsableWaveCandidate, isVisibleElement, isVisibleWaveHost,
-  isWaveformScaleSlider, normalizeExportPeaksChannels, readWaveformLane, scoreCandidate
+  isWaveformScaleSlider, normalizeExportPeaksChannels, readWaveformLane
 } from './waveform-resolvers';
 
 export function initMagnifierBridge() {
@@ -35,7 +35,6 @@ export function initMagnifierBridge() {
   const instances = new Map();
   const loops = new Map();
   const selectionTargets = new WeakMap();
-  const MAX_CANDIDATES = 12;
   const WAVEFORM_SCALE_PATCH_ATTR = 'data-babel-helper-waveform-scale-max';
   const WAVEFORM_SCALE_DEFAULT_MAX = 20;
   const WAVEFORM_SCALE_DEFAULT_STEP = 0.001;
@@ -108,45 +107,6 @@ export function initMagnifierBridge() {
     );
   }
 
-  function getCtorName(value) {
-    if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
-      return null;
-    }
-
-    const ctor = safe(() => value.constructor, null);
-    const name = ctor && typeof ctor.name === 'string' ? ctor.name : '';
-    return name || null;
-  }
-
-  function getMethodNames(value) {
-    if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
-      return [];
-    }
-
-    const methods = [];
-    for (const name of safe(() => Object.getOwnPropertyNames(value), [])) {
-      if (!name || name === 'constructor') {
-        continue;
-      }
-
-      if (typeof safe(() => value[name], null) === 'function') {
-        methods.push(name);
-      }
-    }
-
-    return methods.slice(0, 10);
-  }
-
-  function getPreviewKeys(value) {
-    if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
-      return [];
-    }
-
-    return safe(() => Object.getOwnPropertyNames(value), [])
-      .filter(Boolean)
-      .slice(0, 14);
-  }
-
   function queryMarker(root, attr, marker) {
     if (!marker || !root || typeof root.querySelector !== 'function') {
       return null;
@@ -190,349 +150,6 @@ export function initMagnifierBridge() {
     }
 
     return null;
-  }
-
-  function getReactProps(element) {
-    return getReactInternalValue(element, '__reactProps$');
-  }
-
-  function pushSearchSeed(seeds, seenValues, value, path) {
-    if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
-      return;
-    }
-
-    if (seenValues.has(value)) {
-      return;
-    }
-
-    seenValues.add(value);
-    seeds.push({
-      value,
-      path
-    });
-  }
-
-  function getReactHookValues(fiber, fiberPath) {
-    if (!fiber || typeof fiber !== 'object') {
-      return [];
-    }
-
-    const seeds = [];
-    const seenHooks = new Set();
-    let hook = safe(() => fiber.memoizedState, null);
-    let index = 0;
-
-    while (hook && typeof hook === 'object' && !seenHooks.has(hook) && index < 12) {
-      seenHooks.add(hook);
-
-      const hookPath = fiberPath + '.memoizedState[' + index + ']';
-      const memoizedState = safe(() => hook.memoizedState, null);
-      if (memoizedState && (typeof memoizedState === 'object' || typeof memoizedState === 'function')) {
-        seeds.push({
-          value: memoizedState,
-          path: hookPath
-        });
-
-        const current = safe(() => memoizedState.current, null);
-        if (current && (typeof current === 'object' || typeof current === 'function')) {
-          seeds.push({
-            value: current,
-            path: hookPath + '.current'
-          });
-        }
-
-        const value = safe(() => memoizedState.value, null);
-        if (value && (typeof value === 'object' || typeof value === 'function')) {
-          seeds.push({
-            value,
-            path: hookPath + '.value'
-          });
-        }
-      }
-
-      hook = safe(() => hook.next, null);
-      index += 1;
-    }
-
-    return seeds;
-  }
-
-  function getReactOwnerFibers(fiber, fiberPath) {
-    if (!fiber || typeof fiber !== 'object') {
-      return [];
-    }
-
-    const owners = [];
-    const seen = new Set();
-    let current = safe(() => fiber.return, null);
-    let depth = 0;
-
-    while (current && typeof current === 'object' && !seen.has(current) && depth < 10) {
-      seen.add(current);
-      owners.push({
-        fiber: current,
-        path: fiberPath + '.return^' + (depth + 1)
-      });
-      current = safe(() => current.return, null);
-      depth += 1;
-    }
-
-    return owners;
-  }
-
-  function getSearchSeeds(host) {
-    const elementSeeds = getElementSearchSeeds(host);
-    const seeds = [];
-    const seenValues = new Set();
-
-    for (const seed of elementSeeds) {
-      pushSearchSeed(seeds, seenValues, seed.value, seed.path);
-
-      const reactProps = getReactProps(seed.value);
-      pushSearchSeed(seeds, seenValues, reactProps, seed.path + '.__reactProps$');
-
-      const fiber = getReactFiber(seed.value);
-      const fiberPath = seed.path + '.__reactFiber$';
-      pushSearchSeed(seeds, seenValues, fiber, fiberPath);
-      const relatedFibers = [{ fiber, path: fiberPath }].concat(getReactOwnerFibers(fiber, fiberPath));
-
-      for (const related of relatedFibers) {
-        const relatedFiber = related.fiber;
-        const relatedPath = related.path;
-        pushSearchSeed(
-          seeds,
-          seenValues,
-          safe(() => relatedFiber.stateNode, null),
-          relatedPath + '.stateNode'
-        );
-        pushSearchSeed(seeds, seenValues, safe(() => relatedFiber.ref, null), relatedPath + '.ref');
-        pushSearchSeed(
-          seeds,
-          seenValues,
-          safe(() => relatedFiber.ref.current, null),
-          relatedPath + '.ref.current'
-        );
-        pushSearchSeed(
-          seeds,
-          seenValues,
-          safe(() => relatedFiber.memoizedProps, null),
-          relatedPath + '.memoizedProps'
-        );
-        pushSearchSeed(
-          seeds,
-          seenValues,
-          safe(() => relatedFiber.memoizedProps.ref, null),
-          relatedPath + '.memoizedProps.ref'
-        );
-        pushSearchSeed(
-          seeds,
-          seenValues,
-          safe(() => relatedFiber.memoizedProps.ref.current, null),
-          relatedPath + '.memoizedProps.ref.current'
-        );
-
-        for (const hookSeed of getReactHookValues(relatedFiber, relatedPath)) {
-          pushSearchSeed(seeds, seenValues, hookSeed.value, hookSeed.path);
-        }
-      }
-    }
-
-    return seeds;
-  }
-
-  function elementsOverlapContext(host, element) {
-    if (!(host instanceof HTMLElement) || !(element instanceof HTMLElement)) {
-      return false;
-    }
-
-    if (host === element || host.contains(element) || element.contains(host)) {
-      return true;
-    }
-
-    if (host.shadowRoot && host.shadowRoot.contains(element)) {
-      return true;
-    }
-
-    if (element.shadowRoot && element.shadowRoot.contains(host)) {
-      return true;
-    }
-
-    const hostRoot = typeof host.getRootNode === 'function' ? host.getRootNode() : null;
-    const elementRoot = typeof element.getRootNode === 'function' ? element.getRootNode() : null;
-    if (hostRoot instanceof ShadowRoot && hostRoot.host === element) {
-      return true;
-    }
-    if (elementRoot instanceof ShadowRoot && elementRoot.host === host) {
-      return true;
-    }
-
-    return false;
-  }
-
-  function summarizeCandidateRecord(record, host) {
-    if (!record || !record.value) {
-      return null;
-    }
-
-    const value = record.value;
-    const container = getCandidateContainer(value);
-    return {
-      path: record.path || null,
-      depth: Number.isFinite(record.depth) ? record.depth : null,
-      score: record.score,
-      valid: isUsableWaveCandidate(value, host),
-      ctor: getCtorName(value),
-      methods: getMethodNames(value),
-      keys: getPreviewKeys(value),
-      duration: getDuration(value) || 0,
-      pixelsPerSecond: getSourcePixelsPerSecond(value) || 0,
-      containerCtor: getCtorName(container),
-      containerMatchesHost: container ? elementsOverlapContext(host, container) : null
-    };
-  }
-
-  function findWaveCandidate(host) {
-    return { candidate: findExactWaveCandidate(host), fallback: null };
-  }
-
-  function describeHost(host) {
-    if (!(host instanceof HTMLElement)) {
-      return {
-        present: false
-      };
-    }
-
-    return {
-      present: true,
-      tagName: host.tagName,
-      id: host.id || null,
-      className: typeof host.className === 'string' ? host.className || null : null,
-      ownPropertyCount: safe(() => Object.getOwnPropertyNames(host).length, 0),
-      ownPropertySample: getPreviewKeys(host),
-      hasShadowRoot: Boolean(host.shadowRoot)
-    };
-  }
-
-  function insertCandidate(list, candidate) {
-    if (!candidate || !(candidate.score > 0)) {
-      return;
-    }
-
-    list.push(candidate);
-    list.sort((left, right) => right.score - left.score);
-    if (list.length > MAX_CANDIDATES) {
-      list.length = MAX_CANDIDATES;
-    }
-  }
-
-  function collectWaveCandidates(host) {
-    if (!(host instanceof HTMLElement)) {
-      return [];
-    }
-
-    const queue = getSearchSeeds(host).map((seed) => ({
-      value: seed.value,
-      path: seed.path,
-      depth: 0
-    }));
-    const seen = new Set();
-    const candidates = [];
-
-    while (queue.length && seen.size < 260) {
-      const current = queue.shift();
-      const value = current && current.value;
-      if (!value || seen.has(value)) {
-        continue;
-      }
-
-      seen.add(value);
-      const score = scoreCandidate(value);
-      insertCandidate(candidates, {
-        path: current.path,
-        depth: current.depth,
-        score,
-        ctor: getCtorName(value),
-        methods: getMethodNames(value),
-        keys: getPreviewKeys(value)
-      });
-
-      if (current.depth >= 2) {
-        continue;
-      }
-
-      for (const name of safe(() => Object.getOwnPropertyNames(value), [])) {
-        if (!name || name === 'window' || name === 'self' || name === 'frames') {
-          continue;
-        }
-
-        const next = safe(() => value[name], null);
-        if (!next || seen.has(next)) {
-          continue;
-        }
-
-        queue.push({
-          value: next,
-          path: current.path + '.' + name,
-          depth: current.depth + 1
-        });
-      }
-
-      for (const symbol of safe(() => Object.getOwnPropertySymbols(value), [])) {
-        const next = safe(() => value[symbol], null);
-        if (!next || seen.has(next)) {
-          continue;
-        }
-
-        queue.push({
-          value: next,
-          path: current.path + '[' + String(symbol) + ']',
-          depth: current.depth + 1
-        });
-      }
-    }
-
-    return candidates;
-  }
-
-  function describeReactPath(path, element) {
-    const fiber = getReactFiber(element);
-    const baseFiberPath = path + '.__reactFiber$';
-    const relatedFibers = fiber
-      ? [{ fiber, path: baseFiberPath }].concat(getReactOwnerFibers(fiber, baseFiberPath))
-      : [];
-    const describedFibers = relatedFibers.slice(0, 6).map((entry) => {
-      const hooks = getReactHookValues(entry.fiber, entry.path)
-        .slice(0, 6)
-        .map((hookEntry) => ({
-          path: hookEntry.path,
-          score: scoreCandidate(hookEntry.value),
-          ctor: getCtorName(hookEntry.value),
-          keys: getPreviewKeys(hookEntry.value)
-        }));
-
-      return {
-        path: entry.path,
-        tag: Number.isFinite(Number(safe(() => entry.fiber.tag, null))) ? Number(entry.fiber.tag) : null,
-        typeName:
-          safe(() => entry.fiber.type.displayName, null) ||
-          safe(() => entry.fiber.type.name, null) ||
-          safe(() => entry.fiber.elementType.displayName, null) ||
-          safe(() => entry.fiber.elementType.name, null) ||
-          null,
-        stateNodeCtor: getCtorName(safe(() => entry.fiber.stateNode, null)),
-        refCurrentCtor: getCtorName(safe(() => entry.fiber.ref.current, null)),
-        memoizedPropsKeys: getPreviewKeys(safe(() => entry.fiber.memoizedProps, null)),
-        hookCount: hooks.length,
-        hooks
-      };
-    });
-
-    return {
-      path,
-      reactPropsKeys: getPreviewKeys(getReactProps(element)),
-      fiber: describedFibers.length ? describedFibers[0] : null,
-      owners: describedFibers.slice(1)
-    };
   }
 
   function resolveSelectionHost(hostMarker) {
@@ -584,8 +201,7 @@ export function initMagnifierBridge() {
       };
     }
 
-    const selection = findWaveCandidate(host);
-    const candidate = selection.candidate || selection.fallback || null;
+    const candidate = findExactWaveCandidate(host);
     const wave = candidate && candidate.value ? candidate.value : null;
     if (!wave || !isUsableWaveCandidate(wave, host)) {
       return {
@@ -2687,8 +2303,7 @@ export function initMagnifierBridge() {
       };
     }
 
-    const exact = findExactWaveCandidate(host);
-    const selection = exact || safe(() => findWaveCandidate(host).candidate, null);
+    const selection = findExactWaveCandidate(host);
     return {
       host,
       wave: selection && selection.value ? selection.value : null
@@ -2916,8 +2531,7 @@ export function initMagnifierBridge() {
       };
     }
 
-    const exact = findExactWaveCandidate(host);
-    const selection = exact || safe(() => findWaveCandidate(host).candidate, null);
+    const selection = findExactWaveCandidate(host);
     return {
       host,
       wave: selection && selection.value ? selection.value : null
@@ -3139,8 +2753,7 @@ export function initMagnifierBridge() {
       }
     }
 
-    const selection = findWaveCandidate(host);
-    const sourceRecord = selection.candidate;
+    const sourceRecord = findExactWaveCandidate(host);
     const sourceWave = sourceRecord ? sourceRecord.value : null;
     const sourceMetrics = sourceWave ? getSourceRenderMetrics(sourceWave, host) : null;
     const factory =

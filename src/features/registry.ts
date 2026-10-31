@@ -3,7 +3,7 @@ import type { FeatureCompat } from '../core/compat';
 import { formatShortcut, type ShortcutSettings } from '../core/shortcuts';
 import { createAudioEnhancementFeature } from './audio-enhancement-feature';
 import { createBaselineResetFeature } from './baseline-reset-feature';
-import { createCustomLinterFeature } from './custom-linter';
+import { createCustomLinterFeature } from './custom-linter/feature';
 import { createFocusToggleFeature } from './focus-toggle-feature';
 import { createHotkeysHelpFeature } from './hotkeys-help-feature';
 import { createHideInlineIssuesFeature } from './hide-inline-issues-feature';

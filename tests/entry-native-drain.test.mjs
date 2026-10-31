@@ -9,7 +9,7 @@ async function loadBoot() {
     entryPoints: [path.resolve('src/content/entry.ts')], bundle: true, write: false,
     format: 'iife', platform: 'browser', target: 'chrome114', logLevel: 'silent',
     plugins: [{ name: 'entry-lifecycle-boundaries', setup(builder) {
-      builder.onResolve({ filter: /^\.\.\/(core\/kernel|features\/custom-linter)$/ }, args => ({
+      builder.onResolve({ filter: /^\.\.\/(core\/kernel|features\/custom-linter\/feature)$/ }, args => ({
         path: args.path, namespace: 'entry-boundary'
       }));
       builder.onLoad({ filter: /.*/, namespace: 'entry-boundary' }, args => ({
