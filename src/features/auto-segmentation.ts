@@ -1411,7 +1411,9 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         const splitResult = await helper.splitSegmentAtTime({
           sourceText: smartSplitPlan.sourceText,
           texts: [textParts.firstText, textParts.secondText],
-          annotationId: plan.annotationId,
+          // An earlier cut in this segment replaced plan.annotationId with two
+          // new annotations; address the row that now contains the split time.
+          annotationId: rowIdentity?.annotationId || plan.annotationId,
           rowIdentity: rowIdentity || plan.rowIdentity || null,
           startText: labels ? labels.startText : '',
           endText: labels ? labels.endText : '',

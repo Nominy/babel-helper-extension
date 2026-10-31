@@ -864,6 +864,55 @@ test('auto segmentation uses available exact or paired timestamps without requir
   });
 });
 
+test('auto segmentation addresses each later cut in a segment to the row the previous native split created', async t => {
+  const h = createHarness(t), pair = 'b'.repeat(64);
+  h.publish({ strength: 100, desiredStrength: 100, variantKey: pair, pairedVariantKey: pair });
+  h.installTiming([{ lane: 'stable-1', tokens: words([0, 1, 2, 10]) }]);
+  const time = seconds => `0:${String(seconds).padStart(2, '0')}`;
+  let created = 0, trims = 0;
+  const splitRequests = [];
+  h.helper.sleep = async () => {};
+  h.helper.trimAllSegmentsToAudio = async () => (++trims === 1 ? { ok: true } : { ok: false, reason: 'post-trim-stop' });
+  h.helper.splitSegmentAtTime = async options => {
+    splitRequests.push(options.annotationId);
+    const row = h.rows.find(item => item.isConnected && item.identity.annotationId === options.annotationId);
+    if (!row) return { ok: false, reason: 'row-not-found' };
+    const lane = row.identity.processedRecordingId.endsWith('1') ? 1 : 2;
+    const parts = [[row.identity.startSeconds, options.splitSeconds], [options.splitSeconds, row.identity.endSeconds]]
+      .map(([start, end]) => {
+        const part = new RowFixture(`split-${++created}`, lane);
+        Object.assign(part.identity, { startSeconds: start, endSeconds: end, startText: time(start), endText: time(end) });
+        return part;
+      });
+    const index = h.rows.indexOf(row);
+    row.remove();
+    parts.forEach(part => h.body.appendChild(part));
+    h.rows.splice(index, 1, ...parts);
+    return { ok: true, leftAnnotationId: parts[0].identity.annotationId, rightAnnotationId: parts[1].identity.annotationId };
+  };
+  registerAutoSegmentation(h.helper, {
+    site: {
+      clamp: (value, min, max) => Math.max(min, Math.min(max, value)),
+      discoverWaveformContainers: () => [],
+      getRowTimeLabels: row => ({ startText: row.identity.startText, endText: row.identity.endText }),
+      getRowTimeRange: row => ({ startSeconds: row.identity.startSeconds, endSeconds: row.identity.endSeconds }),
+      callSelectionBridge: async (operation, payload) => ({
+        ok: true, runs: payload.speakerKey === 'stable-1' ? [{ splitSeconds: 5 }, { splitSeconds: 15 }] : []
+      })
+    },
+    progress: { updateLongTaskProgress() {}, dismissLongTaskProgress() {} },
+    loop: {}, trim: {},
+    split: {
+      buildSmartSplitPlanForRow: row => ({ sourceText: row.editor.value }),
+      getSmartSplitTextParts: () => ({ firstText: 'alpha', secondText: 'beta' })
+    }
+  });
+  const result = await h.helper.autoSegmentVisibleSilences();
+  assert.equal(result.reason, 'post-trim-stop');
+  assert.equal(result.splitCount, 2, 'both pauses in one segment are cut');
+  assert.deepEqual(splitRequests, ['annotation-one', 'split-1']);
+});
+
 test('auto segmentation accepts timestamps arriving while broker admission is pending and releases that pending port', async t => {
   const h = createHarness(t), previousChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome');
   const messages = new Set(), disconnects = new Set();
