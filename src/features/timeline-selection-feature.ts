@@ -1373,7 +1373,9 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
         helper.state.timelineEdgeClickDraft = null;
         const currentX = api.site.clamp(event.clientX, draft.containerRect.left, draft.containerRect.right);
         const currentY = api.site.clamp(event.clientY, draft.containerRect.top, draft.containerRect.bottom);
+        // A cancelled pointer (scroll, palm rejection, lost capture) is not a click.
         const wasClick =
+          event.type !== 'pointercancel' &&
           Math.abs(currentX - draft.startClientX) < CUT_PREVIEW_DRAG_THRESHOLD &&
           Math.abs(currentY - draft.startClientY) < CUT_PREVIEW_DRAG_THRESHOLD;
         if (wasClick) {

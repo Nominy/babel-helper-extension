@@ -16,6 +16,7 @@ const { registerSegmentTranscription } = await loadEntry('src/features/segment-t
 
 const { registerAutoSegmentation } = await loadEntry('src/features/auto-segmentation.ts');
 const { registerTimelineEdgeAdjustment } = await loadEntry('src/features/timeline-edge-adjustment.ts');
+const { registerTimelineSelection } = await loadEntry('src/features/timeline-selection-feature.ts');
 class Section {
   constructor(annotationId, speakerKey, startSeconds, endSeconds) {
     this.isConnected = true;
@@ -164,6 +165,34 @@ test('Alt-click timing response cannot move a boundary after task navigation', a
     await helper.adjustNearestTimelineSegmentEdgeFromAltClick({ container }, { clientX: 20 }),
     { ok: false, reason: 'stale-task' }
   );
+});
+
+test('a cancelled Alt-click pointer never edits a timeline boundary; a released one does', t => {
+  const helper = harness(t, []);
+  const listeners = new Map();
+  globalThis.document.addEventListener = (type, listener) => listeners.set(type, listener);
+  const edits = [];
+  helper.adjustNearestTimelineSegmentEdgeFromAltClick = async (draft, event) => { edits.push(event.type); };
+  const suppressed = [];
+  registerTimelineSelection(helper, {
+    site: { isFeatureEnabled: () => false, clamp: (value, min, max) => Math.max(min, Math.min(max, value)) },
+    edge: { suppressAltTimelineEdgeEvent: event => suppressed.push(event.type) },
+    loop: {}, split: {}
+  });
+  helper.bindCutPreview();
+  const end = type => {
+    helper.state.timelineEdgeClickDraft = {
+      pointerId: 3, startClientX: 20, startClientY: 10,
+      containerRect: { left: 0, right: 100, top: 0, bottom: 50 }
+    };
+    listeners.get(type)({ type, pointerId: 3, clientX: 21, clientY: 10, preventDefault() {}, stopPropagation() {} });
+    assert.equal(helper.state.timelineEdgeClickDraft, null);
+  };
+  end('pointercancel');
+  assert.deepEqual(edits, []);
+  end('pointerup');
+  assert.deepEqual(edits, ['pointerup']);
+  assert.deepEqual(suppressed, ['pointercancel', 'pointerup']);
 });
 
 test('timeline reads lane identity and scale from the MAIN bridge, never from isolated fibers', t => {
