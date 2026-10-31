@@ -5024,8 +5024,12 @@ export function initLinterBridge() {
     const original = state.text;
     const previousSameSpeakerText = getPreviousSameSpeakerText(row);
     let fixed = applyAllFixes(original, { previousSameSpeakerText });
-    fixed = fixPolitePronounCase(fixed);
-    fixed = fixSegmentStartCapitalization(fixed, previousSameSpeakerText);
+    if (!disabledCustomLinterRuleIds.includes("polite-pronoun-case")) {
+      fixed = fixPolitePronounCase(fixed);
+    }
+    if (!disabledCustomLinterRuleIds.includes("segment-start-capitalization")) {
+      fixed = fixSegmentStartCapitalization(fixed, previousSameSpeakerText);
+    }
     if (fixed === original) return { fixed: false, reason: 'no-changes' };
     if (!replaceNativeTurn(annotationId, fixed, {
       start: Math.min(state.start, fixed.length), end: Math.min(state.end, fixed.length), direction: state.direction

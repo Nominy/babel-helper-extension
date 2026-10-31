@@ -73,7 +73,7 @@ async function bootLinterBridgeOverNativeFetch(options = {}) {
     'Element',
     'MutationObserver',
     'IntersectionObserver',
-    await getBridgeBundle()
+    options.bundle || await getBridgeBundle()
   );
   const ElementClass = options.Element || class HTMLElement {};
   runBridge(window, document, ElementClass, ElementClass, options.MutationObserver, undefined);
@@ -985,6 +985,49 @@ test('fixes native Babel-style repeated internal spaces only', async () => {
   assert.equal(fixDoubleSpaces('hello  world'), 'hello world');
   assert.equal(fixDoubleSpaces('hello   brave   world'), 'hello brave world');
   assert.equal(fixDoubleSpaces('  hello world  '), '  hello world  ');
+});
+
+let stubbedTranscriptBundlePromise = null;
+
+// The bridge bundle with native turn reads/writes served from `window.nativeTurns`.
+function getStubbedTranscriptBridgeBundle() {
+  stubbedTranscriptBundlePromise ||= build({
+    entryPoints: [bridgePath], bundle: true, write: false, format: 'iife', platform: 'browser',
+    target: 'chrome114', logLevel: 'silent',
+    plugins: [{
+      name: 'native-transcript-stub',
+      setup(build) {
+        build.onResolve({ filter: /\/native-transcript$/ }, () => ({ path: 'transcript', namespace: 'stub' }));
+        build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: `
+          export const TRANSCRIPT_ROW_SELECTOR = 'section[data-annotation-id]';
+          export const TRANSCRIPT_EDITOR_SELECTOR = '[data-slate-editor="true"]';
+          export const readNativeTurn = id => window.nativeTurns[id] ? { ...window.nativeTurns[id] } : null;
+          export const replaceNativeTurn = (id, text) => { window.nativeTurns[id].text = text; return true; };
+        ` }));
+      }
+    }]
+  }).then(result => result.outputFiles[0].text);
+  return stubbedTranscriptBundlePromise;
+}
+
+test('autofix leaves pronoun case and segment-start capitalization alone when those rules are disabled', async () => {
+  const row = { getAttribute: name => name === 'data-annotation-id' ? 'turn' : null };
+  const document = { body: null, activeElement: null, getElementById: () => null, querySelector: () => null,
+    querySelectorAll: selector => selector === 'section[data-annotation-id]' ? [row] : [] };
+  const { window } = await bootLinterBridgeOverNativeFetch({ document, bundle: await getStubbedTranscriptBridgeBundle() });
+  const text = 'вы знаете, что Вы правы.';
+  const autofix = disabledCustomLinterRuleIds => {
+    window.nativeTurns = { turn: { text, start: 0, end: 0, direction: 'none', readOnly: false } };
+    window.dispatchEvent(new CustomEvent('babel-helper-linter-bridge-config', { detail: { disabledCustomLinterRuleIds } }));
+    return window.__babelHelperLinterBridge.autoFixCurrent();
+  };
+  window.dispatchEvent(new CustomEvent(LINTER_TOGGLE_EVENT, { detail: { enabled: true } }));
+  const enabledResult = autofix([]);
+  assert.equal(enabledResult.fixed, true);
+  assert.notEqual(window.nativeTurns.turn.text, text);
+  const disabledResult = autofix(['polite-pronoun-case', 'segment-start-capitalization']);
+  assert.equal(disabledResult.reason, 'no-changes');
+  assert.equal(window.nativeTurns.turn.text, text);
 });
 
 test('applyAllFixes combines native and helper autofixes conservatively', async () => {
