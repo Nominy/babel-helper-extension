@@ -89,13 +89,13 @@ export interface StartupCheckSettings {
   waitForDenoising: boolean;
 }
 
-export const DEFAULT_STARTUP_CHECK_SETTINGS: StartupCheckSettings = {
+const DEFAULT_STARTUP_CHECK_SETTINGS: StartupCheckSettings = {
   enabled: true,
   waitForTimestamps: true,
   waitForDenoising: true
 };
 
-export function normalizeStartupCheckSettings(source: unknown): StartupCheckSettings {
+function normalizeStartupCheckSettings(source: unknown): StartupCheckSettings {
   const incoming =
     source && typeof source === 'object' ? (source as Record<string, unknown>) : {};
   const normalized = { ...DEFAULT_STARTUP_CHECK_SETTINGS };

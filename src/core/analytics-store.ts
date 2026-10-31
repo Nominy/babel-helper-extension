@@ -443,5 +443,3 @@ export function createAnalyticsStore(options?: { maxEvents?: number }) {
 
   return store;
 }
-
-export type AnalyticsStore = ReturnType<typeof createAnalyticsStore>;

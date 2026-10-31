@@ -3,7 +3,7 @@ export type SplitOrientation = 'horizontal' | 'vertical';
 export type EditorMode = 'native' | 'classic' | SplitEditorMode;
 
 export const SETTINGS_STORAGE_KEY = 'settings';
-export const EDITOR_MODE_RUNTIME_KEY = '__babelHelperEditorMode';
+const EDITOR_MODE_RUNTIME_KEY = '__babelHelperEditorMode';
 export const EDITOR_MODE_REGISTRATION_ID = 'babel-helper-editor-mode';
 export const EDITOR_MODE_SYNC_MESSAGE = 'babel-helper:sync-editor-mode';
 

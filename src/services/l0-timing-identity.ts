@@ -54,7 +54,7 @@ function getReviewActionIdFromRows(helper: TimingIdentityHelper, rows: readonly 
   return '';
 }
 
-export function buildL0TimingBaseTaskId(location: TaskLocation): string {
+function buildL0TimingBaseTaskId(location: TaskLocation): string {
   const search = typeof location.search === 'string' ? location.search : '';
   const params = new URLSearchParams(search);
   for (const key of QUERY_TASK_ID_KEYS) {
@@ -136,13 +136,6 @@ function getL0TimingRowIdentities(
       speakerKey
     };
   });
-}
-
-export function getCurrentL0TimingRowIdentities(
-  helper: TimingIdentityHelper | null | undefined
-): L0TimingRowIdentity[] {
-  if (!helper) return [];
-  return getL0TimingRowIdentities(helper, getCurrentL0TimingRows(helper));
 }
 
 export function buildCurrentL0TimingTaskId(

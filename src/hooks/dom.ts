@@ -70,7 +70,7 @@ export async function waitFor<T>(getValue: () => T | null, timeoutMs?: number, i
   return null;
 }
 
-export function getReactInternalValue(element: unknown, prefix: string) {
+function getReactInternalValue(element: unknown, prefix: string) {
   if (!(element instanceof HTMLElement)) {
     return null;
   }
@@ -83,9 +83,3 @@ export function getReactInternalValue(element: unknown, prefix: string) {
 
   return null;
 }
-
-export function getReactFiber(element: unknown) {
-  return getReactInternalValue(element, '__reactFiber$');
-}
-
-

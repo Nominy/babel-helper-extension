@@ -33,7 +33,7 @@ interface HelperChromeWindow extends Window {
 }
 
 /** The startup check waiting for denoising starts it, exactly like the autoGenerate opt-in. */
-export function shouldAutoGenerateAudioEnhancement(
+function shouldAutoGenerateAudioEnhancement(
   settings: Partial<Pick<ExtensionSettings, 'zipEnhancer' | 'startupCheck'>>
 ): boolean {
   return settings.zipEnhancer?.autoGenerate === true ||

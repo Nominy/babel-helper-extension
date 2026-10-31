@@ -4,7 +4,7 @@ import { EDITOR_COMPAT_CHECKS } from './editor';
 import { REVIEW_COMPAT_CHECKS } from './review';
 import type { CompatCheckSpec, CompatDeclaration, CompatRoute } from './types';
 
-export type { CompatCheckSpec, CompatPhase, CompatRoute } from './types';
+export type { CompatCheckSpec, CompatRoute } from './types';
 
 export const COMPAT_CHECKS = {
   ...EDITOR_COMPAT_CHECKS,

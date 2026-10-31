@@ -5,8 +5,8 @@
  * dispatched on the wave host; MAIN answers during dispatch by writing a JSON attribute on
  * that host, which the caller reads right after dispatchEvent returns.
  */
-export const WAVEFORM_QUERY_EVENT = 'babel-helper:waveform-query';
-export const WAVEFORM_QUERY_RESULT_ATTRIBUTE = 'data-babel-helper-waveform-query';
+const WAVEFORM_QUERY_EVENT = 'babel-helper:waveform-query';
+const WAVEFORM_QUERY_RESULT_ATTRIBUTE = 'data-babel-helper-waveform-query';
 /** Dispatched on window once the MAIN magnifier bridge (and this responder) is installed. */
 export const MAGNIFIER_BRIDGE_READY_EVENT = 'babel-helper-magnifier-ready';
 

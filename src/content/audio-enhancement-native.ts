@@ -79,7 +79,7 @@ export const NATIVE_WAVE_METHODS = [
   'isPlaying', 'pause', 'play', 'setTime', 'setPlaybackRate'
 ] as const;
 
-export function isNativeWave(value: unknown): value is NativeWave {
+function isNativeWave(value: unknown): value is NativeWave {
   if (typeof value !== 'object' || value === null) return false;
   for (const name of NATIVE_WAVE_METHODS) if (typeof Reflect.get(value, name) !== 'function') return false;
   return true;

@@ -346,7 +346,7 @@ function getChromeRuntime(): ChromeRuntimeHost | null {
  * wave is shared by every slot, the speaker hue drives progress and both region colors, and
  * the cursor rides the palette text color so it stays visible against the page.
  */
-export function deriveSpeakerSlots(
+function deriveSpeakerSlots(
   settings: WebsiteAppearanceSettings
 ): SpeakerSlotConfig[] {
   const slots: SpeakerSlotConfig[] = [];
@@ -368,7 +368,7 @@ export function deriveSpeakerSlots(
  * value is a pure function of the palette, so the same palette always produces the same
  * declarations and a disable can restore the page byte for byte.
  */
-export function deriveThemeVariables(
+function deriveThemeVariables(
   settings: WebsiteAppearanceSettings
 ): Record<(typeof THEME_VARIABLES)[number], string> {
   const surface = settings.surfaceColor;
@@ -419,7 +419,7 @@ export function deriveThemeVariables(
   };
 }
 
-export function computeDesiredState(settings: WebsiteAppearanceSettings): DesiredState {
+function computeDesiredState(settings: WebsiteAppearanceSettings): DesiredState {
   const attributes: Partial<Record<ControlledAttribute, string>> = {
     [APPEARANCE_ATTRIBUTE]: ENABLED_VALUE
   };

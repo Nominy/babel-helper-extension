@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Native coverage uses inclusive 100ms bins, including the final half-second.
-export class BinRuns {
+class BinRuns {
   runs = [];
   size = 0;
   constructor(bins = []) {

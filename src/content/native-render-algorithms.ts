@@ -230,7 +230,7 @@ export function releaseNativeRegionView(plugin) {
   state.entries.clear();
   return entries;
 }
-export function invalidateRegionView(plugin) {
+function invalidateRegionView(plugin) {
   const state = regionViews.get(plugin);
   if (!state) return;
   state.dirty = true;

@@ -367,7 +367,7 @@ function decimalCommaTextToRussianWords(numberText: string) {
   return `${signPrefix}${integerWords} и ${fractionWords.join(' ')}`;
 }
 
-export function numberTextToRussianWords(numberText: string) {
+function numberTextToRussianWords(numberText: string) {
   return integerTextToRussianWords(numberText, false);
 }
 

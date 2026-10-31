@@ -8,7 +8,6 @@ import { findBabelEditorFiber, readBabelTranscriptBindings } from '@nominy/babel
  */
 
 export const TRANSCRIPTION_DIFF_PROCEDURE = 'transcriptions.getTranscriptionDiff';
-export const REVIEW_ACTIONS_PROCEDURE = 'transcriptions.getReviewActionsForChunk';
 
 export function getRootFiber() {
   let current = findBabelEditorFiber();
@@ -16,7 +15,7 @@ export function getRootFiber() {
   return current?.stateNode?.current || null;
 }
 
-export function findFiberProps(predicate) {
+function findFiberProps(predicate) {
   const root = getRootFiber();
   if (!root) {
     return null;
@@ -43,7 +42,7 @@ export function findFiberProps(predicate) {
 }
 
 /** The comparison toolbar's props: its review-action list, mode switch and compare picker. */
-export function isTranscriptionDiffToolbarProps(props) {
+function isTranscriptionDiffToolbarProps(props) {
   return Array.isArray(props.availableReviewActions) &&
     typeof props.onToggleDiffMode === 'function' &&
     typeof props.onSelectCompareAction === 'function' &&
@@ -65,7 +64,7 @@ export function queryKeyProcedure(key) {
   return Array.isArray(key) && Array.isArray(key[0]) ? key[0].join('.') : '';
 }
 
-export function matchesTranscriptionDiffQuery(key, action) {
+function matchesTranscriptionDiffQuery(key, action) {
   if (!Array.isArray(key) || !action?.id) return false;
   if (queryKeyProcedure(key) !== TRANSCRIPTION_DIFF_PROCEDURE) return false;
   const input = key[1]?.input;

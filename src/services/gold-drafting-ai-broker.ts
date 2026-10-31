@@ -26,7 +26,7 @@ declare const chrome: {
   runtime: ChromeRuntimeLike;
 };
 
-export const AI_BROKER_EXTENSION_ID_ATTR = 'data-babel-gold-drafting-extension-id';
+const AI_BROKER_EXTENSION_ID_ATTR = 'data-babel-gold-drafting-extension-id';
 
 const GOLD_DRAFTING_PRODUCTION_EXTENSION_ID = 'difidgnhacblcogknnfbeedghjpccohh';
 const AI_BROKER_EXTERNAL_MESSAGE_TYPE = 'babel-gold-drafting:ai-broker';

@@ -25,7 +25,7 @@ function canonical(value) {
 }
 
 /** Read only the observed provider shape. Never traverse opaque RPC proxy members. */
-export function resolveBaselineQueryClient(root) {
+function resolveBaselineQueryClient(root) {
   for (let fiber = root; fiber; fiber = fiber.return) {
     const value = own(fiber.memoizedProps, 'value');
     const client = own(value, 'client'), queryClient = own(value, 'queryClient');
@@ -141,7 +141,7 @@ function source(context) {
   return { fingerprint: canonical(rows), pending };
 }
 
-export function validateBaselineAnnotations(response, baselineId, recordingIds) {
+function validateBaselineAnnotations(response, baselineId, recordingIds) {
   if (!response || !Array.isArray(response.annotations) || !Array.isArray(response.lintErrors)) fail('baseline-response-incomplete');
   const ids = new Set();
   for (const row of response.annotations) {

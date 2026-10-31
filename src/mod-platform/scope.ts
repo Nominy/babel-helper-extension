@@ -81,10 +81,6 @@ export function createScope(owner: Owner = 'anonymous'): Scope {
   return new Scope(owner);
 }
 
-export function asDisposer(value: DisposableValue): Disposer {
-  return toDisposer(value);
-}
-
 export function createDisposableHandle(value: DisposableValue): DisposableHandle {
   const dispose = toDisposer(value);
   let active = true;

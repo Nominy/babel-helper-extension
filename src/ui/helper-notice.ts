@@ -1,7 +1,7 @@
 import { themeRoot, applyComponent } from '@nominy/babel-extension-frontend';
 
 /** Marks the notice element; shared by both extension worlds so only one shows at a time. */
-export const HELPER_NOTICE_ATTRIBUTE = 'data-babel-helper-notice';
+const HELPER_NOTICE_ATTRIBUTE = 'data-babel-helper-notice';
 export const HELPER_NOTICE_DURATION_MS = 5000;
 
 /**

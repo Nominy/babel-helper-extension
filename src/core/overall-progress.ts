@@ -32,7 +32,7 @@ export function phasedFraction(weights: readonly number[], phaseIndex: number, c
  * while a whole cache-hit reload, including navigation, transfer and the native switch, took
  * 2.32 s; transfer plus native install is therefore about a tenth of a fresh run.
  */
-export const AUDIO_ENHANCEMENT_INFERENCE_SHARE = 0.9;
+const AUDIO_ENHANCEMENT_INFERENCE_SHARE = 0.9;
 
 /**
  * Overall fraction of one denoise run from Gold's progress report, or `null` when the

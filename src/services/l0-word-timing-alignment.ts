@@ -299,7 +299,7 @@ function getTimedWords(tokens: readonly L0WordTimingToken[], range: TimedOffsetR
 }
 
 /** Finds a maximum monotonic sequence of normalized exact-word matches. */
-export function findL0TimingAnchors(
+function findL0TimingAnchors(
   textWords: readonly TextWord[],
   timedWords: readonly TimedWord[]
 ): Anchor[] {

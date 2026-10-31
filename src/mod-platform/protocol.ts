@@ -6,7 +6,7 @@ export const BABEL_MOD_QUEUE_NAME = '__BABEL_MOD_QUEUE__' as const;
 export const BABEL_MOD_CONTROLLER_EVENT = 'babel-mods:controller' as const;
 export const BABEL_MOD_HOST_READY_EVENT = 'babel-mods:host-ready' as const;
 
-export const CONTROLLER_TRANSITION_TYPES = [
+const CONTROLLER_TRANSITION_TYPES = [
   'extension:start',
   'extension:ready',
   'extension:stop',

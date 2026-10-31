@@ -3,13 +3,13 @@ export interface WorkflowDefaults {
   waveformScales: Record<string, number | null>;
 }
 
-export const WORKFLOW_DEFAULTS_STORAGE_KEY = 'workflowDefaults';
-export const MIN_ZOOM_VALUE = 10;
-export const MAX_ZOOM_VALUE = 2000;
-export const MIN_WAVEFORM_SCALE_VALUE = 0.3;
-export const MAX_WAVEFORM_SCALE_VALUE = 1000;
+const WORKFLOW_DEFAULTS_STORAGE_KEY = 'workflowDefaults';
+const MIN_ZOOM_VALUE = 10;
+const MAX_ZOOM_VALUE = 2000;
+const MIN_WAVEFORM_SCALE_VALUE = 0.3;
+const MAX_WAVEFORM_SCALE_VALUE = 1000;
 
-export const DEFAULT_WORKFLOW_DEFAULTS: WorkflowDefaults = {
+const DEFAULT_WORKFLOW_DEFAULTS: WorkflowDefaults = {
   lastZoomValue: null,
   waveformScales: {}
 };

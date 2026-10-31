@@ -281,5 +281,3 @@ export function createModController(options: ModControllerOptions = {}) {
     stop
   };
 }
-
-export type ModController = ReturnType<typeof createModController>;

@@ -43,7 +43,7 @@ export type L0SegmentTranscriptionOptions<Row, Identity> = {
   writeRowText: (row: Row, text: string) => boolean;
 };
 
-export function capitalizeFirstL0TranscriptLetter(value: unknown): string {
+function capitalizeFirstL0TranscriptLetter(value: unknown): string {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text) return '';
   return text.replace(/\p{L}/u, (letter) => letter.toLocaleUpperCase());

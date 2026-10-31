@@ -23,11 +23,7 @@ const GENERIC_TAG_DELIMITERS: ReadonlyArray<readonly [string, string]> = [
   ['[', ']']
 ];
 
-export function isWordCharacter(char: string): boolean {
-  return typeof char === 'string' && /[\p{L}\p{N}]/u.test(char);
-}
-
-export function isTokenWordCharacter(char: string): boolean {
+function isTokenWordCharacter(char: string): boolean {
   return typeof char === 'string' && /[\p{L}\p{N}\p{M}_]/u.test(char);
 }
 
