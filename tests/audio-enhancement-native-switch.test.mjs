@@ -276,7 +276,8 @@ for (const scenario of [
   { name: 'non-string cache status', cache: { cacheStatus: null }, invalid: true },
   { name: 'non-string cache message', cache: { cacheStatus: 'hit', cacheMessage: {} }, invalid: true }
 ]) {
-test(`real native split and paired selection remain correct with ${scenario.name}`, { timeout: 10000 }, async t => {
+// The first scenario also pays the cold esbuild bundles of the stream and bridge entries.
+test(`real native split and paired selection remain correct with ${scenario.name}`, { timeout: 30000 }, async t => {
   const saved = new Map();
   function install(name, value) {
     saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
