@@ -1398,3 +1398,25 @@ test('marked Classic rows use native ownership, selection direction and recordin
   assert.equal(input.replaceValue('stale lane'), false);
   assert.equal(row.state.text, 'updated draft');
 });
+
+test('native row delete and merge run without a mounted row menu button', async t => {
+  class Row { querySelector() { return null; } }
+  const previous = { HTMLElement: globalThis.HTMLElement, window: globalThis.window };
+  globalThis.HTMLElement = Row;
+  globalThis.window = { setTimeout() {} };
+  t.after(() => Object.assign(globalThis, previous));
+  const row = new Row();
+  const calls = [];
+  const helper = {
+    config: { actionTriggerSelector: 'button[aria-haspopup="menu"]' },
+    getRowIdentity: () => ({ annotationId: 'turn', speakerKey: 'lane', startText: '00:01.00', endText: '00:02.00' }),
+    getTranscriptRows: () => [row],
+    setCurrentRow() {},
+    deleteSegmentWithNativeAction: async payload => { calls.push(['delete', payload.annotationId]); return { ok: true }; },
+    mergeSegmentWithNativeAction: async payload => { calls.push([payload.direction, payload.annotationId]); return { ok: true }; }
+  };
+  api.registerRowActions(helper, { time: { getRowTimeRange: () => ({ startSeconds: 1, endSeconds: 2 }), getRowSpeakerKeySafe: () => 'lane' } });
+  assert.equal(await helper.runRowAction('deleteSegment', { row }), true);
+  assert.equal(await helper.runRowAction('mergeNext', { row }), true);
+  assert.deepEqual(calls, [['delete', 'turn'], ['below', 'turn']]);
+});

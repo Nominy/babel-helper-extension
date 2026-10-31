@@ -365,11 +365,6 @@ export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
       return false;
     }
 
-    const actionTrigger = row.querySelector(helper.config.actionTriggerSelector);
-    if (!(actionTrigger instanceof HTMLElement)) {
-      return false;
-    }
-
     const rows = helper.getTranscriptRows();
     const originalIndex = rows.indexOf(row);
     const mergePlan = getMergeActionPlan(actionName, row, rows, originalIndex);
@@ -383,6 +378,12 @@ export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
       }
       rememberRowAfterAction(originalIndex);
       return true;
+    }
+
+    // Only the DOM menu fallback needs the row's mounted menu button.
+    const actionTrigger = row.querySelector(helper.config.actionTriggerSelector);
+    if (!(actionTrigger instanceof HTMLElement)) {
+      return false;
     }
 
     const previousCandidates = new Set(helper.collectMenuCandidates());
