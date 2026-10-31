@@ -368,14 +368,19 @@ export function initMagnifierBridge() {
     }
   }
 
+  /** Releases a source once no minimap host or lens still renders from it. */
+  function releaseVisualSourceIfUnused(record) {
+    if (!Array.from(minimapSources.values()).includes(record) &&
+        !Array.from(instances.values()).some(lens => lens.source === record)) releaseVisualSource(record);
+  }
+
   function releaseMinimapSources(event) {
     if (!Array.isArray(event.detail)) return;
     for (const marker of event.detail) {
       const record = minimapSources.get(marker);
       if (!record) continue;
       minimapSources.delete(marker);
-      if (!Array.from(minimapSources.values()).includes(record) &&
-          !Array.from(instances.values()).some(lens => lens.source === record)) releaseVisualSource(record);
+      releaseVisualSourceIfUnused(record);
     }
   }
 
@@ -2784,6 +2789,7 @@ export function initMagnifierBridge() {
       }
     }, null);
     if (!wave) {
+      releaseVisualSourceIfUnused(source);
       return { ok: false, reason: 'create-failed', error: createError || null };
     }
 
@@ -2972,10 +2978,7 @@ export function initMagnifierBridge() {
       safe(() => record.wave.destroy(), null);
     }
     instances.delete(id);
-    if (record?.source && !Array.from(minimapSources.values()).includes(record.source) &&
-        !Array.from(instances.values()).some(lens => lens.source === record.source)) {
-      releaseVisualSource(record.source);
-    }
+    if (record?.source) releaseVisualSourceIfUnused(record.source);
     return { ok: true };
   }
 

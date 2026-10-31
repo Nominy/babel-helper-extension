@@ -750,6 +750,13 @@ test('native minimap includes every committed turn and scale targets recording i
   }
   await loadBridge();
   const native = services.providedService;
+  const createLens = lanes[0].wave.constructor.create;
+  lanes[0].wave.constructor.create = () => { throw new Error('renderer unavailable'); };
+  assert.equal(native.ensureLens('first-host', 'lens-mount', 80, 3).reason, 'create-failed');
+  lanes[0].wave.constructor.create = createLens;
+  assert.ok(observers.length > 0 && observers.every(observer => observer.disconnected),
+    'a failed lens releases the visual source nothing else uses');
+  assert.equal([...lanes[0].wave.listeners.values(), ...plugin.listeners.values()].reduce((sum, set) => sum + set.size, 0), 0);
   const minimap = native.getMinimapData('first-host', { peakBins: 64 });
   assert.equal(minimap.ok, true);
   assert.equal(minimap.regions.length, 650, 'filtered/virtualized DOM does not truncate the full transcript');
