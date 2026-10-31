@@ -139,6 +139,32 @@ test('native pending data waits for notifications, cached arrival and turn chang
   assert.equal(h.reads, disposedReads);
 });
 
+test('text patch counts include every changed mapping and skip unchanged ones', async () => {
+  const h = harness();
+  const mapping = (relationship, referenceText, hypothesisText, extra = {}) => ({ relationship, referenceText, hypothesisText,
+    segmentsA: [{ text: referenceText, startTimeInSeconds: 0, endTimeInSeconds: 1 }],
+    segmentsB: [{ text: hypothesisText, startTimeInSeconds: 0, endTimeInSeconds: 1 }], ...extra });
+  h.native.payload = { ...payload(), speakerDiffs: [
+    { processedRecordingId: 'speaker-1', segmentMappings: [
+      mapping('unchanged', 'same words', 'same  words'),
+      mapping('modified', 'old words here', 'new words here', { substitutions: 1 }),
+      mapping('unchanged', 'same', 'same', { insertions: 1 }),
+      mapping('merged', 'a b', 'a b')
+    ] },
+    { processedRecordingId: 'speaker-2', segmentMappings: [
+      mapping('unchanged', 'kept', 'kept'),
+      mapping('unchanged', 'first', 'second'),
+      { relationship: 'unchanged', referenceText: 'split', hypothesisText: 'split', segmentsA: [], segmentsB: [{ text: 'split', startTimeInSeconds: 0, endTimeInSeconds: 1 }] }
+    ] }
+  ] };
+  h.event(); await h.settle();
+  const debug = h.debug();
+  assert.equal(debug.diffs[0].textPatchCount, 5);
+  assert.equal(debug.textDiff.patchCount, 5);
+  assert.equal(debug.textDiff.tagCount, 5);
+  h.helper.unbindExtendedDiffView();
+});
+
 test('other Compare levels are left to Babel and historical resource URLs never choose another task', async () => {
   const h = harness();
   h.native.availableReviewActions.push({ id: 'older', level: 0 });

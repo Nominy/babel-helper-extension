@@ -50,22 +50,6 @@ type DiffPayload = {
   timestampMetrics?: unknown;
 };
 
-
-type DiffToken = {
-  text: string;
-  status: 'same' | 'added' | 'removed';
-};
-
-type TextPatch = {
-  id: string;
-  speakerLabel: string;
-  anchorSegments: SegmentRecord[];
-  relationship: string;
-  before: string;
-  after: string;
-  tokens: DiffToken[];
-};
-
 type OverlayItem = {
   id: string;
   speakerLabel: string;
@@ -98,7 +82,7 @@ type LoadedDiff = {
   currentLevel: number | null;
   pageLevel: number | null;
   compareLevel: number | null;
-  textPatches: TextPatch[];
+  textPatchCount: number;
   overlays: OverlayItem[];
 };
 
@@ -232,48 +216,6 @@ function isStructuralMapping(mapping: SegmentMapping): boolean {
   const beforeCount = getSegments(mapping.segmentsA).length;
   const afterCount = getSegments(mapping.segmentsB).length;
   return relationship !== 'unchanged' && (relationship !== 'modified' || beforeCount !== afterCount);
-}
-
-function splitDiffUnits(text: string): string[] {
-  return text.match(/\S+\s*/g) || [];
-}
-
-function buildTokenDiff(before: string, after: string): DiffToken[] {
-  const left = splitDiffUnits(before);
-  const right = splitDiffUnits(after);
-  const dp: number[][] = Array.from({ length: left.length + 1 }, () => Array(right.length + 1).fill(0));
-
-  for (let i = left.length - 1; i >= 0; i -= 1) {
-    for (let j = right.length - 1; j >= 0; j -= 1) {
-      dp[i][j] = left[i] === right[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
-  }
-
-  const tokens: DiffToken[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < left.length && j < right.length) {
-    if (left[i] === right[j]) {
-      tokens.push({ text: left[i], status: 'same' });
-      i += 1;
-      j += 1;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      tokens.push({ text: left[i], status: 'removed' });
-      i += 1;
-    } else {
-      tokens.push({ text: right[j], status: 'added' });
-      j += 1;
-    }
-  }
-  while (i < left.length) {
-    tokens.push({ text: left[i], status: 'removed' });
-    i += 1;
-  }
-  while (j < right.length) {
-    tokens.push({ text: right[j], status: 'added' });
-    j += 1;
-  }
-  return tokens;
 }
 
 function getTimestampDetails(payload: DiffPayload): TimestampDetail[] {
@@ -448,7 +390,7 @@ function payloadMentionsPageAction(payload: DiffPayload): boolean {
 }
 
 function buildLoadedDiff(url: string, payload: DiffPayload): LoadedDiff {
-  const textPatches: TextPatch[] = [];
+  let textPatchCount = 0;
   const overlays: OverlayItem[] = [];
   const timestampAnchors: TimestampAnchor[] = [];
   const referenceReviewActionId = asString(payload.referenceReviewActionId);
@@ -481,17 +423,7 @@ function buildLoadedDiff(url: string, payload: DiffPayload): LoadedDiff {
       });
       if (!hasMappingChange(mapping)) return;
 
-      const anchorSegments = anchorSide === 'current' ? segmentsB : segmentsA;
-      const tokens = buildTokenDiff(before, after);
-      textPatches.push({
-        id: `patch-${comparisonKey}-${speakerIndex}-${mappingIndex}`,
-        speakerLabel,
-        anchorSegments,
-        relationship,
-        before,
-        after,
-        tokens
-      });
+      textPatchCount += 1;
 
       if (isStructuralMapping(mapping)) {
         segmentsA.forEach((segment, segmentIndex) => {
@@ -587,7 +519,7 @@ function buildLoadedDiff(url: string, payload: DiffPayload): LoadedDiff {
     currentLevel,
     pageLevel,
     compareLevel,
-    textPatches,
+    textPatchCount,
     overlays
   };
 }
@@ -777,8 +709,8 @@ function reconcileRecoveredEditorTextDiffState(state: ExtendedDiffState) {
     selectedCompareActionId: recoveredDiff?.selectedCompareActionId || null,
     snapshotRows: Array.isArray(snapshot?.rows) ? snapshot.rows.length : 0,
     snapshotCapturedAt: Number.isFinite(Number(snapshot?.capturedAt)) ? Number(snapshot.capturedAt) : null,
-    tagCount: renderableDiffs.reduce((total, diff) => total + diff.textPatches.length, 0),
-    patchCount: renderableDiffs.reduce((total, diff) => total + diff.textPatches.length, 0)
+    tagCount: renderableDiffs.reduce((total, diff) => total + diff.textPatchCount, 0),
+    patchCount: renderableDiffs.reduce((total, diff) => total + diff.textPatchCount, 0)
   };
 
   if (helper?.state && typeof helper.state === 'object') {
@@ -997,7 +929,7 @@ function renderDiffAugmentations(state: ExtendedDiffState) {
       currentLevel: diff.currentLevel,
       pageLevel: diff.pageLevel,
       compareLevel: diff.compareLevel,
-      textPatchCount: diff.textPatches.length,
+      textPatchCount: diff.textPatchCount,
       overlayCount: diff.overlays.length
     })),
     lastLoadError: state.lastLoadError
