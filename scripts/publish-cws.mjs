@@ -3,7 +3,12 @@
 import { readFile, access } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { getDefaultEnvFiles, loadCwsEnvironment, parseItemUrl } from '@nominy/babel-extension-build';
+import {
+  assertVersionAboveStore,
+  getDefaultEnvFiles,
+  loadCwsEnvironment,
+  parseItemUrl
+} from '@nominy/babel-extension-build';
 
 const rootDir = resolve(import.meta.dirname, '..');
 const args = parseArgs(process.argv.slice(2));
@@ -402,54 +407,6 @@ async function fetchStoreVersions(url, token) {
     takenDown: status.takenDown === true,
     warned: status.warned === true
   };
-}
-
-/** Abort unless the manifest version is strictly greater than every published and submitted store version. */
-function assertVersionAboveStore(manifestVersion, storeVersions) {
-  const describe = (label, revision) =>
-    `${label}: ${revision ? `${revision.versions.join(', ') || '(no package)'}${revision.state ? ` [${revision.state}]` : ''}` : 'none'}`;
-  console.log(
-    `Chrome Web Store versions -> ${describe('published', storeVersions.published)}; ${describe('submitted', storeVersions.submitted)}; manifest: ${manifestVersion}`
-  );
-  if (storeVersions.takenDown) {
-    console.warn('Chrome Web Store reports this item as taken down. Check the developer dashboard.');
-  }
-  if (storeVersions.warned) {
-    console.warn('Chrome Web Store reports a policy warning for this item. Check the developer dashboard.');
-  }
-
-  const blocking = [];
-  for (const [label, revision] of [['published', storeVersions.published], ['submitted', storeVersions.submitted]]) {
-    for (const version of revision?.versions ?? []) {
-      if (compareExtensionVersions(manifestVersion, version) <= 0) {
-        blocking.push(`${label} ${version}`);
-      }
-    }
-  }
-  if (blocking.length > 0) {
-    throw new Error(
-      `Refusing to upload manifest version ${manifestVersion}: it is not greater than the Chrome Web Store ${blocking.join(' and ')}. Bump the version and retry.`
-    );
-  }
-}
-
-function compareExtensionVersions(left, right) {
-  const parse = (value) => {
-    const text = String(value ?? '').trim();
-    if (!/^\d+(\.\d+){0,3}$/.test(text)) {
-      throw new Error(`Unsupported extension version: ${JSON.stringify(value)}`);
-    }
-    return text.split('.').map(Number);
-  };
-  const a = parse(left);
-  const b = parse(right);
-  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
-    const delta = (a[index] ?? 0) - (b[index] ?? 0);
-    if (delta !== 0) {
-      return delta < 0 ? -1 : 1;
-    }
-  }
-  return 0;
 }
 
 function createUploadUrl(publisherId, extensionId) {
