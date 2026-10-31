@@ -58,8 +58,8 @@ const NATIVE_TAG_PICKER_CONTRACT: Array<[RegExp, string]> = [
   [/\{kind:\w+,span:\w+,filter:"",highlighted:\w+\?0:-1,anchor:[^,]+,byKeyboard:\w+\}/, 'wrap state'],
   [/\{tags:\w+,wrap:\w+,pickTag:\w+,pickWrap:\w+/, 'insertion controller'],
   [/\{insertion:\w+\}=\w+,\{tags:\w+,wrap:\w+\}=\w+/, 'picker owner'],
-  [/options:\w+\.query\.options,highlighted:\w+\.highlighted,anchor:[\w.]+,onPick:\w+\.pickTag/, 'tag list'],
-  [/options:\w+\.options,highlighted:\w+\.state\.highlighted,anchor:[\w.]+,onPick:\w+\.pickWrap/, 'wrap list'],
+  [/options:\w+\.query\.options,(?:filter:\w+\.query\.filter,)?highlighted:\w+\.highlighted,anchor:[\w.]+,onPick:\w+\.pickTag/, 'tag list'],
+  [/options:\w+\.options,(?:filter:\w+\.state\.filter,)?highlighted:\w+\.state\.highlighted,anchor:[\w.]+,onPick:\w+\.pickWrap/, 'wrap list'],
   [/"ul",\{role:"list"/, 'list element']
 ];
 

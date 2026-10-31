@@ -249,3 +249,14 @@ for (const change of ['close', 'filter', 'selection', 'task', 'readonly', 'disab
     assert.deepEqual(h.scrolls, []);
   });
 }
+
+test('tag menu contract accepts Babel source with picker filter props and flags lost pick wiring', () => {
+  const live = 'function a(e,t,n){return 0!==e[t].length&&(n({kind:t,span:r,filter:"",highlighted:i?0:-1,anchor:sk(a),byKeyboard:i}),!0)}' +
+    'const c={tags:n,wrap:a,pickTag:o,pickWrap:s};function sT(e){let{insertion:t}=e,{tags:n,wrap:a}=t;return(0,r.jsxs)(r.Fragment,{children:[' +
+    'n.query&&(0,r.jsx)(o3,{kind:n.query.kind,options:n.query.options,filter:n.query.filter,highlighted:n.highlighted,anchor:n.anchor,onPick:t.pickTag}),' +
+    'a.state&&(0,r.jsx)(o3,{kind:a.state.kind,options:a.options,filter:a.state.filter,highlighted:a.state.highlighted,anchor:a.state.anchor,onPick:t.pickWrap})]})}' +
+    'function o3(e){return(0,r.jsx)("ul",{role:"list",children:[]})}';
+  assert.deepEqual(api.missingNativeTagPickerContract(live), []);
+  const unwired = live.replace('onPick:t.pickTag', 'onSelect:t.pickTag').replace('onPick:t.pickWrap', 'onSelect:t.pickWrap');
+  assert.deepEqual(api.missingNativeTagPickerContract(unwired), ['tag list', 'wrap list']);
+});
