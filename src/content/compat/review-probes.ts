@@ -1,7 +1,7 @@
 import {
   findBabelEditorFiber, inspectFeedbackDraftCommit, readBabelTranscriptBindings, readBabelTurnIdentity, readFeedbackDraftHooks
 } from '@nominy/babel-babel-runtime';
-import { BABEL_DIFF_SWITCH_SELECTOR, BABEL_HOTKEYS_DIALOG_PATTERNS } from '../../core/babel-editor-contract';
+import { BABEL_DIFF_SWITCH_SELECTOR, BABEL_HOTKEYS_DIALOG_PATTERNS, CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
 import type { REVIEW_COMPAT_CHECKS } from '../../core/compat/review';
 import {
   getNativeReviewHooks, isLintIssueLike, readStringProp, LINT_ANNOTATION_ID_KEYS, LINT_ANNOTATION_TEXT_KEYS
@@ -20,7 +20,7 @@ import {
   ENABLED_VALUE, THEME_ATTRIBUTE, TRANSCRIPT_MAIN_SELECTOR, TRANSCRIPT_TURNS_SELECTOR, WAVEFORM_THEME_BRIDGE_KEY
 } from '../website-appearance-contract';
 import {
-  CLASSIC_ROW_SELECTOR, NATIVE_SPEAKER_SELECT_SELECTOR, isVisibleWaveHost, readWaveHostScroll, resolveWaveLane
+  NATIVE_SPEAKER_SELECT_SELECTOR, isVisibleWaveHost, readWaveHostScroll, resolveWaveLane
 } from '../../features/waveform-theme/wave-lanes';
 import { fail, pass, type CompatProbe, type CompatProbeContext, type CompatProbeOutcome } from './types';
 

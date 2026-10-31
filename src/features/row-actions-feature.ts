@@ -8,6 +8,7 @@ import type { EditorInputState } from './editor-input';
 import { readNativeSessionState } from '../site/editor-control';
 import { reportCompatibilityFailure } from '../ui/native-automation-failure';
 import { showHelperNotice } from '../ui/helper-notice';
+import { parseTimeValue } from '../hooks/parsing';
 
 const WARNING_OUTCOME_NOTICES: Record<string, string> = {
   changed: 'The task changed. Try again.',
@@ -237,14 +238,13 @@ export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
       startSeconds:
         typeof timeRange.startSeconds === 'number'
           ? timeRange.startSeconds
-          : api.time.parseSegmentTimeValue(startText),
+          : parseTimeValue(startText),
       endSeconds:
         typeof timeRange.endSeconds === 'number'
           ? timeRange.endSeconds
-          : api.time.parseSegmentTimeValue(endText)
+          : parseTimeValue(endText)
     };
   }
-
 
   async function runNativeRowAction(actionName, row, settings) {
     if (settings && settings.preferNative === false) {

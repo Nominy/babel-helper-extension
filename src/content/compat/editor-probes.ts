@@ -3,7 +3,7 @@ import {
   findBabelEditorFiber, readBabelClassicInput, readBabelTranscriptBindings, subscribeBabelEditorCommits
 } from '@nominy/babel-babel-runtime';
 import type { EDITOR_COMPAT_CHECKS } from '../../core/compat/editor';
-import { BABEL_PLAY_ALL_SELECTOR, BABEL_ROW_ACTION_LABELS, BABEL_TRANSCRIPT_ROW_SELECTOR } from '../../core/babel-editor-contract';
+import { BABEL_PLAY_ALL_SELECTOR, BABEL_ROW_ACTION_LABELS, BABEL_TRANSCRIPT_ROW_SELECTOR, CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
 import { getActiveEditorMode } from '../../core/editor-mode';
 import {
   NATIVE_FIND_REPLACE_ATTRIBUTE, RECOVERED_EDITOR_REQUEST_EVENT, RECOVERED_EDITOR_RESPONSE_EVENT
@@ -268,7 +268,7 @@ const classicEditor: CompatProbe = async context => {
   const evaluate = final => {
     const status = boundaryStates(lease).get(boundary);
     if (status?.state === 'unsupported') return fail(`Helper couldn’t start the ${MODE_LABELS[context.mode]} editor.`, status.reason);
-    const rows = [...context.documentRef.querySelectorAll('[data-babel-classic-row="true"][data-annotation-id]')];
+    const rows = [...context.documentRef.querySelectorAll(CLASSIC_ROW_SELECTOR)];
     const ready = working(status) && (rows.length || !transcriptionCount(binding));
     if (!ready) {
       return final ? fail(`The ${MODE_LABELS[context.mode]} editor didn’t finish loading.`,

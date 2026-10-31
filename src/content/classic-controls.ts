@@ -3,9 +3,7 @@ import { registerBabelClassicInput, readBabelClassicInput, flushBabelClassicInpu
   readBabelTranscriptBindings } from '@nominy/babel-babel-runtime';
 import { classicTextRects, classicOffsetAtPoint, releaseClassicInputGeometry } from './classic-input-geometry';
 import { showHelperNotice } from '../ui/helper-notice';
-
-export const CLASSIC_ROW_SELECTOR = '[data-babel-classic-row="true"][data-annotation-id]';
-export const CLASSIC_INPUT_SELECTOR = 'textarea[data-babel-classic-input="true"]';
+import { CLASSIC_INPUT_SELECTOR, CLASSIC_ROW_SELECTOR } from '../core/babel-editor-contract';
 
 function slateText(editor) {
   return editor.children.map(block => block.children.map(leaf => leaf.text).join('')).join('\n');

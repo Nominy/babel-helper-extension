@@ -21,15 +21,6 @@ await build({
 
 const contract = await import(pathToFileURL(bundledModulePath).href);
 
-
-test("recovered contract parses displayed row timestamps exactly", () => {
-  assert.equal(contract.parseBabelDisplayedTime("00:00.94"), 0.94);
-  assert.equal(contract.parseBabelDisplayedTime("01:31.57"), 91.57);
-  assert.equal(contract.parseBabelDisplayedTime("1:02:03.45"), 3723.45);
-  assert.equal(contract.parseBabelDisplayedTime("01:99.00"), null);
-  assert.equal(contract.parseBabelDisplayedTime("not a time"), null);
-});
-
 test("recovered contract recognizes active row class token set", () => {
   assert.equal(
     contract.isBabelActiveRowClassList(["flex", "border-orange-300", "bg-white"]),

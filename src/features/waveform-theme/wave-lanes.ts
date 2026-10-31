@@ -11,8 +11,7 @@ const MAX_PLUGINS = 16;
 
 /** Native speaker column selects; their value is the turn's recording (track) id. */
 export const NATIVE_SPEAKER_SELECT_SELECTOR = 'section[data-annotation-id] select[id^="speaker-"]';
-/** Helper's Classic/Split rows and their speaker cell. */
-export const CLASSIC_ROW_SELECTOR = '[data-babel-classic-row="true"][data-annotation-id]';
+/** Helper's Classic/Split speaker cell. */
 export const CLASSIC_SPEAKER_SELECTOR = '[data-babel-classic-speaker="true"]';
 
 export function safe(callback, fallbackValue) {
@@ -37,7 +36,7 @@ export function isObjectLike(value) {
   return Boolean(value) && (typeof value === 'object' || typeof value === 'function');
 }
 
-export function isVisibleElement(element) {
+function isVisibleElement(element) {
   if (!(element instanceof HTMLElement) || !element.isConnected) {
     return false;
   }
@@ -147,7 +146,7 @@ export function readStyleValue(style, property) {
 // never flushes layout, so this stays free next to the host probe. There is deliberately
 // no fallback: a generic ancestor can be shared by several lanes, and stamping one lane's
 // identity onto a shared node would be worse than leaving the frame unthemed.
-export function getLaneRoot(host) {
+function getLaneRoot(host) {
   let current = safe(() => host.parentElement, null);
   let hops = 0;
 

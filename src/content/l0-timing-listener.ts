@@ -1,5 +1,6 @@
 import {
   L0_TIMING_REPLAY_REQUEST,
+  L0_TIMING_UPDATE_MESSAGE,
   readAudioEnhancementState,
   type L0TimingReplayRequest,
   type L0TimingStatus
@@ -12,10 +13,6 @@ import type {
 } from '../services/l0-word-timing-alignment';
 import { freezePublishedL0TimingIndex } from '../services/l0-word-timing-alignment';
 import { buildCurrentL0TimingTaskId } from '../services/l0-timing-identity';
-
-export { buildL0TimingTaskId } from '../services/l0-timing-identity';
-
-const UPDATE_TYPE = 'babel-gold-drafting:l0-timing-update';
 
 export type TimingState = {
   l0TimingIndex: L0TimingIndex | null;
@@ -78,7 +75,7 @@ export function parseL0TimingUpdate(value: unknown): L0TimingIndex | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const message = value as Record<string, unknown>;
   if (
-    message.type !== UPDATE_TYPE ||
+    message.type !== L0_TIMING_UPDATE_MESSAGE ||
     message.version !== 1 ||
     typeof message.taskId !== 'string' ||
     !message.taskId.trim() ||
@@ -245,7 +242,6 @@ export function showL0TimingReadyNotification(
   notification.style.right = '18px';
   notification.style.bottom = '18px';
   notification.style.padding = '7px 10px';
-
 
   notification.style.pointerEvents = 'none';
   notification.style.opacity = '1';

@@ -2,10 +2,11 @@
 import { findBabelEditorFiber, readBabelPlaybackBindings, subscribeBabelEditorCommits, readBabelTurnIdentity } from '@nominy/babel-babel-runtime';
 import { getActiveEditorMode, isSplitEditorMode } from '../../core/editor-mode';
 import {
-  CLASSIC_ROW_SELECTOR, CLASSIC_SPEAKER_SELECTOR, NATIVE_SPEAKER_SELECT_SELECTOR,
+  CLASSIC_SPEAKER_SELECTOR, NATIVE_SPEAKER_SELECT_SELECTOR,
   getRegionsPlugin, isObjectLike, isVisibleWaveHost, normalizeColor, readStyleValue, resolveWaveLane, safe
 } from './wave-lanes';
 import { WAVEFORM_THEME_BRIDGE_KEY } from '../../content/website-appearance-contract';
+import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
 // Wavesurfer paints the waveform into a canvas and the regions plugin writes its colours as
 // inline styles inside a shadow root, so neither can be themed from a page stylesheet. This
 // page-world bridge reads the workbench's native WaveSurfer registry and drives only its

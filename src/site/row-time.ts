@@ -1,24 +1,8 @@
 // @ts-nocheck
+import { parseTimeValue } from '../hooks/parsing';
 
 export function createRowTimeApi(helper: any) {
   helper.getRowTimeRange = getRowTimeRange;
-
-  function parseSegmentTimeValue(value) {
-    if (typeof value !== 'string') { return null; }
-    const trimmed = value.trim();
-    if (!trimmed) { return null; }
-    const match = trimmed.match(/-?\d+(?::\d+)+(?:\.\d+)?/);
-    if (!match) { return null; }
-    const parts = match[0].split(':');
-    let total = 0;
-    for (const part of parts) {
-      const numeric = Number(part);
-      if (!Number.isFinite(numeric)) { return null; }
-      total = total * 60 + numeric;
-    }
-    return total;
-  }
-
 
   function getRowTimeRange(row) {
     if (!(row instanceof HTMLElement)) { return null; }
@@ -26,10 +10,10 @@ export function createRowTimeApi(helper: any) {
     if (!identity) { return null; }
     const startSeconds = Number.isFinite(identity.startSeconds)
       ? identity.startSeconds
-      : parseSegmentTimeValue(identity.startText);
+      : parseTimeValue(identity.startText);
     const endSeconds = Number.isFinite(identity.endSeconds)
       ? identity.endSeconds
-      : parseSegmentTimeValue(identity.endText);
+      : parseTimeValue(identity.endText);
     if (startSeconds === null || endSeconds === null || endSeconds <= startSeconds) {
       return null;
     }
@@ -81,8 +65,8 @@ export function createRowTimeApi(helper: any) {
     for (const row of helper.getTranscriptRows()) {
       const identity = helper.getRowIdentity(row);
       if (!identity) continue;
-      const startSeconds = Number.isFinite(identity.startSeconds) ? identity.startSeconds : parseSegmentTimeValue(identity.startText);
-      const endSeconds = Number.isFinite(identity.endSeconds) ? identity.endSeconds : parseSegmentTimeValue(identity.endText);
+      const startSeconds = Number.isFinite(identity.startSeconds) ? identity.startSeconds : parseTimeValue(identity.startText);
+      const endSeconds = Number.isFinite(identity.endSeconds) ? identity.endSeconds : parseTimeValue(identity.endText);
       if (startSeconds !== null && endSeconds !== null && endSeconds > startSeconds) {
         entries.push({ row, identity, startSeconds, endSeconds });
       }
@@ -254,5 +238,5 @@ export function createRowTimeApi(helper: any) {
     rowTimeCache = null;
   };
 
-  return { getRowSpeakerKeySafe, getRowTimeRange, getRowTimeEntries, getRowTimeEntry, resolveRowTimeEntry, resolveConnectedRow, hasRowsForSpeakerKey, findRowEntryByPlaybackTime, findLatestRowEntryBeforePlaybackTime, getLastPlaybackRow, parseSegmentTimeValue, rememberPlaybackRow, findRowByPlaybackTime };
+  return { getRowSpeakerKeySafe, getRowTimeRange, getRowTimeEntries, getRowTimeEntry, resolveRowTimeEntry, resolveConnectedRow, hasRowsForSpeakerKey, findRowEntryByPlaybackTime, findLatestRowEntryBeforePlaybackTime, getLastPlaybackRow, rememberPlaybackRow, findRowByPlaybackTime };
 }
