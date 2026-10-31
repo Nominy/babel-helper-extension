@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits, flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
-import { parseTimeValue } from '../hooks/parsing';
+import { formatTimeLabel, parseTimeValue } from '../hooks/parsing';
 import { invokeNativeSameLaneMerge, readSameLaneMerge } from './native-merge-policy';
 
 export function initTimestampBridge() {
@@ -12,8 +12,6 @@ export function initTimestampBridge() {
   let disposed = false;
   const routeKey = () => `${location.pathname}${location.search}`;
   const sameRoot = (a, b) => a && b && (a === b || a.alternate === b || b.alternate === a);
-  const timeText = value => Number.isFinite(value)
-    ? `${String(Math.floor(value / 60)).padStart(2, '0')}:${(value % 60).toFixed(2).padStart(5, '0')}` : '';
   const isTurn = annotation => annotation.type === 'transcription';
   const turns = binding => binding.annotations.filter(isTurn)
     .sort((a, b) => (a.startTimeInSeconds ?? 0) - (b.startTimeInSeconds ?? 0));
@@ -149,7 +147,7 @@ export function initTimestampBridge() {
     const trackLabel = binding.tracks.find(track => track.id === annotation.processedRecordingId)?.label || '';
     return { index, annotationId: annotation.id, processedRecordingId: annotation.processedRecordingId,
       trackLabel, speakerKey: annotation.processedRecordingId || trackLabel, lane: trackLabel,
-      startText: timeText(annotation.startTimeInSeconds), endText: timeText(annotation.endTimeInSeconds),
+      startText: formatTimeLabel(annotation.startTimeInSeconds), endText: formatTimeLabel(annotation.endTimeInSeconds),
       startSeconds: annotation.startTimeInSeconds, endSeconds: annotation.endTimeInSeconds,
       text: binding.pendingTextById?.[annotation.id] ?? annotation.content ?? '' };
   }

@@ -9,6 +9,7 @@ import { revealSplitRow } from '../core/split-layout';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
 import { isSplitEditorMode, type SplitEditorMode } from '../core/editor-mode';
 import { createClassicTagPanel } from './classic-tag-panel';
+import { formatTimeLabel } from '../hooks/parsing';
 import { showHelperNotice } from '../ui/helper-notice';
 
 const objectLike = value => value !== null && (typeof value === 'object' || typeof value === 'function');
@@ -183,7 +184,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
         const target = owner.current?.context.annotationById.get(id);
         if (!target) return null;
         const seconds = target.startTimeInSeconds;
-        return { timeLabel: seconds == null ? '--:--' : `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toFixed(2).padStart(5, '0')}`, preview: String(target.content ?? '').slice(0, 80) };
+        return { timeLabel: seconds == null ? '--:--' : formatTimeLabel(seconds), preview: String(target.content ?? '').slice(0, 80) };
       },
       onApplyLintFix: (id, edits) => {
         const state = owned();

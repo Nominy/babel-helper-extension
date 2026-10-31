@@ -5,6 +5,7 @@ import {
   findNativeStartEdit, readNativeTurn, readNativeSlateSelection, replaceNativeTurn, replaceClassicTurns, selectNativeSlate, nativeDomPointOffset,
   TRANSCRIPT_ROW_SELECTOR, TRANSCRIPT_EDITOR_SELECTOR
 } from './native-transcript';
+import { formatTimeLabel } from '../hooks/parsing';
 import {
   getRootFiber, getTranscriptionDiffToolbarProps, matchesCurrentTranscriptionDiffResult, findCurrentTranscriptionDiffObserver
 } from './native-transcription-diff';
@@ -916,7 +917,7 @@ export function initRecoveredEditorBridge() {
         const speakerLabel = binding.tracks.find(track => track.id === annotation.processedRecordingId)?.label || '';
         return { index, annotationId: annotation.id, processedRecordingId: annotation.processedRecordingId,
           speakerKey: annotation.processedRecordingId || speakerLabel, speakerLabel,
-          startText: formatTime(annotation.startTimeInSeconds), endText: formatTime(annotation.endTimeInSeconds),
+          startText: formatTimeLabel(annotation.startTimeInSeconds), endText: formatTimeLabel(annotation.endTimeInSeconds),
           startSeconds: annotation.startTimeInSeconds, endSeconds: annotation.endTimeInSeconds,
           text: binding.pendingTextById?.[annotation.id] ?? annotation.content ?? '', isActive: binding.transcript?.activeIds?.has(annotation.id) === true };
       });
@@ -925,10 +926,6 @@ export function initRecoveredEditorBridge() {
       activeRowId: rows.find(row => row.isActive)?.annotationId || null, rows,
       tracks: (binding?.tracks || []).map(track => ({ id: track.id, label: track.label,
         collapsed: trackState?.find(state => state.id === track.id)?.collapsed ?? null })), playback: getPlaybackSnapshot() };
-  }
-
-  function formatTime(value) {
-    return Number.isFinite(value) ? `${String(Math.floor(value / 60)).padStart(2, '0')}:${(value % 60).toFixed(2).padStart(5, '0')}` : '';
   }
 
   function caretRect(row, state, offset) {

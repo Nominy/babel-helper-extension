@@ -56,3 +56,16 @@
   const numeric = Number(numericMatch[0]);
   return Number.isFinite(numeric) ? numeric : null;
 }
+
+/**
+ * `MM:SS.ss` for a time in seconds. Rounds once on the whole value so a value
+ * just below a minute carries into the minutes (59.999 → `01:00.00`, not `00:60.00`).
+ */
+export function formatTimeLabel(seconds: number, fractionDigits = 2) {
+  if (!Number.isFinite(seconds)) return '';
+  const scale = 10 ** fractionDigits;
+  const units = Math.round(seconds * scale);
+  const minutes = Math.floor(units / (60 * scale));
+  const rest = (units - minutes * 60 * scale) / scale;
+  return `${String(minutes).padStart(2, '0')}:${rest.toFixed(fractionDigits).padStart(fractionDigits + 3, '0')}`;
+}

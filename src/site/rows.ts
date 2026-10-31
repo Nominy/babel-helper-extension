@@ -4,6 +4,7 @@ import { getEditorControl, getEditorControlFromTarget, readTurnState, readNative
 import type { RowModules } from '../services/row-service';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
 import { revealSplitRow } from '../core/split-layout';
+import { formatTimeLabel } from '../hooks/parsing';
 
 export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
 
@@ -11,8 +12,6 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
   let dirty = true, revision = 0, publication = null, activeIds = new Set();
   let observer = null, observing = false;
   const listeners = new Set();
-  const formatTime = seconds => Number.isFinite(seconds)
-    ? `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toFixed(3).padStart(6, '0')}` : '';
 
   const isVisibleRow = row => row instanceof HTMLElement &&
     !row.closest('[data-babel-split-pane]')?.hasAttribute('hidden');
@@ -105,8 +104,8 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
       const processedRecordingId = identity.processedRecordingId || speaker?.value || null;
       const value = { ...identity, processedRecordingId,
         trackLabel: identity.trackLabel || speaker?.selectedOptions?.[0]?.textContent?.trim() || '',
-        speakerKey: processedRecordingId || '', startText: formatTime(identity.startSeconds),
-        endText: formatTime(identity.endSeconds) };
+        speakerKey: processedRecordingId || '', startText: formatTimeLabel(identity.startSeconds, 3),
+        endText: formatTimeLabel(identity.endSeconds, 3) };
       byRow.set(row, value);
       byAnnotation.set(identity.annotationId, row);
     }

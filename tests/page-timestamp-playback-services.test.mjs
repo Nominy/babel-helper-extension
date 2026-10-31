@@ -713,6 +713,20 @@ test('timestamp parser tolerates embedded colon, unit and numeric labels without
   }
 });
 
+test('time labels carry a value just below a minute into the minutes', async (t) => {
+  const { formatTimeLabel } = await importBundledTs('src/hooks/parsing.ts');
+  assert.equal(formatTimeLabel(59.999), '01:00.00');
+  assert.equal(formatTimeLabel(119.9996, 3), '02:00.000');
+  assert.equal(formatTimeLabel(0.84), '00:00.84');
+  assert.equal(formatTimeLabel(125.005, 3), '02:05.005');
+  assert.equal(formatTimeLabel(Number.NaN), '');
+  const pageWindow = await loadTimestampBridge(t);
+  installNativeTranscriptModel(pageWindow, [{ id: 'edge', type: 'transcription', processedRecordingId: 'recording-a',
+    startTimeInSeconds: 59.999, endTimeInSeconds: 61, content: 'text' }]);
+  const [row] = pageWindow.__babelHelperTimestampBridge.snapshotTranscript().rows;
+  assert.deepEqual([row.startText, row.endText], ['01:00.00', '01:01.00']);
+});
+
 test('boundary edits without usable labels choose the nearby boundary in the requested speaker lane', async (t) => {
   const { registerTimestampEditService } = await importBundledTs('src/features/timestamp-edit-feature.ts');
   const distant = mutationRow('distant', 'speaker-a', '01:40', '01:50');
