@@ -515,17 +515,25 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
 
     const isCurrentTask = captureL0TaskGuard({ includeAudioVariant: true });
     const isSameReviewTask = captureL0TaskGuard();
-    const targets = await collectAutoInsertSegmentLaneTargets();
-    if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount: 0 };
-    if (!targets.length) {
+    // Claim the run before the first await so a repeated press cannot start a
+    // second one while lanes resolve. Nothing else can start while it is held.
+    helper.state.autoSegmentationPending = true;
+    let targets;
+    try {
+      targets = await collectAutoInsertSegmentLaneTargets();
+    } catch (error) {
+      helper.state.autoSegmentationPending = false;
+      throw error;
+    }
+    if (!isCurrentTask() || !targets.length) {
+      helper.state.autoSegmentationPending = false;
       return {
         ok: false,
-        reason: 'missing-visible-lanes',
+        reason: isCurrentTask() ? 'missing-visible-lanes' : 'stale-task',
         createCount: 0
       };
     }
 
-    helper.state.autoSegmentationPending = true;
     api.progress.updateLongTaskProgress({
       label: 'Adding segment…',
       percent: 0,

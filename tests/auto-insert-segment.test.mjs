@@ -179,3 +179,11 @@ test('Alt+C does not apply its deferred focus after task replacement', async t =
   assert.equal(result.reason, 'stale-task');
   assert.equal(f.focusCalls.length, 0);
 });
+
+test('Alt+C pressed again while lanes are still resolving does not start a second run', async t => {
+  const f = fixture(t);
+  const [first, second] = await Promise.all([f.run(), f.run()]);
+  assert.equal(first.createCount, 1);
+  assert.equal(second.reason, 'auto-segmentation-pending');
+  assert.equal(f.createCount, 1);
+});
