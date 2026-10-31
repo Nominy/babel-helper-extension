@@ -85,7 +85,6 @@ export function initLinterBridge() {
   const HIGHLIGHT_MARK_ATTR = "data-babel-helper-linter-highlight";
   const HIGHLIGHT_OVERLAY_ATTR = "data-babel-helper-linter-overlay";
   const HIGHLIGHT_SWATCH_ATTR = "data-babel-helper-linter-swatch";
-  const HIGHLIGHT_PREVIEW_ATTR = "data-babel-helper-linter-preview";
   const HIGHLIGHT_OBSERVER_DELAY_MS = 50;
   const NATIVE_LINT_STATE_SYNC_DELAY_MS = 1750;
   const NATIVE_LINT_RENDER_SYNC_DELAY_MS = 50;
@@ -500,19 +499,6 @@ export function initLinterBridge() {
     return nativeAnnotationEntries;
   }
 
-
-  function hasCommaSpacingViolation(text) {
-    if (typeof text !== "string" || text.indexOf(",") === -1) {
-      return false;
-    }
-
-    return (
-      /\s+,/.test(text) ||
-      /(?<!\d),(?![\d ]|$)/.test(text) ||
-      /, {2,}/.test(text)
-    );
-  }
-
   function isStandalonePeriodAt(
     text,
     index,
@@ -577,10 +563,6 @@ export function initLinterBridge() {
     return parts;
   }
 
-  function hasPeriodSpacingViolation(text) {
-    return getPeriodSpacingParts(text).length > 0;
-  }
-
   function getQuoteIndices(text) {
     const indices = [];
     if (typeof text !== "string" || text.indexOf('"') === -1) {
@@ -610,22 +592,11 @@ export function initLinterBridge() {
     return text.replace(UNICODE_DOUBLE_QUOTE_PATTERN, '"');
   }
 
-  function hasUnicodeQuoteViolation(text) {
-    return (
-      typeof text === "string" &&
-      normalizeUnicodeDoubleQuoteVariants(text) !== text
-    );
-  }
-
   function hasUnbalancedDoubleQuotes(text) {
     return (
       getQuoteIndices(normalizeUnicodeDoubleQuoteVariants(text)).length % 2 ===
       1
     );
-  }
-
-  function isWordCharacter(char) {
-    return typeof char === "string" && /[\p{L}\p{N}]/u.test(char);
   }
 
   function getEnclosingGenericTagRange(text, index) {
@@ -723,30 +694,6 @@ export function initLinterBridge() {
       ),
     }));
 
-
-  function hasDoubleDashPunctuationViolation(text) {
-    if (typeof text !== "string" || text.indexOf("--") === -1) {
-      return false;
-    }
-
-    const pattern = /--[.,?!:;]+/gu;
-    let match;
-    while ((match = pattern.exec(text))) {
-      if (
-        match[0] !== "--..." &&
-        !isRangeInsideGenericTag(
-          text,
-          match.index,
-          match.index + match[0].length,
-        )
-      ) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
   function getFreeMidSentenceDoubleDashParts(
     text,
     textContext = createTranscriptTextContext(text),
@@ -804,41 +751,6 @@ export function initLinterBridge() {
     return parts;
   }
 
-  function hasFreeMidSentenceDoubleDashViolation(text) {
-    return getFreeMidSentenceDoubleDashParts(text).length > 0;
-  }
-
-  function hasUnicodeDashViolation(text) {
-    if (typeof text !== "string") {
-      return false;
-    }
-
-    UNICODE_DASH_PATTERN.lastIndex = 0;
-    return UNICODE_DASH_PATTERN.test(text);
-  }
-
-  function hasSingleDashPunctuationViolation(text) {
-    if (typeof text !== "string" || text.indexOf("-") === -1) {
-      return false;
-    }
-
-    const pattern = /(?<!-)-[.,?!:;]/gu;
-    let match;
-    while ((match = pattern.exec(text))) {
-      if (
-        !isRangeInsideGenericTag(
-          text,
-          match.index,
-          match.index + match[0].length,
-        )
-      ) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
   function normalizeIncorrectInterjectionForms(text) {
     if (typeof text !== "string" || !text) {
       return text;
@@ -857,13 +769,6 @@ export function initLinterBridge() {
     }
 
     return result;
-  }
-
-  function hasIncorrectInterjectionFormsViolation(text) {
-    return (
-      typeof text === "string" &&
-      normalizeIncorrectInterjectionForms(text) !== text
-    );
   }
 
   function hasHighlightedWordViolation(text) {
@@ -887,15 +792,6 @@ export function initLinterBridge() {
     }
 
     return !/(?:\.\.\.|--|[.,?!:;"-])$/.test(trimmed);
-  }
-
-  function isUppercaseLetter(char) {
-    return (
-      typeof char === "string" &&
-      /[\p{L}]/u.test(char) &&
-      char === char.toLocaleUpperCase() &&
-      char !== char.toLocaleLowerCase()
-    );
   }
 
   function isLowercaseLetter(char) {
@@ -978,31 +874,6 @@ export function initLinterBridge() {
     } catch (_error) {
       // Perf counters must never break page-world bridge cleanup/restart paths.
     }
-  }
-
-  function startsWithNumericToken(text, startIndex = 0) {
-    if (typeof text !== "string") {
-      return false;
-    }
-
-    let index = Math.max(0, startIndex);
-    while (index < text.length) {
-      const nextIndex = skipLeadingCapitalizationTokens(text, index);
-      if (nextIndex !== index) {
-        index = nextIndex;
-        continue;
-      }
-
-      const char = text[index];
-      if (/\s/.test(char)) {
-        index += 1;
-        continue;
-      }
-
-      return /\p{N}/u.test(char);
-    }
-
-    return false;
   }
 
   function skipSentenceBoundaryTokens(text, startIndex = 0) {
@@ -1249,10 +1120,6 @@ export function initLinterBridge() {
     return false;
   }
 
-  function hasSentenceBoundaryCapitalizationViolation(text) {
-    return findSentenceBoundaryLowercaseIndices(text).length > 0;
-  }
-
   function getEnclosingInlineTagRange(text, index) {
     return getEnclosingGenericTagRange(text, index);
   }
@@ -1369,26 +1236,6 @@ export function initLinterBridge() {
     }
 
     return token;
-  }
-
-  function hasPolitePronounCaseViolation(text) {
-    if (typeof text !== "string" || !text) {
-      return false;
-    }
-
-    POLITE_PRONOUN_PATTERN.lastIndex = 0;
-    let match;
-    while ((match = POLITE_PRONOUN_PATTERN.exec(text))) {
-      const prefix = match[1] || "";
-      const token = match[2] || "";
-      const tokenIndex = match.index + prefix.length;
-      const targetToken = getPolitePronounTargetToken(text, tokenIndex, token);
-      if (token && targetToken && token !== targetToken) {
-        return true;
-      }
-    }
-
-    return false;
   }
 
   function hasSegmentStartCapitalizationViolation(
@@ -1877,10 +1724,6 @@ export function initLinterBridge() {
     }
 
     return parts;
-  }
-
-  function hasAngleTagSpacingViolation(text) {
-    return getAngleTagSpacingParts(text).length > 0;
   }
 
   function getAngleTagSpacingMatches(text) {
@@ -3217,13 +3060,6 @@ export function initLinterBridge() {
   width: 10px;
   z-index: 3;
 }
-[${HIGHLIGHT_PREVIEW_ATTR}] {
-  display: block;
-  margin-top: 4px;
-  line-height: 1.35;
-  max-width: min(760px, 80vw);
-  white-space: normal;
-}
 `;
     (document.head || document.documentElement).appendChild(style);
   }
@@ -3236,29 +3072,6 @@ export function initLinterBridge() {
   }
 
   function unwrapHighlightMarks(root = document) {
-    const marks = root.querySelectorAll
-      ? root.querySelectorAll(`[${HIGHLIGHT_MARK_ATTR}]`)
-      : [];
-    for (const mark of marks) {
-      const parent = mark.parentNode;
-      if (!parent) {
-        continue;
-      }
-
-      while (mark.firstChild) {
-        parent.insertBefore(mark.firstChild, mark);
-      }
-      parent.removeChild(mark);
-      parent.normalize();
-    }
-
-    const previews = root.querySelectorAll
-      ? root.querySelectorAll(`[${HIGHLIGHT_PREVIEW_ATTR}]`)
-      : [];
-    for (const preview of previews) {
-      preview.remove();
-    }
-
     const overlays = root.querySelectorAll
       ? root.querySelectorAll(`[${HIGHLIGHT_OVERLAY_ATTR}]`)
       : [];
@@ -3295,40 +3108,6 @@ export function initLinterBridge() {
     }
 
     return true;
-  }
-
-  function highlightTextInElement(root, token, color) {
-    if (!(root instanceof HTMLElement) || typeof token !== "string" || !token) {
-      return false;
-    }
-
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    const textNodes = [];
-    while (walker.nextNode()) {
-      if (isHighlightableTextNode(walker.currentNode)) {
-        textNodes.push(walker.currentNode);
-      }
-    }
-
-    let changed = false;
-    for (const node of textNodes) {
-      const text = node.nodeValue || "";
-      const index = text.indexOf(token);
-      if (index === -1) {
-        continue;
-      }
-
-      const range = document.createRange();
-      range.setStart(node, index);
-      range.setEnd(node, index + token.length);
-      const mark = document.createElement("mark");
-      mark.setAttribute(HIGHLIGHT_MARK_ATTR, "true");
-      mark.style.backgroundColor = color;
-      range.surroundContents(mark);
-      changed = true;
-    }
-
-    return changed;
   }
 
   function normalizeIssueHighlightRange(value) {
@@ -3586,31 +3365,6 @@ export function initLinterBridge() {
     return null;
   }
 
-
-  function appendPreviewLine(reasonElement, tokens, color) {
-    if (!(reasonElement instanceof HTMLElement) || !tokens.length) {
-      return null;
-    }
-
-    const container =
-      reasonElement.closest("li, [role='listitem'], tr, div") || reasonElement;
-    if (!(container instanceof HTMLElement)) {
-      return null;
-    }
-
-    const preview = document.createElement("span");
-    preview.setAttribute(HIGHLIGHT_PREVIEW_ATTR, "true");
-    preview.textContent = tokens.join(" ... ");
-    preview.style.color = "inherit";
-    preview.style.opacity = "0.92";
-    container.appendChild(preview);
-    for (const token of tokens) {
-      highlightTextInElement(preview, token, color);
-    }
-
-    return preview;
-  }
-
   function addReasonSwatch(reasonNode, color) {
     if (!reasonNode || reasonNode.nodeType !== Node.TEXT_NODE) {
       return false;
@@ -3632,7 +3386,6 @@ export function initLinterBridge() {
     return true;
   }
 
-
   function getOpaqueHighlightColor(color) {
     if (typeof color !== "string") {
       return "hsl(0 82% 46% / 1)";
@@ -3640,7 +3393,6 @@ export function initLinterBridge() {
 
     return color.replace(/\/\s*0?\.\d+\)/, "/ 1)");
   }
-
 
   function applyEditorOverlayEntries(element, entries) {
     const row = element?.closest(TRANSCRIPT_ROW_SELECTOR);

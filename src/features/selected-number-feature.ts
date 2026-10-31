@@ -6,7 +6,7 @@ import { autoConvertSelectedNumberText, isTextControl, getSelectedTextFromTextCo
 import { getEditorControlFromTarget } from '../site/editor-control';
 
 export function registerSelectedNumberInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  const { isFeatureEnabled, isTypingInTextControl } = input;
+  const { isFeatureEnabled } = input;
 
   hooks.on('keydown', (event) => {
     if (event.isComposing || event.keyCode === 229) return false;

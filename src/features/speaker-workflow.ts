@@ -137,7 +137,7 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
 }
 
 export function registerSpeakerInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  const { isFeatureEnabled, isTypingInTextControl } = input;
+  const { isFeatureEnabled } = input;
   hooks.on('capture', event => {
     if (event.defaultPrevented || !isFeatureEnabled('rowActions') ||
         !helper.runtime?.isSessionInteractive() ||

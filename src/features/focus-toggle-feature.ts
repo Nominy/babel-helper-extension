@@ -665,7 +665,7 @@ export function createFocusToggleFeature(): FeatureModule {
 }
 
 export function registerFocusInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  const { isFeatureEnabled, isTypingInTextControl } = input;
+  const { isFeatureEnabled } = input;
 
   hooks.on('keydown', (event) => {
     if (isFeatureEnabled('focusToggle') && matchesShortcut(helper.config?.shortcuts, 'focus.toggle', event, helper.state?.rightShiftPressed)) {

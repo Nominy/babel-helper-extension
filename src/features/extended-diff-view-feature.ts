@@ -165,16 +165,6 @@ function getSegments(value: unknown): SegmentRecord[] {
   return asArray(value).map((item) => asRecord(item) || {});
 }
 
-function secondsClose(left: number | null, right: unknown, tolerance = 0.035): boolean {
-  const rightNumber = asNumber(right);
-  return left != null && rightNumber != null && Math.abs(left - rightNumber) <= tolerance;
-}
-
-function parseDisplayedTime(text: string): number | null {
-  const match = text.match(/(\d+):(\d+(?:\.\d+)?)/);
-  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
-}
-
 function getWaveformHostFromContainer(container: HTMLElement): HTMLElement | null {
   const root = typeof container.getRootNode === 'function' ? container.getRootNode() : null;
   return root instanceof ShadowRoot && root.host instanceof HTMLElement ? root.host : null;
@@ -307,15 +297,6 @@ function textMatchesTimestampDetail(detailText: string, candidateText: string): 
   const detail = normalizeText(detailText);
   const candidate = normalizeText(candidateText);
   return Boolean(detail && candidate && (detail === candidate || detail.includes(candidate) || candidate.includes(detail)));
-}
-
-function segmentMatchesTimestampDetail(detail: TimestampDetail, segment: SegmentRecord): boolean {
-  const start = asNumber(detail.hypStart);
-  const end = asNumber(detail.hypEnd);
-  const segmentStart = asNumber(segment.startTimeInSeconds);
-  const segmentEnd = asNumber(segment.endTimeInSeconds);
-  if (start == null || end == null || segmentStart == null || segmentEnd == null) return false;
-  return Math.abs(start - segmentStart) <= 0.08 || Math.abs(end - segmentEnd) <= 0.08 || (start >= segmentStart && end <= segmentEnd);
 }
 
 function getTimestampSegmentDistance(segment: SegmentRecord, starts: number[], ends: number[]): number {

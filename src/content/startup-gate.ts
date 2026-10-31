@@ -425,7 +425,6 @@ function buildDiagnostics(signals: StartupGateSignals, run: GateRun, settings: G
   const helperCheck = update?.ok && update.status === 'update_available'
     ? { status: 'fail', detail: `Helper ${update.availableVersion || 'update'} is available; ${update.installedVersion} is installed.` }
     : { status: 'pass', detail: update ? (update.ok ? `Update check: ${update.status}.` : `Update check failed: ${update.error}`) : 'Update check not run.' };
-  const goldStep = model.steps.find(item => item.id === 'timestamps');
   const gate = [
     { id: 'helper-version', title: 'Helper version', ...helperCheck, impact: '' },
     {

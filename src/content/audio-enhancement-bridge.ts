@@ -767,7 +767,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     // state. A missing event source must never create a polling replacement.
     void setEnabled(false).then(() => {
       publish({ status: 'error', message: state.strength === 0 ? message : `${message} ${state.message || ''}` });
-    }).catch(restoreError => {
+    }).catch(() => {
       publish({ status: 'error', message: `${message} Couldn't restore original audio. Reload the page.` });
     });
   }

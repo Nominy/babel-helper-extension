@@ -60,7 +60,7 @@ function scrollContract(callback) {
   const text = source(callback);
   const match = text.match(new RegExp(`^scrollIntoView\\((${identifier}),(${identifier})=(?:!1|false)\\)\\{let\\{scrollLeft:(${identifier}),scrollWidth:(${identifier}),clientWidth:(${identifier})\\}=this\\.scrollContainer,(${identifier})=\\1\\*\\4,(${identifier})=\\3\\+\\5,(${identifier})=\\5/2;`));
   if (!match) return false;
-  const [, progress, playing, left, width, client, position, right, half] = match;
+  const [, , playing, left, , , position, right, half] = match;
   const delta = text.match(new RegExp(`;let(${identifier})=${position}-${left}-${half};`))?.[1];
   if (!delta) return false;
   return text.slice(match[0].length) === `if(this.isDragging)${position}+30>${right}?this.scrollContainer.scrollLeft+=30:${position}-30<${left}&&(this.scrollContainer.scrollLeft-=30);else{(${position}<${left}||${position}>${right})&&(this.scrollContainer.scrollLeft=${position}-(this.options.autoCenter?${half}:0));let${delta}=${position}-${left}-${half};${playing}&&this.options.autoCenter&&${delta}>0&&(this.scrollContainer.scrollLeft+=${delta})}}`;
@@ -116,7 +116,7 @@ export function createNativeWaveAdapters(report) {
     state.releaseViewport?.();
     unsupported('wave-regions-index', reason);
   }
-  function bindRegion(plugin, state, region) {
+  function bindRegion(state, region) {
     if (!region || state.regions.has(region) || !state.indexSupported) return;
     if (!methods(region, ['setOptions', 'once'])) {
       disableIndex(state, 'Native region mutation lifecycle changed'); return;
@@ -141,9 +141,9 @@ export function createNativeWaveAdapters(report) {
     // Index listeners are installed before native mutations and released with this instance.
     readNativeRegionState(plugin);
     state.releases.push(() => releaseNativeRegionState(plugin));
-    for (const region of plugin.regions) bindRegion(plugin, state, region);
-    state.releases.push(plugin.on('region-initialized', region => bindRegion(plugin, state, region)));
-    state.releases.push(plugin.on('region-created', region => bindRegion(plugin, state, region)));
+    for (const region of plugin.regions) bindRegion(state, region);
+    state.releases.push(plugin.on('region-initialized', region => bindRegion(state, region)));
+    state.releases.push(plugin.on('region-created', region => bindRegion(state, region)));
     const virtualAppend = plugin.virtualAppend;
     if (state.indexSupported && viewportContract(virtualAppend)) {
       const restore = ownMethod(plugin, 'virtualAppend', function(region, container, element) {

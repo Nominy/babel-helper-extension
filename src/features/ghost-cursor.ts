@@ -116,7 +116,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     };
   }
 
-  function onSourceChange(event) {
+  function onSourceChange() {
     if (activeTaskGuard && !activeTaskGuard()) {
       stopGhostCursor(true);
       return;
@@ -1311,7 +1311,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 }
 
 export function registerGhostCursorInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  const { isFeatureEnabled, isTypingInTextControl } = input;
+  const { isFeatureEnabled } = input;
   hooks.on('keydown', (event) => {
     if (isFeatureEnabled('rowActions') &&
       matchesShortcut(helper.config?.shortcuts, 'ghost.lane', event, helper.state?.rightShiftPressed) &&

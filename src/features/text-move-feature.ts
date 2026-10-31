@@ -180,7 +180,7 @@ export function createTextMoveFeature(): FeatureModule {
 }
 
 export function registerTextMoveInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  const { isFeatureEnabled, isTypingInTextControl } = input;
+  const { isFeatureEnabled } = input;
 
   hooks.on('keydown', (event) => {
     let handled = false;

@@ -245,7 +245,7 @@ export function registerMinimapService(helper: any) {
     minimap.viewport.style.width = clamp(widthRatio * 100, 0, 100) + '%';
   }
 
-  function setPlayhead(minimap, time, duration) {
+  function setPlayhead(minimap) {
     minimap.playhead.style.display = 'none';
   }
 
@@ -395,7 +395,7 @@ export function registerMinimapService(helper: any) {
         minimap.viewport.style.display = 'none';
       }
 
-      setPlayhead(minimap, Number(result.currentTime) || 0, duration || minimap.duration);
+      setPlayhead(minimap);
     } catch (_error) {
       minimap.fullSyncOk = false;
       scheduleSync(minimap);
@@ -770,7 +770,7 @@ export function registerMinimapService(helper: any) {
         minimap.viewport.style.display = 'none';
       }
 
-      setPlayhead(minimap, Number(primary.currentTime) || 0, duration);
+      setPlayhead(minimap);
       minimap.fullSyncOk = true;
     } catch (_error) {
       clearRender(minimap);

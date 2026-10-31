@@ -7,7 +7,7 @@ import {
   getRawExportPeaks, getReactFiber, getReactInternalValue, getRegionsPlugin, getSliderNumericProp, getSourcePixelsPerSecond,
   getSourceRenderMetrics, getTrackIdFromTrack, getTrackLabelFromTrack, getTrackPropsForHost, getVisibleWaveHosts,
   getWaveRenderWidth, getZoomSliderElement, isUsableWaveCandidate, isVisibleElement, isVisibleWaveHost,
-  isWaveformScaleSlider, normalizeExportPeaksChannels, parsePixels, readWaveformLane, scoreCandidate
+  isWaveformScaleSlider, normalizeExportPeaksChannels, readWaveformLane, scoreCandidate
 } from './waveform-resolvers';
 
 export function initMagnifierBridge() {
@@ -145,26 +145,6 @@ export function initMagnifierBridge() {
     return safe(() => Object.getOwnPropertyNames(value), [])
       .filter(Boolean)
       .slice(0, 14);
-  }
-
-  function getOwnValues(target) {
-    if (!target || (typeof target !== 'object' && typeof target !== 'function')) {
-      return [];
-    }
-
-    const values = [];
-    for (const name of safe(() => Object.getOwnPropertyNames(target), [])) {
-      if (!name || name === 'window' || name === 'self' || name === 'frames') {
-        continue;
-      }
-      values.push(safe(() => target[name], null));
-    }
-
-    for (const symbol of safe(() => Object.getOwnPropertySymbols(target), [])) {
-      values.push(safe(() => target[symbol], null));
-    }
-
-    return values;
   }
 
   function queryMarker(root, attr, marker) {
@@ -2895,39 +2875,6 @@ export function initMagnifierBridge() {
       });
     }
     return entries;
-  }
-
-  function collectDiagnostics(host, mount, extra) {
-    const selection = findWaveCandidate(host);
-    const best = selection.candidate;
-    const diagnostics = {
-      bridgeReady: true,
-      host: describeHost(host),
-      mountPresent: mount instanceof HTMLElement,
-      windowWaveSurfer: {
-        present: Boolean(window.WaveSurfer),
-        ctor: getCtorName(window.WaveSurfer),
-        create: typeof safe(() => window.WaveSurfer.create, null) === 'function'
-      },
-      bestCandidate: best
-        ? summarizeCandidateRecord(best, host)
-        : null,
-      fallbackCandidate:
-        selection.fallback && selection.fallback !== best
-          ? summarizeCandidateRecord(selection.fallback, host)
-          : null,
-      registryCandidates: collectRegistryCandidates(host)
-        .slice(0, 6)
-        .map((record) => summarizeCandidateRecord(record, host)),
-      candidates: collectWaveCandidates(host),
-      react: getElementSearchSeeds(host).slice(0, 8).map((seed) => describeReactPath(seed.path, seed.value))
-    };
-
-    if (extra && typeof extra === 'object') {
-      diagnostics.context = extra;
-    }
-
-    return diagnostics;
   }
 
   function getRenderRoot(element) {
