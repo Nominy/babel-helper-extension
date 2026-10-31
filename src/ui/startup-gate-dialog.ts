@@ -22,6 +22,8 @@ const STYLES = `
   .failures, .guidance { margin-top: 12px; }
   .failures { display: grid; gap: 8px; }
   [hidden] { display: none !important; }
+  .loading { display: grid; gap: 6px; margin-bottom: 14px; }
+  .loading-head { margin: 0; overflow-wrap: anywhere; }
   .items { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 2px 12px; }
   .item { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
   .item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -75,6 +77,16 @@ export function createStartupGateDialog(doc: Document, actions: StartupGateActio
   title.id = 'startup-gate-title';
   const summary = element(doc, 'p', 'hint');
   summary.id = 'startup-gate-summary';
+  // One bar for the whole dialog: the step furthest from done, and what it is doing now.
+  const loading = element(doc, 'section');
+  loading.className = 'loading';
+  const loadingHead = element(doc, 'p');
+  loadingHead.className = 'loading-head';
+  const loadingTrack = element(doc, 'div', 'progress');
+  loadingTrack.setAttribute('role', 'progressbar');
+  const loadingFill = element(doc, 'div', 'progress-fill');
+  loadingTrack.append(loadingFill);
+  loading.append(loadingHead, loadingTrack);
   const steps = element(doc, 'ol');
   steps.className = 'steps';
   const failuresSection = element(doc, 'section');
@@ -100,7 +112,7 @@ export function createStartupGateDialog(doc: Document, actions: StartupGateActio
   const header = element(doc, 'header', 'header');
   header.append(title, summary);
   const body = element(doc, 'div', 'body');
-  body.append(steps, failuresSection, guidance, versions, copyStatus);
+  body.append(loading, steps, failuresSection, guidance, versions, copyStatus);
   const footer = element(doc, 'footer', 'footer');
   footer.append(copy, update, reload, proceed);
   dialog.append(header, body, footer);
@@ -125,6 +137,17 @@ export function createStartupGateDialog(doc: Document, actions: StartupGateActio
     const failed = model.phase === 'failed';
     title.textContent = failed ? 'Something isn’t working' : 'Getting your task ready';
     summary.textContent = 'Babel’s timer may already be running.';
+    const current = failed ? null : model.loading;
+    loading.hidden = !current;
+    if (current) {
+      const percent = Math.min(100, Math.round(current.progress.completed / current.progress.total * 100));
+      loadingHead.replaceChildren(element(doc, 'strong', undefined, `${percent}%`), doc.createTextNode(` · ${current.detail}`));
+      loadingTrack.setAttribute('aria-label', 'Task setup progress');
+      loadingFill.style.width = `${percent}%`;
+      loadingTrack.setAttribute('aria-valuemin', '0');
+      loadingTrack.setAttribute('aria-valuemax', '100');
+      loadingTrack.setAttribute('aria-valuenow', String(percent));
+    }
     steps.replaceChildren(...model.steps.map(item => {
       const row = element(doc, 'li');
       row.className = 'step';
@@ -137,22 +160,6 @@ export function createStartupGateDialog(doc: Document, actions: StartupGateActio
       const detail = element(doc, 'p', 'hint', item.detail);
       detail.className += ' step-detail';
       row.append(head, detail);
-      if (item.status === 'running') {
-        const track = element(doc, 'div', 'progress');
-        track.setAttribute('role', 'progressbar');
-        track.setAttribute('aria-label', `${item.title} progress`);
-        const fill = element(doc, 'div', 'progress-fill');
-        if (item.progress && item.progress.total > 0) {
-          fill.style.width = `${Math.min(100, Math.round(item.progress.completed / item.progress.total * 100))}%`;
-          track.setAttribute('aria-valuemin', '0');
-          track.setAttribute('aria-valuemax', String(item.progress.total));
-          track.setAttribute('aria-valuenow', String(item.progress.completed));
-        } else {
-          track.setAttribute('data-indeterminate', 'true');
-        }
-        track.append(fill);
-        row.append(track);
-      }
       if (item.items?.length) {
         const list = element(doc, 'ul');
         list.className = 'items';

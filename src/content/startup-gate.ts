@@ -12,6 +12,7 @@ import {
 import type { ExtensionSettings } from '../core/settings';
 import { CORE_COMPAT_GROUP, SUBSYSTEM_COMPAT, selectCompatChecks, type CompatCheckRequest, type CompatRoute } from '../core/compat';
 import type { EditorMode } from '../core/editor-mode';
+import { audioEnhancementOverallFraction } from '../core/overall-progress';
 import { FEATURE_REGISTRATIONS } from '../features/registry';
 import { createStartupGateDialog } from '../ui/startup-gate-dialog';
 import { requestL0TimingReplay, type TimingState } from './l0-timing-listener';
@@ -111,9 +112,20 @@ export interface StartupFailure {
   detail: string;
   impact: string;
 }
+/**
+ * The one loading indicator: progress of getting the whole task ready (every step that runs,
+ * finished ones full), with what the step furthest from done is doing now.
+ */
+export interface StartupLoading {
+  title: string;
+  detail: string;
+  /** Whole-task progress in percent points: completed of total (100 per step). */
+  progress: { completed: number; total: number };
+}
 export interface StartupGateModel {
   phase: 'waiting' | 'failed';
   steps: StartupStep[];
+  loading: StartupLoading | null;
   failures: StartupFailure[];
   update: UpdateState;
   helperVersion: string;
@@ -182,6 +194,8 @@ interface GateRun {
   /** Babel's editor showed this run's task; its next unmount ends the entry. */
   entered: boolean;
   automationFailures: NativeAutomationFailure[];
+  /** Highest whole-task progress shown this visit; the dialog's one bar never goes back. */
+  loadingPeak: number;
 }
 
 function errorMessage(error: unknown): string {
@@ -289,7 +303,11 @@ function timestampsStep(signals: StartupGateSignals, run: GateRun, settings: Gat
     case 'running': {
       const progress = timing.progress;
       const counts = progress && progress.completed !== undefined && progress.total ? { completed: progress.completed, total: progress.total } : null;
-      return step('timestamps', title, 'running', counts ? `Creating timestamps… ${counts.completed}/${counts.total}` : 'Creating timestamps…', '', counts);
+      // Gold 0.4+ publishes the whole timestamp run in percent with a plain sub-step; older Gold sends raw counts.
+      const label = !counts ? 'Creating timestamps…'
+        : progress?.unit === '%' ? `Creating timestamps… ${counts.completed}%${progress.phase ? ` · ${progress.phase}` : ''}`
+          : `Creating timestamps… ${counts.completed}/${counts.total}`;
+      return step('timestamps', title, 'running', label, '', counts);
     }
     case 'available':
       return step('timestamps', title, 'pass', 'Timestamps ready.');
@@ -328,10 +346,12 @@ function denoisingStep(signals: StartupGateSignals, run: GateRun, settings: Gate
   const progress = audio.progress;
   if (audio.status === 'processing' && progress) {
     const phase = AUDIO_PHASE_LABELS[progress.phase] ?? 'Working';
-    const tracks = progress.trackCount > 1 ? ` · track ${progress.trackIndex + 1} of ${progress.trackCount}` : '';
-    const label = progress.totalChunks > 0 ? `${phase}… ${progress.completedChunks}/${progress.totalChunks}${tracks}` : `${phase}…${tracks}`;
-    return step('denoising', title, 'running', label, '',
-      progress.totalChunks > 0 ? { completed: progress.completedChunks, total: progress.totalChunks } : null);
+    // The whole denoise run (both speakers), not the current speaker's windows.
+    const fraction = audioEnhancementOverallFraction(progress);
+    const speaker = progress.trackCount > 1 ? ` · speaker ${progress.trackIndex + 1}` : '';
+    const percent = fraction === null ? null : Math.round(fraction * 100);
+    return step('denoising', title, 'running', percent === null ? `${phase}…${speaker}` : `${phase}… ${percent}%${speaker}`, '',
+      percent === null ? null : { completed: percent, total: 100 });
   }
   return step('denoising', title, 'running', 'Preparing denoised audio…');
 }
@@ -339,6 +359,30 @@ function denoisingStep(signals: StartupGateSignals, run: GateRun, settings: Gate
 /** Failure card for a check: named after its feature, or after the check itself for Helper's own checks. */
 function checkFailure(check: SelfTestCheck): StartupFailure {
   return { id: check.id, title: check.group === CORE_COMPAT_GROUP ? check.title : check.group, detail: check.detail, impact: check.impact };
+}
+
+function loadingSummary(steps: StartupStep[]): StartupLoading | null {
+  const counted = steps.filter(item => item.status !== 'skip');
+  const unfinished = counted.filter(item => item.status === 'running' || item.status === 'waiting');
+  if (!unfinished.length) return null;
+  // A step's own share: finished is whole, unknown size counts as not started, so the whole
+  // only grows as steps advance and never jumps back when another step starts.
+  const done = (item: StartupStep) => item.status === 'pass' || item.status === 'fail' ? 1
+    : item.progress && item.progress.total > 0 ? Math.min(1, item.progress.completed / item.progress.total) : 0;
+  // Stable: among equally far steps, the earlier one (Babel before features before Gold) leads.
+  const lead = unfinished.reduce((best, item) => done(item) < done(best) ? item : best);
+  return {
+    title: lead.title, detail: lead.detail,
+    progress: { completed: Math.round(counted.reduce((sum, item) => sum + done(item), 0) * 100), total: counted.length * 100 }
+  };
+}
+
+/** Steps that report no counts for a while (switching, preparing) never pull the one bar back. */
+function heldLoading(run: GateRun, loading: StartupLoading | null): StartupLoading | null {
+  if (!loading) return null;
+  const share = loading.progress.completed / loading.progress.total;
+  run.loadingPeak = Math.max(run.loadingPeak, share);
+  return { ...loading, progress: { completed: Math.round(run.loadingPeak * loading.progress.total), total: loading.progress.total } };
 }
 
 function buildModel(signals: StartupGateSignals, run: GateRun, settings: GateSettings, helperVersion: string): StartupGateModel {
@@ -366,6 +410,7 @@ function buildModel(signals: StartupGateSignals, run: GateRun, settings: GateSet
   return {
     phase: failures.length ? 'failed' : 'waiting',
     steps,
+    loading: heldLoading(run, loadingSummary(steps)),
     failures,
     update: run.update,
     helperVersion,
@@ -528,7 +573,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     }
     if (!run) {
       run = { routeKey: signals.routeKey, route: signals.route, reviewActionId: identity, selfTest: null, replayRequested: false,
-        update: { state: 'idle' }, copyStatus: '', closed: false, entered: false, automationFailures: [...pageFailures] };
+        update: { state: 'idle' }, copyStatus: '', closed: false, entered: false, automationFailures: [...pageFailures], loadingPeak: 0 };
     } else if (!run.reviewActionId && identity) {
       run.reviewActionId = identity;
     }

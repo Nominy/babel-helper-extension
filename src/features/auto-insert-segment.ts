@@ -1,6 +1,7 @@
 // @ts-nocheck
 import type { TimelineModules } from '../services/timeline-selection-service';
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
+import { phasedFraction } from '../core/overall-progress';
 
 export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules, 'segmentation' | 'site' | 'loop' | 'progress' | 'trim'>) {
   const AUTO_INSERT_SEGMENT_SCAN_WINDOW_SECONDS = 1;
@@ -8,6 +9,11 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
   const AUTO_INSERT_SEGMENT_PROVISIONAL_PADDING_SECONDS = 0.05;
 
   const AUTO_INSERT_SEGMENT_MERGE_WINDOW_SECONDS = 1;
+
+  // One bar: finding speech, then adding segments. Per lane, finding speech is one audio
+  // analysis request; adding is a native create plus a trim (its own analysis requests and
+  // boundary moves) and a merge, so it weighs about three scans.
+  const AUTO_INSERT_SEGMENT_PROGRESS_WEIGHTS = [1, 3];
 
 
   helper.state.autoInsertSegmentHotkeyHandledAt = 0;
@@ -522,18 +528,28 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
     helper.state.autoSegmentationPending = true;
     api.progress.updateLongTaskProgress({
       label: 'Adding segment…',
-      current: 0,
-      total: targets.length,
+      percent: 0,
       detail: 'Looking for speech…'
     });
 
     try {
+      let scannedCount = 0;
+      // A late lane after a failed scan must not resurrect the dismissed toast.
+      let scanning = true;
       const scanned = await Promise.all(
-        targets.map(async (target) => ({
-          target,
-          islandResult: await requestNearestSpeechIslandForLane(target)
-        }))
-      );
+        targets.map(async (target) => {
+          const islandResult = await requestNearestSpeechIslandForLane(target);
+          scannedCount += 1;
+          if (scanning) {
+            api.progress.updateLongTaskProgress({
+              label: 'Adding segment…',
+              percent: phasedFraction(AUTO_INSERT_SEGMENT_PROGRESS_WEIGHTS, 0, scannedCount, targets.length) * 100,
+              detail: 'Looking for speech…'
+            });
+          }
+          return { target, islandResult };
+        })
+      ).finally(() => { scanning = false; });
 
       let createCount = 0;
       let trimCount = 0;
@@ -548,8 +564,7 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
         const { target, islandResult } = scanned[index];
         api.progress.updateLongTaskProgress({
           label: 'Adding segment…',
-          current: index,
-          total: scanned.length,
+          percent: phasedFraction(AUTO_INSERT_SEGMENT_PROGRESS_WEIGHTS, 1, index, scanned.length) * 100,
           detail: 'Created ' + createCount + ' segments'
         });
 
@@ -660,8 +675,7 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
         focusCandidate = { target, createResult, islandResult, mergeResult, result };
         api.progress.updateLongTaskProgress({
           label: 'Adding segment…',
-          current: index + 1,
-          total: scanned.length,
+          percent: phasedFraction(AUTO_INSERT_SEGMENT_PROGRESS_WEIGHTS, 1, index + 1, scanned.length) * 100,
           detail: 'Created ' + createCount + ' segments'
         });
         await helper.sleep(16);

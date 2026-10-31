@@ -29,6 +29,10 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
 
   const AUTO_SEGMENT_TIMING_POLL_MS = 250;
 
+  // One bar for the whole run: each phase owns [percentBase, percentBase + percentSpan) of
+  // it, in run order. Shares are the pipeline's established time estimates; cleanup is
+  // split into its probe pass (one audio analysis per segment) and its deletions (a native
+  // delete plus settle per silent row, usually few).
   const AUTO_SEGMENT_PROGRESS_PHASES = {
     prepare: { label: 'Getting ready…', percentBase: 0, percentSpan: 4 },
     preTrim: { label: 'Trimming…', percentBase: 4, percentSpan: 18 },
@@ -36,7 +40,8 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
     silence: { label: 'Finding pauses…', percentBase: 30, percentSpan: 18 },
     split: { label: 'Splitting on pauses…', percentBase: 48, percentSpan: 14 },
     postTrim: { label: 'Trimming again…', percentBase: 62, percentSpan: 16 },
-    cleanup: { label: 'Removing silent segments…', percentBase: 78, percentSpan: 8 },
+    cleanupProbe: { label: 'Finding silent segments…', percentBase: 78, percentSpan: 6 },
+    cleanup: { label: 'Removing silent segments…', percentBase: 84, percentSpan: 2 },
     alignText: { label: 'Placing text…', percentBase: 86, percentSpan: 12 },
     complete: { label: 'Finishing…', percentBase: 98, percentSpan: 2 }
   };
@@ -44,19 +49,19 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
   helper.state.autoSegmentationPending = false;
 
 
+  /** `total: 0` reports a sub-step without counts: the bar holds (indeterminate before the first count). */
   function updateAutoSegmentProgress({ phase, current, total, detail, label }) {
     const config = AUTO_SEGMENT_PROGRESS_PHASES[phase] || AUTO_SEGMENT_PROGRESS_PHASES.prepare;
     const safeTotal = Math.max(0, Number(total) || 0);
     const safeCurrent = api.site.clamp(Number(current) || 0, 0, safeTotal || 1);
     const percentBase = Number(config.percentBase) || 0;
     const percentSpan = Number(config.percentSpan) || 0;
-    const fraction = safeTotal > 0 ? safeCurrent / safeTotal : 0;
     api.progress.updateLongTaskProgress({
       label: label || config.label,
       current: safeCurrent,
-      total: safeTotal || 100,
+      total: safeTotal,
       detail,
-      percent: percentBase + Math.round(fraction * percentSpan)
+      percent: safeTotal > 0 ? percentBase + (safeCurrent / safeTotal) * percentSpan : null
     });
   }
 
@@ -248,16 +253,18 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
     }
 
     for (let attempt = 0; attempt < 200; attempt += 1) {
-      const plan = collectAutoSegmentMergePlans().find((candidate) => !skipped.has(candidate.key));
+      const pendingPlans = collectAutoSegmentMergePlans().filter((candidate) => !skipped.has(candidate.key));
+      const plan = pendingPlans[0];
       if (!plan) {
         break;
       }
 
+      // Merges can cascade, so the phase total is what is merged plus what is still planned.
       if (progressPhase) {
         updateAutoSegmentProgress({
           phase: progressPhase,
-          current: Math.min(attempt, 199),
-          total: 200,
+          current: mergeCount,
+          total: mergeCount + pendingPlans.length,
           detail: 'Merged ' + mergeCount + ' segments'
         });
       }
@@ -279,8 +286,8 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         if (progressPhase) {
           updateAutoSegmentProgress({
             phase: progressPhase,
-            current: Math.min(attempt + 1, 200),
-            total: 200,
+            current: mergeCount,
+            total: mergeCount + pendingPlans.length - 1,
             detail: 'Merged ' + mergeCount + ' segments'
           });
         }
@@ -487,7 +494,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
     const progressPhase = options && typeof options.progressPhase === 'string' ? options.progressPhase : '';
     let silentRows = [];
     try {
-      silentRows = await collectAutoSegmentSilentRowPlans(options);
+      silentRows = await collectAutoSegmentSilentRowPlans({ progressPhase: options && options.probePhase });
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed' };
     } catch (error) {
       return {
@@ -1184,7 +1191,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
           updateAutoSegmentProgress({
             phase: 'prepare',
             current: 0,
-            total: 1,
+            total: 0,
             detail: 'Waiting for timestamps… ' + elapsedSeconds + 's'
           });
         }
@@ -1215,7 +1222,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       updateAutoSegmentProgress({
         phase: 'prepare',
         current: 0,
-        total: 1,
+        total: 0,
         detail: 'Waiting for timestamps…'
       });
       const timingWaitResult = await waitForAutoSegmentL0Timing();
@@ -1466,6 +1473,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       }
 
       const silentCleanupResult = await cleanupAutoSegmentSilentRows({
+        probePhase: 'cleanupProbe',
         progressPhase: 'cleanup'
       }).catch((error) =>
         createAutoSegmentCleanupFailureResult(error)

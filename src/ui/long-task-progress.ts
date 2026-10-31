@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { themeRoot, applyComponent } from '@nominy/babel-extension-frontend';
+import { holdOverallProgress, l0SegmentTranscriptionFraction } from '../core/overall-progress';
 
 import type { TimelineModules } from '../services/timeline-selection-service';
 
@@ -63,23 +64,36 @@ export function createLongTaskProgress(helper: any, api: Pick<TimelineModules, '
     root.appendChild(track);
     document.body.appendChild(root);
 
-    progress = { root, label, detail, fill };
+    // One toast is one operation: `shown` is its overall fraction (null = indeterminate).
+    progress = { root, label, detail, fill, shown: null };
     helper.state.longTaskProgress = progress;
     return progress;
   }
 
 
+  /**
+   * `percent` is the caller's overall progress of the whole operation (0–100), `null` when
+   * the current sub-step has no counts; without it, `current / total` is the overall share.
+   * The bar never moves back within one operation and holds through count-less sub-steps.
+   */
   function updateLongTaskProgress({ label, current, total, detail, percent }) {
     const progress = ensureLongTaskProgress();
+    // A lingering failure toast ended its operation; this report starts a new one.
+    if (progress.root.dataset.babelHelperL0TranscriptionFailure === 'true') progress.shown = null;
     const safeTotal = Math.max(0, Number(total) || 0);
     const safeCurrent = api.site.clamp(Number(current) || 0, 0, safeTotal || 1);
-    const safePercent = Number.isFinite(Number(percent))
-      ? api.site.clamp(Math.round(Number(percent)), 0, 100)
-      : safeTotal > 0
-        ? Math.round((safeCurrent / safeTotal) * 100)
-        : 0;
+    const next = percent === null
+      ? null
+      : typeof percent === 'number' && Number.isFinite(percent)
+        ? percent / 100
+        : safeTotal > 0
+          ? safeCurrent / safeTotal
+          : null;
+    progress.shown = holdOverallProgress(progress.shown, next);
+    const shownPercent = progress.shown === null ? null : Math.round(progress.shown * 100);
+    const title = label || 'Working…';
 
-    progress.label.textContent = label || 'Working…';
+    progress.label.textContent = shownPercent === null ? title : `${title} ${shownPercent}%`;
     progress.detail.textContent =
       typeof detail === 'string' && detail
         ? detail
@@ -90,10 +104,8 @@ export function createLongTaskProgress(helper: any, api: Pick<TimelineModules, '
     delete progress.root.dataset.babelHelperL0TranscriptionFailureToken;
     delete progress.fill.dataset.tone;
     delete progress.root.dataset.tone;
-    progress.fill.parentElement.dataset.indeterminate = String(
-      (percent === undefined || percent === null || !Number.isFinite(Number(percent))) && safeTotal === 0
-    );
-    progress.fill.style.width = `${safePercent}%`;
+    progress.fill.parentElement.dataset.indeterminate = String(shownPercent === null);
+    progress.fill.style.width = `${shownPercent ?? 0}%`;
   }
 
 
@@ -103,33 +115,27 @@ export function createLongTaskProgress(helper: any, api: Pick<TimelineModules, '
       broker && typeof broker.message === 'string' && broker.message.trim()
         ? broker.message.trim()
         : 'No text came back. Try again.';
-    updateLongTaskProgress({
-      label: 'Couldn’t transcribe',
-      current: 100,
-      total: 100,
-      percent: 100,
-      detail: message
-    });
-
-    const progress = helper.state.longTaskProgress;
-    if (progress && progress.fill instanceof HTMLElement) {
-      progress.fill.dataset.tone = 'danger';
-    }
-    if (progress && progress.root instanceof HTMLElement) {
-      const dismissToken = Date.now() + '-' + Math.random().toString(36).slice(2);
-      progress.root.dataset.babelHelperL0TranscriptionFailure = 'true';
-      progress.root.dataset.tone = 'danger';
-      progress.root.dataset.babelHelperL0TranscriptionFailureToken = dismissToken;
-      window.setTimeout(() => {
-        if (
-          helper.state.longTaskProgress === progress &&
-          progress.root instanceof HTMLElement &&
-          progress.root.dataset.babelHelperL0TranscriptionFailureToken === dismissToken
-        ) {
-          dismissLongTaskProgress();
-        }
-      }, L0_TRANSCRIPTION_FAILURE_DISMISS_MS);
-    }
+    // A failure ends the operation: a full bar in the danger tone, no percentage.
+    const progress = ensureLongTaskProgress();
+    progress.shown = 1;
+    progress.label.textContent = 'Couldn’t transcribe';
+    progress.detail.textContent = message;
+    progress.fill.parentElement.dataset.indeterminate = 'false';
+    progress.fill.style.width = '100%';
+    progress.fill.dataset.tone = 'danger';
+    const dismissToken = Date.now() + '-' + Math.random().toString(36).slice(2);
+    progress.root.dataset.babelHelperL0TranscriptionFailure = 'true';
+    progress.root.dataset.tone = 'danger';
+    progress.root.dataset.babelHelperL0TranscriptionFailureToken = dismissToken;
+    window.setTimeout(() => {
+      if (
+        helper.state.longTaskProgress === progress &&
+        progress.root instanceof HTMLElement &&
+        progress.root.dataset.babelHelperL0TranscriptionFailureToken === dismissToken
+      ) {
+        dismissLongTaskProgress();
+      }
+    }, L0_TRANSCRIPTION_FAILURE_DISMISS_MS);
   }
 
 
@@ -149,22 +155,21 @@ export function createLongTaskProgress(helper: any, api: Pick<TimelineModules, '
       range && Number.isFinite(range.endSeconds - range.startSeconds)
         ? Math.max(0, range.endSeconds - range.startSeconds)
         : 0;
-    const progress =
+    const detail =
       eventName === 'accepted'
-        ? { percent: 10, detail: 'Starting…' }
+        ? 'Starting…'
         : eventName === 'capturing-audio'
-          ? { percent: 30, detail: `Reading ${Math.round(durationSeconds)}s of audio…` }
+          ? `Reading ${Math.round(durationSeconds)}s of audio…`
           : eventName === 'calling-backend'
-            ? { percent: 55, detail: 'Writing text…' }
+            ? 'Writing text…'
             : eventName === 'backend-waiting'
-              ? { percent: Math.min(90, 55 + Math.floor(elapsedSeconds / 10)), detail: `Waiting… ${elapsedSeconds}s` }
-              : { percent: 5, detail: 'Getting ready…' };
+              ? `Writing text… ${elapsedSeconds}s`
+              : 'Getting ready…';
+    const fraction = l0SegmentTranscriptionFraction(eventName);
     updateLongTaskProgress({
       label: 'Transcribing segment…',
-      current: progress.percent,
-      total: 100,
-      percent: progress.percent,
-      detail: progress.detail
+      percent: fraction === null ? null : fraction * 100,
+      detail
     });
   }
 

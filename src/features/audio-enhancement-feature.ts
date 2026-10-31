@@ -1,5 +1,6 @@
 import { confirmDialog, UI_STYLES, themeRoot } from '@nominy/babel-extension-frontend';
 import { isAudioEnhancementProgress, isAudioEnhancementStrength, type AudioEnhancementState } from '@nominy/babel-babel-runtime';
+import { audioEnhancementOverallFraction, holdOverallProgress } from '../core/overall-progress';
 import type { FeatureContext, FeatureModule } from '../core/types';
 import type { ExtensionSettings } from '../core/settings';
 import { requestGoldDraftingAiBroker } from '../services/gold-drafting-ai-broker';
@@ -61,6 +62,8 @@ export function createAudioEnhancementFeature(): FeatureModule {
   let lastStateRevision = -1;
   let elapsedStartedAt: number | null = null;
   let elapsedInterval: number | null = null;
+  /** Overall fraction shown for the current pending operation; null = indeterminate. */
+  let shownFraction: number | null = null;
   let lifecycleRevision = 0;
   let localOriginalMix: number | null = null;
   let sliderPointerId: number | null = null;
@@ -290,9 +293,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
     if (pending) {
       startElapsed();
       const progress = state?.progress;
-      const countsKnown = Boolean(progress && progress.phase !== 'cache-lookup' && progress.phase !== 'cache-hit' && progress.totalChunks > 0);
-      const fraction = progress && countsKnown
-        ? (progress.trackIndex + progress.completedChunks / progress.totalChunks) / progress.trackCount : null;
+      shownFraction = holdOverallProgress(shownFraction, audioEnhancementOverallFraction(progress));
       let stage = state?.status === 'switching' || state?.status === 'processing' && Boolean(state.model)
         ? state?.desiredStrength === 0 ? 'Restoring original audio…' : 'Switching audio…'
         : progress ? {
@@ -305,17 +306,20 @@ export function createAudioEnhancementFeature(): FeatureModule {
             encoding: 'Finishing up…',
             transferring: 'Finishing up…'
           }[progress.phase] : state?.status === 'idle' ? 'Waiting for audio…' : message;
-      if (progress?.phase === 'enhancing' && fraction === 1) stage = 'Finishing up…';
-      const detail = progress && progress.trackCount > 1 ? ` · Track ${progress.trackIndex + 1}/${progress.trackCount}` : '';
-      const counts = progress && countsKnown
-        ? ` ${progress.completedChunks}/${progress.totalChunks}` : '';
+      // Per-speaker work reads as one denoising pass until the last speaker's windows are done.
+      const lastSpeaker = progress !== undefined && progress.trackIndex === progress.trackCount - 1;
+      if (progress?.phase === 'enhancing' && lastSpeaker && progress.totalChunks > 0 &&
+          progress.completedChunks >= progress.totalChunks) stage = 'Finishing up…';
+      if (progress?.phase === 'encoding' && !lastSpeaker && stage === 'Finishing up…') stage = 'Denoising…';
+      const percent = shownFraction === null ? '' : ` ${Math.round(shownFraction * 100)}%`;
+      const speaker = stage === 'Denoising…' && progress && progress.trackCount > 1 ? ` · speaker ${progress.trackIndex + 1}` : '';
       const engine = progress?.backend === 'swarm' ? ' · Remote' : '';
-      progressLabel.textContent = `${stage}${counts}${detail}${engine}`;
-      // A completed inference count is not a committed native audio selection.
-      if (state?.status === 'processing' && progress?.phase === 'enhancing' && fraction !== null) progressBar.value = fraction;
-      else progressBar.removeAttribute('value');
+      progressLabel.textContent = `${stage}${percent}${speaker}${engine}`;
+      if (shownFraction === null) progressBar.removeAttribute('value');
+      else progressBar.value = shownFraction;
     } else {
       stopElapsed();
+      shownFraction = null;
       progressBar.removeAttribute('value');
       progressLabel.textContent = '';
     }
@@ -518,6 +522,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
       if (data.sessionId !== currentSession || next.taskId !== currentTask) {
         cancelStream();
         stopElapsed();
+        shownFraction = null;
         cancelStrengthSelection();
         currentSession = data.sessionId;
         currentTask = next.taskId;
@@ -616,7 +621,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
     window.removeEventListener('pointercancel', handleSliderPointerEnd, true);
     currentSession = ''; currentTask = ''; selectedVariant = ''; state = null;
     generationRequested = false; generationQueued = false; generationDispatched = false;
-    lastStateRevision = -1;
+    lastStateRevision = -1; shownFraction = null;
     panel?.remove(); panel = null;
     const pendingInjection = injectionScript !== null;
     if (pendingInjection) { cancelInjection?.(); cancelInjection = null; }

@@ -181,6 +181,9 @@ test('the gate covers loading with live progress and closes by itself once every
   bridgeResult(h.selfTests[0], [['playback', 'pending'], ['streaming-audio', 'pending'], ['transcript', 'pass']], false);
   await flush();
   assert.equal(h.step('babel').status, 'running', 'Babel audio is still loading');
+  const early = h.view.model.loading;
+  assert.equal(early.title, 'Task and audio', 'the text names the step furthest from done');
+  assert.deepEqual(early.progress, { completed: 30, total: 400 }, 'one bar for the whole task: only timestamps have advanced');
   assert.deepEqual(h.step('self-test').progress, { completed: 0, total: 2 }, 'progress counts features, not checks');
   assert.deepEqual(h.step('self-test').items, [{ title: 'Helper', status: 'pending' }, { title: 'Denoise audio', status: 'pending' }]);
   bridgeResult(h.selfTests[0], [['playback', 'pass'], ['streaming-audio', 'pending'], ['transcript', 'pass']], false);
@@ -191,7 +194,14 @@ test('the gate covers loading with live progress and closes by itself once every
   await h.change({ timing: timing('available'), audio: audio('processing', { desiredStrength: 100,
     progress: { phase: 'enhancing', trackId: 'one', trackIndex: 0, trackCount: 2, completedChunks: 4, totalChunks: 8 } }) });
   assert.equal(h.view.open, true, 'denoising is still running');
-  assert.deepEqual(h.step('denoising').progress, { completed: 4, total: 8 });
+  assert.deepEqual(h.step('denoising').progress, { completed: 23, total: 100 }, 'denoising counts the whole run, not one speaker\'s windows');
+  assert.match(h.step('denoising').detail, /23% · speaker 1/);
+  const late = h.view.model.loading;
+  assert.deepEqual(late, { title: 'Denoising', detail: h.step('denoising').detail, progress: { completed: 323, total: 400 } },
+    'the bar keeps growing as steps finish; the last step leads the text');
+  assert.ok(late.progress.completed > early.progress.completed);
+  await h.change({ audio: audio('switching', { desiredStrength: 100, strength: 0 }) });
+  assert.equal(h.view.model.loading.progress.completed, 323, 'switching reports no counts, but the bar does not go back');
   assert.equal(h.replays.length, 1, 'Gold is asked once to replay timing Helper may have missed');
   await h.change({ audio: audio('ready', { strength: 100, desiredStrength: 100, revision: 3 }) });
   assert.equal(h.view.open, false);
@@ -199,6 +209,16 @@ test('the gate covers loading with live progress and closes by itself once every
   assert.equal(h.updateChecks.length, 0, 'a passing task never runs an update check');
   await h.change({ audio: audio('error', { message: 'later failure', revision: 4 }) });
   assert.equal(h.view.open, false, 'a completed task is never covered again');
+});
+
+test('timestamps show Gold\'s whole-run percent with its current sub-step; older Gold keeps raw counts', async () => {
+  const h = harness({ signals: { session: editable() } });
+  h.gate.start();
+  await h.change({ timing: timing('running', { progress: { phase: 'decoding speaker 2', completed: 45, total: 100, unit: '%', lane: 'lane-2' } }) });
+  assert.equal(h.step('timestamps').detail, 'Creating timestamps… 45% · decoding speaker 2');
+  assert.deepEqual(h.step('timestamps').progress, { completed: 45, total: 100 });
+  await h.change({ timing: timing('running', { progress: { phase: 'asr-frontend', completed: 3, total: 10, unit: 'frames' } }) });
+  assert.equal(h.step('timestamps').detail, 'Creating timestamps… 3/10');
 });
 
 test('denoising is ready only when the committed enhanced strength matches a nonzero desired strength', async () => {
