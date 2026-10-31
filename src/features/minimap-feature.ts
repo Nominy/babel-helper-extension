@@ -245,16 +245,11 @@ export function registerMinimapService(helper: any) {
     minimap.viewport.style.width = clamp(widthRatio * 100, 0, 100) + '%';
   }
 
-  function setPlayhead(minimap) {
-    minimap.playhead.style.display = 'none';
-  }
-
   function clearRender(minimap) {
     minimap.duration = 0;
     minimap.fullSyncOk = false;
     layoutTrackLanes(minimap, 1);
     minimap.viewport.style.display = 'none';
-    minimap.playhead.style.display = 'none';
     for (const lane of minimap.lanes) {
       lane.regions.replaceChildren();
       if (lane.waveform instanceof HTMLCanvasElement) {
@@ -394,8 +389,6 @@ export function registerMinimapService(helper: any) {
       } else {
         minimap.viewport.style.display = 'none';
       }
-
-      setPlayhead(minimap);
     } catch (_error) {
       minimap.fullSyncOk = false;
       scheduleSync(minimap);
@@ -502,25 +495,11 @@ export function registerMinimapService(helper: any) {
     viewport.style.zIndex = '5';
     surface.appendChild(viewport);
 
-    const playhead = document.createElement('div');
-    playhead.style.position = 'absolute';
-    playhead.style.top = '0';
-    playhead.style.bottom = '0';
-    playhead.style.width = '2px';
-    playhead.style.marginLeft = '-1px';
-    playhead.style.display = 'none';
-    playhead.style.background = '#ef4444';
-    playhead.style.boxShadow = '0 0 0 1px rgba(255, 255, 255, 0.7)';
-    playhead.style.pointerEvents = 'none';
-    playhead.style.zIndex = '6';
-    surface.appendChild(playhead);
-
     const state = {
       container,
       surface,
       lanes,
       viewport,
-      playhead,
       syncPending: false,
       syncQueued: false,
       rafId: 0,
@@ -769,8 +748,6 @@ export function registerMinimapService(helper: any) {
       } else {
         minimap.viewport.style.display = 'none';
       }
-
-      setPlayhead(minimap);
       minimap.fullSyncOk = true;
     } catch (_error) {
       clearRender(minimap);
