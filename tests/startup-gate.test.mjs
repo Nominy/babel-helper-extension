@@ -290,9 +290,14 @@ test('continue is always available and closes this entry only; every editor entr
   passAll(h.selfTests[1]);
   await h.change({ timing: timing('available'), audio: audio('ready', { strength: 100, desiredStrength: 100 }) });
   assert.equal(h.view.open, false, 'and closes by itself once ready');
-  await h.change({ route: null, session: null, helperSessionReviewActionId: '' });
-  await h.change({ route: 'task', session: editable(), helperSessionReviewActionId: 'task-a' });
-  assert.equal(h.selfTests.length, 3, 'a task that passed before is checked on the next entry too');
+  await h.change({ session: null });
+  await h.change({ session: editable() });
+  assert.equal(h.selfTests.length, 2, 'a momentary missing publication (URL-only change) is not a new entry');
+  // Babel's project page and editor share one URL and reopen the same task id.
+  await h.change({ session: { ...editable(), status: 'unmounted', reviewActionId: '' }, helperSessionReviewActionId: '' });
+  await h.change({ session: editable(), helperSessionReviewActionId: 'task-a' });
+  assert.equal(h.view.open, true, 'reopening the same task on the same URL is held again');
+  assert.equal(h.selfTests.length, 3, 'and checked again, though it passed before');
 });
 
 test('review pages, a disabled setting and non-task routes are checked without being held', async () => {

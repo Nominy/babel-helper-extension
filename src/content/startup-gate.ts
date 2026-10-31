@@ -179,6 +179,8 @@ interface GateRun {
   update: UpdateState;
   copyStatus: string;
   closed: boolean;
+  /** Babel's editor showed this run's task; its next unmount ends the entry. */
+  entered: boolean;
   automationFailures: NativeAutomationFailure[];
 }
 
@@ -518,16 +520,19 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     }
     const session = signals.session?.status === 'ready' ? signals.session : null;
     const identity = session?.reviewActionId || signals.routeReviewActionId;
-    if (run && (run.route !== signals.route ||
+    // Babel's project page and editor share one URL, and reopening a started task keeps its id,
+    // so the editor closing (Helper publishes 'unmounted') is what ends an entry.
+    if (run && (run.route !== signals.route || (run.entered && signals.session?.status === 'unmounted') ||
         (run.reviewActionId ? Boolean(identity) && identity !== run.reviewActionId : signals.routeKey !== run.routeKey))) {
       endRun();
     }
     if (!run) {
       run = { routeKey: signals.routeKey, route: signals.route, reviewActionId: identity, selfTest: null, replayRequested: false,
-        update: { state: 'idle' }, copyStatus: '', closed: false, automationFailures: [...pageFailures] };
+        update: { state: 'idle' }, copyStatus: '', closed: false, entered: false, automationFailures: [...pageFailures] };
     } else if (!run.reviewActionId && identity) {
       run.reviewActionId = identity;
     }
+    if (session && session.reviewActionId === run.reviewActionId) run.entered = true;
     const target = run;
     if (target.closed) {
       cancelSelfTest(target);
