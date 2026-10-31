@@ -1,6 +1,85 @@
 // @ts-nocheck
 import { parseTimeValue } from '../hooks/parsing';
 
+export function getRowTimeLabels(helper: any, row) {
+  if (!(row instanceof HTMLElement)) {
+    return null;
+  }
+  const identity = helper.getRowIdentity(row);
+  return identity?.startText && identity?.endText
+    ? { startText: identity.startText, endText: identity.endText }
+    : null;
+}
+
+/** Best-overlapping row for a time range, optionally limited to one speaker lane. */
+export function findRowByTimeRange(helper: any, startSeconds, endSeconds, options) {
+  if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || endSeconds <= startSeconds) {
+    return null;
+  }
+
+  const settings = options || {};
+  const speakerKey =
+    typeof settings.speakerKey === 'string' && settings.speakerKey ? settings.speakerKey : '';
+  let bestRow = null;
+  let bestScore = -Infinity;
+
+  for (const row of helper.getTranscriptRows()) {
+    if (speakerKey && helper.getRowSpeakerKey(row) !== speakerKey) {
+      continue;
+    }
+
+    const range = helper.getRowTimeRange(row);
+    if (!range) {
+      continue;
+    }
+
+    const overlap = Math.max(
+      0,
+      Math.min(endSeconds, range.endSeconds) - Math.max(startSeconds, range.startSeconds)
+    );
+    const distance =
+      Math.abs(range.startSeconds - startSeconds) + Math.abs(range.endSeconds - endSeconds);
+    const score = overlap > 0 ? overlap * 100 - distance : -distance;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestRow = row;
+    }
+  }
+
+  return bestRow;
+}
+
+/** Row whose labels match exactly, else the best match for the parsed time range. */
+export function findRowByTimeLabels(helper: any, startText, endText, options) {
+  if (!startText || !endText) {
+    return null;
+  }
+
+  const settings = options || {};
+  const speakerKey =
+    typeof settings.speakerKey === 'string' && settings.speakerKey ? settings.speakerKey : '';
+  const exactMatch = helper.getTranscriptRows().find((row) => {
+    if (speakerKey && helper.getRowSpeakerKey(row) !== speakerKey) {
+      return false;
+    }
+
+    const labels = getRowTimeLabels(helper, row);
+    return labels && labels.startText === startText && labels.endText === endText;
+  });
+  if (exactMatch) {
+    return exactMatch;
+  }
+
+  const targetStart = parseTimeValue(startText);
+  const targetEnd = parseTimeValue(endText);
+  if (!Number.isFinite(targetStart) || !Number.isFinite(targetEnd) || targetEnd <= targetStart) {
+    return null;
+  }
+
+  return findRowByTimeRange(helper, targetStart, targetEnd, { speakerKey });
+}
+
 export function createRowTimeApi(helper: any) {
   helper.getRowTimeRange = getRowTimeRange;
 

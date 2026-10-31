@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { parseTimeValue } from '../hooks/parsing';
+import { findRowByTimeLabels, findRowByTimeRange } from '../site/row-time';
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
 
 export function registerTimestampEditService(helper: any) {
@@ -23,93 +23,6 @@ export function registerTimestampEditService(helper: any) {
   let bridgeLoadPromise = null;
   let bridgeRequestId = 0;
 
-
-  function getRowTimeLabels(row) {
-    if (!(row instanceof HTMLElement)) {
-      return null;
-    }
-    const identity = helper.getRowIdentity(row);
-    return identity?.startText && identity?.endText
-      ? { startText: identity.startText, endText: identity.endText }
-      : null;
-  }
-
-  function getRowTimeRange(row) {
-    return helper.getRowTimeRange(row);
-  }
-
-  function findRowByTimeRange(startSeconds, endSeconds, options) {
-    if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || endSeconds <= startSeconds) {
-      return null;
-    }
-
-    const settings = options || {};
-    const speakerKey =
-      typeof settings.speakerKey === 'string' && settings.speakerKey ? settings.speakerKey : '';
-    const rows = helper.getTranscriptRows();
-    let bestRow = null;
-    let bestScore = -Infinity;
-
-    for (const row of rows) {
-      if (speakerKey && helper.getRowSpeakerKey(row) !== speakerKey) {
-        continue;
-      }
-
-      const range = getRowTimeRange(row);
-      if (!range) {
-        continue;
-      }
-
-      const overlap = Math.max(
-        0,
-        Math.min(endSeconds, range.endSeconds) - Math.max(startSeconds, range.startSeconds)
-      );
-      const distance =
-        Math.abs(range.startSeconds - startSeconds) + Math.abs(range.endSeconds - endSeconds);
-      const score = overlap > 0 ? overlap * 100 - distance : -distance;
-
-      if (score > bestScore) {
-        bestScore = score;
-        bestRow = row;
-      }
-    }
-
-    return bestRow;
-  }
-
-  function findRowByTimeLabels(startText, endText, options) {
-    if (!startText || !endText) {
-      return null;
-    }
-
-    const settings = options || {};
-    const speakerKey =
-      typeof settings.speakerKey === 'string' && settings.speakerKey ? settings.speakerKey : '';
-    const rows = helper.getTranscriptRows();
-    const exactMatch =
-      rows.find((row) => {
-        if (speakerKey && helper.getRowSpeakerKey(row) !== speakerKey) {
-          return false;
-        }
-
-        const labels = getRowTimeLabels(row);
-        return labels && labels.startText === startText && labels.endText === endText;
-      }) || null;
-    if (exactMatch) {
-      return exactMatch;
-    }
-
-    const targetStart = parseTimeValue(startText);
-    const targetEnd = parseTimeValue(endText);
-    if (!Number.isFinite(targetStart) || !Number.isFinite(targetEnd) || targetEnd <= targetStart) {
-      return null;
-    }
-
-    return findRowByTimeRange(targetStart, targetEnd, {
-      speakerKey
-    });
-  }
-
   function findRowNearBoundary(side, targetSeconds, options) {
     if (!Number.isFinite(targetSeconds)) {
       return null;
@@ -132,7 +45,7 @@ export function registerTimestampEditService(helper: any) {
         continue;
       }
 
-      const range = getRowTimeRange(row);
+      const range = helper.getRowTimeRange(row);
       if (!range) {
         continue;
       }
@@ -281,10 +194,10 @@ export function registerTimestampEditService(helper: any) {
       (typeof helper.findRowByIdentity === 'function' && settings.rowIdentity
         ? helper.findRowByIdentity(settings.rowIdentity)
         : null) ||
-      findRowByTimeLabels(settings.startText, settings.endText, {
+      findRowByTimeLabels(helper, settings.startText, settings.endText, {
         speakerKey: settings.speakerKey
       }) ||
-      findRowByTimeRange(Number(settings.startSeconds), Number(settings.endSeconds), {
+      findRowByTimeRange(helper, Number(settings.startSeconds), Number(settings.endSeconds), {
         speakerKey: settings.speakerKey
       });
     const rowIdentity = row ? helper.getRowIdentity(row) : settings.rowIdentity || null;
@@ -305,13 +218,6 @@ export function registerTimestampEditService(helper: any) {
       rowIdentity
     };
   }
-
-  helper.parseTimestampEditTimeValue = parseTimeValue;
-  helper.getTimestampEditRowTimeLabels = getRowTimeLabels;
-  helper.getTimestampEditRowTimeRange = getRowTimeRange;
-  helper.findTimestampEditRowByTimeRange = findRowByTimeRange;
-  helper.findTimestampEditRowByTimeLabels = findRowByTimeLabels;
-
 
   helper.snapshotTranscriptWithNativeBridge =
     async function snapshotTranscriptWithNativeBridge() {
@@ -340,7 +246,7 @@ export function registerTimestampEditService(helper: any) {
         (typeof helper.findRowByIdentity === 'function' && settings.rowIdentity
           ? helper.findRowByIdentity(settings.rowIdentity)
           : null) ||
-        findRowByTimeLabels(settings.startText, settings.endText, {
+        findRowByTimeLabels(helper, settings.startText, settings.endText, {
           speakerKey: settings.speakerKey
         }) ||
         findRowNearBoundary(side, targetSeconds, {

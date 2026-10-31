@@ -588,7 +588,7 @@ function normalizeWebsiteAppearanceSpeakerColors(
 }
 
 /** Deep copy so callers can never share the mutable gradient or speaker containers. */
-function cloneWebsiteAppearanceSettings(
+export function cloneWebsiteAppearanceSettings(
   settings: WebsiteAppearanceSettings
 ): WebsiteAppearanceSettings {
   return {

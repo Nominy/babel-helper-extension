@@ -697,9 +697,7 @@ test('invalid timestamp mutations never reach the page', async (t) => {
 });
 
 test('timestamp parser tolerates embedded colon, unit and numeric labels without tightening syntax', async () => {
-  const { registerTimestampEditService } = await importBundledTs('src/features/timestamp-edit-feature.ts');
-  const helper = {};
-  registerTimestampEditService(helper);
+  const { parseTimeValue } = await importBundledTs('src/hooks/parsing.ts');
   for (const [input, expected] of [
     [' Start 1:75.5 remaining ', 135.5],
     ['-1:30', -30],
@@ -711,7 +709,7 @@ test('timestamp parser tolerates embedded colon, unit and numeric labels without
     ['unavailable', null],
     [42, null]
   ]) {
-    assert.equal(helper.parseTimestampEditTimeValue(input), expected, String(input));
+    assert.equal(parseTimeValue(input), expected, String(input));
   }
 });
 

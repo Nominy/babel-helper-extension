@@ -2,6 +2,7 @@ import { UI_STYLES, themeRoot, applyComponent } from '@nominy/babel-extension-fr
 import {
   DEFAULT_WEBSITE_APPEARANCE_SETTINGS,
   WEBSITE_CUSTOM_CSS_MAX_LENGTH,
+  cloneWebsiteAppearanceSettings as cloneSettings,
   decodeWebsiteAppearanceShare,
   encodeWebsiteAppearanceShare,
   normalizeWebsiteAppearanceSettings,
@@ -187,14 +188,6 @@ type Binding = {
   apply: (next: WebsiteAppearanceSettings) => void;
   render: (settings: WebsiteAppearanceSettings) => void;
 };
-
-function cloneSettings(settings: WebsiteAppearanceSettings): WebsiteAppearanceSettings {
-  return {
-    ...settings,
-    gradientColors: [...settings.gradientColors],
-    speakerColors: [...settings.speakerColors]
-  };
-}
 
 
 function isColorDial(dial: Dial): dial is ColorDial | ListColorDial {

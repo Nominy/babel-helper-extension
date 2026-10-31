@@ -1,7 +1,8 @@
 // @ts-nocheck
 import { parseTimeValue } from '../hooks/parsing';
 import { queryWaveformLane } from './waveform-query';
-import { getRegionsContainer, getZoomSliderElement, isRegionBody, isRegionHandle } from './waveform-resolvers';
+import { getRegionsContainer, getZoomSliderElement, isRegionBody, isRegionHandle, parsePixels } from './waveform-resolvers';
+import * as rowTime from './row-time';
 
 export function createTimelineSiteApi(helper: any) {
   const BRIDGE_REQUEST_EVENT = 'babel-helper-magnifier-request';
@@ -39,21 +40,6 @@ export function createTimelineSiteApi(helper: any) {
   function parseSecondsLabel(value) {
     const parsed = parseTimeValue(value);
     return Number.isFinite(parsed) ? parsed : null;
-  }
-
-
-  function parsePixels(value) {
-    if (typeof value !== 'string') {
-      return null;
-    }
-
-    const match = value.match(/(-?\d+(?:\.\d+)?)px/i);
-    if (!match) {
-      return null;
-    }
-
-    const numeric = Number(match[1]);
-    return Number.isFinite(numeric) ? numeric : null;
   }
 
 
@@ -119,13 +105,7 @@ export function createTimelineSiteApi(helper: any) {
 
 
   function getRowTimeLabels(row) {
-    if (!(row instanceof HTMLElement)) {
-      return null;
-    }
-    const identity = helper.getRowIdentity(row);
-    return identity?.startText && identity?.endText
-      ? { startText: identity.startText, endText: identity.endText }
-      : null;
+    return rowTime.getRowTimeLabels(helper, row);
   }
 
 
@@ -135,79 +115,13 @@ export function createTimelineSiteApi(helper: any) {
 
 
   function findRowByTimeRange(startSeconds, endSeconds, options) {
-    if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || endSeconds <= startSeconds) {
-      return null;
-    }
-
-    const settings = options || {};
-    const speakerKey =
-      typeof settings.speakerKey === 'string' && settings.speakerKey ? settings.speakerKey : '';
-    const rows = helper.getTranscriptRows();
-    let bestRow = null;
-    let bestScore = -Infinity;
-
-    for (const row of rows) {
-      if (speakerKey && helper.getRowSpeakerKey(row) !== speakerKey) {
-        continue;
-      }
-
-      const range = getRowTimeRange(row);
-      if (!range) {
-        continue;
-      }
-
-      const overlap = Math.max(
-        0,
-        Math.min(endSeconds, range.endSeconds) - Math.max(startSeconds, range.startSeconds)
-      );
-      const distance =
-        Math.abs(range.startSeconds - startSeconds) + Math.abs(range.endSeconds - endSeconds);
-      const score = overlap > 0 ? overlap * 100 - distance : -distance;
-
-      if (score > bestScore) {
-        bestScore = score;
-        bestRow = row;
-      }
-    }
-
-    return bestRow;
+    return rowTime.findRowByTimeRange(helper, startSeconds, endSeconds, options);
   }
 
 
   function findRowByTimeLabels(startText, endText, options) {
-    if (!startText || !endText) {
-      return null;
-    }
-
-    const settings = options || {};
-    const speakerKey =
-      typeof settings.speakerKey === 'string' && settings.speakerKey ? settings.speakerKey : '';
-    const rows = helper.getTranscriptRows();
-    const exactMatch =
-      rows.find((row) => {
-        if (speakerKey && helper.getRowSpeakerKey(row) !== speakerKey) {
-          return false;
-        }
-
-        const labels = getRowTimeLabels(row);
-        return labels && labels.startText === startText && labels.endText === endText;
-      }) || null;
-    if (exactMatch) {
-      return exactMatch;
-    }
-
-    const targetStart = parseTimeValue(startText);
-    const targetEnd = parseTimeValue(endText);
-    if (!Number.isFinite(targetStart) || !Number.isFinite(targetEnd) || targetEnd <= targetStart) {
-      return null;
-    }
-
-    return findRowByTimeRange(targetStart, targetEnd, {
-      speakerKey
-    });
+    return rowTime.findRowByTimeLabels(helper, startText, endText, options);
   }
-
-
 
 
   function getWaveformScope(container) {

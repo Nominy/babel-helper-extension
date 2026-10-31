@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { createNativeEditorAdapter } from './native-render-editor';
+import { createNativeEditorAdapter, facade } from './native-render-editor';
 import { createClassicControls } from './classic-controls';
 import { createClassicRuntime, createClassicViewBoundary, classicAutocomplete, classicOrderedRows, assertClassicTranscript } from '../classic/runtime';
 import { createClassicScrollPolicy, isClassicNativeFollowEffect } from './classic-scroll';
@@ -26,16 +26,6 @@ function sameCollection(left, right) {
     return true;
   }
   return false;
-}
-function facade(namespace, overrides) {
-  const result = Object.create(Object.getPrototypeOf(namespace));
-  for (const key of Reflect.ownKeys(namespace)) {
-    const descriptor = Object.getOwnPropertyDescriptor(namespace, key);
-    Object.defineProperty(result, key, Object.hasOwn(overrides, key)
-      ? { value: overrides[key], enumerable: descriptor.enumerable, configurable: true }
-      : { ...descriptor, configurable: true });
-  }
-  return result;
 }
 
 /** Only the current workbench's transcript callback is replaced. The original

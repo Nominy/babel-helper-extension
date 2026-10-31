@@ -21,7 +21,8 @@ function sameRowProps(left, right) {
   return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) &&
     (Object.is(left[key], right[key]) || ['issues', 'machineWords', 'lowConfidenceWords'].includes(key) && sameRowArray(left[key], right[key], key)));
 }
-function facade(namespace, overrides) {
+/** Copy of a module namespace with selected exports replaced. */
+export function facade(namespace, overrides) {
   const result = Object.create(Object.getPrototypeOf(namespace));
   for (const key of Reflect.ownKeys(namespace)) {
     const descriptor = Object.getOwnPropertyDescriptor(namespace, key);
