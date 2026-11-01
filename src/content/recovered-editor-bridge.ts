@@ -57,6 +57,18 @@ const MERGE_OUTCOME_NOTICES = {
   'unsupported-mode': 'Merging isn’t available in this view.'
 };
 
+const EDITOR_RESULT_ATTRIBUTE = 'data-babel-helper-editor-result';
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// A request may pin its task and recording; an omitted pin matches any identity.
+function matchesRequestIdentity(request, identity) {
+  return (!request.reviewActionId || request.reviewActionId === identity.reviewActionId) &&
+    (request.processedRecordingId === undefined || request.processedRecordingId === identity.processedRecordingId);
+}
+
 export function initRecoveredEditorBridge() {
   const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
   const SERVICE_ID = 'page.recoveredEditor';
@@ -107,22 +119,31 @@ export function initRecoveredEditorBridge() {
       stop?.();
       if (state && !sessionError && !disposed) stopNativeCoverage = installNativeCoveragePerformance();
     } catch (error) {
-      reportCompatibilityFailure('Listening progress', error instanceof Error ? error.message : String(error));
+      reportCompatibilityFailure('Listening progress', errorMessage(error));
     }
   }
 
-  function retireNativeCompatibility() {
-    const merge = mergePolicy, stopTracking = replacementTracking;
+  function retireMergePolicy() {
+    const previous = mergePolicy;
     mergePolicy = null;
+    previous?.dispose();
+  }
+
+  function retireReplacementTracking() {
+    const stopTracking = replacementTracking;
     replacementTracking = null;
-    merge?.dispose();
     stopTracking?.();
     invalidateNativeReplacementSession();
   }
 
+  function retireNativeCompatibility() {
+    retireMergePolicy();
+    retireReplacementTracking();
+  }
+
   function compatibilityFailure(feature, error) {
     if (disposed) return;
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = errorMessage(error);
     const outcome = feature === 'Merge across gaps' && Object.hasOwn(MERGE_OUTCOME_NOTICES, reason)
       ? MERGE_OUTCOME_NOTICES[reason] : null;
     if (outcome) {
@@ -131,16 +152,11 @@ export function initRecoveredEditorBridge() {
       return;
     }
     if (feature === 'Merge across gaps') {
-      const previous = mergePolicy;
-      mergePolicy = null;
       mergePolicyFailed = true;
-      previous?.dispose();
+      retireMergePolicy();
     } else {
-      const stopTracking = replacementTracking;
-      replacementTracking = null;
       replacementTrackingFailed = true;
-      stopTracking?.();
-      invalidateNativeReplacementSession();
+      retireReplacementTracking();
     }
     reportCompatibilityFailure(feature, reason);
   }
@@ -151,8 +167,8 @@ export function initRecoveredEditorBridge() {
     const mergeEnabled = document.documentElement.getAttribute(NATIVE_MERGE_GAPS_ATTRIBUTE) === 'true';
     const replaceEnabled = document.documentElement.getAttribute(NATIVE_FIND_REPLACE_ATTRIBUTE) === 'true';
     if (!mergeEnabled) {
-      const previous = mergePolicy; mergePolicy = null;
-      previous?.dispose(); mergePolicyFailed = false;
+      retireMergePolicy();
+      mergePolicyFailed = false;
     } else if (canBind && !mergePolicyFailed) {
       try {
         if (mergePolicy) mergePolicy.reconcile();
@@ -166,9 +182,8 @@ export function initRecoveredEditorBridge() {
       } catch (error) { compatibilityFailure('Merge across gaps', error); }
     }
     if (!replaceEnabled) {
-      const stopTracking = replacementTracking; replacementTracking = null;
-      stopTracking?.(); replacementTrackingFailed = false;
-      invalidateNativeReplacementSession();
+      retireReplacementTracking();
+      replacementTrackingFailed = false;
     } else if (canBind && !replacementTrackingFailed && !replacementTracking) {
       try { replacementTracking = installNativeReplacementTracking(); }
       catch (error) { compatibilityFailure('Replacement rules', error); }
@@ -248,7 +263,7 @@ export function initRecoveredEditorBridge() {
       } catch (error) {
         sessionUnsubscribe?.();
         sessionUnsubscribe = null;
-        sessionError = error instanceof Error ? error.message : String(error);
+        sessionError = errorMessage(error);
         console.error('[babel-helper] Native session automation stopped:', sessionError);
       }
     }
@@ -666,7 +681,7 @@ export function initRecoveredEditorBridge() {
     try {
       const json = JSON.parse(text);
       return patchTranscriptionDiffJson(json, textMode, patch) ? JSON.stringify(json) : text;
-    } catch (_error) {
+    } catch {
       const lines = text.split(/\r?\n/);
       let patched = false;
       const output = lines.map((line) => {
@@ -713,7 +728,7 @@ export function initRecoveredEditorBridge() {
         statusText: response.statusText,
         headers: response.headers
       });
-    } catch (_error) {
+    } catch {
       return response;
     }
   }
@@ -989,7 +1004,7 @@ export function initRecoveredEditorBridge() {
     if (request.operation === 'identities') {
       if (event.target !== document.documentElement) return;
       const rows = !sessionError && sessionUnsubscribe ? rowIdentityIndex.reconcile() : null;
-      document.documentElement.setAttribute('data-babel-helper-editor-result', JSON.stringify({
+      document.documentElement.setAttribute(EDITOR_RESULT_ATTRIBUTE, JSON.stringify({
         id: request.id, ok: Boolean(rows), href: window.location.href, generation: sessionGeneration,
         annotationRevision: rows?.revision ?? null, ...rows
       }));
@@ -999,7 +1014,7 @@ export function initRecoveredEditorBridge() {
       if (event.target !== document.documentElement) return;
       const binding = !sessionError && sessionUnsubscribe ? readBabelSessionState() : null;
       const ok = Boolean(binding && typeof binding.reviewActionId === 'string' && binding.reviewActionId.length > 0);
-      document.documentElement.setAttribute('data-babel-helper-editor-result', JSON.stringify({
+      document.documentElement.setAttribute(EDITOR_RESULT_ATTRIBUTE, JSON.stringify({
         id: request.id, ok, reviewActionId: ok ? binding.reviewActionId : '',
         readOnly: ok ? binding.readOnly : true, routeKey: getRouteKey(), error: sessionError
       }));
@@ -1012,9 +1027,8 @@ export function initRecoveredEditorBridge() {
     if (request.operation === 'identity') {
       const annotationId = responseRow.getAttribute('data-annotation-id');
       const identity = annotationId === request.annotationId ? readBabelTurnIdentity(annotationId) : null;
-      const ok = Boolean(identity && (!request.reviewActionId || request.reviewActionId === identity.reviewActionId) &&
-        (request.processedRecordingId === undefined || request.processedRecordingId === identity.processedRecordingId));
-      responseRow.setAttribute('data-babel-helper-editor-result', JSON.stringify({ ...identity, id: request.id, ok }));
+      const ok = Boolean(identity && matchesRequestIdentity(request, identity));
+      responseRow.setAttribute(EDITOR_RESULT_ATTRIBUTE, JSON.stringify({ ...identity, id: request.id, ok }));
       return;
     }
     if (responseRow.getAttribute('data-babel-classic-row') === 'true') {
@@ -1022,8 +1036,7 @@ export function initRecoveredEditorBridge() {
       let owned = readBabelClassicInput(annotationId);
       let identity = readBabelTurnIdentity(annotationId);
       let ok = Boolean(owned && owned.row === responseRow && identity && annotationId === request.annotationId &&
-        (!request.reviewActionId || request.reviewActionId === identity.reviewActionId) &&
-        (request.processedRecordingId === undefined || request.processedRecordingId === identity.processedRecordingId));
+        matchesRequestIdentity(request, identity));
       const operation = request.operation;
       const read = ['read', 'caretRect', 'offsetAtPoint'].includes(operation);
       if (!read && owned?.readOnly) ok = false;
@@ -1049,13 +1062,13 @@ export function initRecoveredEditorBridge() {
         }
       } catch (error) {
         ok = false;
-        reason = error instanceof Error ? error.message : String(error);
+        reason = errorMessage(error);
         reportCompatibilityFailure('Text editing', reason);
       }
       owned = readBabelClassicInput(annotationId);
       identity = readBabelTurnIdentity(annotationId);
       const latest = owned?.input.read();
-      responseRow.setAttribute('data-babel-helper-editor-result', JSON.stringify({
+      responseRow.setAttribute(EDITOR_RESULT_ATTRIBUTE, JSON.stringify({
         ...identity, id: request.id, ok: Boolean(ok && owned && identity), reason,
         text: latest?.text ?? '', start: offset ?? latest?.start ?? 0, end: offset ?? latest?.end ?? 0,
         direction: offset === null ? latest?.direction ?? 'none' : 'none', readOnly: owned?.readOnly ?? true,
@@ -1149,7 +1162,7 @@ export function initRecoveredEditorBridge() {
           ok = (!request.focus || state.editor || startEdit) && replaceNativeTurn(annotationId, request.text, request);
         } catch (error) {
           ok = false;
-          reason = error instanceof Error ? error.message : String(error);
+          reason = errorMessage(error);
           reportCompatibilityFailure('Text editing', reason);
         }
         if (ok) {
@@ -1208,7 +1221,7 @@ export function initRecoveredEditorBridge() {
         text: operation === 'replace' && !state.editor ? request.text : latest?.text ?? state.text });
     }
     const text = operation === 'replace' && ok ? request.text : latest?.text ?? '';
-    responseRow.setAttribute('data-babel-helper-editor-result', JSON.stringify({
+    responseRow.setAttribute(EDITOR_RESULT_ATTRIBUTE, JSON.stringify({
       id: request.id, ok: Boolean(ok), reason, text,
       start: pointerOffset ?? acceptedSelection?.start ?? latest?.start ?? 0,
       end: pointerOffset ?? acceptedSelection?.end ?? latest?.end ?? 0,
@@ -1353,41 +1366,25 @@ export function initRecoveredEditorBridge() {
 
     const currentSelectedCompareActionId =
       typeof toolbarProps.selectedCompareActionId === 'string' ? toolbarProps.selectedCompareActionId : null;
-    const currentIsDiffMode = toolbarProps.isDiffMode === true;
-    if (!currentIsDiffMode) {
-      removeSyntheticExtendedDiffAction(toolbarProps, extendedDiffPatch.syntheticExtendedDiffActionId);
-      extendedDiffPatch = null;
-      return {
-        ok: true,
-        restored: false,
-        reason: 'diff-mode-off'
-      };
-    }
-
-    if (currentSelectedCompareActionId && currentSelectedCompareActionId !== extendedDiffPatch.lastAppliedActionId) {
-      removeSyntheticExtendedDiffAction(toolbarProps, extendedDiffPatch.syntheticExtendedDiffActionId);
-      extendedDiffPatch = null;
-      return {
-        ok: true,
-        restored: false,
-        reason: 'user-changed-selection'
-      };
-    }
-
-    if (extendedDiffPatch.previousIsDiffMode) {
-      if (currentSelectedCompareActionId !== extendedDiffPatch.previousSelectedCompareActionId) {
-        toolbarProps.onSelectCompareAction(extendedDiffPatch.previousSelectedCompareActionId);
-      }
+    let result;
+    if (toolbarProps.isDiffMode !== true) {
+      result = { ok: true, restored: false, reason: 'diff-mode-off' };
+    } else if (currentSelectedCompareActionId && currentSelectedCompareActionId !== extendedDiffPatch.lastAppliedActionId) {
+      result = { ok: true, restored: false, reason: 'user-changed-selection' };
     } else {
-      toolbarProps.onToggleDiffMode(false);
+      if (extendedDiffPatch.previousIsDiffMode) {
+        if (currentSelectedCompareActionId !== extendedDiffPatch.previousSelectedCompareActionId) {
+          toolbarProps.onSelectCompareAction(extendedDiffPatch.previousSelectedCompareActionId);
+        }
+      } else {
+        toolbarProps.onToggleDiffMode(false);
+      }
+      result = { ok: true, restored: true };
     }
 
     removeSyntheticExtendedDiffAction(toolbarProps, extendedDiffPatch.syntheticExtendedDiffActionId);
     extendedDiffPatch = null;
-    return {
-      ok: true,
-      restored: true
-    };
+    return result;
   }
 
   const implementation = {
@@ -1450,6 +1447,13 @@ export function initRecoveredEditorBridge() {
     return operation.apply(implementation, args);
   }
 
+  function respondAsync(id, invoke, errorKey) {
+    Promise.resolve().then(invoke).then(
+      result => respond(id, result),
+      error => respond(id, { ok: false, [errorKey]: errorMessage(error) })
+    );
+  }
+
   function handleRequest(event) {
     const detail = event.detail || {};
     const id = detail.id;
@@ -1457,25 +1461,19 @@ export function initRecoveredEditorBridge() {
       return;
     }
     if (Object.hasOwn(BASELINE_METHODS, detail.operation)) {
-      Promise.resolve().then(() => invokeService(BASELINE_METHODS[detail.operation], detail.payload)).then(
-        result => respond(id, result),
-        error => respond(id, { ok: false, reason: error instanceof Error ? error.message : String(error) })
-      );
+      respondAsync(id, () => invokeService(BASELINE_METHODS[detail.operation], detail.payload), 'reason');
       return;
     }
     if (Object.hasOwn(REPLACEMENT_METHODS, detail.operation)) {
       try {
         respond(id, invokeService(REPLACEMENT_METHODS[detail.operation], detail.payload));
       } catch (error) {
-        respond(id, { ok: false, error: error instanceof Error ? error.message : String(error) });
+        respond(id, { ok: false, error: errorMessage(error) });
       }
       return;
     }
     if (detail.operation === 'accept-all-warnings') {
-      Promise.resolve().then(() => invokeService('acceptAllNativeWarnings', detail.payload)).then(
-        result => respond(id, result),
-        error => respond(id, { ok: false, error: error instanceof Error ? error.message : String(error) })
-      );
+      respondAsync(id, () => invokeService('acceptAllNativeWarnings', detail.payload), 'error');
       return;
     }
 
