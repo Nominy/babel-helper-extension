@@ -5,6 +5,7 @@ import { queryWaveformLane } from '../site/waveform-query';
 import { createMagnifierBridgeClient } from '../services/bridge-client-service';
 import { getTimelinePixelsPerSecond, getWaveformOverlayContainer } from './extended-diff-lanes';
 import { errorMessage } from '../core/error-message';
+import { NATIVE_ROUTE_EVENT, NATIVE_SESSION_ATTRIBUTE, NATIVE_SESSION_EVENT, parseNativeSessionPublication } from '../core/native-session';
 
 // Lane identity for overlays comes from the MAIN waveform responder in the magnifier bridge,
 // which no other enabled feature may have loaded.
@@ -258,13 +259,8 @@ function getCurrentReviewActionId(): string {
   const queryValue = new URLSearchParams(window.location.search || '').get('reviewActionId') || '';
   if (queryValue) return queryValue;
 
-  try {
-    const session = JSON.parse(document.documentElement.getAttribute('data-babel-helper-native-session') || 'null');
-    if (session?.href === window.location.href && session.status === 'ready') return asString(session.reviewActionId);
-  } catch {
-    // A malformed native session is reported by the event-driven refresh.
-  }
-  return '';
+  const session = parseNativeSessionPublication(document.documentElement.getAttribute(NATIVE_SESSION_ATTRIBUTE), window.location.href);
+  return session?.status === 'ready' ? session.reviewActionId : '';
 }
 
 /** A feedback page of a known task with Babel's diff switch on. */
@@ -869,7 +865,7 @@ function tick(state: ExtendedDiffState) {
     if (state.active) resetForRoute(state);
     return;
   }
-  const sessionText = document.documentElement.getAttribute('data-babel-helper-native-session');
+  const sessionText = document.documentElement.getAttribute(NATIVE_SESSION_ATTRIBUTE);
   if (sessionText) {
     try {
       const session = JSON.parse(sessionText);
@@ -918,7 +914,7 @@ function bindMutationObserver(state: ExtendedDiffState) {
   // Keep one observer on the stable document root so a replaced main/task is visible.
   state.mutationObserver.observe(document.documentElement, {
     childList: true, subtree: true, characterData: true, attributes: true,
-    attributeFilter: ['aria-checked', 'data-state', 'data-babel-helper-native-session']
+    attributeFilter: ['aria-checked', 'data-state', NATIVE_SESSION_ATTRIBUTE]
   });
 }
 
@@ -965,7 +961,7 @@ export function registerExtendedDiffViewService(helper: any) {
     bindMutationObserver(state);
     bindPerformanceObserver(state);
     const onChange = () => scheduleObservedTick(state);
-    for (const event of ['babel-helper:native-route-change', 'babel-helper:native-editor-commit', 'babel-helper:native-session-change', 'popstate', 'pageshow']) {
+    for (const event of [NATIVE_ROUTE_EVENT, 'babel-helper:native-editor-commit', NATIVE_SESSION_EVENT, 'popstate', 'pageshow']) {
       window.addEventListener(event, onChange);
       state.listenerCleanup.push(() => window.removeEventListener(event, onChange));
     }

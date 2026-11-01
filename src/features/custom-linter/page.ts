@@ -22,6 +22,7 @@ import { readNativeTurn, replaceNativeTurn, TRANSCRIPT_ROW_SELECTOR, TRANSCRIPT_
 import { reportCompatibilityFailure } from '../../ui/native-automation-failure';
 import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
 import { errorMessage } from '../../core/error-message';
+import { NATIVE_SESSION_EVENT, parseNativeSessionPublication } from '../../core/native-session';
 
 export function initLinterBridge() {
   if (window.__babelHelperLinterBridge) {
@@ -2874,10 +2875,8 @@ export function initLinterBridge() {
   }
 
   function handleNativeLinterSession(event) {
-    if (typeof event.detail !== 'string') return;
-    let status;
-    try { status = JSON.parse(event.detail); } catch { return; }
-    if (status?.href !== window.location.href || status.status !== 'ready') return;
+    const raw = typeof event.detail === 'string' ? event.detail : null;
+    if (parseNativeSessionPublication(raw, window.location.href)?.status !== 'ready') return;
     clearCachedLintState();
     stopHighlightObserver();
     autoLintTriggeredRoutes.delete(getRouteKey());
@@ -3209,7 +3208,7 @@ export function initLinterBridge() {
     ["click", handleHighlightClick, true],
     ["popstate", handlePopState, true],
     ["babel-helper:native-editor-commit", handleNativeLinterCommit, false],
-    ["babel-helper:native-session-change", handleNativeLinterSession, false],
+    [NATIVE_SESSION_EVENT, handleNativeLinterSession, false],
     [BRIDGE_TEARDOWN_EVENT, dispose, true],
   ];
   patchHistoryMethod("pushState");
