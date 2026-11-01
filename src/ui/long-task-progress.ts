@@ -8,6 +8,14 @@ export function createLongTaskProgress(helper: any, api: Pick<TimelineModules, '
   const LONG_TASK_PROGRESS_ID = 'babel-helper-long-task-progress';
 
   const L0_TRANSCRIPTION_FAILURE_DISMISS_MS = 18000;
+  // A result refused because the editor moved on is not a missing transcript.
+  const L0_STALE_RESULT_MESSAGES = {
+    'segment-no-longer-empty': 'The segment has text now, so nothing was added.',
+    'segment-no-longer-current': 'You moved to another segment, so nothing was added.',
+    'segment-boundaries-changed': 'The segment’s times changed, so nothing was added. Try again.',
+    'task-changed': 'The task changed, so nothing was added.',
+    'transcription-write-failed': 'Couldn’t write the text into the segment. Try again.'
+  };
 
   helper.state.longTaskProgress = null;
 
@@ -111,10 +119,13 @@ export function createLongTaskProgress(helper: any, api: Pick<TimelineModules, '
 
   function showL0SegmentTranscriptionFailure(result) {
     const broker = result && result.broker && typeof result.broker === 'object' ? result.broker : null;
-    const message =
-      broker && typeof broker.message === 'string' && broker.message.trim()
+    const stale = result && Object.hasOwn(L0_STALE_RESULT_MESSAGES, result.reason)
+      ? L0_STALE_RESULT_MESSAGES[result.reason]
+      : '';
+    const message = stale ||
+      (broker && typeof broker.message === 'string' && broker.message.trim()
         ? broker.message.trim()
-        : 'No text came back. Try again.';
+        : 'No text came back. Try again.');
     // A failure ends the operation: a full bar in the danger tone, no percentage.
     const progress = ensureLongTaskProgress();
     progress.shown = 1;

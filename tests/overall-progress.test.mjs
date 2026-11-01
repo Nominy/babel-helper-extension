@@ -159,3 +159,14 @@ test('L0 segment toast: indeterminate start, held backend wait, full only at com
   assert.equal(view().indeterminate, 'true', 'a new transcription replaces a lingering failure from zero');
   assert.equal(toast().fill.dataset.tone, undefined);
 });
+
+test('L0 segment failure says why a stale result was refused instead of reporting no text', t => {
+  const { progress, toast } = longTaskHarness(t);
+  const detail = result => { progress.showL0SegmentTranscriptionFailure(result); return toast().detail.textContent; };
+  assert.equal(detail({ ok: false, reason: 'segment-no-longer-empty' }), 'The segment has text now, so nothing was added.');
+  assert.equal(detail({ ok: false, reason: 'segment-no-longer-current' }), 'You moved to another segment, so nothing was added.');
+  assert.equal(detail({ ok: false, reason: 'task-changed' }), 'The task changed, so nothing was added.');
+  assert.equal(detail({ ok: false, reason: 'empty-transcription', broker: { ok: true } }), 'No text came back. Try again.');
+  assert.equal(detail({ ok: false, reason: 'l0-transcription-failed', broker: { message: 'Server is busy.' } }), 'Server is busy.');
+  assert.equal(detail({ ok: false, reason: 'toString' }), 'No text came back. Try again.');
+});
