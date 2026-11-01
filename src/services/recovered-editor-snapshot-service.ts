@@ -61,12 +61,13 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
   }
 
   helper.refreshEditorSnapshot = async function refreshEditorSnapshot(reason) {
-    if (snapshotInFlight) {
-      return snapshotInFlight;
+    const revision = helper.state.sessionLifecycleRevision;
+    // Only a refresh of the same session is shared: a retired one resolves null by design.
+    if (snapshotInFlight?.revision === revision) {
+      return snapshotInFlight.promise;
     }
 
-    const revision = helper.state.sessionLifecycleRevision;
-    snapshotInFlight = (async () => {
+    const request = { revision, promise: (async () => {
       const result = await callRecoveredEditorBridge('snapshot');
       const snapshot = result && result.ok && result.snapshot ? result.snapshot : null;
       if (isCurrentSnapshot(snapshot) && revision === helper.state.sessionLifecycleRevision) {
@@ -78,12 +79,13 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
         return snapshot;
       }
       return null;
-    })();
+    })() };
+    snapshotInFlight = request;
 
     try {
-      return await snapshotInFlight;
+      return await request.promise;
     } finally {
-      snapshotInFlight = null;
+      if (snapshotInFlight === request) snapshotInFlight = null;
     }
   };
 

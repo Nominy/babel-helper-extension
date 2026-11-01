@@ -524,6 +524,48 @@ test('snapshot refresh rejects a reply from a replaced task even on the same rou
   assert.equal(root.getAttribute('data-babel-review-action-id'), 'task-one');
 });
 
+test('a snapshot refresh started for a retired session is not shared with the next session', async (t) => {
+  const h = harness(t);
+  const root = new ElementFixture('html');
+  root.ownerDocument = h.doc;
+  h.doc.documentElement = root;
+  const listeners = new Set();
+  const requests = [];
+  const windowRef = {
+    location: { href: h.doc.location.href, pathname: '/transcription/job', search: '' },
+    __babelHelperRecoveredEditorBridge: {},
+    addEventListener(_name, listener) { listeners.add(listener); },
+    removeEventListener(_name, listener) { listeners.delete(listener); },
+    setTimeout() { return 1; }, clearTimeout() {},
+    dispatchEvent(event) { requests.push(event.detail); }
+  };
+  h.install('window', windowRef);
+  h.doc.location = windowRef.location;
+  root.dispatchEvent = event => {
+    const request = JSON.parse(event.detail);
+    root.setAttribute('data-babel-helper-editor-result', JSON.stringify({
+      id: request.id, ok: true, reviewActionId: 'task-one', readOnly: false, routeKey: '/transcription/job'
+    }));
+  };
+  const helper = { state: { sessionLifecycleRevision: 0 } };
+  api.registerRecoveredEditorSnapshotService(helper);
+  const retired = helper.refreshEditorSnapshot('old-session');
+  await Promise.resolve();
+  helper.state.sessionLifecycleRevision += 1;
+  const current = helper.refreshEditorSnapshot('new-session');
+  await Promise.resolve();
+  assert.equal(requests.length, 2, 'the new session issues its own request');
+  const snapshot = {
+    contractVersion: api.BABEL_EDITOR_CONTRACT_VERSION, capturedAt: Date.now(),
+    routeKey: '/transcription/job', reviewActionId: 'task-one', readOnly: false, rows: []
+  };
+  for (const request of requests) {
+    for (const listener of [...listeners]) listener({ detail: { id: request.id, result: { ok: true, snapshot } } });
+  }
+  assert.equal(await retired, null);
+  assert.equal(await current, snapshot);
+});
+
 test('accept-all uses native task authority without rendered cards, gates repeats and reports rejection', async (t) => {
   const h = harness(t), row = h.turn('unchanged transcript');
   const root = new ElementFixture('html');
