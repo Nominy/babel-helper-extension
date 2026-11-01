@@ -317,6 +317,13 @@ test('click without seeking: frozen handlers or players fail', () => {
   assert.match(probe('segment-click-seek', context(task, { playback })).debug, /onSelect/);
 });
 
+test('click without seeking: a player whose seekTo is an inherited read-only method fails', () => {
+  const task = nativeTask();
+  const prototype = Object.defineProperty({}, 'seekTo', { value() {}, writable: false });
+  const playback = { waves: [Object.create(prototype)] };
+  assert.match(probe('segment-click-seek', context(task, { playback })).debug, /seekTo/);
+});
+
 test('text editing: the editor-control protocol answers and a static row can start editing', async () => {
   const task = nativeTask();
   const ctx = context(task);

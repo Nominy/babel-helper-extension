@@ -23,6 +23,7 @@ import { findNativePickerInsertion, missingNativeTagPickerContract } from '../na
 import {
   findNativeDescendant, findNativeStartEdit, missingNativeSlateHistoryContract, NATIVE_SLATE_HISTORY, readNativeTurn
 } from '../native-transcript';
+import { assignable } from './assignable';
 import { boundaryStates, readEditorSources, readRenderLease } from './render-lease';
 import { fail, pass, skip, type CompatProbe } from './types';
 
@@ -58,11 +59,6 @@ const activeMode = context => getActiveEditorMode(context.windowRef) ?? context.
 /** Babel's own transcript renders in the standard editor, and for error tasks in every mode. */
 const nativeTranscriptShown = (mode, editor) =>
   mode === 'native' || editor?.memoizedProps?.projectCategory === 'error-categorization';
-/** Assignment (as Helper patches it) replaces this property: own writable, or inherited on an extensible object. */
-function assignable(object, key) {
-  const descriptor = Object.getOwnPropertyDescriptor(object, key);
-  return descriptor ? descriptor.writable === true : Object.isExtensible(object);
-}
 
 function firstRow(documentRef) {
   for (const row of documentRef.querySelectorAll(BABEL_TRANSCRIPT_ROW_SELECTOR)) {
