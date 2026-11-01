@@ -49,13 +49,22 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     );
   }
 
+  const getEventPath = event => typeof event.composedPath === 'function' ? event.composedPath() : [];
+  const getEventPointerId = event => typeof event.pointerId === 'number' ? event.pointerId : 1;
+
+  function consumeEvent(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+
 
   function isNativeTimelineDoubleClickTarget(event) {
     if (api.edge.isAltTimelineEdgeClickEvent(event) && getTimelineLaneFromEvent(event)) {
       return true;
     }
 
-    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    const path = getEventPath(event);
     for (const node of path) {
       if (!(node instanceof HTMLElement)) {
         continue;
@@ -94,7 +103,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
 
   function getPreviewHostFromEvent(event) {
-    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    const path = getEventPath(event);
     for (const node of path) {
       if (node instanceof HTMLElement && node.hasAttribute(CUT_PREVIEW_ATTR)) {
         return node;
@@ -310,13 +319,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     }
 
     const observer = new MutationObserver(() => {
-      if (helper.state.cutPreview !== preview || helper.state.cutCommitPending) {
-        return;
-      }
-
-      if (preview.zoomSignature && api.site.getLaneZoomSignature(preview.container) !== preview.zoomSignature) {
-        helper.clearCutPreview();
-      }
+      if (helper.state.cutPreview === preview && !helper.state.cutCommitPending) cancelCutPreviewIfZoomChanged();
     });
 
     observer.observe(zoomSlider, {
@@ -455,16 +458,8 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
   function beginPreviewDrag(event) {
     if (event.button !== 0) {
-      if (event.button === 1) {
-        const previewElement = getPreviewHostFromEvent(event);
-        if (previewElement instanceof HTMLElement && helper.state.cutPreview) {
-          event.preventDefault();
-          event.stopPropagation();
-          return true;
-        }
-      }
-
-      return false;
+      return event.button === 1 && getPreviewHostFromEvent(event) instanceof HTMLElement && helper.state.cutPreview
+        ? consumeEvent(event) : false;
     }
 
     const previewElement = getPreviewHostFromEvent(event);
@@ -479,7 +474,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     const nearLeftEdge = localX <= CUT_PREVIEW_HANDLE_HIT_WIDTH;
     const nearRightEdge = localX >= previewRect.width - CUT_PREVIEW_HANDLE_HIT_WIDTH;
 
-    preview.pointerId = typeof event.pointerId === 'number' ? event.pointerId : 1;
+    preview.pointerId = getEventPointerId(event);
     helper.stopSelectionLoop();
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
       resetPreviewCreateAnchor(preview, event.clientX);
@@ -493,15 +488,13 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
         : nearRightEdge ? 'resize-right' : 'locked';
     }
 
-    event.preventDefault();
-    event.stopPropagation();
-    return true;
+    return consumeEvent(event);
   }
 
 
   function updatePreviewDrag(event) {
     const preview = helper.state.cutPreview;
-    const pointerId = typeof event.pointerId === 'number' ? event.pointerId : 1;
+    const pointerId = getEventPointerId(event);
     if (!preview || preview.pointerId !== pointerId || !preview.dragMode) {
       return false;
     }
@@ -540,15 +533,13 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     }
 
     updatePreviewElement();
-    event.preventDefault();
-    event.stopPropagation();
-    return true;
+    return consumeEvent(event);
   }
 
 
   function endPreviewDrag(event) {
     const preview = helper.state.cutPreview;
-    const pointerId = typeof event.pointerId === 'number' ? event.pointerId : 1;
+    const pointerId = getEventPointerId(event);
     if (!preview || preview.pointerId !== pointerId || !preview.dragMode) {
       return false;
     }
@@ -557,9 +548,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     // Force a fresh bridge request for the final selection bounds so the label
     // and subsequent operations use accurate Wavesurfer-derived time.
     void refreshPreviewTimeRange(preview, { force: true });
-    event.preventDefault();
-    event.stopPropagation();
-    return true;
+    return consumeEvent(event);
   }
 
 
@@ -568,7 +557,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       return null;
     }
 
-    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    const path = getEventPath(event);
     let sourceRegion = null;
     let container = null;
 
@@ -645,7 +634,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       return null;
     }
 
-    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    const path = getEventPath(event);
     let sourceRegion = null;
     let container = null;
 
@@ -702,7 +691,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     api.site.rememberCutContainer(container);
 
     return {
-      pointerId: typeof event.pointerId === 'number' ? event.pointerId : 1,
+      pointerId: getEventPointerId(event),
       sourceRegion,
       container,
       containerRect,
@@ -711,8 +700,6 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       startClientX: api.site.clamp(event.clientX, containerRect.left, containerRect.right)
     };
   }
-
-
 
 
   function collectOverlapPlan(bounds, cutLeftPx, cutRightPx) {
@@ -741,8 +728,6 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
     return { overlapping, toDelete, trimLeft, trimRight, splitRegion };
   }
-
-
 
 
   // A preview belongs to its mounted task, even while native callbacks settle.
@@ -978,8 +963,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
     const lastHandledAt = Number(helper.state.autoInsertSegmentHotkeyHandledAt) || 0;
     if (Date.now() - lastHandledAt < 700) {
-      event.preventDefault();
-      event.stopPropagation();
+      consumeEvent(event);
       return {
         handled: true,
         analyticsType: 'hotkey:trim',
@@ -1012,16 +996,11 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       return false;
     }
 
-    if (cancelCutPreviewIfZoomChanged()) {
-      event.preventDefault();
-      event.stopPropagation();
-      return true;
-    }
+    if (cancelCutPreviewIfZoomChanged()) return consumeEvent(event);
     const cancel = matchesShortcut(helper.config.shortcuts, 'preview.cancel', event, helper.state.rightShiftPressed);
     const smartSplit = matchesShortcut(helper.config.shortcuts, 'preview.commitLeft', event, helper.state.rightShiftPressed);
     const split = matchesShortcut(helper.config.shortcuts, 'preview.commit', event, helper.state.rightShiftPressed);
     const loop = matchesShortcut(helper.config.shortcuts, 'preview.loop', event, helper.state.rightShiftPressed);
-
 
     if (helper.state.cutCommitPending) {
       if (
@@ -1036,9 +1015,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
         event.key === 'Delete' ||
         (event.altKey && !event.ctrlKey && !event.metaKey)
       ) {
-        event.preventDefault();
-        event.stopPropagation();
-        return true;
+        return consumeEvent(event);
       }
 
       return false;
@@ -1046,22 +1023,18 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
     if (cancel) {
       helper.clearCutPreview();
-      event.preventDefault();
-      event.stopPropagation();
-      return true;
+      return consumeEvent(event);
     }
 
     if (smartSplit || split) {
-      event.preventDefault();
-      event.stopPropagation();
+      consumeEvent(event);
       if (smartSplit) void helper.commitCutPreview({ smartSplit: true });
       else void helper.commitCutPreview();
       return true;
     }
 
     if (loop) {
-      event.preventDefault();
-      event.stopPropagation();
+      consumeEvent(event);
       void helper.startSelectionLoop();
       return true;
     }
@@ -1070,17 +1043,20 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       event.key === 'Delete' ||
       (event.altKey && !event.ctrlKey && !event.metaKey)
     ) {
-      event.preventDefault();
-      event.stopPropagation();
-      return true;
+      return consumeEvent(event);
     }
 
     return false;
   };
 
 
+  function isPointerInputBlocked() {
+    return isSessionReadonly() || helper.state.cutCommitPending;
+  }
+
+
   function handlePointerDown(event) {
-    if (isSessionReadonly() || helper.state.cutCommitPending) {
+    if (isPointerInputBlocked()) {
       return;
     }
 
@@ -1109,13 +1085,12 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     }
 
     helper.state.cutDraft = draft;
-    event.preventDefault();
-    event.stopPropagation();
+    consumeEvent(event);
   }
 
 
   function handlePointerMove(event) {
-    if (isSessionReadonly() || helper.state.cutCommitPending) {
+    if (isPointerInputBlocked()) {
       return;
     }
 
@@ -1123,7 +1098,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       return;
     }
 
-    const pointerId = typeof event.pointerId === 'number' ? event.pointerId : 1;
+    const pointerId = getEventPointerId(event);
     const timelineEdgeClickDraft = helper.state.timelineEdgeClickDraft;
     if (timelineEdgeClickDraft && timelineEdgeClickDraft.pointerId === pointerId) {
       const currentX = api.site.clamp(
@@ -1158,13 +1133,12 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     }
 
     createPreviewFromDraft(draft, currentX);
-    event.preventDefault();
-    event.stopPropagation();
+    consumeEvent(event);
   }
 
 
   function handlePointerEnd(event) {
-    if (isSessionReadonly() || helper.state.cutCommitPending) {
+    if (isPointerInputBlocked()) {
       return;
     }
 
@@ -1172,32 +1146,29 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       return;
     }
 
-    const pointerId = typeof event.pointerId === 'number' ? event.pointerId : 1;
-    {
-      const draft = helper.state.timelineEdgeClickDraft;
-      if (draft && draft.pointerId === pointerId) {
-        helper.state.timelineEdgeClickDraft = null;
-        const currentX = api.site.clamp(event.clientX, draft.containerRect.left, draft.containerRect.right);
-        const currentY = api.site.clamp(event.clientY, draft.containerRect.top, draft.containerRect.bottom);
-        // A cancelled pointer (scroll, palm rejection, lost capture) is not a click.
-        const wasClick =
-          event.type !== 'pointercancel' &&
-          Math.abs(currentX - draft.startClientX) < CUT_PREVIEW_DRAG_THRESHOLD &&
-          Math.abs(currentY - draft.startClientY) < CUT_PREVIEW_DRAG_THRESHOLD;
-        if (wasClick) {
-          helper.state.cutDraft = null;
-          void helper.adjustNearestTimelineSegmentEdgeFromAltClick(draft, event);
-        }
-        api.edge.suppressAltTimelineEdgeEvent(event);
-        return;
+    const pointerId = getEventPointerId(event);
+    const edgeDraft = helper.state.timelineEdgeClickDraft;
+    if (edgeDraft && edgeDraft.pointerId === pointerId) {
+      helper.state.timelineEdgeClickDraft = null;
+      const currentX = api.site.clamp(event.clientX, edgeDraft.containerRect.left, edgeDraft.containerRect.right);
+      const currentY = api.site.clamp(event.clientY, edgeDraft.containerRect.top, edgeDraft.containerRect.bottom);
+      // A cancelled pointer (scroll, palm rejection, lost capture) is not a click.
+      const wasClick =
+        event.type !== 'pointercancel' &&
+        Math.abs(currentX - edgeDraft.startClientX) < CUT_PREVIEW_DRAG_THRESHOLD &&
+        Math.abs(currentY - edgeDraft.startClientY) < CUT_PREVIEW_DRAG_THRESHOLD;
+      if (wasClick) {
+        helper.state.cutDraft = null;
+        void helper.adjustNearestTimelineSegmentEdgeFromAltClick(edgeDraft, event);
       }
+      api.edge.suppressAltTimelineEdgeEvent(event);
+      return;
     }
 
     const draft = helper.state.cutDraft;
     if (draft && draft.pointerId === pointerId) {
       helper.state.cutDraft = null;
-      event.preventDefault();
-      event.stopPropagation();
+      consumeEvent(event);
     }
   }
 
@@ -1209,18 +1180,24 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
   }
 
 
+  // Read at bind/unbind time: smart split owns its click handler.
+  const getCutPreviewListeners = () => [
+    ['pointerdown', handlePointerDown],
+    ['pointermove', handlePointerMove],
+    ['pointerup', handlePointerEnd],
+    ['pointercancel', handlePointerEnd],
+    ['mousedown', handleAltTimelineEdgeMouseEvent],
+    ['mouseup', handleAltTimelineEdgeMouseEvent],
+    ['click', api.split.handleSmartSplitClick]
+  ];
+
+
   helper.bindCutPreview = function bindCutPreview() {
     if (helper.state.cutListenersBound) {
       return;
     }
 
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    document.addEventListener('pointermove', handlePointerMove, true);
-    document.addEventListener('pointerup', handlePointerEnd, true);
-    document.addEventListener('pointercancel', handlePointerEnd, true);
-    document.addEventListener('mousedown', handleAltTimelineEdgeMouseEvent, true);
-    document.addEventListener('mouseup', handleAltTimelineEdgeMouseEvent, true);
-    document.addEventListener('click', api.split.handleSmartSplitClick, true);
+    for (const [type, listener] of getCutPreviewListeners()) document.addEventListener(type, listener, true);
     helper.state.cutListenersBound = true;
   };
 
@@ -1230,13 +1207,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       return;
     }
 
-    document.removeEventListener('pointerdown', handlePointerDown, true);
-    document.removeEventListener('pointermove', handlePointerMove, true);
-    document.removeEventListener('pointerup', handlePointerEnd, true);
-    document.removeEventListener('pointercancel', handlePointerEnd, true);
-    document.removeEventListener('mousedown', handleAltTimelineEdgeMouseEvent, true);
-    document.removeEventListener('mouseup', handleAltTimelineEdgeMouseEvent, true);
-    document.removeEventListener('click', api.split.handleSmartSplitClick, true);
+    for (const [type, listener] of getCutPreviewListeners()) document.removeEventListener(type, listener, true);
     helper.state.cutListenersBound = false;
   };
 
