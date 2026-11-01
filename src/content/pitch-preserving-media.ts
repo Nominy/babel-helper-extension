@@ -141,6 +141,16 @@ export function createPitchPreservingMedia(documentRef: Document = document): Pi
     muted.set!.call(element, selectedMuted);
     element.preservesPitch = true;
   }
+  /** Runs a native source change (to `next`; undefined reloads the current one), keeping seek intent and selections. */
+  function changeSource<T>(next: string | null | undefined, change: () => T): T {
+    if (next !== undefined && !settingSource && ownedBlob && next !== element.src) {
+      urls.revokeObjectURL(ownedBlob); ownedBlob = null;
+    }
+    retainSourceIntent();
+    const result = change();
+    if (!disposed) restoreSelection();
+    return result;
+  }
   function applyPendingTime() {
     if (disposed || pendingTime === null || element.readyState === 0) return;
     const intent = seekIntent;
@@ -178,14 +188,7 @@ export function createPitchPreservingMedia(documentRef: Document = document): Pi
   });
   own(element, 'src', {
     get() { return source.get!.call(this); },
-    set(value: string) {
-      if (!settingSource && ownedBlob && value !== element.src) {
-        urls.revokeObjectURL(ownedBlob); ownedBlob = null;
-      }
-      retainSourceIntent();
-      source.set!.call(this, value);
-      if (!disposed) restoreSelection();
-    }
+    set(value: string) { changeSource(value, () => source.set!.call(this, value)); }
   });
   own(element, 'playbackRate', {
     get() { return rate.get!.call(this); },
@@ -202,29 +205,17 @@ export function createPitchPreservingMedia(documentRef: Document = document): Pi
     get() { return muted.get!.call(this); },
     set(value: boolean) { muted.set!.call(this, value); if (!disposed) selectedMuted = muted.get!.call(this); }
   });
-  own(element, 'removeAttribute', { writable: true, value: function(name: string) {
-    if (name.toLowerCase() === 'src') {
-      if (!settingSource && ownedBlob) { urls.revokeObjectURL(ownedBlob); ownedBlob = null; }
-      retainSourceIntent();
-    }
-    const result = removeAttribute.call(this, name);
-    if (!disposed && name.toLowerCase() === 'src') restoreSelection();
-    return result;
+  own(element, 'removeAttribute', { writable: true, value: function(this: Element, name: string) {
+    return name.toLowerCase() === 'src'
+      ? changeSource(null, () => removeAttribute.call(this, name))
+      : removeAttribute.call(this, name);
   } });
-  own(element, 'setAttribute', { writable: true, value: function(name: string, value: string) {
-    if (name.toLowerCase() === 'src') {
-      if (!settingSource && ownedBlob && value !== element.src) {
-        urls.revokeObjectURL(ownedBlob); ownedBlob = null;
-      }
-      retainSourceIntent();
-    }
-    setAttribute.call(this, name, value);
-    if (!disposed && name.toLowerCase() === 'src') restoreSelection();
+  own(element, 'setAttribute', { writable: true, value: function(this: Element, name: string, value: string) {
+    if (name.toLowerCase() === 'src') changeSource(value, () => setAttribute.call(this, name, value));
+    else setAttribute.call(this, name, value);
   } });
-  own(element, 'load', { writable: true, value: function() {
-    retainSourceIntent();
-    load.call(this);
-    if (!disposed) restoreSelection();
+  own(element, 'load', { writable: true, value: function(this: HTMLMediaElement) {
+    changeSource(undefined, () => load.call(this));
   } });
   function listen(name: string, callback: () => void) {
     listeners.push([name, callback]);
