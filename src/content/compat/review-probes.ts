@@ -22,12 +22,12 @@ import {
 import {
   NATIVE_SPEAKER_SELECT_SELECTOR, isVisibleWaveHost, readWaveHostScroll, resolveWaveLane
 } from '../../features/waveform-theme/wave-lanes';
+import { readEditorSources } from './render-lease';
 import { fail, pass, type CompatProbe, type CompatProbeContext, type CompatProbeOutcome } from './types';
 
 /** Babel's fibers, hooks and query observers are untyped page objects. */
 type Native = any;
 
-const RENDER_LEASE = Symbol.for('babel-helper/native-render-performance');
 const LINTER_BRIDGE_SCRIPT = `script[${LINTER_BRIDGE_SCRIPT_ATTRIBUTE}="true"]`;
 // Bounds for native completions that may never arrive.
 const LINTER_DEADLINE = 10_000;
@@ -44,15 +44,6 @@ const DIFF_SWITCH_ID = /\bid:"(?:diff-mode|show-answer)"/;
 const TURN_SECTION = /\("section",\{[^{}]{0,200}?"data-annotation-id":/;
 const TURN_ISSUES = /"data-turn-issues":/;
 const SPEAKER_DIFFS = /\.speakerDiffs\b/;
-
-/** Source text of the editor factories the render lease recognised (lazily mounted components live there). */
-function readNativeEditorSources(windowRef: Window): string[] {
-  const lease = (windowRef as Native)[RENDER_LEASE];
-  const sources = typeof lease?.sources === 'function' ? lease.sources() : null;
-  return sources && typeof sources === 'object'
-    ? Object.values(sources).filter((source): source is string => typeof source === 'string') : [];
-}
-
 const NO_EDITOR_SOURCE = fail('Helper couldn’t read Babel’s editor code.', 'The render lease recognised no editor factory.');
 
 /** linter-bridge.js's published outcome; still `pending` at the deadline when it neither loaded nor failed. */
@@ -156,7 +147,7 @@ async function probeLintWarnings(context: CompatProbeContext): Promise<CompatPro
  * while a turn is edited, so the editor source proves Babel still renders them; live rows prove the turn element.
  */
 async function probeInlineIssues(context: CompatProbeContext): Promise<CompatProbeOutcome> {
-  const sources = readNativeEditorSources(context.windowRef);
+  const sources = readEditorSources(context.windowRef);
   if (!sources.length) return NO_EDITOR_SOURCE;
   if (!sources.some(source => TURN_ISSUES.test(source) && TURN_SECTION.test(source))) {
     return fail('Helper couldn’t find Babel’s inline issue lists.',
@@ -214,7 +205,7 @@ async function probeExtendedDiff(context: CompatProbeContext): Promise<CompatPro
   if (typeof input?.referenceReviewActionId !== 'string' || typeof input.currentReviewActionId !== 'string') {
     return fail('Helper can’t tell which comparison Babel loads.', 'The diff query key has no referenceReviewActionId/currentReviewActionId input.');
   }
-  const sources = readNativeEditorSources(context.windowRef);
+  const sources = readEditorSources(context.windowRef);
   if (!sources.length) return NO_EDITOR_SOURCE;
   if (!sources.some(source => SPEAKER_DIFFS.test(source))) {
     return fail('Helper can’t read Babel’s comparison results.', 'The editor no longer reads speakerDiffs from the diff result.');
@@ -330,7 +321,7 @@ async function probeFeedbackDraft(context: CompatProbeContext): Promise<CompatPr
  * BABEL_HOTKEYS_DIALOG_PATTERNS. The dialog mounts only when opened, so its text is read from the editor source.
  */
 function probeHotkeysDialog(context: CompatProbeContext): CompatProbeOutcome {
-  const sources = readNativeEditorSources(context.windowRef);
+  const sources = readEditorSources(context.windowRef);
   if (!sources.length) return NO_EDITOR_SOURCE;
   const patterns = BABEL_HOTKEYS_DIALOG_PATTERNS.filter(pattern => !pattern.test(HOTKEYS_TRIGGER_LABEL));
   const found = sources.some(source => [...source.matchAll(JSX_TEXT)]

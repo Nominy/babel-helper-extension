@@ -10,13 +10,13 @@ import {
 } from '../self-test-isolated';
 import { assignable } from './assignable';
 import { ENHANCEMENT_COMPAT_PROBES } from './enhancement-probes';
+import { boundaryStates, readRenderLease } from './render-lease';
 import { fail, pass, skip, type CompatProbe, type CompatProbeContext, type CompatProbeOutcome } from './types';
 import { WAVEFORM_COMPAT_PROBES } from './waveform-probes';
 
 /** Babel's players, bindings and fibers are untyped page objects. */
 type Native = any;
 
-const RENDER_LEASE = Symbol.for('babel-helper/native-render-performance');
 const COVERAGE_STATUS = Symbol.for('babel-helper/native-coverage');
 // Bounds for native completions that may never arrive.
 const SAMPLE_DEADLINE = 5_000;
@@ -73,21 +73,17 @@ async function probePlayback(context: CompatProbeContext): Promise<CompatProbeOu
 
 /** Every wave adapter Babel's track creation triggers reported `installed`, none `unsupported`. */
 function probeWaveformHooks(context: CompatProbeContext): CompatProbeOutcome {
-  const lease = (context.windowRef as Native)[RENDER_LEASE];
-  if (typeof lease?.status !== 'function') {
-    return fail('Helper’s waveform hooks aren’t active on this page. Refresh the page.', 'Render lease missing.');
-  }
-  const boundaries = Object.entries(lease.status() as Record<string, { state: string; reason?: string }>)
-    .map(([key, status]) => [key.slice(key.indexOf(':') + 1), status] as const)
-    .filter(([boundary]) => boundary.startsWith('wave-'));
-  const broken = boundaries.filter(([, status]) => status.state === 'unsupported')
+  const lease = readRenderLease(context.windowRef);
+  if (!lease) return fail('Helper’s waveform hooks aren’t active on this page. Refresh the page.', 'Render lease missing.');
+  const states = boundaryStates(lease);
+  const broken = [...states].filter(([boundary, status]) => boundary.startsWith('wave-') && status.state === 'unsupported')
     .map(([boundary, status]) => `${boundary}${status.reason ? ` (${status.reason})` : ''}`);
   if (broken.length) return fail('Helper couldn’t connect to Babel’s waveform.', broken.join('; '));
   const playback = playbackOf(context);
   const plugins = playback.waves.flatMap((wave: Native) => typeof wave.getActivePlugins === 'function' ? wave.getActivePlugins() : []);
   const required = plugins.some((plugin: Native) => plugin && nativeWaveClassKind(Object.getPrototypeOf(plugin)) === 'timeline')
     ? [...WAVE_BOUNDARIES, 'wave-timeline'] : WAVE_BOUNDARIES;
-  const missing = required.filter(name => !boundaries.some(([boundary, status]) => boundary === name && status.state === 'installed'));
+  const missing = required.filter(name => states.get(name)?.state !== 'installed');
   if (missing.length) return fail('Helper didn’t recognize Babel’s waveform.', `Not installed: ${missing.join(', ')}`);
   return pass('Waveform ready.');
 }
@@ -239,8 +235,7 @@ async function probeListening(context: CompatProbeContext): Promise<CompatProbeO
 function isolated(scenario: (classes: Native, context: CompatProbeContext) => Promise<Native>): CompatProbe {
   return context => {
     const waves = context.waves as Native[];
-    if (!waves.length) return skip('Not needed for this task.');
-    const classes = readLiveStreamingClasses(waves[0]);
+    const classes = waves.length ? readLiveStreamingClasses(waves[0]) : null;
     if (!classes) return skip('Not needed for this task.');
     return scenario(classes, context);
   };

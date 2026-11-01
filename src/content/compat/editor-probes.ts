@@ -23,9 +23,9 @@ import { findNativePickerInsertion, missingNativeTagPickerContract } from '../na
 import {
   findNativeDescendant, findNativeStartEdit, missingNativeSlateHistoryContract, NATIVE_SLATE_HISTORY, readNativeTurn
 } from '../native-transcript';
+import { boundaryStates, readEditorSources, readRenderLease } from './render-lease';
 import { fail, pass, skip, type CompatProbe } from './types';
 
-const RENDER_LEASE = Symbol.for('babel-helper/native-render-performance');
 const SESSION_ATTRIBUTE = 'data-babel-helper-native-session';
 // Render boundaries report during the first commits after the task shows.
 const BOUNDARY_DEADLINE = 10_000;
@@ -37,28 +37,11 @@ const TASK_CHANGED = 'The task changed during the check. Run it again.';
 
 const reason = error => error instanceof Error ? error.message : String(error);
 const working = status => status?.state === 'installed' || status?.state === 'fallback';
-const outcome = (status, detail, debug) => debug === undefined ? { status, detail } : { status, detail, debug };
-
-function renderLease(windowRef) {
-  const lease = windowRef[RENDER_LEASE];
-  return typeof lease?.status === 'function' ? lease : null;
-}
-
-/** Latest state of each reported boundary, by name; any module's `unsupported` wins. */
-function boundaryStates(lease) {
-  const states = new Map();
-  for (const [key, status] of Object.entries(lease.status())) {
-    const boundary = key.slice(key.indexOf(':') + 1);
-    if (states.get(boundary)?.state !== 'unsupported') states.set(boundary, status);
-  }
-  return states;
-}
+/** Polls `evaluate(false)` until it decides, then `evaluate(true)` gives the verdict at the deadline. */
+const untilFinal = (context, deadline, evaluate) => context.waitFor(() => evaluate(false), deadline, () => evaluate(true));
 
 /** Babel's editor module source, recorded by the render lease; '' when Helper missed it. */
-function editorSource(windowRef) {
-  const lease = renderLease(windowRef);
-  return typeof lease?.sources === 'function' ? Object.values(lease.sources()).join('\n') : '';
-}
+const editorSource = windowRef => readEditorSources(windowRef).join('\n');
 
 /** Current transcript bindings for this task, or an outcome explaining why not. */
 function taskBindings(context) {
@@ -110,7 +93,7 @@ function callEditorBridge(windowRef, operation, payload) {
 }
 
 const nativeEditor: CompatProbe = async context => {
-  const lease = renderLease(context.windowRef);
+  const lease = readRenderLease(context.windowRef);
   if (!lease) {
     return fail(RECONNECT, 'The render lease is missing: Helper was installed, updated or reloaded after this page opened, ' +
       'or its document_start install failed.');
@@ -153,10 +136,10 @@ const nativeEditor: CompatProbe = async context => {
     });
     if (unbound) return fail('Helper can’t change text in the segment you edit.', `${unbound} mounted editor(s) without history`);
     const fallback = [...states].filter(([, status]) => status.state === 'fallback').map(([boundary]) => boundary);
-    return outcome('pass', context.readOnly ? 'Editor ready (read-only).' : 'Editor ready.',
+    return pass(context.readOnly ? 'Editor ready (read-only).' : 'Editor ready.',
       fallback.length ? `Babel’s own rendering kept for: ${fallback.join(', ')}` : undefined);
   };
-  return context.waitFor(() => evaluate(false), BOUNDARY_DEADLINE, () => evaluate(true));
+  return untilFinal(context, BOUNDARY_DEADLINE, evaluate);
 };
 
 const editorCommits: CompatProbe = context => {
@@ -197,7 +180,7 @@ const helperBridges: CompatProbe = context => {
     if (!missing.length) return pass('Connected.');
     return final ? fail('Helper isn’t fully connected. Reload the page.', missing.join(', ')) : undefined;
   };
-  return context.waitFor(() => evaluate(false), HELPER_DEADLINE, () => evaluate(true));
+  return untilFinal(context, HELPER_DEADLINE, evaluate);
 };
 
 /** The editor-control protocol every row feature uses, read-only, plus what its writes resolve. */
@@ -254,7 +237,7 @@ const textEditing: CompatProbe = async context => {
 };
 
 const classicEditor: CompatProbe = async context => {
-  const lease = renderLease(context.windowRef);
+  const lease = readRenderLease(context.windowRef);
   if (!lease) return fail(RECONNECT, 'The render lease is missing.');
   const active = getActiveEditorMode(context.windowRef);
   if (active !== context.mode) {
@@ -278,7 +261,7 @@ const classicEditor: CompatProbe = async context => {
     if (unowned.length) return fail('Some Classic text boxes aren’t connected.', `${unowned.length} of ${rows.length} rows`);
     return pass('Ready.');
   };
-  return context.waitFor(() => evaluate(false), BOUNDARY_DEADLINE, () => evaluate(true));
+  return untilFinal(context, BOUNDARY_DEADLINE, evaluate);
 };
 
 const annotationTransaction: CompatProbe = context => {
@@ -342,7 +325,7 @@ const mergeAcrossGaps: CompatProbe = async context => {
     }
     return pass('Ready.');
   };
-  return context.waitFor(() => evaluate(false), HELPER_DEADLINE, () => evaluate(true));
+  return untilFinal(context, HELPER_DEADLINE, evaluate);
 };
 
 const findReplace: CompatProbe = async context => {
@@ -412,7 +395,7 @@ const baselineReset: CompatProbe = async context => {
   if (prepared.reason === 'baseline-task-changed') return fail(TASK_CHANGED);
   const failure = classifyBaselineQueryFailure(prepared);
   const cause = [prepared.reason, prepared.httpStatus, prepared.code].filter(part => part !== undefined).join(' · ');
-  if (failure === 'unreachable') return outcome('skip', 'Couldn’t reach Babel to check this. It will be checked next time.', cause);
+  if (failure === 'unreachable') return skip('Couldn’t reach Babel to check this. It will be checked next time.', cause);
   if (failure === 'changed') return fail('Babel’s earlier-version data changed.', cause);
   return fail('Helper can’t reset this task.', prepared.reason);
 };
@@ -480,7 +463,7 @@ const errorFocus: CompatProbe = context => {
   try { focus = resolveErrorCategorizationFocus(props); }
   catch { return skip('This error has no audio to focus.'); }
   if (!focus) return pass('No error to focus here.');
-  const lease = renderLease(context.windowRef);
+  const lease = readRenderLease(context.windowRef);
   if (!lease) return fail(RECONNECT, 'The render lease is missing.');
   const playback = context.playback;
   if (typeof playback?.setZoom !== 'function' || playback.waves.length !== playback.recordingTracks.length ||
@@ -493,7 +476,7 @@ const errorFocus: CompatProbe = context => {
     if (working(status)) return pass('Ready.');
     return final ? fail('Helper didn’t focus this error.', 'error-categorization-focus not reported') : undefined;
   };
-  return context.waitFor(() => evaluate(false), BOUNDARY_DEADLINE, () => evaluate(true));
+  return untilFinal(context, BOUNDARY_DEADLINE, evaluate);
 };
 
 export const EDITOR_COMPAT_PROBES: Record<keyof typeof EDITOR_COMPAT_CHECKS, CompatProbe> = {

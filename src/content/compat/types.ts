@@ -52,7 +52,8 @@ export interface CompatProbeContext {
 
 export type CompatProbe = (context: CompatProbeContext) => CompatProbeOutcome | Promise<CompatProbeOutcome>;
 
-export const pass = (detail: string): CompatProbeOutcome => ({ status: 'pass', detail });
-export const skip = (detail: string): CompatProbeOutcome => ({ status: 'skip', detail });
-export const fail = (detail: string, debug?: string): CompatProbeOutcome =>
-  debug === undefined ? { status: 'fail', detail } : { status: 'fail', detail, debug };
+const outcome = (status: CompatProbeOutcome['status'], detail: string, debug?: string): CompatProbeOutcome =>
+  debug === undefined ? { status, detail } : { status, detail, debug };
+export const pass = (detail: string, debug?: string): CompatProbeOutcome => outcome('pass', detail, debug);
+export const skip = (detail: string, debug?: string): CompatProbeOutcome => outcome('skip', detail, debug);
+export const fail = (detail: string, debug?: string): CompatProbeOutcome => outcome('fail', detail, debug);

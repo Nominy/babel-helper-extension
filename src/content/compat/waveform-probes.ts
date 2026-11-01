@@ -44,9 +44,6 @@ const LANE_EVENTS = ['ready', 'decode', 'redraw', 'redrawcomplete'] as const;
 const ignore = (): void => {};
 let requestCounter = 0;
 
-/** A pass whose region DOM could not be seen yet; `debug` says what stays unproven. */
-const passUnproven = (detail: string, debug: string): CompatProbeOutcome => ({ status: 'pass', detail, debug });
-
 /** Babel's current recordings with their players and wave hosts, or a failure. */
 function readLanes(context: CompatProbeContext): Lane[] | CompatProbeOutcome {
   const playback: Native = context.playback;
@@ -255,10 +252,7 @@ async function probeTimelineSelection(context: CompatProbeContext): Promise<Comp
   if (unreadable) {
     return fail('Helper couldn’t read segment times on the timeline.', `Region ${unreadable.getAttribute('part')} lacks readable start/end tooltips.`);
   }
-  if (!regions.length) {
-    return passUnproven('Timeline selection is ready.', 'No segment in view: region time tooltips are unverified.');
-  }
-  return pass('Timeline selection is ready.');
+  return pass('Timeline selection is ready.', regions.length ? undefined : 'No segment in view: region time tooltips are unverified.');
 }
 
 /** startLoop: one exact player per visible host, its transport and media, and a disposer for every loop event. */
@@ -372,7 +366,7 @@ async function probeMagnifier(context: CompatProbeContext): Promise<CompatProbeO
     const issue = sourceEventsIssue(wave);
     if (issue) return fail('Helper can’t follow waveform redraws.', issue);
   }
-  return passUnproven('The magnifier is ready.', 'Creating the lens player itself is only exercised on the first drag.');
+  return pass('The magnifier is ready.', 'Creating the lens player itself is only exercised on the first drag.');
 }
 
 /** Minimap: its toolbar slot, seeking, and the peaks and viewport getMinimapData reads. */
@@ -409,7 +403,7 @@ async function probeRegionLabelTooltip(context: CompatProbeContext): Promise<Com
   const regions = regionLanes(context, lanes).flatMap(entry => entry.regions);
   const tooltips = Array.from(context.documentRef.querySelectorAll<HTMLElement>(LABEL_TOOLTIP_SELECTOR));
   if (!regions.length && !tooltips.length) {
-    return passUnproven('Segment tooltips are ready.', 'No segment in view: label tooltips are unverified.');
+    return pass('Segment tooltips are ready.', 'No segment in view: label tooltips are unverified.');
   }
   if (!tooltips.length) return fail('Helper couldn’t find Babel’s segment tooltips.', `${regions.length} regions but no ${LABEL_TOOLTIP_SELECTOR} in the document.`);
   if (!tooltips.every(tooltip => tooltip.querySelector(':scope > span'))) {
@@ -426,10 +420,8 @@ async function probeTimelineDoubleClick(context: CompatProbeContext): Promise<Co
   if (shown.some(entry => entry.inView > 0 && !entry.regions.length)) {
     return fail('Helper couldn’t find segments on the timeline.', 'Annotations overlap the viewport but no [part~="region"] element is rendered.');
   }
-  if (!shown.some(entry => entry.regions.length)) {
-    return passUnproven('Timeline double-click is ready.', 'No segment in view: region parts are unverified.');
-  }
-  return pass('Timeline double-click is ready.');
+  return pass('Timeline double-click is ready.',
+    shown.some(entry => entry.regions.length) ? undefined : 'No segment in view: region parts are unverified.');
 }
 
 export const WAVEFORM_COMPAT_PROBES: Record<keyof typeof WAVEFORM_COMPAT_CHECKS, CompatProbe> = {
