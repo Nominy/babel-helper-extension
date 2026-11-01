@@ -4,68 +4,40 @@ import {
   type L0WordTimingToken
 } from '../../services/l0-word-timing-alignment';
 
-export type AutoSegmentTextSegment = {
+type AutoSegmentTextSegment = {
   id: string;
   speakerKey: string;
   startSeconds: number;
   endSeconds: number;
 };
 
-export type AutoSegmentTextGroup = {
+type AutoSegmentTextGroup = {
   speakerKey: string;
   fullText: string;
   segments: AutoSegmentTextSegment[];
 };
 
-export type AutoSegmentTextAllocation = {
+type AutoSegmentTextAllocation = {
   id: string;
   text: string;
 };
 
-export type AutoSegmentTextReviewMove = {
+type AutoSegmentTextReviewMove = {
   fromIndex: number;
   toIndex: number;
   sentenceCount: number;
 };
 
-export type AutoSegmentTextReview = {
-  acceptDraft?: boolean;
-  moves?: AutoSegmentTextReviewMove[];
-  notes?: string;
-};
+type AllocationFailure = { ok: false; reason: string; allocations: AutoSegmentTextAllocation[] };
 
-type DraftResult =
-  | {
-      ok: true;
-      fullText: string;
-      allocations: AutoSegmentTextAllocation[];
-      sentenceUnitCount: number;
-    }
-  | {
-      ok: false;
-      reason: string;
-      allocations: AutoSegmentTextAllocation[];
-    };
-
-type ReviewResult =
-  | {
-      ok: true;
-      allocations: AutoSegmentTextAllocation[];
-      notes: string;
-      acceptedDraft: boolean;
-    }
-  | {
-      ok: false;
-      reason: string;
-      allocations: AutoSegmentTextAllocation[];
-    };
+type AllocationResult = { ok: true; fullText: string; allocations: AutoSegmentTextAllocation[] } | AllocationFailure;
 
 export function normalizeAutoSegmentText(value: unknown): string {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
 }
 
 function compactText(value: unknown): string {
-  return normalizeAutoSegmentText(value).replace(/\s+/g, '');
+  return typeof value === 'string' ? value.replace(/\s+/g, '') : '';
 }
 
 function segmentDuration(segment: AutoSegmentTextSegment): number {
@@ -73,20 +45,21 @@ function segmentDuration(segment: AutoSegmentTextSegment): number {
   return Number.isFinite(duration) && duration > 0 ? duration : 0.001;
 }
 
-function validateGroup(group: AutoSegmentTextGroup): { ok: true } | { ok: false; reason: string } {
+/** Returns the rejection reason, or `null` for a usable single-speaker group. */
+function validateGroup(group: AutoSegmentTextGroup): string | null {
   const speakerKey = typeof group?.speakerKey === 'string' ? group.speakerKey.trim() : '';
   if (!speakerKey) {
-    return { ok: false, reason: 'missing-speaker-key' };
+    return 'missing-speaker-key';
   }
 
   const segments = Array.isArray(group?.segments) ? group.segments : [];
   if (!segments.length) {
-    return { ok: false, reason: 'missing-segments' };
+    return 'missing-segments';
   }
 
   for (const segment of segments) {
     if (!segment || segment.speakerKey !== speakerKey) {
-      return { ok: false, reason: 'mixed-speaker-group' };
+      return 'mixed-speaker-group';
     }
     if (
       typeof segment.id !== 'string' ||
@@ -95,17 +68,19 @@ function validateGroup(group: AutoSegmentTextGroup): { ok: true } | { ok: false;
       !Number.isFinite(Number(segment.endSeconds)) ||
       Number(segment.endSeconds) <= Number(segment.startSeconds)
     ) {
-      return { ok: false, reason: 'invalid-segment' };
+      return 'invalid-segment';
     }
   }
 
-  return { ok: true };
+  return null;
 }
 
-export function splitAutoSegmentSentenceUnits(text: string): string[] {
+function splitSentenceUnits(text: string): string[] {
   const source = normalizeAutoSegmentText(text);
   const units: string[] = [];
-  const pattern = /[^.!?]+[.!?]+(?:\s*\{[^}]+\})?/gu;
+  // A unit cannot start with punctuation, so a leading ellipsis and the period after a
+  // trailing tag ("{tag}.") stay with the text they touch instead of being skipped.
+  const pattern = /(?:^[.!?]+)?[^.!?]+[.!?]+(?:\s*\{[^}]+\}[.!?]*)?/gu;
   let match: RegExpExecArray | null = null;
   let consumedUntil = 0;
 
@@ -122,18 +97,6 @@ export function splitAutoSegmentSentenceUnits(text: string): string[] {
   return units;
 }
 
-function prefixLengths(units: string[]): number[] {
-  const lengths = [0];
-  for (let index = 0; index < units.length; index += 1) {
-    lengths[index + 1] = lengths[index] + units[index].length + (index > 0 ? 1 : 0);
-  }
-  return lengths;
-}
-
-function textLengthBetween(lengths: number[], start: number, end: number): number {
-  return lengths[end] - lengths[start] - (start > 0 ? 1 : 0);
-}
-
 function durationCost(charCount: number, duration: number, charsPerSecond: number): number {
   const expected = duration * charsPerSecond;
   const normalized = (charCount - expected) / Math.max(12, expected);
@@ -141,19 +104,18 @@ function durationCost(charCount: number, duration: number, charsPerSecond: numbe
 }
 
 function nearestWordBoundary(text: string, index: number, minIndex: number, maxIndex: number): number {
+  const isSpace = (at: number) => /\s/u.test(text[at] || '');
   const clamped = Math.max(minIndex, Math.min(maxIndex, Math.round(index)));
-  if (/\s/u.test(text[clamped] || '')) {
+  if (isSpace(clamped)) {
     return clamped;
   }
 
   for (let offset = 1; offset <= 80; offset += 1) {
-    const left = clamped - offset;
-    const right = clamped + offset;
-    if (left >= minIndex && /\s/u.test(text[left] || '')) {
-      return left;
+    if (clamped - offset >= minIndex && isSpace(clamped - offset)) {
+      return clamped - offset;
     }
-    if (right <= maxIndex && /\s/u.test(text[right] || '')) {
-      return right;
+    if (clamped + offset <= maxIndex && isSpace(clamped + offset)) {
+      return clamped + offset;
     }
   }
 
@@ -173,6 +135,19 @@ function floorWordBoundary(text: string, index: number, minIndex: number, maxInd
     if (candidate >= minIndex) boundary = candidate;
   }
   return boundary;
+}
+
+/** Cuts `source` into `count` normalized chunks; each cut may depend on where the previous one ended. */
+function sliceChunks(source: string, count: number, nextBoundary: (index: number, cursor: number) => number): string[] {
+  const chunks: string[] = [];
+  let cursor = 0;
+  for (let index = 0; index < count - 1; index += 1) {
+    const boundary = nextBoundary(index, cursor);
+    chunks.push(normalizeAutoSegmentText(source.slice(cursor, boundary)));
+    cursor = boundary;
+  }
+  chunks.push(normalizeAutoSegmentText(source.slice(cursor)));
+  return chunks;
 }
 
 export function splitAutoSegmentTextAtFloorOffset(text: string, offset: number) {
@@ -212,12 +187,10 @@ export function createL0TimedAutoSegmentTextAllocations(
   group: AutoSegmentTextGroup,
   tokens: readonly L0WordTimingToken[],
   options: { boundaryMode?: 'nearest' | 'floor' } = {}
-):
-  | { ok: true; fullText: string; allocations: AutoSegmentTextAllocation[] }
-  | { ok: false; reason: string; allocations: AutoSegmentTextAllocation[] } {
-  const validation = validateGroup(group);
-  if (!validation.ok) {
-    return { ok: false, reason: validation.reason, allocations: [] };
+): AllocationResult {
+  const invalidReason = validateGroup(group);
+  if (invalidReason) {
+    return { ok: false, reason: invalidReason, allocations: [] };
   }
 
   const source = normalizeAutoSegmentText(group.fullText);
@@ -226,90 +199,61 @@ export function createL0TimedAutoSegmentTextAllocations(
     startSeconds: segments[0].startSeconds,
     endSeconds: segments[segments.length - 1].endSeconds
   };
-  const chunks: string[] = [];
-  let cursor = 0;
-
-  for (let index = 0; index < segments.length - 1; index += 1) {
-    const left = segments[index];
-    const right = segments[index + 1];
-    const boundaryTime = (left.endSeconds + right.startSeconds) / 2;
+  const offsets: number[] = [];
+  for (let index = 1; index < segments.length; index += 1) {
+    const boundaryTime = (segments[index - 1].endSeconds + segments[index].startSeconds) / 2;
     const timedOffset = computeL0TimedCharacterOffset(source, tokens, range, boundaryTime);
     if (timedOffset === null) {
       return { ok: false, reason: 'missing-timing-anchors', allocations: [] };
     }
-    const boundary =
-      options.boundaryMode === 'floor'
-        ? floorWordBoundary(source, timedOffset, cursor, source.length)
-        : nearestWordBoundary(source, timedOffset, cursor, source.length);
-    chunks.push(normalizeAutoSegmentText(source.slice(cursor, boundary)));
-    cursor = boundary;
+    offsets.push(timedOffset);
   }
-  chunks.push(normalizeAutoSegmentText(source.slice(cursor)));
 
-  const allocations = segments.map((segment, index) => ({
-    id: segment.id,
-    text: chunks[index] || ''
-  }));
+  const wordBoundary = options.boundaryMode === 'floor' ? floorWordBoundary : nearestWordBoundary;
+  const chunks = sliceChunks(source, segments.length, (index, cursor) =>
+    wordBoundary(source, offsets[index], cursor, source.length)
+  );
+  const allocations = segments.map((segment, index) => ({ id: segment.id, text: chunks[index] }));
   if (!validateAutoSegmentTextAllocationsPreserveText(group, allocations)) {
     return { ok: false, reason: 'timed-allocation-lost-text', allocations: [] };
   }
   return { ok: true, fullText: source, allocations };
 }
 
-function splitByDurationFallback(fullText: string, segments: AutoSegmentTextSegment[]): string[] {
-  const source = normalizeAutoSegmentText(fullText);
-  const totalDuration = segments.reduce((sum, segment) => sum + segmentDuration(segment), 0);
-  const chunks: string[] = [];
-  let cursor = 0;
-  let elapsed = 0;
-
-  for (let index = 0; index < segments.length; index += 1) {
-    if (index === segments.length - 1) {
-      chunks.push(normalizeAutoSegmentText(source.slice(cursor)));
-      break;
-    }
-
-    elapsed += segmentDuration(segments[index]);
-    const ideal = (elapsed / Math.max(0.001, totalDuration)) * source.length;
-    const minIndex = cursor;
-    const maxIndex = source.length - (segments.length - index - 1);
-    const boundary = nearestWordBoundary(source, ideal, minIndex, maxIndex);
-    chunks.push(normalizeAutoSegmentText(source.slice(cursor, boundary)));
-    cursor = boundary;
-  }
-
-  return chunks;
-}
-
-function chooseSentenceChunks(fullText: string, segments: AutoSegmentTextSegment[]): string[] {
-  const units = splitAutoSegmentSentenceUnits(fullText);
+function chooseSentenceChunks(source: string, segments: AutoSegmentTextSegment[]): string[] {
+  const units = splitSentenceUnits(source);
   const segmentCount = segments.length;
   const unitCount = units.length;
-  if (!segmentCount) {
-    return [];
-  }
+  const durations = segments.map(segmentDuration);
+  const totalDuration = durations.reduce((sum, duration) => sum + duration, 0);
+  const splitByDuration = () => {
+    let elapsed = 0;
+    return sliceChunks(source, segmentCount, (index, cursor) => {
+      elapsed += durations[index];
+      const ideal = (elapsed / totalDuration) * source.length;
+      return nearestWordBoundary(source, ideal, cursor, source.length - (segmentCount - index - 1));
+    });
+  };
   if (unitCount < segmentCount) {
-    return splitByDurationFallback(fullText, segments);
+    return splitByDuration();
   }
 
-  const totalChars = units.join(' ').length;
-  const totalDuration = segments.reduce((sum, segment) => sum + segmentDuration(segment), 0);
-  const charsPerSecond = totalChars / Math.max(0.001, totalDuration);
-  const lengths = prefixLengths(units);
-  const infinite = 1e12;
-  const table = Array.from({ length: segmentCount + 1 }, () => Array(unitCount + 1).fill(infinite));
-  const previous = Array.from({ length: segmentCount + 1 }, () => Array(unitCount + 1).fill(-1));
+  // lengths[k]: characters of the first k units, each followed by one joining space.
+  const lengths = [0];
+  for (const unit of units) lengths.push(lengths[lengths.length - 1] + unit.length + 1);
+  const charsPerSecond = (lengths[unitCount] - 1) / totalDuration;
+  const table = Array.from({ length: segmentCount + 1 }, () => Array<number>(unitCount + 1).fill(1e12));
+  const previous = Array.from({ length: segmentCount + 1 }, () => Array<number>(unitCount + 1).fill(-1));
 
   table[0][0] = 0;
   for (let segmentIndex = 1; segmentIndex <= segmentCount; segmentIndex += 1) {
-    const minUnits = segmentIndex;
     const maxUnits = unitCount - (segmentCount - segmentIndex);
-    for (let unitEnd = minUnits; unitEnd <= maxUnits; unitEnd += 1) {
+    for (let unitEnd = segmentIndex; unitEnd <= maxUnits; unitEnd += 1) {
       for (let unitStart = segmentIndex - 1; unitStart < unitEnd; unitStart += 1) {
-        const charCount = textLengthBetween(lengths, unitStart, unitEnd);
+        const charCount = lengths[unitEnd] - lengths[unitStart] - 1;
         const cost =
           table[segmentIndex - 1][unitStart] +
-          durationCost(charCount, segmentDuration(segments[segmentIndex - 1]), charsPerSecond);
+          durationCost(charCount, durations[segmentIndex - 1], charsPerSecond);
         if (cost < table[segmentIndex][unitEnd]) {
           table[segmentIndex][unitEnd] = cost;
           previous[segmentIndex][unitEnd] = unitStart;
@@ -318,8 +262,8 @@ function chooseSentenceChunks(fullText: string, segments: AutoSegmentTextSegment
     }
   }
 
-  if (!Number.isFinite(table[segmentCount][unitCount]) || previous[segmentCount][unitCount] < 0) {
-    return splitByDurationFallback(fullText, segments);
+  if (previous[segmentCount][unitCount] < 0) {
+    return splitByDuration();
   }
 
   const chunks: string[] = [];
@@ -337,149 +281,86 @@ export function validateAutoSegmentTextAllocationsPreserveText(
   group: AutoSegmentTextGroup,
   allocations: AutoSegmentTextAllocation[]
 ): boolean {
-  if (!Array.isArray(allocations) || allocations.length !== group.segments.length) {
-    return false;
-  }
-
-  for (let index = 0; index < group.segments.length; index += 1) {
-    if (!allocations[index] || allocations[index].id !== group.segments[index].id) {
-      return false;
-    }
-  }
-
-  const originalText = compactText(group.fullText);
-  const nextText = compactText(allocations.map((allocation) => allocation.text).join(' '));
-  return originalText === nextText;
+  return (
+    Array.isArray(allocations) &&
+    allocations.length === group.segments.length &&
+    group.segments.every((segment, index) => allocations[index]?.id === segment.id) &&
+    compactText(group.fullText) === compactText(allocations.map((allocation) => allocation.text).join(' '))
+  );
 }
 
-export function createAutoSegmentTextRedistributionDraft(group: AutoSegmentTextGroup): DraftResult {
-  const validation = validateGroup(group);
-  if (!validation.ok) {
-    return {
-      ok: false,
-      reason: validation.reason,
-      allocations: []
-    };
+export function createAutoSegmentTextRedistributionDraft(group: AutoSegmentTextGroup): AllocationResult {
+  const invalidReason = validateGroup(group);
+  if (invalidReason) {
+    return { ok: false, reason: invalidReason, allocations: [] };
   }
 
   const fullText = normalizeAutoSegmentText(group.fullText);
-  if (!fullText) {
-    return {
-      ok: true,
-      fullText,
-      allocations: group.segments.map((segment) => ({ id: segment.id, text: '' })),
-      sentenceUnitCount: 0
-    };
-  }
-
   const chunks = chooseSentenceChunks(fullText, group.segments);
-  const allocations = group.segments.map((segment, index) => ({
-    id: segment.id,
-    text: normalizeAutoSegmentText(chunks[index] || '')
-  }));
-
-  if (!validateAutoSegmentTextAllocationsPreserveText({ ...group, fullText }, allocations)) {
-    return {
-      ok: false,
-      reason: 'draft-text-mismatch',
-      allocations: []
-    };
+  const allocations = group.segments.map((segment, index) => ({ id: segment.id, text: chunks[index] }));
+  if (!validateAutoSegmentTextAllocationsPreserveText(group, allocations)) {
+    return { ok: false, reason: 'draft-text-mismatch', allocations: [] };
   }
 
-  return {
-    ok: true,
-    fullText,
-    allocations,
-    sentenceUnitCount: splitAutoSegmentSentenceUnits(fullText).length
-  };
+  return { ok: true, fullText, allocations };
 }
 
 function applyReviewMove(chunks: string[], move: AutoSegmentTextReviewMove): boolean {
-  const fromIndex = Math.round(Number(move && move.fromIndex)) - 1;
-  const toIndex = Math.round(Number(move && move.toIndex)) - 1;
-  const sentenceCount = Math.round(Number(move && move.sentenceCount));
+  const fromIndex = Math.round(Number(move?.fromIndex)) - 1;
+  const toIndex = Math.round(Number(move?.toIndex)) - 1;
+  const sentenceCount = Math.round(Number(move?.sentenceCount));
   if (
     !Number.isInteger(fromIndex) ||
     !Number.isInteger(toIndex) ||
     Math.abs(fromIndex - toIndex) !== 1 ||
     !Number.isInteger(sentenceCount) ||
     sentenceCount < 1 ||
-    fromIndex < 0 ||
-    toIndex < 0 ||
-    fromIndex >= chunks.length ||
-    toIndex >= chunks.length
+    Math.min(fromIndex, toIndex) < 0 ||
+    Math.max(fromIndex, toIndex) >= chunks.length
   ) {
     return false;
   }
 
-  const fromUnits = splitAutoSegmentSentenceUnits(chunks[fromIndex]);
-  const toUnits = splitAutoSegmentSentenceUnits(chunks[toIndex]);
+  const fromUnits = splitSentenceUnits(chunks[fromIndex]);
+  const toUnits = splitSentenceUnits(chunks[toIndex]);
   if (sentenceCount > fromUnits.length) {
     return false;
   }
 
   if (toIndex > fromIndex) {
-    const moved = fromUnits.splice(fromUnits.length - sentenceCount, sentenceCount);
-    toUnits.unshift(...moved);
+    toUnits.unshift(...fromUnits.splice(-sentenceCount));
   } else {
-    const moved = fromUnits.splice(0, sentenceCount);
-    toUnits.push(...moved);
+    toUnits.push(...fromUnits.splice(0, sentenceCount));
   }
 
-  chunks[fromIndex] = normalizeAutoSegmentText(fromUnits.join(' '));
-  chunks[toIndex] = normalizeAutoSegmentText(toUnits.join(' '));
+  chunks[fromIndex] = fromUnits.join(' ');
+  chunks[toIndex] = toUnits.join(' ');
   return true;
 }
 
 export function applyAutoSegmentTextReview(
   group: AutoSegmentTextGroup,
   draftAllocations: AutoSegmentTextAllocation[],
-  review: AutoSegmentTextReview
-): ReviewResult {
+  review: { moves?: AutoSegmentTextReviewMove[] }
+): { ok: true; allocations: AutoSegmentTextAllocation[] } | AllocationFailure {
+  const fail = (reason: string): AllocationFailure => ({ ok: false, reason, allocations: draftAllocations });
   if (!review || !Array.isArray(review.moves)) {
-    return {
-      ok: false,
-      reason: 'invalid-review',
-      allocations: draftAllocations
-    };
+    return fail('invalid-review');
   }
 
   if (!validateAutoSegmentTextAllocationsPreserveText(group, draftAllocations)) {
-    return {
-      ok: false,
-      reason: 'invalid-draft',
-      allocations: draftAllocations
-    };
+    return fail('invalid-draft');
   }
 
   const chunks = draftAllocations.map((allocation) => normalizeAutoSegmentText(allocation.text));
-  for (const move of review.moves) {
-    if (!applyReviewMove(chunks, move)) {
-      return {
-        ok: false,
-        reason: 'invalid-review-move',
-        allocations: draftAllocations
-      };
-    }
+  if (!review.moves.every((move) => applyReviewMove(chunks, move))) {
+    return fail('invalid-review-move');
   }
 
-  const allocations = group.segments.map((segment, index) => ({
-    id: segment.id,
-    text: chunks[index]
-  }));
-
+  const allocations = group.segments.map((segment, index) => ({ id: segment.id, text: chunks[index] }));
   if (!validateAutoSegmentTextAllocationsPreserveText(group, allocations)) {
-    return {
-      ok: false,
-      reason: 'review-text-mismatch',
-      allocations: draftAllocations
-    };
+    return fail('review-text-mismatch');
   }
 
-  return {
-    ok: true,
-    allocations,
-    notes: typeof review.notes === 'string' ? review.notes : '',
-    acceptedDraft: Boolean(review.acceptDraft)
-  };
+  return { ok: true, allocations };
 }

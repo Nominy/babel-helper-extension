@@ -53,6 +53,22 @@ test('auto-segment text allocator rejects mixed speaker groups', async () => {
   assert.equal(draft.reason, 'mixed-speaker-group');
 });
 
+test('auto-segment text allocator keeps punctuation that cannot start a sentence unit', async () => {
+  const { createAutoSegmentTextRedistributionDraft } = await loadAllocatorModule();
+  const fullText = '...Да. Нет. {шум}. Хорошо.';
+  const draft = createAutoSegmentTextRedistributionDraft({
+    speakerKey: 'speaker-1',
+    fullText,
+    segments: [
+      { id: 'one', speakerKey: 'speaker-1', startSeconds: 0, endSeconds: 1 },
+      { id: 'two', speakerKey: 'speaker-1', startSeconds: 1, endSeconds: 2 }
+    ]
+  });
+
+  assert.equal(draft.ok, true);
+  assert.equal(joinedText(draft.allocations), fullText);
+});
+
 test('auto-segment text review applies only adjacent whole-sentence moves', async () => {
   const { applyAutoSegmentTextReview } = await loadAllocatorModule();
   const group = {

@@ -4,457 +4,183 @@ import { captureL0TaskGuard } from '../services/l0-timing-identity';
 import { phasedFraction } from '../core/overall-progress';
 
 export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules, 'segmentation' | 'site' | 'loop' | 'progress' | 'trim'>) {
-  const AUTO_INSERT_SEGMENT_SCAN_WINDOW_SECONDS = 1;
-
-  const AUTO_INSERT_SEGMENT_PROVISIONAL_PADDING_SECONDS = 0.05;
-
-  const AUTO_INSERT_SEGMENT_MERGE_WINDOW_SECONDS = 1;
-
+  const MERGE_WINDOW_SECONDS = 1;
   // One bar: finding speech, then adding segments. Per lane, finding speech is one audio
   // analysis request; adding is a native create plus a trim (its own analysis requests and
   // boundary moves) and a merge, so it weighs about three scans.
-  const AUTO_INSERT_SEGMENT_PROGRESS_WEIGHTS = [1, 3];
-
+  const PROGRESS_WEIGHTS = [1, 3];
 
   helper.state.autoInsertSegmentHotkeyHandledAt = 0;
 
+  const getRowIdentity = (row) => helper.getRowIdentity?.(row) ?? null;
 
-  async function collectAutoInsertSegmentLaneTargets() {
+  function reportProgress(phase, completed, total, detail) {
+    api.progress.updateLongTaskProgress({
+      label: 'Adding segment…',
+      percent: phasedFraction(PROGRESS_WEIGHTS, phase, completed, total) * 100,
+      detail
+    });
+  }
+
+  async function collectLaneTargets() {
     const candidates = [];
-
     for (const container of api.site.discoverWaveformContainers()) {
-      if (!(container instanceof HTMLElement)) {
+      if (!(container instanceof HTMLElement) || !(api.site.getWaveformHostFromContainer(container) instanceof HTMLElement)) {
         continue;
       }
-
-      const host = api.site.getWaveformHostFromContainer(container);
-      if (!(host instanceof HTMLElement)) {
-        continue;
-      }
-
       const hostMarker = api.loop.ensureSelectionHostMarker(container);
-      if (!hostMarker) {
-        continue;
-      }
-
-      candidates.push({
-        container,
-        host,
-        hostMarker,
-        index: candidates.length
-      });
+      if (hostMarker) candidates.push({ container, hostMarker });
     }
+    if (!candidates.length) return [];
 
-    const bridgeResult = candidates.length
-      ? await api.site.callSelectionBridge('resolve-visible-lane-targets', {
-        lanes: candidates.map((candidate) => ({
-          index: candidate.index,
-          hostMarker: candidate.hostMarker
-        }))
-      })
-      : null;
+    const bridgeResult = await api.site.callSelectionBridge('resolve-visible-lane-targets', {
+      lanes: candidates.map(({ hostMarker }, index) => ({ index, hostMarker }))
+    });
     const resolvedByMarker = new Map();
-    if (bridgeResult && Array.isArray(bridgeResult.targets)) {
-      for (const resolvedLane of bridgeResult.targets) {
-        if (
-          resolvedLane &&
-          typeof resolvedLane.hostMarker === 'string' &&
-          resolvedLane.hostMarker
-        ) {
-          resolvedByMarker.set(resolvedLane.hostMarker, resolvedLane);
-        }
-      }
+    for (const lane of Array.isArray(bridgeResult?.targets) ? bridgeResult.targets : []) {
+      if (lane && typeof lane.hostMarker === 'string' && lane.hostMarker) resolvedByMarker.set(lane.hostMarker, lane);
     }
 
     const targets = [];
     const seen = new Set();
-    for (const candidate of candidates) {
-      const resolvedLane = resolvedByMarker.get(candidate.hostMarker) || {};
-      const resolvedOk = resolvedLane.ok !== false;
-      const resolvedHasWave = resolvedLane.hasWave === true;
-      const processedRecordingId =
-        typeof resolvedLane.processedRecordingId === 'string'
-          ? resolvedLane.processedRecordingId
-          : '';
-      const speakerKey =
-        (typeof resolvedLane.speakerKey === 'string' && resolvedLane.speakerKey) ||
-        (typeof resolvedLane.trackLabel === 'string' && resolvedLane.trackLabel) ||
-        processedRecordingId;
-      const target = {
-        container: candidate.container,
-        host: candidate.host,
-        hostMarker: candidate.hostMarker,
-        trackId: processedRecordingId,
-        speakerKey: speakerKey || processedRecordingId,
-        trackLabel: typeof resolvedLane.trackLabel === 'string' ? resolvedLane.trackLabel : ''
-      };
-      const key = target.trackId || target.speakerKey || candidate.hostMarker;
+    for (const { container, hostMarker } of candidates) {
+      const lane = resolvedByMarker.get(hostMarker) || {};
+      const trackId = typeof lane.processedRecordingId === 'string' ? lane.processedRecordingId : '';
       // `ok` already requires the MAIN bridge to see the lane as visible (resolveVisibleLaneTargets).
-      if (
-        !target.trackId ||
-        !resolvedOk ||
-        !resolvedHasWave ||
-        seen.has(key)
-      ) {
-        continue;
-      }
-
-      seen.add(key);
-      targets.push(target);
+      if (!trackId || lane.ok === false || lane.hasWave !== true || seen.has(trackId)) continue;
+      seen.add(trackId);
+      const speakerKey =
+        (typeof lane.speakerKey === 'string' && lane.speakerKey) ||
+        (typeof lane.trackLabel === 'string' && lane.trackLabel) ||
+        trackId;
+      targets.push({ container, hostMarker, trackId, speakerKey });
     }
-
     return targets;
-  }
-
-
-  async function requestNearestSpeechIslandForLane(target) {
-    if (!target || !target.hostMarker) {
-      return null;
-    }
-
-    return api.site.callSelectionBridge('find-nearest-speech-island', {
-      hostMarker: target.hostMarker,
-      speakerKey: target.speakerKey,
-      strictHost: true,
-      scanWindowSeconds: AUTO_INSERT_SEGMENT_SCAN_WINDOW_SECONDS,
-      amplitudeThreshold: api.segmentation.AUTO_SEGMENT_STRUCTURAL_SILENCE_THRESHOLD,
-      paddingSeconds: AUTO_INSERT_SEGMENT_PROVISIONAL_PADDING_SECONDS
-    });
   }
 
   // A successful native create always returns the committed row's annotation
   // ID. Never substitute a neighboring row with matching labels or times.
-  function findAutoInsertCreatedRow(target, createResult) {
+  function findCreatedRow(target, createResult) {
     const verification = createResult.verification || createResult;
-    const byIdentity = typeof helper.findRowByIdentity === 'function'
-      ? helper.findRowByIdentity({
-        annotationId: verification.annotationId,
-        reviewActionId: verification.reviewActionId,
-        processedRecordingId: verification.processedRecordingId || target?.trackId
-      })
-      : null;
-    return byIdentity instanceof HTMLElement && byIdentity.isConnected ? byIdentity : null;
+    const row = helper.findRowByIdentity?.({
+      annotationId: verification.annotationId,
+      reviewActionId: verification.reviewActionId,
+      processedRecordingId: verification.processedRecordingId || target.trackId
+    });
+    return row instanceof HTMLElement && row.isConnected ? row : null;
   }
 
-
-  function buildAutoInsertTrimTarget(target, createResult) {
-    const row = findAutoInsertCreatedRow(target, createResult);
-    if (!(row instanceof HTMLElement)) {
-      return null;
-    }
-
-    const labels = api.site.getRowTimeLabels(row);
+  function buildTrimTarget(target, createResult) {
+    const row = findCreatedRow(target, createResult);
+    const labels = row && api.site.getRowTimeLabels(row);
     if (!labels || !labels.startText || !labels.endText) {
       return null;
     }
 
-    const rowSpeakerKey = helper.getRowSpeakerKey(row);
-    const trimTarget = {
-      row,
-      rowIdentity: typeof helper.getRowIdentity === 'function' ? helper.getRowIdentity(row) : null,
-      speakerKey: rowSpeakerKey,
-      container: target && target.container instanceof HTMLElement ? target.container : null,
-      entry: {
-        startText: labels.startText,
-        endText: labels.endText
-      }
-    };
-    api.site.rememberTimelineSegmentTarget(row, trimTarget.container, trimTarget.entry, rowSpeakerKey);
-    return trimTarget;
+    const speakerKey = helper.getRowSpeakerKey(row);
+    const entry = { startText: labels.startText, endText: labels.endText };
+    api.site.rememberTimelineSegmentTarget(row, target.container, entry, speakerKey);
+    return { row, rowIdentity: getRowIdentity(row), speakerKey, container: target.container, entry };
   }
 
-
-
-
-  function findAutoInsertAdjacentMergePlan(row, direction) {
+  async function mergeAdjacent(row, direction) {
     const current = api.segmentation.getAutoSegmentRowActionSnapshot(row);
-    if (!current || !current.speakerKey) {
-      return null;
-    }
-
-    const sameSpeakerRows = helper
+    const sameSpeakerRows = !current?.speakerKey ? [] : helper
       .getTranscriptRows()
       .map((candidateRow) => api.segmentation.getAutoSegmentRowActionSnapshot(candidateRow))
       .filter((candidate) => candidate && candidate.speakerKey === current.speakerKey)
       .sort((left, right) => left.startSeconds - right.startSeconds);
     const currentIndex = sameSpeakerRows.findIndex((candidate) => candidate.row === current.row);
-    if (currentIndex < 0) {
-      return null;
+    const neighbor = currentIndex < 0 ? null : sameSpeakerRows[currentIndex + (direction === 'above' ? -1 : 1)];
+    const gapSeconds = !neighbor ? Infinity : direction === 'above'
+      ? current.startSeconds - neighbor.endSeconds
+      : neighbor.startSeconds - current.endSeconds;
+    if (!Number.isFinite(gapSeconds) || gapSeconds > MERGE_WINDOW_SECONDS) {
+      return { ok: true, changed: false, direction, reason: 'no-adjacent-segment' };
     }
 
-    if (direction === 'above') {
-      const neighbor = sameSpeakerRows[currentIndex - 1];
-      const leftGapSeconds = neighbor ? current.startSeconds - neighbor.endSeconds : Infinity;
-      const isLeftWithinWindow =
-        Number.isFinite(leftGapSeconds) &&
-        leftGapSeconds <= AUTO_INSERT_SEGMENT_MERGE_WINDOW_SECONDS;
-      if (!neighbor || !isLeftWithinWindow) {
-        return null;
-      }
-
-      return {
-        direction: 'above',
-        current,
-        neighbor,
-        gapSeconds: leftGapSeconds,
-        mergedStartSeconds: Math.min(neighbor.startSeconds, current.startSeconds),
-        mergedEndSeconds: Math.max(neighbor.endSeconds, current.endSeconds)
-      };
-    }
-
-    const neighbor = sameSpeakerRows[currentIndex + 1];
-    const rightGapSeconds = neighbor ? neighbor.startSeconds - current.endSeconds : Infinity;
-    const isRightWithinWindow =
-      Number.isFinite(rightGapSeconds) &&
-      rightGapSeconds <= AUTO_INSERT_SEGMENT_MERGE_WINDOW_SECONDS;
-    if (!neighbor || !isRightWithinWindow) {
-      return null;
-    }
-
-    return {
-      direction: 'below',
-      current,
-      neighbor,
-      gapSeconds: rightGapSeconds,
-      mergedStartSeconds: Math.min(current.startSeconds, neighbor.startSeconds),
-      mergedEndSeconds: Math.max(current.endSeconds, neighbor.endSeconds)
-    };
-  }
-
-
-  function findAutoInsertMergedRow(plan) {
-    if (!plan || !plan.current || !plan.current.speakerKey) {
-      return null;
-    }
-
-    return api.site.findRowByTimeRange(plan.mergedStartSeconds, plan.mergedEndSeconds, {
-      speakerKey: plan.current.speakerKey
+    const neighborText = helper.getRowTextValue(neighbor.row) || '';
+    const merge = await helper.mergeSegmentWithNativeAction({
+      direction,
+      annotationId: current.annotationId,
+      rowIdentity: current.rowIdentity,
+      startText: current.startText,
+      endText: current.endText,
+      startSeconds: current.startSeconds,
+      endSeconds: current.endSeconds,
+      speakerKey: current.speakerKey
     });
-  }
-
-
-  async function applyAutoInsertAdjacentMerge(row, direction) {
-    const plan = findAutoInsertAdjacentMergePlan(row, direction);
-    if (!plan) {
-      return {
-        ok: true,
-        changed: false,
-        direction,
-        reason: 'no-adjacent-segment'
-      };
-    }
-
-    const neighborText = helper.getRowTextValue(plan.neighbor.row) || '';
-    const currentText = helper.getRowTextValue(plan.current.row) || '';
-    const result = await helper.mergeSegmentWithNativeAction({
-      direction: plan.direction,
-      annotationId: plan.current.annotationId,
-      rowIdentity: plan.current.rowIdentity,
-      startText: plan.current.startText,
-      endText: plan.current.endText,
-      startSeconds: plan.current.startSeconds,
-      endSeconds: plan.current.endSeconds,
-      speakerKey: plan.current.speakerKey
-    });
-    if (!result || !result.ok) {
-      return {
-        ok: false,
-        changed: false,
-        direction,
-        gapSeconds: plan.gapSeconds,
-        merge: result || null
-      };
+    if (!merge || !merge.ok) {
+      return { ok: false, changed: false, direction, gapSeconds, merge: merge || null };
     }
 
     await helper.sleep(api.segmentation.AUTO_SEGMENT_SPLIT_SETTLE_MS);
+    const mergedRow = api.site.findRowByTimeRange(
+      Math.min(neighbor.startSeconds, current.startSeconds),
+      Math.max(neighbor.endSeconds, current.endSeconds),
+      { speakerKey: current.speakerKey }
+    );
     return {
       ok: true,
       changed: true,
       direction,
-      gapSeconds: plan.gapSeconds,
-      merge: result,
+      gapSeconds,
+      merge,
       neighborTextLength: neighborText.length,
-      currentTextLength: currentText.length,
-      row: findAutoInsertMergedRow(plan) || row
+      row: mergedRow instanceof HTMLElement ? mergedRow : row
     };
   }
 
-
-  async function mergeAutoInsertAdjacentRows(row) {
-    if (!(row instanceof HTMLElement)) {
-      return {
-        ok: false,
-        changed: false,
-        reason: 'missing-row',
-        mergeCount: 0
-      };
-    }
-
+  // Returns the merged row for focusing; `results` are already serializable.
+  async function mergeAdjacentRows(row) {
     if (typeof helper.mergeSegmentWithNativeAction !== 'function') {
-      return {
-        ok: false,
-        changed: false,
-        reason: 'missing-merge-action',
-        mergeCount: 0
-      };
+      return { ok: false, changed: false, reason: 'missing-merge-action', mergeCount: 0 };
     }
 
-    let currentRow = row;
-    let mergeCount = 0;
-    let caretPosition = 'start';
-    let caretOffset = 0;
-    let leftTextLength = 0;
-    const results = [];
-
-    const leftResult = await applyAutoInsertAdjacentMerge(currentRow, 'above');
-    results.push(leftResult);
-    if (leftResult && leftResult.ok && leftResult.changed) {
-      mergeCount += 1;
-      caretPosition = 'end';
-      leftTextLength = Number(leftResult.neighborTextLength) || 0;
-      caretOffset = leftTextLength;
-      if (leftResult.row instanceof HTMLElement) {
-        currentRow = leftResult.row;
-      }
-    }
-
-    const rightResult = await applyAutoInsertAdjacentMerge(currentRow, 'below');
-    results.push(rightResult);
-    if (rightResult && rightResult.ok && rightResult.changed) {
-      mergeCount += 1;
-      if (leftResult && leftResult.ok && leftResult.changed) {
-        caretPosition = 'offset';
-        caretOffset = leftTextLength;
-      } else {
-        caretPosition = 'start';
-        caretOffset = 0;
-      }
-      if (rightResult.row instanceof HTMLElement) {
-        currentRow = rightResult.row;
-      }
-    }
-
+    const { row: leftRow, ...left } = await mergeAdjacent(row, 'above');
+    const { row: rightRow, ...right } = await mergeAdjacent(leftRow || row, 'below');
+    const finalRow = rightRow || leftRow || row;
     return {
-      ok: results.every((result) => result && result.ok),
-      changed: mergeCount > 0,
-      mergeCount,
-      caretPosition,
-      caretOffset,
-      row: currentRow,
-      rowIdentity: typeof helper.getRowIdentity === 'function' ? helper.getRowIdentity(currentRow) : null,
-      results
+      ok: left.ok && right.ok,
+      changed: left.changed || right.changed,
+      mergeCount: Number(left.changed) + Number(right.changed),
+      // Above-merge puts the new text after the neighbor's; a below-merge only appends.
+      caretPosition: !left.changed ? 'start' : right.changed ? 'offset' : 'end',
+      caretOffset: left.changed ? left.neighborTextLength : 0,
+      row: finalRow,
+      rowIdentity: getRowIdentity(finalRow),
+      results: [left, right]
     };
   }
 
-
-  function getAutoInsertFocusedRow(fallbackRow, mergeResult) {
-    const rowIdentity =
-      mergeResult && mergeResult.rowIdentity && typeof mergeResult.rowIdentity === 'object'
-        ? mergeResult.rowIdentity
-        : null;
-    const byIdentity =
-      rowIdentity && typeof helper.findRowByIdentity === 'function'
-        ? helper.findRowByIdentity(rowIdentity)
-        : null;
-    if (byIdentity instanceof HTMLElement) {
-      return byIdentity;
-    }
-
-    const row = mergeResult && mergeResult.row instanceof HTMLElement ? mergeResult.row : null;
-    if (row && row.isConnected) {
-      return row;
-    }
-
-    return fallbackRow instanceof HTMLElement ? fallbackRow : null;
-  }
-
-
-  function getAutoInsertRowTextLength(row) {
-    const editor = helper.getRowEditor(row);
-    return Boolean(editor) ? (editor.value || '').length : 0;
-  }
-
-
-  function getAutoInsertCaretOffset(row, mergeResult) {
-    const textLength = getAutoInsertRowTextLength(row);
-    if (mergeResult && mergeResult.caretPosition === 'end') {
-      return textLength;
-    }
-
-    if (
-      mergeResult &&
-      mergeResult.caretPosition === 'offset' &&
-      Number.isFinite(Number(mergeResult.caretOffset))
-    ) {
-      return api.site.clamp(Number(mergeResult.caretOffset), 0, textLength);
-    }
-
-    return 0;
-  }
-
-
-  function focusAutoInsertResultRow(fallbackRow, mergeResult, target) {
-    const row = getAutoInsertFocusedRow(fallbackRow, mergeResult);
+  function focusResultRow(fallbackRow, mergeResult, target) {
+    const byIdentity = mergeResult?.rowIdentity && typeof mergeResult.rowIdentity === 'object'
+      ? helper.findRowByIdentity?.(mergeResult.rowIdentity)
+      : null;
+    const row = byIdentity instanceof HTMLElement ? byIdentity
+      : mergeResult?.row instanceof HTMLElement && mergeResult.row.isConnected ? mergeResult.row
+        : fallbackRow;
     if (!(row instanceof HTMLElement) || !row.isConnected || typeof helper.focusRow !== 'function') {
-      return {
-        ok: false,
-        reason: 'missing-row'
-      };
+      return { ok: false, reason: 'missing-row' };
     }
 
     const labels = api.site.getRowTimeLabels(row);
     if (labels) api.site.rememberTimelineSegmentTarget(row, target.container, labels, helper.getRowSpeakerKey(row));
-    const caretOffset = getAutoInsertCaretOffset(row, mergeResult);
-    const focused = helper.focusRow(row, {
-      activateRow: true,
-      selectionStart: caretOffset,
-      selectionEnd: caretOffset
-    });
-    return {
-      ok: Boolean(focused),
-      caretOffset,
-      rowIdentity: typeof helper.getRowIdentity === 'function' ? helper.getRowIdentity(row) : null
-    };
+    const textLength = (helper.getRowEditor(row)?.value || '').length;
+    const caretOffset = mergeResult?.caretPosition === 'end' ? textLength
+      : mergeResult?.caretPosition === 'offset' ? api.site.clamp(mergeResult.caretOffset, 0, textLength)
+        : 0;
+    const focused = helper.focusRow(row, { activateRow: true, selectionStart: caretOffset, selectionEnd: caretOffset });
+    return { ok: Boolean(focused), caretOffset, rowIdentity: getRowIdentity(row) };
   }
-
-
-  function serializeAutoInsertMergeResult(mergeResult) {
-    if (!mergeResult || typeof mergeResult !== 'object') {
-      return mergeResult || null;
-    }
-
-    const { row: _row, results, ...rest } = mergeResult;
-    return {
-      ...rest,
-      results: Array.isArray(results)
-        ? results.map((result) => {
-          if (!result || typeof result !== 'object') {
-            return result;
-          }
-
-          const { row: _resultRow, ...serializableResult } = result;
-          return serializableResult;
-        })
-        : results
-    };
-  }
-
 
   helper.autoInsertSegmentAtCaret = async function autoInsertSegmentAtCaret() {
     if (helper.state.autoSegmentationPending) {
-      return {
-        ok: false,
-        reason: 'auto-segmentation-pending',
-        createCount: 0
-      };
+      return { ok: false, reason: 'auto-segmentation-pending', createCount: 0 };
     }
 
     if (typeof helper.createSegmentWithNativeAction !== 'function') {
-      return {
-        ok: false,
-        reason: 'missing-create-action',
-        createCount: 0
-      };
+      return { ok: false, reason: 'missing-create-action', createCount: 0 };
     }
 
     const isCurrentTask = captureL0TaskGuard({ includeAudioVariant: true });
@@ -464,25 +190,17 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
     helper.state.autoSegmentationPending = true;
     let targets;
     try {
-      targets = await collectAutoInsertSegmentLaneTargets();
+      targets = await collectLaneTargets();
     } catch (error) {
       helper.state.autoSegmentationPending = false;
       throw error;
     }
     if (!isCurrentTask() || !targets.length) {
       helper.state.autoSegmentationPending = false;
-      return {
-        ok: false,
-        reason: isCurrentTask() ? 'missing-visible-lanes' : 'stale-task',
-        createCount: 0
-      };
+      return { ok: false, reason: isCurrentTask() ? 'missing-visible-lanes' : 'stale-task', createCount: 0 };
     }
 
-    api.progress.updateLongTaskProgress({
-      label: 'Adding segment…',
-      percent: 0,
-      detail: 'Looking for speech…'
-    });
+    reportProgress(0, 0, targets.length, 'Looking for speech…');
 
     try {
       let scannedCount = 0;
@@ -490,15 +208,16 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
       let scanning = true;
       const scanned = await Promise.all(
         targets.map(async (target) => {
-          const islandResult = await requestNearestSpeechIslandForLane(target);
+          const islandResult = await api.site.callSelectionBridge('find-nearest-speech-island', {
+            hostMarker: target.hostMarker,
+            speakerKey: target.speakerKey,
+            strictHost: true,
+            scanWindowSeconds: 1,
+            amplitudeThreshold: api.segmentation.AUTO_SEGMENT_STRUCTURAL_SILENCE_THRESHOLD,
+            paddingSeconds: 0.05
+          });
           scannedCount += 1;
-          if (scanning) {
-            api.progress.updateLongTaskProgress({
-              label: 'Adding segment…',
-              percent: phasedFraction(AUTO_INSERT_SEGMENT_PROGRESS_WEIGHTS, 0, scannedCount, targets.length) * 100,
-              detail: 'Looking for speech…'
-            });
-          }
+          if (scanning) reportProgress(0, scannedCount, targets.length, 'Looking for speech…');
           return { target, islandResult };
         })
       ).finally(() => { scanning = false; });
@@ -510,23 +229,16 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
       let focusedExistingCount = 0;
       const results = [];
       let focusCandidate = null;
+      const stale = () => ({ ok: false, reason: 'stale-task', createCount });
 
       for (let index = 0; index < scanned.length; index += 1) {
-        if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount };
+        if (!isCurrentTask()) return stale();
         const { target, islandResult } = scanned[index];
-        api.progress.updateLongTaskProgress({
-          label: 'Adding segment…',
-          percent: phasedFraction(AUTO_INSERT_SEGMENT_PROGRESS_WEIGHTS, 1, index, scanned.length) * 100,
-          detail: 'Created ' + createCount + ' segments'
-        });
+        const { trackId } = target;
+        reportProgress(1, index, scanned.length, 'Created ' + createCount + ' segments');
 
         if (!islandResult || !islandResult.ok) {
-          results.push({
-            ok: false,
-            trackId: target.trackId,
-            reason: islandResult && islandResult.reason ? islandResult.reason : 'bridge-failed',
-            island: islandResult || null
-          });
+          results.push({ ok: false, trackId, reason: islandResult?.reason || 'bridge-failed', island: islandResult || null });
           continue;
         }
 
@@ -535,25 +247,20 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
           const result = {
             ok: true,
             changed: false,
-            trackId: target.trackId,
+            trackId,
             reason: islandResult.reason || 'no-nearest-speech',
             island: islandResult,
             focus: null
           };
-          if (islandResult.reason === 'covered-at-caret' && Number.isFinite(islandResult.caretSeconds)) {
+          if (islandResult.reason === 'covered-at-caret' && Number.isFinite(islandResult.caretSeconds) && !focusCandidate?.createResult) {
+            const { caretSeconds } = islandResult;
             const existing = helper.getTranscriptRows().find(row => {
-              const identity = helper.getRowIdentity(row);
               const range = api.site.getRowTimeRange(row);
-              return identity?.processedRecordingId === target.trackId && range &&
-                islandResult.caretSeconds >= range.startSeconds && islandResult.caretSeconds < range.endSeconds;
+              return helper.getRowIdentity(row)?.processedRecordingId === trackId && range &&
+                caretSeconds >= range.startSeconds && caretSeconds < range.endSeconds;
             });
-            if (existing && !focusCandidate?.createResult) {
-              focusCandidate = {
-                target,
-                row: existing,
-                mergeResult: { row: existing, rowIdentity: helper.getRowIdentity(existing) },
-                result
-              };
+            if (existing) {
+              focusCandidate = { target, row: existing, mergeResult: { rowIdentity: getRowIdentity(existing) }, result };
             }
           }
           results.push(result);
@@ -563,27 +270,22 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
         const startSeconds = Number(islandResult.targetStartSeconds);
         const endSeconds = Number(islandResult.targetEndSeconds);
         if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || endSeconds <= startSeconds) {
-          results.push({
-            ok: false,
-            trackId: target.trackId,
-            reason: 'invalid-island-range',
-            island: islandResult
-          });
+          results.push({ ok: false, trackId, reason: 'invalid-island-range', island: islandResult });
           continue;
         }
 
         const createResult = await helper.createSegmentWithNativeAction({
-          processedRecordingId: target.trackId,
+          processedRecordingId: trackId,
           speakerKey: target.speakerKey,
           startSeconds,
           endSeconds
         });
-        if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount };
+        if (!isCurrentTask()) return stale();
         if (!createResult || !createResult.ok) {
           results.push({
             ok: false,
-            trackId: target.trackId,
-            reason: createResult && createResult.reason ? createResult.reason : 'create-failed',
+            trackId,
+            reason: createResult?.reason || 'create-failed',
             island: islandResult,
             create: createResult || null
           });
@@ -591,62 +293,46 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
         }
 
         createCount += 1;
-        const trimTarget = buildAutoInsertTrimTarget(target, createResult);
-        if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount };
-        const trimOptions = {
-          progressLabel: 'Trimming…',
-          keepProgress: true
-        };
+        const trimTarget = buildTrimTarget(target, createResult);
         const trimResult = trimTarget
-          ? await api.trim.trimSegmentTarget(trimTarget, trimOptions)
+          ? await api.trim.trimSegmentTarget(trimTarget, { progressLabel: 'Trimming…', keepProgress: true })
           : null;
-        if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount };
-        const mergeResult =
-          trimTarget && trimResult && trimResult.ok
-            ? await mergeAutoInsertAdjacentRows(trimTarget.row)
-            : null;
-        if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount };
-        if (trimResult && trimResult.ok) {
-          trimCount += 1;
-        }
-        if (mergeResult && mergeResult.ok && Number.isFinite(Number(mergeResult.mergeCount))) {
-          mergeCount += Number(mergeResult.mergeCount);
-        }
+        if (!isCurrentTask()) return stale();
+        const trimmed = Boolean(trimResult?.ok);
+        const mergeResult = trimmed ? await mergeAdjacentRows(trimTarget.row) : null;
+        if (!isCurrentTask()) return stale();
+        if (trimmed) trimCount += 1;
+        if (mergeResult?.ok) mergeCount += mergeResult.mergeCount;
 
+        const { row: _mergedRow, ...merge } = mergeResult || {};
         const result = {
-          ok: Boolean(trimResult && trimResult.ok && (!mergeResult || mergeResult.ok)),
+          ok: trimmed && (!mergeResult || mergeResult.ok),
           changed: true,
-          trackId: target.trackId,
+          trackId,
           island: islandResult,
           create: createResult,
           trim: trimResult || { ok: false, reason: 'created-row-not-found' },
-          merge: serializeAutoInsertMergeResult(mergeResult),
+          merge: mergeResult ? merge : null,
           focus: null
         };
         results.push(result);
         focusCandidate = { target, createResult, mergeResult, result };
-        api.progress.updateLongTaskProgress({
-          label: 'Adding segment…',
-          percent: phasedFraction(AUTO_INSERT_SEGMENT_PROGRESS_WEIGHTS, 1, index + 1, scanned.length) * 100,
-          detail: 'Created ' + createCount + ' segments'
-        });
+        reportProgress(1, index + 1, scanned.length, 'Created ' + createCount + ' segments');
         await helper.sleep(16);
       }
-      if (!isCurrentTask()) return { ok: false, reason: 'stale-task', createCount };
+      if (!isCurrentTask()) return stale();
       if (focusCandidate) {
         // All lanes share one keyboard action. An unchanged covered lane must
         // never undo the focus/scroll of a created or extended segment.
         // Resolve the chosen row only after all mutations have settled.
         const { target, createResult, mergeResult, result } = focusCandidate;
-        const row = createResult
-          ? findAutoInsertCreatedRow(target, createResult)
-          : focusCandidate.row;
-        result.focus = focusAutoInsertResultRow(row, mergeResult, target);
+        const row = createResult ? findCreatedRow(target, createResult) : focusCandidate.row;
+        result.focus = focusResultRow(row, mergeResult, target);
         if (!createResult && result.focus.ok) focusedExistingCount += 1;
       }
 
       const ok = createCount > 0 || focusedExistingCount > 0;
-      const finalResult = {
+      return {
         ok,
         changed: createCount > 0,
         reason: ok ? null : 'no-nearest-speech',
@@ -658,7 +344,6 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
         skippedCount,
         results
       };
-      return finalResult;
     } finally {
       if (isSameReviewTask()) {
         helper.state.autoSegmentationPending = false;
