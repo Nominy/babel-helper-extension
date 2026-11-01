@@ -1,5 +1,5 @@
 import type { FeatureContext, FeatureModule } from '../core/types';
-import { NATIVE_COMPATIBILITY_CHANGE_EVENT, NATIVE_FIND_REPLACE_ATTRIBUTE } from '../core/native-compatibility';
+import { NATIVE_FIND_REPLACE_ATTRIBUTE, setNativeCompatibilityAttribute } from '../core/native-compatibility';
 import { REPLACEMENT_MESSAGE_TYPE, parseReplacementRules } from '../core/replacement-rules';
 import type { NativeFindReplaceClient } from '../services/native-find-replace-client';
 import { BABEL_ROW_EDITOR_SELECTOR } from '../core/babel-editor-contract';
@@ -66,14 +66,12 @@ export function createNativeFindReplaceFeature(): FeatureModule {
   function activate(ctx: FeatureContext): void {
     helper = ctx.helper;
     if (!active) { chrome.runtime.onMessage.addListener(onMessage); active = true; }
-    document.documentElement.setAttribute(NATIVE_FIND_REPLACE_ATTRIBUTE, 'true');
-    window.dispatchEvent(new Event(NATIVE_COMPATIBILITY_CHANGE_EVENT));
+    setNativeCompatibilityAttribute(NATIVE_FIND_REPLACE_ATTRIBUTE, true);
   }
   function stop(): void {
     if (active) chrome.runtime.onMessage.removeListener(onMessage);
     active = false;
-    document.documentElement.removeAttribute(NATIVE_FIND_REPLACE_ATTRIBUTE);
-    window.dispatchEvent(new Event(NATIVE_COMPATIBILITY_CHANGE_EVENT));
+    setNativeCompatibilityAttribute(NATIVE_FIND_REPLACE_ATTRIBUTE, false);
   }
   return { id: 'native-find-replace', activate, onLoaded: activate, deactivate: stop, stop };
 }

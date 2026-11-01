@@ -351,6 +351,4 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
       }
     }
   };
-
-  return {};
 }

@@ -216,6 +216,4 @@ export function registerZoomPersistence(helper: any, api: Pick<TimelineModules, 
       }, 120);
     }
   };
-
-  return {};
 }

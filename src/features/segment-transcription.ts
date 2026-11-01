@@ -103,6 +103,4 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
       }
     }
   };
-
-  return {};
 }
