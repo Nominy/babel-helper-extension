@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { applyComponent, themeRoot } from '@nominy/babel-extension-frontend';
-import type { FeatureModule } from '../core/types';
 import type { TimelineModules } from '../services/timeline-selection-service';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
@@ -1457,60 +1456,49 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
   return { ensurePreviewTimeRange, getPreviewTimeRange, getTimelineLaneFromEvent, CUT_PREVIEW_ATTR };
 }
 
-export function createTimelineSelectionFeature(): FeatureModule {
-  return {
-    id: 'timeline-selection'
-  };
-}
-
 export function registerTimelineInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled, isTypingInTextControl } = input;
 
+  // Keys a text control owns while typing; the timeline must not take them.
+  function isTypedKey(event) {
+    return event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      (isTypingInTextControl(event) && (
+        (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) ||
+        matchesShortcut(helper.config.shortcuts, 'preview.commitLeft', event, helper.state.rightShiftPressed) ||
+        matchesShortcut(helper.config.shortcuts, 'preview.commit', event, helper.state.rightShiftPressed) ||
+        matchesShortcut(helper.config.shortcuts, 'preview.loop', event, helper.state.rightShiftPressed)
+      ));
+  }
+
+  function recordTimelineHotkey(event, result) {
+    if (!helper.analytics) return;
+    const analyticsType = typeof result === 'object' && typeof result.analyticsType === 'string'
+      ? result.analyticsType
+      : 'hotkey:cut-preview';
+    const analyticsData = typeof result === 'object' && result.analyticsData && typeof result.analyticsData === 'object'
+      ? result.analyticsData
+      : {};
+    helper.analytics.record(analyticsType, {
+      key: event.key,
+      code: event.code,
+      ...analyticsData
+    });
+  }
+
   hooks.on('keydown', (event) => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-        (isTypingInTextControl(event) && (
-          (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) ||
-          matchesShortcut(helper.config.shortcuts, 'preview.commitLeft', event, helper.state.rightShiftPressed) ||
-          matchesShortcut(helper.config.shortcuts, 'preview.commit', event, helper.state.rightShiftPressed) ||
-          matchesShortcut(helper.config.shortcuts, 'preview.loop', event, helper.state.rightShiftPressed)
-        ))) return false;
+    if (isTypedKey(event)) return false;
     const timelineHotkeyResult =
       isFeatureEnabled('timelineSelection') &&
         typeof helper.handleCutPreviewKeydown === 'function'
         ? helper.handleCutPreviewKeydown(event)
         : false;
     if (timelineHotkeyResult) {
-      if (helper.analytics) {
-        const analyticsType =
-          typeof timelineHotkeyResult === 'object' &&
-            timelineHotkeyResult &&
-            typeof timelineHotkeyResult.analyticsType === 'string'
-            ? timelineHotkeyResult.analyticsType
-            : 'hotkey:cut-preview';
-        const analyticsData =
-          typeof timelineHotkeyResult === 'object' &&
-            timelineHotkeyResult &&
-            timelineHotkeyResult.analyticsData &&
-            typeof timelineHotkeyResult.analyticsData === 'object'
-            ? timelineHotkeyResult.analyticsData
-            : {};
-        helper.analytics.record(analyticsType, {
-          key: event.key,
-          code: event.code,
-          ...analyticsData
-        });
-      }
+      recordTimelineHotkey(event, timelineHotkeyResult);
       return true;
     }
   }, 10);
   hooks.on('capture', (event) => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-        (isTypingInTextControl(event) && (
-          (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) ||
-          matchesShortcut(helper.config.shortcuts, 'preview.commitLeft', event, helper.state.rightShiftPressed) ||
-          matchesShortcut(helper.config.shortcuts, 'preview.commit', event, helper.state.rightShiftPressed) ||
-          matchesShortcut(helper.config.shortcuts, 'preview.loop', event, helper.state.rightShiftPressed)
-        ))) return false;
+    if (isTypedKey(event)) return false;
     if (
       helper.runtime.isSessionInteractive() &&
       isFeatureEnabled('timelineSelection') &&
@@ -1531,26 +1519,7 @@ export function registerTimelineInput(helper: any, hooks: EditorHooks, input: Ed
       const timelineHotkeyResult = helper.handleCutPreviewKeydown(event);
       if (timelineHotkeyResult) {
         event.stopImmediatePropagation();
-        if (helper.analytics) {
-          const analyticsType =
-            typeof timelineHotkeyResult === 'object' &&
-              timelineHotkeyResult &&
-              typeof timelineHotkeyResult.analyticsType === 'string'
-              ? timelineHotkeyResult.analyticsType
-              : 'hotkey:cut-preview';
-          const analyticsData =
-            typeof timelineHotkeyResult === 'object' &&
-              timelineHotkeyResult &&
-              timelineHotkeyResult.analyticsData &&
-              typeof timelineHotkeyResult.analyticsData === 'object'
-              ? timelineHotkeyResult.analyticsData
-              : {};
-          helper.analytics.record(analyticsType, {
-            key: event.key,
-            code: event.code,
-            ...analyticsData
-          });
-        }
+        recordTimelineHotkey(event, timelineHotkeyResult);
         return true;
       }
     }
@@ -1564,26 +1533,7 @@ export function registerTimelineInput(helper: any, hooks: EditorHooks, input: Ed
         : false;
     if (timelineHotkeyResult) {
       event.stopImmediatePropagation();
-      if (helper.analytics) {
-        const analyticsType =
-          typeof timelineHotkeyResult === 'object' &&
-            timelineHotkeyResult &&
-            typeof timelineHotkeyResult.analyticsType === 'string'
-            ? timelineHotkeyResult.analyticsType
-            : 'hotkey:cut-preview';
-        const analyticsData =
-          typeof timelineHotkeyResult === 'object' &&
-            timelineHotkeyResult &&
-            timelineHotkeyResult.analyticsData &&
-            typeof timelineHotkeyResult.analyticsData === 'object'
-            ? timelineHotkeyResult.analyticsData
-            : {};
-        helper.analytics.record(analyticsType, {
-          key: event.key,
-          code: event.code,
-          ...analyticsData
-        });
-      }
+      recordTimelineHotkey(event, timelineHotkeyResult);
     }
   }, 10);
 }
