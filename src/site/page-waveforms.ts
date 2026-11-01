@@ -1639,6 +1639,49 @@ export function initMagnifierBridge() {
     return desiredLeft;
   }
 
+  // A minimap sync that runs before a lane's native wave can render clears the
+  // lane, and nothing it observes changes when the wave later loads (the host
+  // already exists; decoding happens inside its shadow root). Announce, once,
+  // when that host's wave becomes usable so the minimap resyncs.
+  const waveReadinessWatches = new Map();
+
+  function releaseWaveReadinessWatch(host) {
+    const watch = waveReadinessWatches.get(host);
+    if (!watch) return;
+    waveReadinessWatches.delete(host);
+    for (const dispose of watch.disposers.splice(0)) safe(dispose, null);
+  }
+
+  function announceWhenWaveUsable(host) {
+    if (waveReadinessWatches.has(host)) return;
+    const watch = { waves: new Set(), disposers: [] };
+    waveReadinessWatches.set(host, watch);
+    const check = () => {
+      if (waveReadinessWatches.get(host) !== watch) return;
+      const { wave } = resolveHostWave(host);
+      if (!host.isConnected || (wave && isUsableWaveCandidate(wave, host))) {
+        releaseWaveReadinessWatch(host);
+        window.dispatchEvent(new CustomEvent(CONTENT_EVENT));
+        return;
+      }
+      // A wave created after the watch began is found on the commit that publishes it.
+      for (const { value } of collectRegistryCandidates(host)) {
+        if (watch.waves.has(value) || typeof value?.on !== 'function') continue;
+        watch.waves.add(value);
+        for (const event of ['decode', 'ready']) {
+          const off = value.on(event, check);
+          watch.disposers.push(typeof off === 'function' ? off : () => value.un?.(event, check));
+        }
+      }
+    };
+    try {
+      watch.disposers.push(subscribeBabelEditorCommits(check));
+      check();
+    } catch {
+      releaseWaveReadinessWatch(host);
+    }
+  }
+
   function getMinimapData(hostMarker, payload) {
     const viewportOnly = Boolean(payload && payload.viewportOnly);
     let source = minimapSources.get(hostMarker);
@@ -1653,6 +1696,7 @@ export function initMagnifierBridge() {
     const host = resolved.host;
     const wave = resolved.wave;
     if (!(host instanceof HTMLElement) || !host.isConnected || !wave || !isUsableWaveCandidate(wave, host)) {
+      if (host instanceof HTMLElement && host.isConnected) announceWhenWaveUsable(host);
       return {
         ok: false,
         reason: 'missing-wave'
@@ -2831,6 +2875,7 @@ export function initMagnifierBridge() {
     }
     unbindWaveformScaleUnlock();
     disposeLaneQuery();
+    for (const host of Array.from(waveReadinessWatches.keys())) releaseWaveReadinessWatch(host);
     window.removeEventListener(MAGNIFIER_BRIDGE_EVENTS.request, handleRequest, { capture: true });
     window.removeEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
     window.removeEventListener('babel-helper-waveform-content-release', releaseMinimapSources);

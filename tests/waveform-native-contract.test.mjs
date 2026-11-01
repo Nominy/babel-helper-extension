@@ -163,3 +163,46 @@ test('vertical scale does not confirm a replacement source sharing the same task
   assert.equal(f.commits.size, 0);
   assert.equal(f.timers.size, 0);
 });
+
+test('a minimap lane read before its native wave loads is announced once that wave becomes usable', () => {
+  const host = new Element();
+  const listeners = new Map();
+  const wave = {
+    usable: false,
+    on(event, listener) { listeners.set(event, listener); return () => listeners.delete(event); }
+  };
+  let registered = [];
+  const commits = new Set();
+  const events = [];
+  const window = { dispatchEvent: event => events.push(event.type) };
+  const { getMinimapData, waveReadinessWatches } = new Function(
+    'window', 'CustomEvent', 'HTMLElement', 'CONTENT_EVENT', 'minimapSources', 'resolveWaveForHost', 'resolveHostWave',
+    'isUsableWaveCandidate', 'collectRegistryCandidates', 'subscribeBabelEditorCommits', 'safe',
+    `${section('  const waveReadinessWatches', '  function getMinimapData(')}
+     ${section('  function getMinimapData(', '  function ensureLens(')}
+     return { getMinimapData, waveReadinessWatches };`)(
+    window, class { constructor(type) { this.type = type; } }, Element, 'content-changed', new Map(),
+    () => ({ host, wave: registered.length ? wave : null }), () => ({ host, wave: registered.length ? wave : null }),
+    candidate => candidate.usable, () => registered.map(value => ({ value })),
+    callback => { commits.add(callback); return () => commits.delete(callback); },
+    (callback, fallback) => { try { return callback(); } catch { return fallback; } });
+  const commit = () => { for (const callback of [...commits]) callback(); };
+
+  assert.deepEqual(getMinimapData('marker', { peakBins: 64 }), { ok: false, reason: 'missing-wave' });
+  assert.deepEqual(getMinimapData('marker', { peakBins: 64 }), { ok: false, reason: 'missing-wave' });
+  assert.equal(commits.size, 1, 'repeated reads share one watch');
+  commit();
+  assert.deepEqual(events, [], 'a commit without a usable wave announces nothing');
+  registered = [wave];
+  commit();
+  assert.deepEqual([...listeners.keys()].sort(), ['decode', 'ready'], 'a wave published later is watched');
+  assert.deepEqual(events, []);
+  wave.usable = true;
+  listeners.get('ready')();
+  assert.deepEqual(events, ['content-changed']);
+  assert.equal(commits.size, 0);
+  assert.equal(listeners.size, 0);
+  assert.equal(waveReadinessWatches.size, 0);
+  commit();
+  assert.deepEqual(events, ['content-changed'], 'the announcement happens once');
+});
