@@ -31,7 +31,8 @@ const zipPath = resolve(
 const publishType = normalizePublishType(
   args.values.get('publish-type') ?? process.env.CWS_PUBLISH_TYPE ?? 'DEFAULT_PUBLISH'
 );
-const skipReview = parseBoolean(
+// A bare `--skip-review` flag means true; otherwise `--skip-review VALUE` or the environment decides.
+const skipReview = args.flags.has('skip-review') || parseBoolean(
   args.values.get('skip-review') ?? process.env.CWS_SKIP_REVIEW ?? 'false'
 );
 const cancelPendingSubmission = parseBoolean(process.env.CWS_CANCEL_PENDING ?? 'false');
@@ -59,67 +60,29 @@ console.log(`Preparing Chrome Web Store upload for ${extensionId} (${manifest.ve
 console.log(`ZIP: ${zipPath}`);
 
 const accessToken = await getAccessToken();
-const uploadUrl = createUploadUrl(publisherId, extensionId);
-const publishUrl = createPublishUrl(publisherId, extensionId);
-const statusUrl = createStatusUrl(publisherId, extensionId);
 
-assertVersionAboveStore(manifest.version, await fetchStoreVersions(statusUrl, accessToken));
+assertVersionAboveStore(manifest.version, await fetchStoreVersions());
 
 if (cancelPendingSubmission) {
-  const cancelResult = await requestJson(createCancelSubmissionUrl(publisherId, extensionId), {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`
-    }
-  });
-  ensureApiSuccess(cancelResult, 'submission cancellation');
+  ensureApiSuccess(await requestStore('cancelSubmission'), 'submission cancellation');
   console.log(`Cancelled pending Chrome Web Store submission for ${extensionId}.`);
 }
-const zipBuffer = await readFile(zipPath);
 
-const uploadResult = await requestJson(uploadUrl, {
-  method: 'POST',
-  headers: {
-    Authorization: `Bearer ${accessToken}`,
-    'Content-Type': 'application/zip'
-  },
-  body: zipBuffer
-});
+const uploadResult = await requestStore('upload', { 'Content-Type': 'application/zip' }, await readFile(zipPath));
 ensureApiSuccess(uploadResult, 'upload');
 
-const finalUploadResult = await waitForUploadIfNeeded(
-  uploadResult,
-  accessToken,
-  statusUrl,
-  pollIntervalMs,
-  pollTimeoutMs
-);
+const finalUploadResult = await waitForUploadIfNeeded(uploadResult, pollIntervalMs, pollTimeoutMs);
 ensureApiSuccess(finalUploadResult, 'upload status');
 
 console.log(`Upload response:\n${formatJson(finalUploadResult)}`);
 
-const publishBody = {};
-if (publishType !== 'DEFAULT_PUBLISH') {
-  publishBody.publishType = publishType;
-}
-if (skipReview) {
-  publishBody.skipReview = true;
-}
-
-const publishHeaders = {
-  Authorization: `Bearer ${accessToken}`
+const publishBody = {
+  ...(publishType !== 'DEFAULT_PUBLISH' ? { publishType } : {}),
+  ...(skipReview ? { skipReview: true } : {})
 };
-const publishOptions = {
-  method: 'POST',
-  headers: publishHeaders
-};
-
-if (Object.keys(publishBody).length > 0) {
-  publishHeaders['Content-Type'] = 'application/json';
-  publishOptions.body = JSON.stringify(publishBody);
-}
-
-const publishResult = await requestJson(publishUrl, publishOptions);
+const publishResult = Object.keys(publishBody).length > 0
+  ? await requestStore('publish', { 'Content-Type': 'application/json' }, JSON.stringify(publishBody))
+  : await requestStore('publish');
 ensureApiSuccess(publishResult, 'publish');
 
 console.log(`Publish response:\n${formatJson(publishResult)}`);
@@ -335,30 +298,32 @@ function hasTransientErrorCode(error) {
   return hasTransientErrorCode(error.cause);
 }
 
-async function waitForUploadIfNeeded(initialResult, accessToken, statusUrl, intervalMs, timeoutMs) {
-  const initialState = findDeepProperty(initialResult, 'uploadState');
-  if (initialState !== 'UPLOAD_IN_PROGRESS') {
+// The v2 UploadState enum names the pending state IN_PROGRESS; the media.upload
+// reference text calls it UPLOAD_IN_PROGRESS. Accept both spellings.
+function isUploadInProgress(state) {
+  return state === 'IN_PROGRESS' || state === 'UPLOAD_IN_PROGRESS';
+}
+
+async function waitForUploadIfNeeded(initialResult, intervalMs, timeoutMs) {
+  if (!isUploadInProgress(findDeepProperty(initialResult, 'uploadState'))) {
     return initialResult;
   }
 
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
     await sleep(intervalMs);
-    const statusResult = await requestJson(statusUrl, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${accessToken}`
-      }
-    });
+    const statusResult = await requestStore('fetchStatus');
     ensureApiSuccess(statusResult, 'fetch status');
 
-    const state = findDeepProperty(statusResult, 'uploadState');
-    if (state !== 'UPLOAD_IN_PROGRESS') {
-      return statusResult;
+    // fetchStatus reports the async upload as lastAsyncUploadState, never uploadState;
+    // surfacing it as uploadState routes a terminal failure through ensureApiSuccess.
+    const uploadState = statusResult.lastAsyncUploadState;
+    if (!isUploadInProgress(uploadState)) {
+      return { ...statusResult, uploadState };
     }
   }
 
-  throw new Error(`Upload stayed in UPLOAD_IN_PROGRESS for longer than ${timeoutMs}ms.`);
+  throw new Error(`Upload stayed in progress for longer than ${timeoutMs}ms.`);
 }
 
 function ensureApiSuccess(payload, stage) {
@@ -382,13 +347,8 @@ function ensureApiSuccess(payload, stage) {
  * Versions the store currently holds (items.fetchStatus): the published revision and the
  * revision submitted for review, if any.
  */
-async function fetchStoreVersions(url, token) {
-  const status = await requestJson(url, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`
-    }
-  });
+async function fetchStoreVersions() {
+  const status = await requestStore('fetchStatus');
   ensureApiSuccess(status, 'fetchStatus');
 
   const describeRevision = (revision) => {
@@ -409,28 +369,17 @@ async function fetchStoreVersions(url, token) {
   };
 }
 
-function createUploadUrl(publisherId, extensionId) {
-  return `https://chromewebstore.googleapis.com/upload/v2/publishers/${encodeURIComponent(
-    publisherId
-  )}/items/${encodeURIComponent(extensionId)}:upload`;
-}
-
-function createPublishUrl(publisherId, extensionId) {
-  return `https://chromewebstore.googleapis.com/v2/publishers/${encodeURIComponent(
-    publisherId
-  )}/items/${encodeURIComponent(extensionId)}:publish`;
-}
-
-function createCancelSubmissionUrl(publisherId, extensionId) {
-  return `https://chromewebstore.googleapis.com/v2/publishers/${encodeURIComponent(
-    publisherId
-  )}/items/${encodeURIComponent(extensionId)}:cancelSubmission`;
-}
-
-function createStatusUrl(publisherId, extensionId) {
-  return `https://chromewebstore.googleapis.com/v2/publishers/${encodeURIComponent(
-    publisherId
-  )}/items/${encodeURIComponent(extensionId)}:fetchStatus`;
+/** A Chrome Web Store v2 item action (`upload`, `publish`, `fetchStatus`, ...) authorized by the access token. */
+function requestStore(action, headers = {}, body) {
+  const base = action === 'upload'
+    ? 'https://chromewebstore.googleapis.com/upload'
+    : 'https://chromewebstore.googleapis.com';
+  const url = `${base}/v2/publishers/${encodeURIComponent(publisherId)}/items/${encodeURIComponent(extensionId)}:${action}`;
+  return requestJson(url, {
+    method: action === 'fetchStatus' ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, ...headers },
+    ...(body === undefined ? {} : { body })
+  });
 }
 
 function parseJson(text) {
