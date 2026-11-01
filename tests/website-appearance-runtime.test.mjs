@@ -44,9 +44,12 @@ async function importKernelHarness({ realController = false } = {}) {
       '../mod-platform/scope',
       `export function createScope() {
          const disposers = [];
+         let disposed = false;
          return {
+           get disposed() { return disposed; },
            defer(disposer) { disposers.push(disposer); },
            async dispose() {
+             disposed = true;
              for (const disposer of disposers.reverse()) await disposer();
            }
          };
@@ -1977,6 +1980,25 @@ for (const interruption of ['navigation', 'stop']) {
     }
   });
 }
+
+test('a kernel stopped during its initial settings read applies nothing and never follows storage changes', async () => {
+  const storage = installFakeStorage();
+  const pendingReads = [];
+  const read = chrome.storage.local.get;
+  chrome.storage.local.get = (key, callback) => pendingReads.push(() => read(key, callback));
+  try {
+    const { kernel, harness } = await startKernelHarness(storage);
+    const starting = kernel.start();
+    await kernel.stop('document-unloaded');
+    const applies = harness.controllerApplies.length;
+    pendingReads.shift()();
+    await starting.catch(() => {});
+    storage.emit({ websiteAppearance: { enabled: true, textSizePx: 23 } });
+    assert.equal(harness.controllerApplies.length, applies, 'a stopped kernel neither applies the late read nor a later change');
+  } finally {
+    releaseKernelHarness();
+  }
+});
 
 test('kernel enables enhancement without other extensions and appearance edits retain its saved preference', async () => {
   const storage = installFakeStorage({

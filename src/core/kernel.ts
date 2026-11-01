@@ -442,6 +442,8 @@ export function createHelperKernel() {
           gate.dispose();
         });
         const loadedSettings = await loadExtensionSettings();
+        // A stop during the read already disposed this kernel; nothing may be applied or bound now.
+        if (kernelScope.disposed) return;
         storedSettingsLoaded = loadedSettings.loaded;
         reconcileStoredSettings(loadedSettings.settings, 'settings-loaded');
         bindSettingsForwarding();
