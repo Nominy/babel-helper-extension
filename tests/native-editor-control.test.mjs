@@ -1499,3 +1499,50 @@ test('merge restoration never selects or focuses a row of the task that replaced
   assert.deepEqual(current, [row], 'only the action row of the original task is selected');
   assert.deepEqual(focused, []);
 });
+
+test('a native row merge whose command already ran is never repeated through the row menu', async t => {
+  class Row {
+    attributes = {};
+    querySelector() { return this.trigger || null; }
+    getAttribute(name) { return this.attributes[name] ?? null; }
+  }
+  const previous = { HTMLElement: globalThis.HTMLElement, window: globalThis.window, document: globalThis.document };
+  const row = new Row(), menuItem = Object.assign(new Row(), { label: 'Merge With Below' });
+  row.trigger = new Row();
+  let menuOpen = false;
+  globalThis.HTMLElement = Row;
+  globalThis.window = { setTimeout() {} };
+  globalThis.document = { querySelectorAll: () => [], body: { querySelectorAll: () => menuOpen ? [menuItem] : [] } };
+  t.after(() => Object.assign(globalThis, previous));
+  const clicks = [];
+  let nativeResult = null;
+  const helper = {
+    state: {},
+    config: { actionTriggerSelector: 'button[aria-haspopup="menu"]' },
+    getRowIdentity: () => ({ annotationId: 'turn', speakerKey: 'lane', startText: '00:01.00', endText: '00:02.00' }),
+    getTranscriptRows: () => [row],
+    setCurrentRow() {},
+    isVisible: () => true,
+    normalizeText: node => node.label || '',
+    waitFor: async predicate => predicate(),
+    dispatchClick(target) {
+      // Babel's row menu "Merge With Below" is a second native merge command.
+      clicks.push(target === menuItem ? 'menu-merge' : 'menu-trigger');
+      if (target === row.trigger) row.trigger.attributes['aria-expanded'] = String(menuOpen = !menuOpen);
+      else menuOpen = false;
+    },
+    mergeSegmentWithNativeAction: async () => nativeResult
+  };
+  api.registerRowActions(helper, { time: { getRowTimeRange: () => ({ startSeconds: 1, endSeconds: 2 }), getRowSpeakerKeySafe: () => 'lane' } });
+  // MAIN merged natively, then its commit verification failed or its answer never arrived.
+  for (const result of [{ ok: false, reason: 'verify-timeout', commandInvoked: true },
+    { ok: false, reason: 'history-conflict', commandInvoked: true }, { ok: false, reason: 'bridge-response-timeout' }]) {
+    nativeResult = result;
+    assert.equal(await helper.runRowAction('mergeNext', { row }), false, result.reason);
+    assert.deepEqual(clicks, [], `${result.reason}: the native merge must not run again from the row menu`);
+  }
+  // A native refusal before any command keeps the row-menu path.
+  nativeResult = { ok: false, reason: 'binding-not-found', commandInvoked: false };
+  assert.equal(await helper.runRowAction('mergeNext', { row }), true);
+  assert.deepEqual(clicks, ['menu-trigger', 'menu-merge']);
+});

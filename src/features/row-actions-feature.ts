@@ -249,8 +249,11 @@ export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
     const isCurrentSession = () => revision === helper.state.sessionLifecycleRevision;
 
     const nativeResult = settings.preferNative === false ? null : await runNativeRowAction(actionName, row, merge);
-    if (!nativeResult?.ok && !(await clickMenuAction(actionName, row))) {
-      return false;
+    if (!nativeResult?.ok) {
+      // The row menu is the same native command. Use it only when the bridge
+      // refused before invoking one; an invoked or unanswered command may have run.
+      if (nativeResult && nativeResult.commandInvoked !== false) return false;
+      if (!(await clickMenuAction(actionName, row))) return false;
     }
 
     if (merge) {
