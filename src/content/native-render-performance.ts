@@ -55,21 +55,22 @@ export function installNativeRenderPerformance({ windowRef = window, onStatus = 
         const source = Function.prototype.toString.call(original);
         if (!source.includes('data-turn-issues') || !source.includes('data-annotation-id') ||
             !source.includes('onDraftTag')) continue;
-        sources.set(Number(id), source);
+        const moduleId = Number(id);
+        sources.set(moduleId, source);
         replacement = function(module, exports, webpackRequire) {
           if (disposed) return original.call(this, module, exports, webpackRequire);
           if (typeof webpackRequire !== 'function') {
-            report(Number(id), { boundary: 'editor-imports', state: 'unsupported', reason: 'Native module loader is unavailable' });
+            report(moduleId, { boundary: 'editor-imports', state: 'unsupported', reason: 'Native module loader is unavailable' });
             return original.call(this, module, exports, webpackRequire);
           }
-          const adapter = adapterFactory(status => report(Number(id), status), webpackRequire);
+          const adapter = adapterFactory(status => report(moduleId, status), webpackRequire);
           adapters.add(adapter);
           const scopedRequire = new Proxy(webpackRequire, {
             apply(target, receiver, args) {
               return adapter.adaptImport(Reflect.apply(target, receiver, args), args[0]);
             }
           });
-          report(Number(id), { boundary: 'editor-imports', state: 'installed' });
+          report(moduleId, { boundary: 'editor-imports', state: 'installed' });
           return original.call(this, module, exports, scopedRequire);
         };
         Object.defineProperty(replacement, originalFactoryKey, { value: original });

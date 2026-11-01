@@ -90,9 +90,7 @@ function regionState(plugin) {
   regions.set(plugin, state);
   const mark = region => {
     state.dirty = true;
-    if (region) {
-      regionOwners.set(region, state);
-    }
+    if (region) regionOwners.set(region, state);
   };
   for (const region of plugin.regions) regionOwners.set(region, state);
   for (const name of ['region-created', 'region-update', 'region-updated']) state.disposers.push(plugin.on(name, mark));
@@ -172,12 +170,8 @@ export function scrollIntoView(renderer, progress, playing = false) {
       target = Math.max(0, Math.min(container.scrollWidth - width, target)) + position - left - width / 2;
     }
   }
-  setScroll(container, target);
-}
-export function setScroll(container, target) {
-  if (!container) return;
-  target = Math.max(0, Math.min(Math.max(0, container.scrollWidth - container.clientWidth), target));
-  if (container.scrollLeft !== target) container.scrollLeft = target;
+  target = Math.max(0, Math.min(Math.max(0, container.scrollWidth - width), target));
+  if (left !== target) container.scrollLeft = target;
 }
 
 const regionViews = new WeakMap();
@@ -191,12 +185,14 @@ export function virtualAppendRegion(plugin, region, container, element) {
       const wave = plugin.wavesurfer;
       if (!wave) return;
       const width = container.clientWidth, duration = wave.getDuration();
+      const pixels = seconds => Math.round(seconds / duration * width);
       if (state.dirty || width !== state.width || duration !== state.duration) {
         state.width = width; state.duration = duration; state.dirty = false;
-        state.index = new NativeIntervalIndex([...state.entries.values()], entry => Math.round(entry.region.start / duration * width), entry => Math.round(entry.region.start / duration * width) + (Math.round((entry.region.end - entry.region.start) / duration * width) || 1));
+        state.index = new NativeIntervalIndex([...state.entries.values()], entry => pixels(entry.region.start),
+          entry => pixels(entry.region.start) + (pixels(entry.region.end - entry.region.start) || 1));
       }
       const left = wave.getScroll(), right = left + wave.getWidth();
-      const next = new Set(state.index.query(left, right).filter(entry => Math.round(entry.region.start / duration * width) < right));
+      const next = new Set(state.index.query(left, right).filter(entry => pixels(entry.region.start) < right));
       for (const entry of state.visible) if (!next.has(entry) && entry.element.parentElement) entry.element.remove();
       for (const entry of next) if (!entry.element.parentElement) container.appendChild(entry.element);
       state.visible = next;
@@ -209,15 +205,8 @@ export function virtualAppendRegion(plugin, region, container, element) {
   const entry = { region, container, element, release: null };
   state.entries.set(region, entry);
   entry.release = region.once('remove', () => { state.entries.delete(region); state.visible.delete(entry); state.dirty = true; });
-  state.dirty = true;
   // Native defers insertion until saveRegion has finished wiring its listeners.
-  if (!state.queued) {
-    state.queued = true;
-    queueMicrotask(() => {
-      state.queued = false;
-      if (regionViews.get(plugin) === state) state.update();
-    });
-  }
+  invalidateRegionView(plugin);
 }
 
 export function releaseNativeRegionView(plugin) {

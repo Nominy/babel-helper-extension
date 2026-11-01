@@ -5,6 +5,8 @@ import { createNativeTranscriptWords, sameNativeWordMap } from './native-render-
 import { createNativeWaveAdapters } from './native-render-wave';
 import { createNativeErrorFocus } from './native-error-focus';
 
+const ownFunctions = (value, keys) => keys.every(key => Object.hasOwn(value, key) && typeof value[key] === 'function');
+const ROW_ARRAY_PROPS = ['issues', 'machineWords', 'lowConfidenceWords'];
 const objectLike = value => value !== null && (typeof value === 'object' || typeof value === 'function');
 const shallowEqual = (left, right) => {
   if (Object.is(left, right)) return true;
@@ -19,7 +21,7 @@ function sameRowArray(left, right, key) {
 function sameRowProps(left, right) {
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) &&
-    (Object.is(left[key], right[key]) || ['issues', 'machineWords', 'lowConfidenceWords'].includes(key) && sameRowArray(left[key], right[key], key)));
+    (Object.is(left[key], right[key]) || ROW_ARRAY_PROPS.includes(key) && sameRowArray(left[key], right[key], key)));
 }
 /** Copy of a module namespace with selected exports replaced. */
 export function facade(namespace, overrides) {
@@ -56,7 +58,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
 
   function bridgeFor(playhead) {
     let bridge = bridges.get(playhead);
-    if (bridge && bridge.nativeSubscribe === playhead.subscribe && bridge.nativeGetTime === playhead.getTime) return bridge;
+    if (bridge?.owned()) return bridge;
     bridge = { clock: new NativeRenderPlayhead(), records: new WeakMap(), rows: new Set(), count: 0, dispose: null,
       nativeSubscribe: playhead.subscribe, nativeGetTime: playhead.getTime, playhead };
     bridges.set(playhead, bridge);
@@ -90,8 +92,6 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
               bridge.dispose = null;
               liveBridges.delete(bridge);
               bridge.clock.index = null;
-              bridge.clock.active.clear();
-              bridge.clock.dirty = true;
             }
           };
         }
@@ -114,7 +114,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
       if (!released && supported && kind === 'turn') {
         const prior = state.current.rowProps;
         let stable = props;
-        for (const key of ['issues', 'machineWords', 'lowConfidenceWords']) {
+        for (const key of ROW_ARRAY_PROPS) {
           if (prior && prior[key] !== props[key] && sameRowArray(prior[key], props[key], key)) {
             if (stable === props) stable = { ...props };
             stable[key] = prior[key];
@@ -241,9 +241,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
 
   function adaptHistory(namespace, moduleId) {
     const keys = Object.keys(namespace);
-    const apis = keys.map(key => namespace[key]).filter(value => objectLike(value) &&
-      Object.hasOwn(value, 'isHistoryEditor') && Object.hasOwn(value, 'withNewBatch') &&
-      typeof value.isHistoryEditor === 'function' && typeof value.withNewBatch === 'function');
+    const apis = keys.map(key => namespace[key]).filter(value => objectLike(value) && ownFunctions(value, ['isHistoryEditor', 'withNewBatch']));
     if (apis.length !== 1) return namespace;
     const functions = keys.filter(key => typeof namespace[key] === 'function');
     const key = typeof namespace.withHistory === 'function' ? 'withHistory' : functions.length === 1 ? functions[0] : null;
@@ -267,13 +265,9 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
       if (!objectLike(namespace)) return namespace;
       if (imports.has(namespace)) return imports.get(namespace);
       if (released) return namespace;
-      let result = namespace;
-      if (Object.hasOwn(namespace, 'useMemo') && Object.hasOwn(namespace, 'useSyncExternalStore') &&
-        Object.hasOwn(namespace, 'memo') && Object.hasOwn(namespace, 'forwardRef') &&
-        typeof namespace.useMemo === 'function' && typeof namespace.useSyncExternalStore === 'function' &&
-        typeof namespace.memo === 'function' && typeof namespace.forwardRef === 'function') result = adaptReact(namespace);
-      else if (Object.hasOwn(namespace, 'jsx') && Object.hasOwn(namespace, 'jsxs') &&
-        typeof namespace.jsx === 'function' && typeof namespace.jsxs === 'function') result = adaptJsx(namespace);
+      let result;
+      if (ownFunctions(namespace, ['useMemo', 'useSyncExternalStore', 'memo', 'forwardRef'])) result = adaptReact(namespace);
+      else if (ownFunctions(namespace, ['jsx', 'jsxs'])) result = adaptJsx(namespace);
       else result = adaptHistory(namespace, moduleId);
       result = wave.adaptImport(result);
       imports.set(namespace, result);
