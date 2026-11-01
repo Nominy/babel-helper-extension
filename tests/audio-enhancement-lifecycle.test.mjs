@@ -257,6 +257,48 @@ test('options render enhancement immediately and persist changes and reset witho
   assert.ok(writes.length >= 4);
 });
 
+test('a completed earlier options save never reverts an edit whose save is still pending', async t => {
+  const roles = new Map();
+  const root = new Element();
+  const role = key => {
+    const existing = root.all().find(element => element.dataset.role === key);
+    if (existing) return existing;
+    if (!roles.has(key)) { const element = new Element(); roles.set(key, element); root.appendChild(element); }
+    return roles.get(key);
+  };
+  const document = {
+    createElement: tag => new Element(tag), createDocumentFragment: () => new Element('fragment'), addEventListener() {},
+    querySelector(selector) {
+      const input = /^input\[name="([^"]+)"\]$/.exec(selector);
+      if (input) return root.all().find(element => element.tagName === 'input' && element.name === input[1]) ?? null;
+      const match = /^\[data-role="([^"]+)"\]$/.exec(selector);
+      return match ? role(match[1]) : null;
+    }
+  };
+  let stored = { features: { audioEnhancement: false, minimap: true } };
+  const pendingWrites = [];
+  globals(t, { window: new Element('window'), document, HTMLElement: Element, HTMLInputElement: Element,
+    chrome: { runtime: {}, storage: { local: {
+      get(key, callback) { callback({ [key]: stored }); },
+      set(values, callback) { pendingWrites.push(() => { stored = Object.values(values)[0]; callback(); }); }
+    } } }
+  });
+  await load("import './src/options/options.ts'; globalThis.__optionsSaveRaceRun = true;", new Map([
+    ['@nominy/babel-extension-frontend', 'export const ensureUiStyles = () => {}; export const themeRoot = () => {}; export const applyComponent = () => {}; export const UI_STYLES = ""; export const confirmDialog = async () => false;']
+  ]));
+  await settle();
+  const minimap = document.querySelector('input[name="minimap"]');
+  const enhancement = document.querySelector('input[name="audioEnhancement"]');
+  minimap.checked = false; minimap.emit('change'); await settle();
+  enhancement.checked = true; enhancement.emit('change'); await settle();
+  pendingWrites.shift()(); await settle();
+  assert.equal(enhancement.checked, true, 'the first save’s result does not revert the queued edit');
+  minimap.checked = true; minimap.emit('change'); await settle();
+  while (pendingWrites.length) { pendingWrites.shift()(); await settle(); }
+  assert.equal(stored.features.audioEnhancement, true, 'a later save does not persist the reverted value');
+  assert.equal(stored.features.minimap, true);
+});
+
 test('automatic enhancement requires an explicit stored boolean opt-in', async () => {
   const { normalizeExtensionSettings } = await load("export { normalizeExtensionSettings } from './src/core/settings';");
   for (const value of [undefined, null, {}, { autoGenerate: 'true' }, { autoGenerate: 1 }, true]) {

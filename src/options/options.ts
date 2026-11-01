@@ -452,6 +452,7 @@ async function boot() {
   }
 
   let saveQueue = Promise.resolve();
+  let latestSave = 0;
   // Editor mode, automation and startup checks persist only when explicitly
   // overridden; otherwise the latest stored values win over this form.
   const save = (
@@ -481,6 +482,7 @@ async function boot() {
       },
       shortcuts: shortcutEditor.getSettings()
     };
+    const saveId = ++latestSave;
     const run = async () => {
       setStatus('Saving…');
       try {
@@ -497,8 +499,11 @@ async function boot() {
           websiteAppearance: retainedWebsiteAppearance
         });
         retainedWebsiteAppearance = persisted.websiteAppearance;
-        applySettingsToForm(persisted);
-        refreshGhostCursorShare(persisted.ghostCursor);
+        // A newer queued save holds edits made since this snapshot; only the last result reaches the form.
+        if (saveId === latestSave) {
+          applySettingsToForm(persisted);
+          refreshGhostCursorShare(persisted.ghostCursor);
+        }
         if (editorModeOverride !== undefined) {
           await confirmEditorModeRegistration(persisted.editorMode);
           setStatus('Saved. Layout applies after you reload the page.');
