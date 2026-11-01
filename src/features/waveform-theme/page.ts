@@ -298,7 +298,8 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
   // Fill and both border longhands share one bookkeeping shape. `echo` is what the browser
   // reported straight after our write: comparing against it rather than the requested string
   // keeps a serialised `rgba(…)` from looking like a page override on every pass, while a
-  // genuine repaint by the app still triggers a rewrite. A missing style reads back as ''.
+  // genuine repaint by the app still triggers a rewrite. `requested` is the colour that echo
+  // answers, so a palette change repaints too. A missing style reads back as ''.
   function createRegionEntry(region) {
     const style = getRegionStyle(region);
     return {
@@ -308,6 +309,7 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
         original: readStyleValue(style, property),
         priority: safe(() => style.getPropertyPriority(property), ''),
         echo: '',
+        requested: null,
         applied: false
       }]))
     };
@@ -329,7 +331,7 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
         continue;
       }
 
-      if (readStyleValue(style, property) === state.echo) {
+      if (state.applied && state.requested === color && readStyleValue(style, property) === state.echo) {
         continue;
       }
 
@@ -348,6 +350,7 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
 
       if (wrote) {
         state.echo = readStyleValue(style, property);
+        state.requested = color;
         state.applied = true;
       }
     }
@@ -365,7 +368,8 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
       writeStyleValue(style, property, state.original, state.priority);
     }
 
-    if (property === REGION_FILL_PROPERTY) {
+    // Only while the plugin cache still holds our colour: a newer native colour stays with its fill.
+    if (property === REGION_FILL_PROPERTY && safe(() => region.color, undefined) === state.requested) {
       safe(() => {
         if (entry.hasColor) {
           region.color = entry.color;

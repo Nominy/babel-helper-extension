@@ -1167,6 +1167,33 @@ test('region fill is recoloured at 25% alpha and the border without touching geo
   bridge.dispose();
 });
 
+test('changing a lane palette repaints its existing regions and a disable still restores the app colours', async () => {
+  const env = createEnvironment();
+  const stack = env.addLaneStack(['Speaker 1']);
+  const [lane] = stack.lanes;
+  const region = createRegion('r1', lane.track.processedRecordingId);
+  lane.regions.regions.push(region);
+  const bridge = await installBridge();
+
+  bridge.applyConfig(THEME);
+  assert.equal(region.element.style.getPropertyValue('background-color'), 'rgba(17, 68, 255, 0.25)');
+
+  const recoloured = [{ ...LANES[0], regionColor: '#ff0000', regionBorderColor: '#00ff00' }, LANES[1], LANES[2]];
+  bridge.applyConfig({ ...THEME, lanes: recoloured });
+
+  assert.equal(region.element.style.getPropertyValue('background-color'), 'rgba(255, 0, 0, 0.25)');
+  assert.equal(region.color, 'rgba(255, 0, 0, 0.25)');
+  assert.equal(region.element.style.getPropertyValue('border-left-color'), serializeColor('#00ff00'));
+  assert.equal(region.element.style.getPropertyValue('border-right-color'), serializeColor('#00ff00'));
+
+  bridge.applyConfig(DISABLED);
+  assert.equal(region.element.style.getPropertyValue('background-color'), APP_REGION_FILL);
+  assert.equal(region.color, APP_REGION_FILL);
+  assert.equal(region.element.style.getPropertyValue('border-left-color'), APP_REGION_BORDER);
+  assert.equal(region.element.style.getPropertyPriority('border-left-color'), 'important');
+  bridge.dispose();
+});
+
 test('regions created later are recoloured through the plugin event and re-asserted after the app repaints', async () => {
   const env = createEnvironment();
   const stack = env.addLaneStack(['Speaker 1']);
@@ -1230,6 +1257,24 @@ test('a region the page recoloured after us is left alone on restore', async () 
     'the page owns this value now'
   );
   assert.equal(region.element.style.getPropertyValue('border-right-color'), APP_REGION_BORDER);
+  bridge.dispose();
+});
+
+test('a fill the page re-set through the region after us keeps its plugin colour on restore', async () => {
+  const env = createEnvironment();
+  const stack = env.addLaneStack(['Speaker 1']);
+  const [lane] = stack.lanes;
+  const region = createRegion('r1', lane.track.processedRecordingId);
+  lane.regions.regions.push(region);
+  const bridge = await installBridge();
+
+  bridge.applyConfig(THEME);
+  // The app recolours this region through its own setter before the debounced rescan.
+  region.setOptions({ color: '#123456' });
+  bridge.applyConfig(DISABLED);
+
+  assert.equal(region.element.style.getPropertyValue('background-color'), 'rgb(18, 52, 86)', 'the page owns this fill now');
+  assert.equal(region.color, '#123456', 'the plugin cache it re-renders from must agree with that fill');
   bridge.dispose();
 });
 
