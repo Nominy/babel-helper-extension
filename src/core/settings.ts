@@ -95,12 +95,42 @@ const DEFAULT_STARTUP_CHECK_SETTINGS: StartupCheckSettings = {
   waitForDenoising: true
 };
 
+type UnknownRecord = Record<string, unknown>;
+
+function asRecord(source: unknown): UnknownRecord {
+  return source && typeof source === 'object' ? (source as UnknownRecord) : {};
+}
+
+function readBoolean(source: unknown, fallback: boolean): boolean {
+  return typeof source === 'boolean' ? source : fallback;
+}
+
+function readChoice<T extends string>(source: unknown, choices: Record<T, true>, fallback: T): T {
+  return typeof source === 'string' && Object.prototype.hasOwnProperty.call(choices, source)
+    ? (source as T)
+    : fallback;
+}
+
+/** Clamps a finite number into range and rounds it to `step`; anything else yields `fallback`. */
+function readSteppedNumber(
+  source: unknown,
+  fallback: number,
+  minimum: number,
+  maximum: number,
+  step = 1
+): number {
+  if (typeof source !== 'number' || !Number.isFinite(source)) {
+    return fallback;
+  }
+
+  return Math.round(Math.min(maximum, Math.max(minimum, source)) / step) * step;
+}
+
 function normalizeStartupCheckSettings(source: unknown): StartupCheckSettings {
-  const incoming =
-    source && typeof source === 'object' ? (source as Record<string, unknown>) : {};
+  const incoming = asRecord(source);
   const normalized = { ...DEFAULT_STARTUP_CHECK_SETTINGS };
   for (const key of Object.keys(normalized) as (keyof StartupCheckSettings)[]) {
-    if (typeof incoming[key] === 'boolean') normalized[key] = incoming[key] as boolean;
+    normalized[key] = readBoolean(incoming[key], normalized[key]);
   }
   return normalized;
 }
@@ -303,26 +333,9 @@ export const CUSTOM_LINTER_RULE_SETTINGS: CustomLinterRuleSetting[] = [
 
 const CUSTOM_LINTER_RULE_IDS = new Set(CUSTOM_LINTER_RULE_SETTINGS.map((rule) => rule.id));
 
-function buildFeatureSettings(): FeatureSettings {
-  const features = {} as FeatureSettings;
-  for (const registration of FEATURE_REGISTRATIONS) {
-    features[registration.setting.key] = registration.setting.defaultEnabled;
-  }
-  return features;
-}
-
-function buildFeatureMeta(): Record<FeatureSettingKey, FeatureSettingMeta> {
-  const meta = {} as Record<FeatureSettingKey, FeatureSettingMeta>;
-  for (const registration of FEATURE_REGISTRATIONS) {
-    meta[registration.setting.key] = {
-      label: registration.setting.label,
-      description: registration.setting.description
-    };
-  }
-  return meta;
-}
-
-export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = buildFeatureSettings();
+export const DEFAULT_FEATURE_SETTINGS = Object.fromEntries(
+  FEATURE_REGISTRATIONS.map(({ setting }) => [setting.key, setting.defaultEnabled])
+) as FeatureSettings;
 
 export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
   editorMode: 'native',
@@ -342,25 +355,26 @@ export const FEATURE_KEYS: FeatureSettingKey[] = FEATURE_REGISTRATIONS.map(
   (registration) => registration.setting.key
 );
 
-export const FEATURE_META: Record<FeatureSettingKey, FeatureSettingMeta> = buildFeatureMeta();
+export const FEATURE_META = Object.fromEntries(
+  FEATURE_REGISTRATIONS.map(({ setting }) => [
+    setting.key,
+    { label: setting.label, description: setting.description }
+  ])
+) as Record<FeatureSettingKey, FeatureSettingMeta>;
 
+/** Known rule ids in first-seen order; anything else is dropped. */
 function normalizeDisabledCustomLinterRuleIds(source: unknown): string[] {
   if (!Array.isArray(source)) {
     return [];
   }
 
-  const disabledRuleIds: string[] = [];
-  const seen = new Set<string>();
-  for (const value of source) {
-    if (typeof value !== 'string' || !CUSTOM_LINTER_RULE_IDS.has(value) || seen.has(value)) {
-      continue;
-    }
-
-    seen.add(value);
-    disabledRuleIds.push(value);
-  }
-
-  return disabledRuleIds;
+  return [
+    ...new Set(
+      source.filter(
+        (value): value is string => typeof value === 'string' && CUSTOM_LINTER_RULE_IDS.has(value)
+      )
+    )
+  ];
 }
 
 const SAFE_HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -375,29 +389,14 @@ function normalizeHexColor(source: unknown, fallback: string): string {
 }
 
 export function normalizeGhostCursorSettings(source: unknown): GhostCursorSettings {
-  const incoming =
-    source && typeof source === 'object' && source !== null ? (source as Record<string, unknown>) : {};
-  const thickness =
-    typeof incoming.thickness === 'number' && Number.isFinite(incoming.thickness)
-      ? Math.round(Math.min(8, Math.max(1, incoming.thickness)))
-      : DEFAULT_GHOST_CURSOR_SETTINGS.thickness;
-
+  const incoming = asRecord(source);
+  const defaults = DEFAULT_GHOST_CURSOR_SETTINGS;
   return {
-    color: normalizeHexColor(incoming.color, DEFAULT_GHOST_CURSOR_SETTINGS.color),
-    gradientColor: normalizeHexColor(
-      incoming.gradientColor,
-      DEFAULT_GHOST_CURSOR_SETTINGS.gradientColor
-    ),
-    gradientEnabled:
-      typeof incoming.gradientEnabled === 'boolean'
-        ? incoming.gradientEnabled
-        : DEFAULT_GHOST_CURSOR_SETTINGS.gradientEnabled,
-    thickness,
-    motion:
-      typeof incoming.motion === 'string' &&
-      Object.prototype.hasOwnProperty.call(GHOST_CURSOR_MOTIONS, incoming.motion)
-        ? (incoming.motion as GhostCursorMotion)
-        : DEFAULT_GHOST_CURSOR_SETTINGS.motion
+    color: normalizeHexColor(incoming.color, defaults.color),
+    gradientColor: normalizeHexColor(incoming.gradientColor, defaults.gradientColor),
+    gradientEnabled: readBoolean(incoming.gradientEnabled, defaults.gradientEnabled),
+    thickness: readSteppedNumber(incoming.thickness, defaults.thickness, 1, 8),
+    motion: readChoice(incoming.motion, GHOST_CURSOR_MOTIONS, defaults.motion)
   };
 }
 
@@ -454,31 +453,11 @@ const BLOCKED_CSS_URL_FUNCTIONS = new Map([
   ['-webkit-image-set', 'image-set']
 ]);
 
-function normalizeSteppedNumber(
-  source: unknown,
-  fallback: number,
-  minimum: number,
-  maximum: number,
-  step: number
-): number {
-  if (typeof source !== 'number' || !Number.isFinite(source)) {
-    return fallback;
-  }
-
-  return Math.round(Math.min(maximum, Math.max(minimum, source)) / step) * step;
-}
-
 function normalizeWebsiteTextSizePx(source: unknown, fallback: number): number {
-  if (typeof source !== 'number' || !Number.isFinite(source)) {
-    return fallback;
-  }
-
-  return Math.round(
-    Math.min(WEBSITE_TEXT_SIZE_MAX_PX, Math.max(WEBSITE_TEXT_SIZE_MIN_PX, source))
-  );
+  return readSteppedNumber(source, fallback, WEBSITE_TEXT_SIZE_MIN_PX, WEBSITE_TEXT_SIZE_MAX_PX);
 }
 
-function normalizeWebsiteTextSize(incoming: Record<string, unknown>): number {
+function normalizeWebsiteTextSize(incoming: UnknownRecord): number {
   const fallback = DEFAULT_WEBSITE_APPEARANCE_SETTINGS.textSizePx;
 
   if (Object.prototype.hasOwnProperty.call(incoming, 'textSizePx')) {
@@ -493,14 +472,10 @@ function normalizeWebsiteTextSize(incoming: Record<string, unknown>): number {
   return fallback;
 }
 
-function isLegacyWebsiteAppearanceRecord(incoming: Record<string, unknown>): boolean {
-  for (const key of WEBSITE_APPEARANCE_LEGACY_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(incoming, key)) {
-      return true;
-    }
-  }
-
-  return false;
+function isLegacyWebsiteAppearanceRecord(incoming: UnknownRecord): boolean {
+  return WEBSITE_APPEARANCE_LEGACY_KEYS.some((key) =>
+    Object.prototype.hasOwnProperty.call(incoming, key)
+  );
 }
 
 type WebsiteAppearancePaletteKey =
@@ -552,7 +527,7 @@ const WEBSITE_APPEARANCE_LEGACY_PALETTE_SOURCES: Partial<
 };
 
 function readWebsiteAppearancePalette(
-  incoming: Record<string, unknown>,
+  incoming: UnknownRecord,
   legacy: boolean
 ): Pick<WebsiteAppearanceSettings, WebsiteAppearancePaletteKey> {
   const defaults = DEFAULT_WEBSITE_APPEARANCE_SETTINGS;
@@ -575,16 +550,10 @@ function readWebsiteAppearancePalette(
   return palette;
 }
 
-function normalizeWebsiteAppearanceSpeakerColors(
-  source: unknown,
-  legacy: boolean
-): WebsiteAppearanceSpeakerColors {
-  const defaults = DEFAULT_WEBSITE_APPEARANCE_SETTINGS.speakerColors;
-  // Retired lane tuples carried seven dials each and have no one-to-one mapping.
-  const incoming = !legacy && Array.isArray(source) ? source : [];
-  return defaults.map((fallback, index) =>
-    normalizeHexColor(incoming[index], fallback)
-  ) as WebsiteAppearanceSpeakerColors;
+/** Reads each slot of a fixed-length color tuple, falling back slot by slot. */
+function readColorTuple<T extends string[]>(source: unknown, defaults: T): T {
+  const incoming = Array.isArray(source) ? source : [];
+  return defaults.map((fallback, index) => normalizeHexColor(incoming[index], fallback)) as T;
 }
 
 /** Deep copy so callers can never share the mutable gradient or speaker containers. */
@@ -599,17 +568,12 @@ export function cloneWebsiteAppearanceSettings(
 }
 
 export function normalizeWebsiteAppearanceSettings(source: unknown): WebsiteAppearanceSettings {
-  const incoming =
-    source && typeof source === 'object' && source !== null ? (source as Record<string, unknown>) : {};
+  const incoming = asRecord(source);
   const defaults = DEFAULT_WEBSITE_APPEARANCE_SETTINGS;
   const legacy = isLegacyWebsiteAppearanceRecord(incoming);
-  const incomingColors = Array.isArray(incoming.gradientColors) ? incoming.gradientColors : [];
-  const gradientColors = defaults.gradientColors.map((fallback, index) =>
-    normalizeHexColor(incomingColors[index], fallback)
-  ) as [string, string, string];
 
   return {
-    enabled: typeof incoming.enabled === 'boolean' ? incoming.enabled : defaults.enabled,
+    enabled: readBoolean(incoming.enabled, defaults.enabled),
     // A legacy record only survives as text theming: every color group stays off.
     textEnabled: legacy ? true : incoming.textEnabled === true,
     textSizePx: normalizeWebsiteTextSize(incoming),
@@ -619,15 +583,12 @@ export function normalizeWebsiteAppearanceSettings(source: unknown): WebsiteAppe
     ),
     themeEnabled: legacy ? false : incoming.themeEnabled === true,
     ...readWebsiteAppearancePalette(incoming, legacy),
-    speakerColors: normalizeWebsiteAppearanceSpeakerColors(incoming.speakerColors, legacy),
+    // Retired lane tuples carried seven dials each and have no one-to-one mapping.
+    speakerColors: readColorTuple(legacy ? null : incoming.speakerColors, defaults.speakerColors),
     gradientEnabled: legacy ? false : incoming.gradientEnabled === true,
-    gradientColors,
-    gradientAngle: normalizeSteppedNumber(incoming.gradientAngle, defaults.gradientAngle, 0, 360, 15),
-    gradientSpeed:
-      typeof incoming.gradientSpeed === 'string' &&
-      Object.prototype.hasOwnProperty.call(WEBSITE_GRADIENT_SPEEDS, incoming.gradientSpeed)
-        ? (incoming.gradientSpeed as WebsiteGradientSpeed)
-        : defaults.gradientSpeed,
+    gradientColors: readColorTuple(incoming.gradientColors, defaults.gradientColors),
+    gradientAngle: readSteppedNumber(incoming.gradientAngle, defaults.gradientAngle, 0, 360, 15),
+    gradientSpeed: readChoice(incoming.gradientSpeed, WEBSITE_GRADIENT_SPEEDS, defaults.gradientSpeed),
     customCssEnabled: legacy ? false : incoming.customCssEnabled === true,
     customCss:
       typeof incoming.customCss === 'string'
@@ -875,6 +836,20 @@ function decodeBase64Url(value: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+/** Reads a `prefix` + base64url JSON object share string; anything else is null. */
+function decodeShare(prefix: string, value: unknown): UnknownRecord | null {
+  if (typeof value !== 'string' || !value.startsWith(prefix)) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(decodeBase64Url(value.slice(prefix.length)));
+    return payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
 export function encodeGhostCursorSettingsShare(settings: GhostCursorSettings): string {
   const normalized = normalizeGhostCursorSettings(settings);
   return (
@@ -892,26 +867,17 @@ export function encodeGhostCursorSettingsShare(settings: GhostCursorSettings): s
 }
 
 export function decodeGhostCursorSettingsShare(value: unknown): GhostCursorSettings | null {
-  if (typeof value !== 'string' || !value.startsWith(GHOST_CURSOR_SHARE_PREFIX)) {
-    return null;
-  }
-
-  try {
-    const payload = JSON.parse(decodeBase64Url(value.slice(GHOST_CURSOR_SHARE_PREFIX.length)));
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      return null;
-    }
-    const source = payload as Record<string, unknown>;
-    return normalizeGhostCursorSettings({
+  const source = decodeShare(GHOST_CURSOR_SHARE_PREFIX, value);
+  return (
+    source &&
+    normalizeGhostCursorSettings({
       color: source.c,
       gradientColor: source.g,
       gradientEnabled: source.e,
       thickness: source.w,
       motion: source.m
-    });
-  } catch {
-    return null;
-  }
+    })
+  );
 }
 
 export const WEBSITE_APPEARANCE_SHARE_PREFIX = 'wa1.';
@@ -924,22 +890,8 @@ export function encodeWebsiteAppearanceShare(settings: WebsiteAppearanceSettings
 }
 
 export function decodeWebsiteAppearanceShare(value: unknown): WebsiteAppearanceSettings | null {
-  if (typeof value !== 'string' || !value.startsWith(WEBSITE_APPEARANCE_SHARE_PREFIX)) {
-    return null;
-  }
-
-  try {
-    const payload = JSON.parse(
-      decodeBase64Url(value.slice(WEBSITE_APPEARANCE_SHARE_PREFIX.length))
-    );
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      return null;
-    }
-
-    return normalizeWebsiteAppearanceSettings(payload);
-  } catch {
-    return null;
-  }
+  const source = decodeShare(WEBSITE_APPEARANCE_SHARE_PREFIX, value);
+  return source && normalizeWebsiteAppearanceSettings(source);
 }
 
 type ExtensionStorageArea = {
@@ -958,71 +910,43 @@ const STORAGE_UNAVAILABLE_MESSAGE = 'Extension storage is unavailable.';
 const LOAD_FAILURE_MESSAGE = 'Could not load settings.';
 const SAVE_FAILURE_MESSAGE = 'Could not save settings.';
 
-function getExtensionStorage(): ExtensionStorageArea | null {
-  const chromeApi = (globalThis as ChromeGlobalScope).chrome;
-  return chromeApi?.storage?.local ?? null;
+function chromeApi(): ChromeGlobalScope['chrome'] {
+  return (globalThis as ChromeGlobalScope).chrome;
 }
 
 export function normalizeExtensionSettings(source: unknown): ExtensionSettings {
-  const incoming =
-    source && typeof source === 'object' && source !== null ? (source as Record<string, unknown>) : {};
-  const rawFeatures =
-    incoming.features && typeof incoming.features === 'object'
-      ? (incoming.features as Record<string, unknown>)
-      : {};
-  const rawGhostCursor =
-    incoming.ghostCursor && typeof incoming.ghostCursor === 'object'
-      ? incoming.ghostCursor
-      : {};
-  const rawZipEnhancer =
-    incoming.zipEnhancer && typeof incoming.zipEnhancer === 'object'
-      ? incoming.zipEnhancer as Record<string, unknown>
-      : {};
-  const rawWebsiteAppearance =
-    incoming.websiteAppearance && typeof incoming.websiteAppearance === 'object'
-      ? incoming.websiteAppearance
-      : {};
-  const features = {} as FeatureSettings;
-  for (const key of FEATURE_KEYS) {
-    const value = rawFeatures[key];
-    features[key] = typeof value === 'boolean' ? value : DEFAULT_FEATURE_SETTINGS[key];
-  }
+  const incoming = asRecord(source);
+  const rawFeatures = asRecord(incoming.features);
+  const features = Object.fromEntries(
+    FEATURE_KEYS.map((key) => [key, readBoolean(rawFeatures[key], DEFAULT_FEATURE_SETTINGS[key])])
+  ) as FeatureSettings;
 
-  const incomingCustomLinterDefaultsVersion =
-    typeof incoming.customLinterDefaultsVersion === 'number' &&
-    Number.isInteger(incoming.customLinterDefaultsVersion)
-      ? incoming.customLinterDefaultsVersion
-      : 0;
   const disabledCustomLinterRuleIds = normalizeDisabledCustomLinterRuleIds(
     incoming.disabledCustomLinterRuleIds
   );
-  if (incomingCustomLinterDefaultsVersion < CUSTOM_LINTER_DEFAULTS_VERSION) {
-    const disabledRuleIds = new Set(disabledCustomLinterRuleIds);
-    for (const ruleId of DEFAULT_DISABLED_CUSTOM_LINTER_RULE_IDS) {
-      if (disabledRuleIds.has(ruleId)) {
-        continue;
-      }
-
-      disabledRuleIds.add(ruleId);
-      disabledCustomLinterRuleIds.push(ruleId);
-    }
-  }
+  const incomingDefaultsVersion = incoming.customLinterDefaultsVersion;
+  const migrateLinterDefaults = !(
+    Number.isInteger(incomingDefaultsVersion) &&
+    (incomingDefaultsVersion as number) >= CUSTOM_LINTER_DEFAULTS_VERSION
+  );
 
   return {
     editorMode: normalizeEditorMode(incoming.editorMode),
     features,
     shortcuts: normalizeShortcutSettings(incoming.shortcuts),
-    highlightedWordsEnabled:
-      typeof incoming.highlightedWordsEnabled === 'boolean'
-        ? incoming.highlightedWordsEnabled
-        : DEFAULT_EXTENSION_SETTINGS.highlightedWordsEnabled,
+    highlightedWordsEnabled: readBoolean(
+      incoming.highlightedWordsEnabled,
+      DEFAULT_EXTENSION_SETTINGS.highlightedWordsEnabled
+    ),
     highlightedWords: normalizeHighlightedWords(incoming.highlightedWords),
     customLinterDefaultsVersion: CUSTOM_LINTER_DEFAULTS_VERSION,
-    disabledCustomLinterRuleIds,
-    ghostCursor: normalizeGhostCursorSettings(rawGhostCursor),
-    zipEnhancer: { autoGenerate: rawZipEnhancer.autoGenerate === true },
+    disabledCustomLinterRuleIds: migrateLinterDefaults
+      ? [...new Set([...disabledCustomLinterRuleIds, ...DEFAULT_DISABLED_CUSTOM_LINTER_RULE_IDS])]
+      : disabledCustomLinterRuleIds,
+    ghostCursor: normalizeGhostCursorSettings(incoming.ghostCursor),
+    zipEnhancer: { autoGenerate: asRecord(incoming.zipEnhancer).autoGenerate === true },
     startupCheck: normalizeStartupCheckSettings(incoming.startupCheck),
-    websiteAppearance: normalizeWebsiteAppearanceSettings(rawWebsiteAppearance)
+    websiteAppearance: normalizeWebsiteAppearanceSettings(incoming.websiteAppearance)
   };
 }
 
@@ -1033,64 +957,51 @@ export interface LoadSettingsResult {
 }
 
 export async function loadExtensionSettings(): Promise<LoadSettingsResult> {
-  const storage = getExtensionStorage();
+  const failed = (error: string): LoadSettingsResult => ({
+    loaded: false,
+    settings: normalizeExtensionSettings(DEFAULT_EXTENSION_SETTINGS),
+    error
+  });
+  const storage = chromeApi()?.storage?.local;
   const read = storage?.get;
   if (!storage || typeof read !== 'function') {
-    return {
-      loaded: false,
-      settings: normalizeExtensionSettings(DEFAULT_EXTENSION_SETTINGS),
-      error: STORAGE_UNAVAILABLE_MESSAGE
-    };
+    return failed(STORAGE_UNAVAILABLE_MESSAGE);
   }
 
-  return new Promise<LoadSettingsResult>((resolve) => {
-    try {
-      read.call(storage, SETTINGS_STORAGE_KEY, (items) => {
-        const chromeApi = (globalThis as ChromeGlobalScope).chrome;
-        const lastError = chromeApi?.runtime?.lastError;
-        if (lastError) {
-          resolve({
-            loaded: false,
-            settings: normalizeExtensionSettings(DEFAULT_EXTENSION_SETTINGS),
-            error: lastError.message || LOAD_FAILURE_MESSAGE
-          });
-          return;
-        }
-
-        resolve({
-          loaded: true,
-          settings: normalizeExtensionSettings(items?.[SETTINGS_STORAGE_KEY])
-        });
-      });
-    } catch (error) {
-      resolve({
-        loaded: false,
-        settings: normalizeExtensionSettings(DEFAULT_EXTENSION_SETTINGS),
-        error: (error instanceof Error && error.message) || LOAD_FAILURE_MESSAGE
-      });
-    }
-  });
+  const { promise, resolve } = Promise.withResolvers<LoadSettingsResult>();
+  try {
+    read.call(storage, SETTINGS_STORAGE_KEY, (items) => {
+      const lastError = chromeApi()?.runtime?.lastError;
+      resolve(
+        lastError
+          ? failed(lastError.message || LOAD_FAILURE_MESSAGE)
+          : { loaded: true, settings: normalizeExtensionSettings(items?.[SETTINGS_STORAGE_KEY]) }
+      );
+    });
+  } catch (error) {
+    resolve(failed((error instanceof Error && error.message) || LOAD_FAILURE_MESSAGE));
+  }
+  return promise;
 }
 
 export async function saveExtensionSettings(settings: ExtensionSettings): Promise<ExtensionSettings> {
   const normalized = normalizeExtensionSettings(settings);
-  const storage = getExtensionStorage();
+  const storage = chromeApi()?.storage?.local;
   const write = storage?.set;
   if (!storage || typeof write !== 'function') {
     return normalized;
   }
 
-  const failureDetail = await new Promise<string | null>((resolve) => {
-    try {
-      write.call(storage, { [SETTINGS_STORAGE_KEY]: normalized }, () => {
-        const chromeApi = (globalThis as ChromeGlobalScope).chrome;
-        const lastError = chromeApi?.runtime?.lastError;
-        resolve(lastError ? lastError.message ?? '' : null);
-      });
-    } catch (error) {
-      resolve(error instanceof Error ? error.message : '');
-    }
-  });
+  const written = Promise.withResolvers<string | null>();
+  try {
+    write.call(storage, { [SETTINGS_STORAGE_KEY]: normalized }, () => {
+      const lastError = chromeApi()?.runtime?.lastError;
+      written.resolve(lastError ? lastError.message ?? '' : null);
+    });
+  } catch (error) {
+    written.resolve(error instanceof Error ? error.message : '');
+  }
+  const failureDetail = await written.promise;
   if (failureDetail === null) {
     return normalized;
   }
