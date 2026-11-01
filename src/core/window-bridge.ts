@@ -18,6 +18,12 @@ export const PLAYBACK_BRIDGE_EVENTS: WindowBridgeEvents = {
 };
 /** MAIN → isolated playback samples for one `subscribe` request's subscription. */
 export const PLAYBACK_SAMPLE_EVENT = 'babel-helper-playback-sample';
+/**
+ * MAIN-world bracket around a Helper speed command: `{ phase: 'start' | 'end', reviewActionId }`.
+ * Native pitch-preserving rate changes pause, re-seek to the same position and resume the
+ * transport; a selection loop treats those events inside the bracket as the rate change.
+ */
+export const NATIVE_RATE_CHANGE_EVENT = 'babel-helper-native-rate-change';
 export const TIMESTAMP_BRIDGE_EVENTS: WindowBridgeEvents = {
   request: 'babel-helper-timestamp-request',
   response: 'babel-helper-timestamp-response'

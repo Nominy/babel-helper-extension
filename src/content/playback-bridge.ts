@@ -3,7 +3,7 @@ import { readBabelPlaybackBindings, subscribeBabelEditorCommits } from '@nominy/
 import { setSpeakerWorkflow } from '../features/speaker-workflow';
 import { installNativeSpeedFix } from '../features/playback-speed-hotkeys';
 import { readNativePlaybackState, samePlaybackBindings, subscribeNativePlayback } from './native-playback-events';
-import { BRIDGE_TEARDOWN_EVENT, PLAYBACK_BRIDGE_EVENTS, PLAYBACK_SAMPLE_EVENT, respondWindowBridge } from '../core/window-bridge';
+import { BRIDGE_TEARDOWN_EVENT, NATIVE_RATE_CHANGE_EVENT, PLAYBACK_BRIDGE_EVENTS, PLAYBACK_SAMPLE_EVENT, respondWindowBridge } from '../core/window-bridge';
 
 export function initPlaybackBridge() {
   if (window.__babelHelperPlaybackBridge) {
@@ -129,6 +129,11 @@ export function initPlaybackBridge() {
           if (sample.fatal) finish(sample);
           else inspect(finish);
         }, speedFix.patchNativeSpeed, { includeHidden: true }));
+        const announce = phase => window.dispatchEvent(new CustomEvent(NATIVE_RATE_CHANGE_EVENT, {
+          detail: { phase, reviewActionId: bindings.reviewActionId }
+        }));
+        announce('start');
+        own(() => announce('end'));
         bindings.setSpeed(String(targetSpeed));
         inspect(finish);
       });

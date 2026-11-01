@@ -2,7 +2,7 @@
 import { errorMessage } from '../core/error-message';
 import { AUDIO_ENHANCEMENT_STATE_EVENT, readAudioEnhancementState, readBabelAnnotationBindings, readBabelPlaybackBindings, readBabelTrackBindings, readBabelTranscriptBindings, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import { MAGNIFIER_BRIDGE_READY_EVENT, installWaveformQueryResponder } from './waveform-query';
-import { BRIDGE_TEARDOWN_EVENT, MAGNIFIER_BRIDGE_EVENTS, respondWindowBridge } from '../core/window-bridge';
+import { BRIDGE_TEARDOWN_EVENT, MAGNIFIER_BRIDGE_EVENTS, NATIVE_RATE_CHANGE_EVENT, respondWindowBridge } from '../core/window-bridge';
 import {
   WAVEFORM_SCALE_DEFAULT_MIN, WAVEFORM_SCALE_SELECTOR, buildLensOptions, collectRegistryCandidates, findExactWaveCandidate,
   getCandidateContainer, getDecodedAudioChannelsForTrim, getDecodedAudioForPeaks, getDuration,
@@ -2579,7 +2579,10 @@ export function initMagnifierBridge() {
     const loop = {
       hostMarker, host: resolved.host, wave: resolved.wave, waves: resolved.waves,
       startSeconds, endSeconds, subscriptions: [], expectedSeeks: new Map(),
-      restarting: false, internalTransport: false
+      restarting: false, internalTransport: false,
+      // Open Helper speed commands: their native pitch-preserving rate change
+      // pauses, re-seeks to the same position and resumes the transport.
+      rateChanges: 0
     };
     const active = () => loops.get(hostMarker) === loop;
     const cancel = (reason, message = '') => {
@@ -2669,7 +2672,7 @@ export function initMagnifierBridge() {
           loop.subscriptions[loop.subscriptions.length - 1] = off;
         };
         on('timeupdate', (time) => {
-          if (!active() || loop.internalTransport || loop.restarting || media.seeking) return;
+          if (!active() || loop.internalTransport || loop.restarting || loop.rateChanges || media.seeking) return;
           if (!loop.host.isConnected) { cancel('membership-changed'); return; }
           if (!Number.isFinite(time)) { fail(new Error('Native loop time unavailable')); return; }
           if (time >= endSeconds) wrap();
@@ -2679,7 +2682,7 @@ export function initMagnifierBridge() {
           // Native reactive state emits stale and duplicate seeking values
           // while play(start) sets currentTime. Own the operation, not a
           // single event or an arbitrary wall-clock grace period.
-          if (!active() || loop.internalTransport) return;
+          if (!active() || loop.internalTransport || loop.rateChanges) return;
           const expected = loop.expectedSeeks.get(wave);
           if (expected !== undefined && media.seeking &&
               Math.abs(wave.getCurrentTime() - expected) < 0.001) return;
@@ -2687,7 +2690,7 @@ export function initMagnifierBridge() {
         });
         on('interaction', () => cancel('user-seek'));
         on('pause', () => {
-          if (!active() || loop.internalTransport) return;
+          if (!active() || loop.internalTransport || loop.rateChanges) return;
           // At the physical media end WaveSurfer emits pause before finish.
           // Defer only to that native finish event, never to a timer.
           if (wave.getCurrentTime() >= wave.getDuration()) return;
@@ -2700,6 +2703,13 @@ export function initMagnifierBridge() {
       loop.subscriptions.push(subscribeBabelEditorCommits(validate));
       window.addEventListener(AUDIO_ENHANCEMENT_STATE_EVENT, validate);
       loop.subscriptions.push(() => window.removeEventListener(AUDIO_ENHANCEMENT_STATE_EVENT, validate));
+      const onRateChange = (event) => {
+        if (!active() || event.detail?.reviewActionId !== reviewActionId) return;
+        if (event.detail.phase === 'start') loop.rateChanges += 1;
+        else if (event.detail.phase === 'end') loop.rateChanges = Math.max(0, loop.rateChanges - 1);
+      };
+      window.addEventListener(NATIVE_RATE_CHANGE_EVENT, onRateChange);
+      loop.subscriptions.push(() => window.removeEventListener(NATIVE_RATE_CHANGE_EVENT, onRateChange));
       validate();
       if (!active()) return { ok: false, reason: 'loop-invalidated' };
       await restart();
@@ -2865,6 +2875,7 @@ export function initMagnifierBridge() {
       destroyLens(id);
     }
     for (const record of Array.from(visualSources.values())) releaseVisualSource(record);
+    for (const host of Array.from(waveReadinessWatches.keys())) releaseWaveReadinessWatch(host);
     for (const hostMarker of Array.from(loops.keys())) {
       stopLoop(hostMarker, 'bridge-disposed');
     }
@@ -2875,7 +2886,6 @@ export function initMagnifierBridge() {
     }
     unbindWaveformScaleUnlock();
     disposeLaneQuery();
-    for (const host of Array.from(waveReadinessWatches.keys())) releaseWaveReadinessWatch(host);
     window.removeEventListener(MAGNIFIER_BRIDGE_EVENTS.request, handleRequest, { capture: true });
     window.removeEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
     window.removeEventListener('babel-helper-waveform-content-release', releaseMinimapSources);

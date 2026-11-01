@@ -64,6 +64,7 @@ function harness(waves = [new Wave(), new Wave()]) {
   const { startLoop, stopLoop } = new Function(
     'loops', 'window', 'CustomEvent', 'readBabelPlaybackBindings', 'readAudioEnhancementState',
     'getLoopWaveSet', 'subscribeBabelEditorCommits', 'AUDIO_ENHANCEMENT_STATE_EVENT', 'setInterval',
+    'NATIVE_RATE_CHANGE_EVENT',
     `${stopSource}\n${startSource}\nreturn { startLoop, stopLoop };`
   )(
     loops, window, DetailEvent, () => {
@@ -76,7 +77,7 @@ function harness(waves = [new Wave(), new Wave()]) {
       if (state.nativeUnavailable) throw new Error('Native editor commits unavailable');
       commits.add(callback);
       return () => commits.delete(callback);
-    }, 'source-change', rejectPolling
+    }, 'source-change', rejectPolling, 'rate-change'
   );
   return { waves, host, window, commits, state, states, loops, startLoop, stopLoop,
     commit: () => { for (const listener of [...commits]) listener(); } };
@@ -333,5 +334,40 @@ test('native rate changes preserve source position and loop boundaries without o
   h.waves[0].seekTo(0.4);
   assertReleased(h);
   speedFix.dispose();
+});
+
+test('a Helper speed command keeps the loop through the native pitch-preserving pause, same-position seek and resume', async () => {
+  const h = harness();
+  const rateChange = (phase, reviewActionId = 'one') =>
+    h.window.dispatchEvent(new DetailEvent('rate-change', { detail: { phase, reviewActionId } }));
+  await h.startLoop('host', 0.8, 2.2);
+  for (const wave of h.waves) wave.tick(1.5);
+  rateChange('start');
+  // Captured native SoundTouch order: seeking at the unchanged position, pause, seeking, play.
+  for (const wave of h.waves) {
+    wave.emit('seeking', 1.5);
+    wave.pause();
+    wave.emit('seeking', 1.5);
+    wave.emit('play');
+  }
+  rateChange('end', 'another-task');
+  assert.equal(h.loops.size, 1, 'another task cannot close this loop\'s bracket');
+  rateChange('end');
+  assert.equal(h.loops.size, 1);
+  h.waves[0].tick(2.2);
+  await settle();
+  for (const wave of h.waves) assert.deepEqual(wave.plays, [0.8, 0.8]);
+  h.waves[0].pause();
+  assertReleased(h);
+  assert.equal(h.states.at(-1).reason, 'user-pause', 'outside a speed command a pause still ends the loop');
+});
+
+test('a seek or pause outside a Helper speed command still cancels the loop', async () => {
+  const h = harness();
+  await h.startLoop('host', 0.8, 2.2);
+  h.waves[0].tick(1.5);
+  h.waves[0].emit('seeking', 1.5);
+  assertReleased(h);
+  assert.equal(h.states.at(-1).reason, 'user-seek');
 });
 
