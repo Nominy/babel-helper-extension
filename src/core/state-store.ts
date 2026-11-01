@@ -6,12 +6,7 @@
     blurPlaybackTime: null,
     restorePlaybackTime: null,
     blurRestorePending: false,
-    runtimeBound: false,
-    routeWatchBound: false,
-    hotkeysEnhanceFrame: 0,
     hotkeysObserver: null,
-    keydownBound: false,
-    nativeArrowSuppressBound: false,
     rightShiftPressed: false,
     sessionActive: false,
     rowTrackingBound: false,
@@ -47,10 +42,7 @@
     lastPlaybackRow: null,
     lastPlaybackRowIdentity: null,
     editorSnapshot: null,
-    sessionBindPromise: null,
-    nativeSessionAdmission: null,
-    onLoadedCalled: false,
-    onLoadedInFlight: false
+    nativeSessionAdmission: null
   };
 }
 

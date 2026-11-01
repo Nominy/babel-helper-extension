@@ -66,10 +66,6 @@ type ChromeRuntimeHost = {
   };
 };
 
-function cloneSettings(settings: ExtensionSettings): ExtensionSettings {
-  return normalizeExtensionSettings(settings);
-}
-
 /**
  * The identity of the appearance that is currently painted, used only when a commit or a
  * storage echo has to decide whether it is looking at that same appearance. Serializing is
@@ -83,29 +79,15 @@ function pendingPreviewKey(pending: PendingAppearancePreview): string {
   return pending.key;
 }
 
-function hasChromeRuntime(value: unknown): value is ChromeRuntimeHost {
-  if (!value || typeof value !== 'object' || !('runtime' in value)) {
-    return false;
-  }
-
-  const runtime = value.runtime;
-  if (!runtime || typeof runtime !== 'object' || !('getURL' in runtime)) {
-    return false;
-  }
-
-  return typeof runtime.getURL === 'function';
-}
-
 function getChromeApi(): ChromeRuntimeHost | null {
   // Chrome exposes the extension API as a global that is absent from DOM typings.
-  const globalWithChrome = globalThis as typeof globalThis & { chrome?: unknown };
-  const chromeApi = globalWithChrome.chrome;
-  return hasChromeRuntime(chromeApi) ? chromeApi : null;
+  const chromeApi = (globalThis as typeof globalThis & { chrome?: Partial<ChromeRuntimeHost> }).chrome;
+  return typeof chromeApi?.runtime?.getURL === 'function' ? chromeApi as ChromeRuntimeHost : null;
 }
 
 export function createHelperKernel() {
   const state = createState();
-  let settings = cloneSettings(DEFAULT_EXTENSION_SETTINGS);
+  let settings = normalizeExtensionSettings(DEFAULT_EXTENSION_SETTINGS);
   const config = createConfig(settings.features, settings.shortcuts);
   const analytics = createAnalyticsStore();
   const perf = createPerfRuntime();
@@ -121,7 +103,6 @@ export function createHelperKernel() {
   let pendingAppearancePreview: PendingAppearancePreview | null = null;
   let storedSettingsLoaded = false;
   let startPromise: Promise<void> | null = null;
-  let settingsListenerBound = false;
   let kernelViewServicesReady = false;
   let startupGate: StartupGate | null = null;
 
@@ -221,7 +202,7 @@ export function createHelperKernel() {
       if (isSuperseded()) {
         return { saved: false };
       }
-      const completeSettings = cloneSettings({
+      const completeSettings = normalizeExtensionSettings({
         ...stored.settings,
         websiteAppearance: normalizedAppearance
       });
@@ -268,31 +249,28 @@ export function createHelperKernel() {
     }
     if (helper.isFeatureEnabled('extendedDiffView')) {
       registerExtendedDiffViewService(helper);
-    } else if (typeof helper.unbindExtendedDiffView === 'function') {
-      helper.unbindExtendedDiffView();
+    } else {
+      helper.unbindExtendedDiffView?.();
     }
   }
 
-  function applySettings(nextSettings: ExtensionSettings, reason?: string) {
-    settings = cloneSettings(nextSettings);
+  function applySettings(nextSettings: ExtensionSettings, reason: string) {
+    settings = normalizeExtensionSettings(nextSettings);
     helper.settings = settings;
     websiteAppearanceController.apply(settings.websiteAppearance);
     // Every applySettings call comes from stored or external settings, never from a
     // panel preview, so an open editor must adopt what the storage layer just handed us.
     websiteAppearancePanel.sync(settings.websiteAppearance);
 
-    const nextConfig = createConfig(helper.settings.features, settings.shortcuts);
-    Object.assign(helper.config, nextConfig);
+    Object.assign(helper.config, createConfig(settings.features, settings.shortcuts));
     reconcileKernelViewServices();
     startupGate?.refresh();
-    if (reason) {
-      modController.updateSettings(helper.settings, reason);
-      reconcileFeatureAccess(reason);
-    }
+    modController.updateSettings(helper.settings, reason);
+    reconcileFeatureAccess(reason);
   }
 
-  function reconcileStoredSettings(nextSettings: ExtensionSettings, reason: string) {
-    const normalized = cloneSettings(nextSettings);
+  /** Both callers hand over normalized settings: the loaded record or a normalized storage change. */
+  function reconcileStoredSettings(normalized: ExtensionSettings, reason: string) {
     const pendingPreview = pendingAppearancePreview;
     if (!pendingPreview) {
       applySettings(normalized, reason);
@@ -341,9 +319,6 @@ export function createHelperKernel() {
   }
 
   function bindSettingsForwarding() {
-    if (settingsListenerBound) {
-      return;
-    }
     const storageChanges = getChromeApi()?.storage?.onChanged;
     if (!storageChanges) {
       return;
@@ -366,22 +341,15 @@ export function createHelperKernel() {
 
     try {
       storageChanges.addListener(onSettingsChanged);
-      settingsListenerBound = true;
-      kernelScope.defer(() => {
-        try {
-          storageChanges.removeListener(onSettingsChanged);
-        } finally {
-          settingsListenerBound = false;
-        }
-      });
     } catch {
       try {
         storageChanges.removeListener(onSettingsChanged);
       } catch {
         // The extension context may already be invalidated; the listener is then gone with it.
       }
-      settingsListenerBound = false;
+      return;
     }
+    kernelScope.defer(() => storageChanges.removeListener(onSettingsChanged));
   }
 
   async function loadSessionRuntimeModule() {
@@ -391,14 +359,11 @@ export function createHelperKernel() {
     if (!sessionRuntimeLoadPromise) {
       perf.mark('session-runtime-import');
       sessionRuntimeLoadPromise = (async () => {
-        const chromeApi = getChromeApi();
         let url = './lazy-session.js';
-        if (chromeApi) {
-          try {
-            url = chromeApi.runtime.getURL('dist/content/lazy-session.js');
-          } catch {
-            url = './lazy-session.js';
-          }
+        try {
+          url = getChromeApi()?.runtime.getURL('dist/content/lazy-session.js') ?? url;
+        } catch {
+          // An invalidated extension context falls back to the bundle-relative module.
         }
         // Dynamic extension URLs cannot be statically resolved; lazy-session owns this module shape.
         return import(url) as unknown as Promise<LoadedSessionRuntimeModule>;
@@ -487,11 +452,7 @@ export function createHelperKernel() {
 
         perf.setPhase('route-ready', { reason: 'kernel-start' });
         registerLifecycle(helper);
-        kernelScope.defer(() => {
-          if (typeof helper.runtime.disposeLifecycle === 'function') {
-            helper.runtime.disposeLifecycle();
-          }
-        });
+        kernelScope.defer(() => helper.runtime.disposeLifecycle?.());
         const disposeL0ReplaceListener = registerL0ReplaceListener(helper);
         kernelScope.defer(disposeL0ReplaceListener);
         const disposeL0TimingListener = registerL0TimingListener(helper.state, helper);
@@ -500,9 +461,7 @@ export function createHelperKernel() {
         kernelViewServicesReady = true;
         kernelScope.defer(() => {
           kernelViewServicesReady = false;
-          if (typeof helper.unbindExtendedDiffView === 'function') {
-            helper.unbindExtendedDiffView();
-          }
+          helper.unbindExtendedDiffView?.();
         });
         reconcileKernelViewServices();
         modController.ready('kernel-ready');
