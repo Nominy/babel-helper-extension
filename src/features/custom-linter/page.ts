@@ -10,9 +10,9 @@ import {
 } from "./linter/rule-registry";
 import {
   createTranscriptTextContext,
-  getEnclosingGenericTagRange as getContextEnclosingGenericTagRange,
+  getEnclosingGenericTagRange,
   getNormalizedStutterMatches,
-  isRangeInsideGenericTag as isContextRangeInsideGenericTag,
+  isRangeInsideGenericTag,
 } from "./linter/text-context";
 import { createCustomLinterRules } from "./linter/rules";
 import { getUnnecessaryYoMatches, fixUnnecessaryYo } from "./linter/yo-orthography";
@@ -599,14 +599,6 @@ export function initLinterBridge() {
     );
   }
 
-  function getEnclosingGenericTagRange(text, index) {
-    return getContextEnclosingGenericTagRange(text, index);
-  }
-
-  function isRangeInsideGenericTag(text, start, end) {
-    return isContextRangeInsideGenericTag(text, start, end);
-  }
-
   function escapeRegExp(text) {
     return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
@@ -864,10 +856,6 @@ export function initLinterBridge() {
     return index;
   }
 
-  function getCapitalizationContentStart(text, startIndex = 0) {
-    return skipLeadingCapitalizationTokens(text, startIndex);
-  }
-
   function countPerf(name, detail) {
     try {
       window.__babelHelperPerf?.count?.(name, detail);
@@ -1120,12 +1108,8 @@ export function initLinterBridge() {
     return false;
   }
 
-  function getEnclosingInlineTagRange(text, index) {
-    return getEnclosingGenericTagRange(text, index);
-  }
-
   function isInsideInlineTag(text, index) {
-    return getEnclosingInlineTagRange(text, index) !== null;
+    return getEnclosingGenericTagRange(text, index) !== null;
   }
 
   function isInsidePairedInlineTagContent(text, index) {
@@ -1154,7 +1138,7 @@ export function initLinterBridge() {
         current -= 1;
       }
 
-      const tagRange = getEnclosingInlineTagRange(text, current);
+      const tagRange = getEnclosingGenericTagRange(text, current);
       if (tagRange) {
         current = tagRange.start - 1;
         continue;
@@ -1252,7 +1236,7 @@ export function initLinterBridge() {
       return false;
     }
 
-    const contentStartIndex = getCapitalizationContentStart(trimmed);
+    const contentStartIndex = skipLeadingCapitalizationTokens(trimmed);
     if (trimmed.startsWith("...", contentStartIndex)) {
       return false;
     }
@@ -2057,7 +2041,7 @@ export function initLinterBridge() {
       return [];
     }
 
-    const contentStartIndex = getCapitalizationContentStart(trimmed);
+    const contentStartIndex = skipLeadingCapitalizationTokens(trimmed);
     if (trimmed.startsWith("...", contentStartIndex)) {
       return [];
     }
@@ -2170,10 +2154,6 @@ export function initLinterBridge() {
     getBuiltInLintRules,
     getExternalLintRules,
   );
-
-  function getCustomLintRules() {
-    return resolveCustomLintRules();
-  }
 
   function invokePageLinter(method, args, fallback) {
     const services = window.BabelMods?.unsafe?.services;
@@ -3287,7 +3267,7 @@ export function initLinterBridge() {
   }
 
   function getBuiltInVisibleTooltipEntries(rowText, bodyText) {
-    return getVisibleTooltipEntries(rowText, bodyText, getCustomLintRules(), {
+    return getVisibleTooltipEntries(rowText, bodyText, resolveCustomLintRules(), {
       createTextContext: createTranscriptTextContext,
       disabledRuleIds: disabledCustomLinterRuleIds,
       onRuleError: recordCustomLinterRuleError,
@@ -4882,7 +4862,7 @@ export function initLinterBridge() {
       return text;
     }
 
-    const contentStartIndex = getCapitalizationContentStart(text);
+    const contentStartIndex = skipLeadingCapitalizationTokens(text);
     if (text.startsWith("...", contentStartIndex)) {
       return text;
     }
@@ -4908,7 +4888,7 @@ export function initLinterBridge() {
       return text;
     }
 
-    const broadTextRules = getCustomLintRules().filter(
+    const broadTextRules = resolveCustomLintRules().filter(
       (rule) =>
         rule.id !== "polite-pronoun-case" &&
         rule.id !== "segment-start-capitalization",
@@ -5024,7 +5004,7 @@ export function initLinterBridge() {
     },
     setEnabled: setBuiltInEnabled,
     configure: configureBuiltInLinter,
-    getRules: getCustomLintRules,
+    getRules: resolveCustomLintRules,
     buildIssues: buildBuiltInCustomIssues,
     getVisibleTooltipEntries: getBuiltInVisibleTooltipEntries,
     applyFixes: applyBuiltInFixes,
