@@ -194,29 +194,26 @@ export function handleNativeTagDropdownKeydown(event: KeyboardEvent): void {
 
   // The native wrap controller exposes no highlight setter. Locate its actual
   // useState dispatch by state identity, not hook index or a stale alternate.
-  const owner = findNativeDescendant(turn, (fiber: NativePickerFiber) => {
+  let queue: NativePickerHook['queue'];
+  findNativeDescendant(turn, (fiber: NativePickerFiber) => {
     for (let hook = fiber.memoizedState; hook; hook = hook.next) {
-      if (hook.memoizedState === state && typeof hook.queue?.dispatch === 'function') return true;
+      if (hook.memoizedState === state && typeof hook.queue?.dispatch === 'function') { queue = hook.queue; return true; }
     }
     return false;
   });
-  if (!owner) return;
-  for (let hook = owner.memoizedState; hook; hook = hook.next) {
-    if (hook.memoizedState !== state || typeof hook.queue?.dispatch !== 'function') continue;
-    const step = event.key === 'ArrowDown' ? 1 : -1;
-    const count = picker.wrap.options.length;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    hook.queue.dispatch((current: WrapState | null) => {
-      if (!current || current.span !== state.span || current.kind !== state.kind ||
-          current.filter !== state.filter || current.byKeyboard !== false) return current;
-      // Native mouse selection opens with -1 (no highlighted option).
-      // Up enters at the last option; Down enters at the first.
-      const highlighted = current.highlighted < 0 && step < 0 ? count - 1
-        : (current.highlighted + step + count) % count;
-      return { ...current, highlighted };
-    });
-    schedulePickerScroll(editable, annotationId, identity.reviewActionId, picker);
-    return;
-  }
+  if (!queue) return;
+  const step = event.key === 'ArrowDown' ? 1 : -1;
+  const count = picker.wrap.options.length;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  queue.dispatch!((current: WrapState | null) => {
+    if (!current || current.span !== state.span || current.kind !== state.kind ||
+        current.filter !== state.filter || current.byKeyboard !== false) return current;
+    // Native mouse selection opens with -1 (no highlighted option).
+    // Up enters at the last option; Down enters at the first.
+    const highlighted = current.highlighted < 0 && step < 0 ? count - 1
+      : (current.highlighted + step + count) % count;
+    return { ...current, highlighted };
+  });
+  schedulePickerScroll(editable, annotationId, identity.reviewActionId, picker);
 }

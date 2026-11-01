@@ -96,6 +96,8 @@ interface StreamingEvents {
   on(event: string, listener: (...args: unknown[]) => void): () => void;
 }
 
+const DOWNLOAD_FAILED = "Babel couldn't download the audio. Reload the task.";
+
 /**
  * Resolves when every Babel streaming player has its complete Original PCM.
  * Waits on the native PCM `complete` event; a stream error, a released player
@@ -110,7 +112,7 @@ export function waitForNativeStreamingDownload(
     if (!record(value) || !record(value.pcm)) continue;
     const media = value as unknown as StreamingMedia & StreamingEvents;
     const pcm = media.pcm as StreamingPcm & StreamingEvents;
-    if (pcm.error) return Promise.reject(new Error("Babel couldn't download the audio. Reload the task."));
+    if (pcm.error) return Promise.reject(new Error(DOWNLOAD_FAILED));
     if (pcm.complete === true && pcm.framesAvailable === pcm.totalFrames) continue;
     if (typeof pcm.on !== 'function' || typeof media.on !== 'function') {
       return Promise.reject(new Error("Denoising isn't supported for this audio (download events unavailable)."));
@@ -139,7 +141,7 @@ export function waitForNativeStreamingDownload(
       done = true;
       if (--remaining === 0) settle();
     }));
-    releases.push(pcm.on('error', () => settle(new Error("Babel couldn't download the audio. Reload the task."))));
+    releases.push(pcm.on('error', () => settle(new Error(DOWNLOAD_FAILED))));
     releases.push(media.on('emptied', () => settle(new Error('The audio changed while downloading. Try again.'))));
   }
   return promise;
