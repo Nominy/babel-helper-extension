@@ -153,7 +153,7 @@ export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
   }
 
 
-  async function restoreAfterMergeAction(plan) {
+  async function restoreAfterMergeAction(plan, isCurrentSession) {
     const mergedRow = await helper.waitFor(() => {
       const updatedRows = helper.getTranscriptRows();
       const candidate = findMergedRow(plan, updatedRows);
@@ -165,6 +165,8 @@ export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
       return settled ? candidate : null;
     }, 1200, 40);
 
+    // A task switch also disconnects the adjacent row; the transcript then belongs to another task.
+    if (!isCurrentSession()) return true;
     const row = mergedRow || findMergedRow(plan, helper.getTranscriptRows());
     if (!row) {
       return false;
@@ -243,6 +245,8 @@ export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
     const merge = MERGE_ACTIONS.get(actionName);
     const mergePlan = merge ? getMergeActionPlan(merge.step, row, rows, originalIndex) : null;
     helper.setCurrentRow(row);
+    const revision = helper.state.sessionLifecycleRevision;
+    const isCurrentSession = () => revision === helper.state.sessionLifecycleRevision;
 
     const nativeResult = settings.preferNative === false ? null : await runNativeRowAction(actionName, row, merge);
     if (!nativeResult?.ok && !(await clickMenuAction(actionName, row))) {
@@ -252,11 +256,12 @@ export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
     if (merge) {
       helper.analytics?.record(merge.event, { rowIndex: originalIndex, hasMergePlan: Boolean(mergePlan) });
     }
-    if (mergePlan && await restoreAfterMergeAction(mergePlan)) {
+    if (mergePlan && await restoreAfterMergeAction(mergePlan, isCurrentSession)) {
       return true;
     }
 
     window.setTimeout(() => {
+      if (!isCurrentSession()) return;
       const updatedRows = helper.getTranscriptRows();
       helper.setCurrentRow(
         updatedRows.length ? updatedRows[originalIndex >= 0 ? Math.min(originalIndex, updatedRows.length - 1) : 0] : null

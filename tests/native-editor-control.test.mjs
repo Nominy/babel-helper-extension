@@ -1408,6 +1408,7 @@ test('native row delete and merge run without a mounted row menu button', async 
   const row = new Row();
   const calls = [];
   const helper = {
+    state: {},
     config: { actionTriggerSelector: 'button[aria-haspopup="menu"]' },
     getRowIdentity: () => ({ annotationId: 'turn', speakerKey: 'lane', startText: '00:01.00', endText: '00:02.00' }),
     getTranscriptRows: () => [row],
@@ -1419,4 +1420,40 @@ test('native row delete and merge run without a mounted row menu button', async 
   assert.equal(await helper.runRowAction('deleteSegment', { row }), true);
   assert.equal(await helper.runRowAction('mergeNext', { row }), true);
   assert.deepEqual(calls, [['delete', 'turn'], ['below', 'turn']]);
+});
+
+test('merge restoration never selects or focuses a row of the task that replaced the merged one', async t => {
+  class Row { isConnected = true; querySelector() { return null; } }
+  const previous = { HTMLElement: globalThis.HTMLElement, window: globalThis.window };
+  const timers = [];
+  globalThis.HTMLElement = Row;
+  globalThis.window = { setTimeout(callback) { timers.push(callback); } };
+  t.after(() => Object.assign(globalThis, previous));
+  const row = new Row(), adjacent = new Row(), nextTaskRows = [new Row(), new Row()];
+  let rows = [row, adjacent];
+  const current = [], focused = [];
+  const helper = {
+    state: { sessionLifecycleRevision: 1 },
+    config: { actionTriggerSelector: 'button[aria-haspopup="menu"]' },
+    getRowIdentity: () => ({ annotationId: 'turn', speakerKey: 'lane', startText: '00:01.00', endText: '00:02.00' }),
+    getTranscriptRows: () => rows,
+    getRowTextValue: target => target === row ? 'left' : target === adjacent ? 'right' : 'next task',
+    joinSegmentText: (left, right) => `${left} ${right}`,
+    getRowEditor: () => ({ value: 'next task', readOnly: false }),
+    setCurrentRow: target => current.push(target),
+    focusRow: target => { focused.push(target); return true; },
+    mergeSegmentWithNativeAction: async () => ({ ok: true }),
+    waitFor: async predicate => {
+      // The user opens the next task before the merged row is observed.
+      helper.state.sessionLifecycleRevision += 1;
+      adjacent.isConnected = false;
+      rows = nextTaskRows;
+      return predicate();
+    }
+  };
+  api.registerRowActions(helper, { time: { getRowTimeRange: () => ({ startSeconds: 1, endSeconds: 2 }), getRowSpeakerKeySafe: () => 'lane' } });
+  await helper.runRowAction('mergeNext', { row });
+  for (const timer of timers) timer();
+  assert.deepEqual(current, [row], 'only the action row of the original task is selected');
+  assert.deepEqual(focused, []);
 });
