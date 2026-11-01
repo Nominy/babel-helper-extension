@@ -1,9 +1,10 @@
 // @ts-nocheck
+import { errorMessage } from '../core/error-message';
 import { readBabelPlaybackBindings, readBabelSessionState, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import { COMPAT_CHECKS, isCompatCheckId } from '../core/compat';
 import { isEditorMode } from '../core/editor-mode';
 import { COMPAT_PROBES } from './compat';
-import { SelfTestCancelled, SelfTestFailure, errorText, isStreamingWave } from './self-test-isolated';
+import { SelfTestCancelled, SelfTestFailure, isStreamingWave } from './self-test-isolated';
 import { BRIDGE_TEARDOWN_EVENT, SELF_TEST_EVENTS } from '../core/window-bridge';
 
 const SESSION_EVENT = 'babel-helper:native-session-change';
@@ -58,7 +59,7 @@ function editorChanges(run, wake) {
     release = null;
     try { release = subscribeBabelEditorCommits(wake, documentRef); run.observeError = null; }
     // Unmounted editor: the next native session publication subscribes again.
-    catch (error) { run.observeError = errorText(error); }
+    catch (error) { run.observeError = errorMessage(error); }
   };
   const onSession = () => { subscribe(); wake(); };
   subscribe();
@@ -99,7 +100,7 @@ function watch(run, deadline, evaluate, timeout, attach = undefined) {
 }
 
 const failureText = error => error instanceof SelfTestFailure ? error.message : 'Something went wrong.';
-const failureDebug = error => error instanceof SelfTestFailure ? error.debug : errorText(error);
+const failureDebug = error => error instanceof SelfTestFailure ? error.debug : errorMessage(error);
 
 function probeContext(run, id, session, playback, waves) {
   return {
@@ -165,7 +166,7 @@ async function runAudioPhase(run, session) {
   try { players = await loadPlayers(run); }
   catch (error) {
     if (error instanceof SelfTestCancelled) throw error;
-    settle(run, ids, 'fail', 'Helper couldn’t reach the audio players.', errorText(error));
+    settle(run, ids, 'fail', 'Helper couldn’t reach the audio players.', errorMessage(error));
     return;
   }
   if (!players.playback) { settle(run, ids, 'fail', players.reason); return; }

@@ -1,4 +1,5 @@
 ﻿// @ts-nocheck
+import { errorMessage } from './error-message';
 import { createEditorInput } from '../features/editor-input';
 import { registerPlaybackRowTracking } from '../features/playback-row-tracking';
 import { readNativeSessionState } from '../site/editor-control';
@@ -28,7 +29,6 @@ export function registerLifecycle(helper: any) {
   let hotkeysObservedBody: HTMLElement | null = null;
 
   const isFeatureEnabled = featureKey => helper.isFeatureEnabled(featureKey);
-  const errorMessage = error => error instanceof Error ? error.message : String(error);
 
   function isTranscriptionRoute() {
     return /^\/transcription(?:\/|$)/.test(window.location.pathname || '');

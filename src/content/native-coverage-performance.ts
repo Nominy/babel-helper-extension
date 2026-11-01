@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { errorMessage } from '../core/error-message';
 import { findBabelEditorFiber, readBabelPlaybackBindings, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import { NativeCoverageIndex } from './native-coverage-index';
 import { acquireNativeSourceReadiness } from './native-waveform-readiness';
@@ -442,7 +443,7 @@ export function installNativeCoveragePerformance() {
     return { status: 'attached', reviewActionId: current.binding.taskId, tracks: attached.tracks };
   } };
   windowRef[STATUS_KEY] = statusLease;
-  function fail(error) { stopError = error instanceof Error ? error.message : String(error); }
+  function fail(error) { stopError = errorMessage(error); }
   function reconcile() {
     if (disposed) return;
     if (current?.binding.isCurrent()) return;

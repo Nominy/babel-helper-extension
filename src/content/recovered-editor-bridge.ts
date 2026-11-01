@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { errorMessage } from '../core/error-message';
 import { findBabelEditorFiber, subscribeBabelEditorCommits, readBabelTranscriptBindings, readBabelTrackBindings, readBabelPlaybackBindings, readBabelSessionState, readBabelTurnIdentity, createBabelRowIdentityIndex, readBabelClassicInput, flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
 import { BABEL_EDITOR_CONTRACT_VERSION } from '../core/babel-editor-contract';
 import {
@@ -58,10 +59,6 @@ const MERGE_OUTCOME_NOTICES = {
 };
 
 const EDITOR_RESULT_ATTRIBUTE = 'data-babel-helper-editor-result';
-
-function errorMessage(error) {
-  return error instanceof Error ? error.message : String(error);
-}
 
 // A request may pin its task and recording; an omitted pin matches any identity.
 function matchesRequestIdentity(request, identity) {

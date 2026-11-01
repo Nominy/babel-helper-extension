@@ -1,3 +1,4 @@
+import { errorMessage } from '../core/error-message';
 import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits,
   type BabelNativeAnnotation, type BabelNativeTranscriptBindings } from '@nominy/babel-babel-runtime';
 import { currentMemoDependencies } from './native-annotation-transaction';
@@ -137,7 +138,7 @@ export async function acceptAllNativeWarnings(payload: { reviewActionId: string 
     }
     return { ok: true, acceptedCount };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error),
+    return { ok: false, error: errorMessage(error),
       ...(error instanceof WarningOutcome ? { outcome: error.outcome } : {}), acceptedCount };
   } finally {
     waiting = null;

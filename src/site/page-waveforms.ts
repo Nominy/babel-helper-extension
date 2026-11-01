@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { errorMessage } from '../core/error-message';
 import { AUDIO_ENHANCEMENT_STATE_EVENT, readAudioEnhancementState, readBabelAnnotationBindings, readBabelPlaybackBindings, readBabelTrackBindings, readBabelTranscriptBindings, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import { MAGNIFIER_BRIDGE_READY_EVENT, installWaveformQueryResponder } from './waveform-query';
 import { BRIDGE_TEARDOWN_EVENT, MAGNIFIER_BRIDGE_EVENTS, respondWindowBridge } from '../core/window-bridge';
@@ -1752,7 +1753,7 @@ export function initMagnifierBridge() {
     try {
       wave = factory(buildLensOptions(sourceWave, mount, scale, { ...sourceMetrics, renderHeight: height }));
     } catch (error) {
-      createError = error instanceof Error ? error.message : String(error);
+      createError = errorMessage(error);
     }
     if (!wave) {
       releaseVisualSourceIfUnused(source);

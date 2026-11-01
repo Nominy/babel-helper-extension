@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { errorMessage } from '../../core/error-message';
 import {
   findBabelEditorFiber, readBabelClassicInput, readBabelTranscriptBindings, subscribeBabelEditorCommits
 } from '@nominy/babel-babel-runtime';
@@ -34,7 +35,6 @@ const MODE_LABELS = { native: 'standard', classic: 'Classic', 'split-horizontal'
 const RECONNECT = 'Helper isn’t connected to this page. Reload the page.';
 const TASK_CHANGED = 'The task changed during the check. Run it again.';
 
-const reason = error => error instanceof Error ? error.message : String(error);
 const working = status => status?.state === 'installed' || status?.state === 'fallback';
 /** Polls `evaluate(false)` until it decides, then `evaluate(true)` gives the verdict at the deadline. */
 const untilFinal = (context, deadline, evaluate) => context.waitFor(() => evaluate(false), deadline, () => evaluate(true));
@@ -46,7 +46,7 @@ const editorSource = windowRef => readEditorSources(windowRef).join('\n');
 function taskBindings(context) {
   let binding;
   try { binding = readBabelTranscriptBindings(context.documentRef); }
-  catch (error) { return { result: fail('Helper couldn’t read the transcript.', reason(error)) }; }
+  catch (error) { return { result: fail('Helper couldn’t read the transcript.', errorMessage(error)) }; }
   if (!binding) return { result: fail('Helper couldn’t find the transcript.') };
   if (binding.reviewActionId !== context.reviewActionId) return { result: fail(TASK_CHANGED) };
   return { binding, editor: findBabelEditorFiber(context.documentRef) };
@@ -144,7 +144,7 @@ const nativeEditor: CompatProbe = async context => {
 const editorCommits: CompatProbe = context => {
   let release;
   try { release = subscribeBabelEditorCommits(() => {}, context.documentRef); }
-  catch (error) { return fail('Helper can’t follow changes in Babel’s editor.', reason(error)); }
+  catch (error) { return fail('Helper can’t follow changes in Babel’s editor.', errorMessage(error)); }
   release();
   return pass('Following editor changes.');
 };
@@ -268,7 +268,7 @@ const annotationTransaction: CompatProbe = context => {
   if (result) return result;
   if (binding.readOnly) return skip('Read-only task.');
   try { resolveNativeAnnotationTransaction(editor, binding); }
-  catch (error) { return fail('Helper can’t make undoable changes to segments.', reason(error)); }
+  catch (error) { return fail('Helper can’t make undoable changes to segments.', errorMessage(error)); }
   return pass('Ready.');
 };
 
@@ -311,12 +311,12 @@ const mergeAcrossGaps: CompatProbe = async context => {
   const evaluate = final => {
     let lease;
     try { lease = installedMergeLease(); }
-    catch (error) { return fail('Merge across gaps didn’t start. Reload the page.', reason(error)); }
+    catch (error) { return fail('Merge across gaps didn’t start. Reload the page.', errorMessage(error)); }
     let summary;
     try {
       // Without the page's policy, inspect directly so the cause is known.
       summary = lease ? lease.policy.inspect() : inspectNativeMergePolicy(binding, editor);
-    } catch (error) { return fail('Helper can’t merge segments across gaps.', reason(error)); }
+    } catch (error) { return fail('Helper can’t merge segments across gaps.', errorMessage(error)); }
     if (!lease) return final ? fail('Merge across gaps didn’t start. Reload the page.', 'The page has no merge policy.') : undefined;
     const locked = Boolean(binding.panel?.lockSegments || binding.transcript?.lockSegments);
     if (nativeMenus && summary.turns && !locked && !summary.menus) {
@@ -334,7 +334,7 @@ const findReplace: CompatProbe = async context => {
   if (!enabled) return fail('Find and replace didn’t start. Reload the page.', `${NATIVE_FIND_REPLACE_ATTRIBUTE} not set`);
   try { inspectNativeReplacement(); }
   catch (error) {
-    const cause = reason(error);
+    const cause = errorMessage(error);
     if (cause === 'native-find-replace-read-only') return skip('Read-only task.');
     if (cause === 'native-find-replace-unsupported-mode') return skip('Not available on this task.');
     return fail('Helper can’t run replacement rules on this task.', cause);
@@ -380,7 +380,7 @@ const baselineReset: CompatProbe = async context => {
   }
   try { inspectBaselineRegions(context.reviewActionId); }
   catch (error) {
-    const cause = reason(error);
+    const cause = errorMessage(error);
     if (BASELINE_SKIPS[cause]) return skip(BASELINE_SKIPS[cause]);
     return fail(cause === 'baseline-task-changed' ? TASK_CHANGED : 'Helper can’t reset this task.', cause);
   }

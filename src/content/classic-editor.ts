@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { errorMessage } from '../core/error-message';
 import { createNativeEditorAdapter, facade } from './native-render-editor';
 import { createClassicControls } from './classic-controls';
 import { createClassicRuntime, createClassicViewBoundary, classicAutocomplete, classicOrderedRows, assertClassicTranscript } from '../classic/runtime';
@@ -45,7 +46,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
   const unsupported = error => {
     if (unsupportedReported) return;
     unsupportedReported = true;
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = errorMessage(error);
     report({ boundary, state: 'unsupported', reason });
   };
   const fail = reason => {

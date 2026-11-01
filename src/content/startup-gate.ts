@@ -1,3 +1,4 @@
+import { errorMessage } from '../core/error-message';
 import {
   AUDIO_ENHANCEMENT_STATE_ATTRIBUTE,
   GOLD_DRAFTING_VERSION_ATTRIBUTE,
@@ -195,10 +196,6 @@ interface GateRun {
   automationFailures: NativeAutomationFailure[];
   /** Highest whole-task progress shown this visit; the dialog's one bar never goes back. */
   loadingPeak: number;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function step(

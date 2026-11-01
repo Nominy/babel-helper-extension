@@ -1,3 +1,4 @@
+import { errorMessage } from '../../core/error-message';
 import { findBabelEditorFiber, readBabelPlaybackBindings, readBabelTrackBindings } from '@nominy/babel-babel-runtime';
 import type { AUDIO_COMPAT_CHECKS } from '../../core/compat/audio';
 import { readNativeCoverageBinding } from '../native-coverage-performance';
@@ -5,7 +6,7 @@ import { subscribeNativePlayback } from '../native-playback-events';
 import { readNativeStreamingSource } from '../native-streaming-source';
 import { nativeWaveClassKind } from '../native-wave-classes';
 import {
-  SelfTestFailure, errorText, readLiveStreamingClasses,
+  SelfTestFailure, readLiveStreamingClasses,
   runIsolatedAudioSwitch, runIsolatedListening, runIsolatedTransport
 } from '../self-test-isolated';
 import { assignable } from './assignable';
@@ -62,7 +63,7 @@ async function probePlayback(context: CompatProbeContext): Promise<CompatProbeOu
     }
   });
   if (!outcome) return fail('Babel’s players didn’t report their position.', `No playback sample within ${SAMPLE_DEADLINE / 1000} seconds.`);
-  if (outcome.error) return fail('Helper couldn’t follow playback.', errorText(outcome.error));
+  if (outcome.error) return fail('Helper couldn’t follow playback.', errorMessage(outcome.error));
   if (outcome.sample.fatal) return fail('Helper couldn’t follow playback.', outcome.sample.message);
   if (!playback.isCurrent()) return fail(REPLACED);
   // Samples read the first player's clock; every player must keep one in case Babel reorders them.
@@ -139,7 +140,7 @@ function readFilterOptions(documentRef: Document, setFilter: unknown): unknown[]
 function probeSpeakerTracks(context: CompatProbeContext): CompatProbeOutcome {
   let bindings: Native;
   try { bindings = readBabelTrackBindings(context.documentRef); }
-  catch (error) { return fail('Helper couldn’t find Babel’s speaker lanes.', errorText(error)); }
+  catch (error) { return fail('Helper couldn’t find Babel’s speaker lanes.', errorMessage(error)); }
   if (!bindings) return fail('Helper couldn’t find Babel’s speaker lanes.', 'Lane collapse/mute controls not found.');
   if (bindings.reviewActionId !== context.reviewActionId || !bindings.isCurrent()) return fail(REPLACED);
   const broken = bindings.tracks.filter((track: Native) => typeof track.toggleCollapsed !== 'function' ||
@@ -178,7 +179,7 @@ async function probeStreamingAudio(context: CompatProbeContext): Promise<CompatP
     chunk = false;
     if (waves.some((wave, index) => wave.getMediaElement()?.pcm !== pcms[index])) throw new SelfTestFailure(REPLACED);
     const failed = pcms.find(pcm => pcm.error !== null && pcm.error !== undefined);
-    if (failed) throw new SelfTestFailure('Babel couldn’t download the audio.', errorText(failed.error));
+    if (failed) throw new SelfTestFailure('Babel couldn’t download the audio.', errorMessage(failed.error));
     if (pcms.every(pcm => pcm.complete === true)) return true;
     const next = Math.floor(pcms.reduce((sum, pcm) => sum + pcm.framesAvailable, 0) / total * 100);
     if (next !== percent) { percent = next; context.progress(`Downloading audio… ${next}%`); }
@@ -191,7 +192,7 @@ async function probeStreamingAudio(context: CompatProbeContext): Promise<CompatP
   for (const wave of waves) {
     let source;
     try { source = readNativeStreamingSource(wave); }
-    catch (error) { return fail('Helper couldn’t read the audio.', errorText(error)); }
+    catch (error) { return fail('Helper couldn’t read the audio.', errorMessage(error)); }
     if (!source) return fail(REPLACED);
   }
   return pass('Audio downloaded.');
@@ -202,7 +203,7 @@ async function probeListening(context: CompatProbeContext): Promise<CompatProbeO
   const playback = playbackOf(context);
   let binding;
   try { binding = readNativeCoverageBinding(context.documentRef); }
-  catch (error) { return fail('Helper couldn’t find Babel’s listening tracker.', errorText(error)); }
+  catch (error) { return fail('Helper couldn’t find Babel’s listening tracker.', errorMessage(error)); }
   if (!binding) return skip('No listening requirement here.');
   const read = () => {
     const lease = (context.windowRef as Native)[COVERAGE_STATUS];

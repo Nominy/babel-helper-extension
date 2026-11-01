@@ -1,3 +1,4 @@
+import { errorMessage } from '../core/error-message';
 import {
   AUDIO_ENHANCEMENT_ACTIVE_REQUEST, AUDIO_ENHANCEMENT_ACTIVE_RESPONSE,
   AUDIO_ENHANCEMENT_PROTOCOL_VERSION, AUDIO_ENHANCEMENT_STATE_ATTRIBUTE, AUDIO_ENHANCEMENT_STATE_EVENT,
@@ -80,10 +81,6 @@ type Session = {
   cache?: EnhancementCacheMetadata;
   regionAddPatches: Map<NativeRegionsPlugin, { add: NativeRegionsPlugin['addRegion']; wrapped: NativeRegionsPlugin['addRegion'] }>;
 };
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function initAudioEnhancementBridge(workerUrl = document.currentScript?.getAttribute('data-audio-worker-url') || ''): void {
   const page = window;

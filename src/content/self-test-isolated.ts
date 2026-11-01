@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { errorMessage } from '../core/error-message';
 import { attachNativeCoverage } from './native-coverage-performance';
 import { readNativeStreamingSource } from './native-streaming-source';
 
@@ -27,9 +28,6 @@ export class SelfTestFailure extends Error {
 }
 export class SelfTestCancelled extends Error {}
 
-export function errorText(error) {
-  return error instanceof Error ? error.message : String(error);
-}
 function expect(condition, message) {
   if (!condition) throw new SelfTestFailure(message);
 }
@@ -37,7 +35,7 @@ async function step(label, action) {
   try { return await action(); }
   catch (error) {
     if (error instanceof SelfTestFailure || error instanceof SelfTestCancelled) throw error;
-    throw new SelfTestFailure(`${label}: ${errorText(error)}`);
+    throw new SelfTestFailure(`${label}: ${errorMessage(error)}`);
   }
 }
 
@@ -139,7 +137,7 @@ function createScenario(classes, probe, label) {
   };
   scenario.dispose = () => {
     const failures = [];
-    const attempt = action => { try { action(); } catch (error) { failures.push(errorText(error)); } };
+    const attempt = action => { try { action(); } catch (error) { failures.push(errorMessage(error)); } };
     attempt(() => clock.pause());
     for (const lane of lanes) {
       if (lane.wave) {
@@ -171,10 +169,10 @@ function within(classes, probe, label, body) {
 async function runScenario(classes, probe, label, body) {
   if (probe.cancelled) throw new SelfTestCancelled('Self-test cancelled');
   const failed = error => ({ status: 'fail', detail: 'The test didn’t pass.',
-    debug: error instanceof SelfTestFailure ? [error.message, error.debug].filter(Boolean).join(' ') : errorText(error) });
+    debug: error instanceof SelfTestFailure ? [error.message, error.debug].filter(Boolean).join(' ') : errorMessage(error) });
   let scenario;
   try { scenario = createScenario(classes, probe, label); }
-  catch (error) { return failed(new SelfTestFailure(`Babel's streaming player could not be built for the test: ${errorText(error)}`)); }
+  catch (error) { return failed(new SelfTestFailure(`Babel's streaming player could not be built for the test: ${errorMessage(error)}`)); }
   let detail;
   try { detail = await body(scenario); }
   catch (error) {
@@ -186,7 +184,7 @@ async function runScenario(classes, probe, label, body) {
       throw error;
     }
     const result = failed(error);
-    if (cleanupFailure) result.debug += ` ${errorText(cleanupFailure)}`;
+    if (cleanupFailure) result.debug += ` ${errorMessage(cleanupFailure)}`;
     return result;
   }
   try { scenario.dispose(); }

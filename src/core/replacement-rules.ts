@@ -1,3 +1,4 @@
+import { errorMessage } from './error-message';
 export const REPLACEMENT_RULES_STORAGE_KEY = 'babelHelperReplacementRules';
 export const REPLACEMENT_MESSAGE_TYPE = 'babel-helper:replacement-rules';
 
@@ -48,7 +49,7 @@ export function compileReplacementRule(rule: ReplacementRule): RegExp {
   let source = rule.regex ? rule.find : rule.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (rule.wholeWord) source = `(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`;
   try { return new RegExp(source, rule.caseSensitive ? 'gmu' : 'gmiu'); }
-  catch (error) { throw new Error(`Invalid expression for “${rule.find}”: ${error instanceof Error ? error.message : String(error)}`); }
+  catch (error) { throw new Error(`Invalid expression for “${rule.find}”: ${errorMessage(error)}`); }
 }
 
 interface CompiledReplacementRule {

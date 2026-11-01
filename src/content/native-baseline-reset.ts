@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { errorMessage } from '../core/error-message';
 import { findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput, flushBabelClassicInputs, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import { findNativeDescendant, findNativeTurnFiber, getNativeSlateEditor, serializeNativeSlate, TRANSCRIPT_EDITOR_SELECTOR } from './native-transcript';
 import { resolveNativeAnnotationTransaction } from './native-annotation-transaction';
@@ -14,7 +15,7 @@ const own = (value, key) => value && typeof value === 'object' ? Object.getOwnPr
  * unreachable server from a changed endpoint. Transport failures have neither. */
 const resultError = error => {
   const httpStatus = error?.data?.httpStatus, code = error?.data?.code;
-  return { ok: false, reason: error instanceof Error ? error.message : String(error),
+  return { ok: false, reason: errorMessage(error),
     ...(Number.isInteger(httpStatus) ? { httpStatus } : {}), ...(typeof code === 'string' ? { code } : {}) };
 };
 const sameRoot = (a, b) => a === b || a?.alternate === b || b?.alternate === a;

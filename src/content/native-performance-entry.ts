@@ -1,3 +1,4 @@
+import { errorMessage } from '../core/error-message';
 import { installNativeRenderPerformance } from './native-render-performance';
 import { reportCompatibilityFailure } from '../ui/native-automation-failure';
 import { createNativeEditorAdapter } from './native-render-editor';
@@ -26,5 +27,5 @@ try {
     }
   });
 } catch (error) {
-  reportFailure('rendering hooks', error instanceof Error ? error.message : String(error));
+  reportFailure('rendering hooks', errorMessage(error));
 }

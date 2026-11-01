@@ -1,3 +1,4 @@
+import { errorMessage } from '../core/error-message';
 import { isAudioEnhancementProgress, type AudioEnhancementChunk, type AudioEnhancementProgress } from '@nominy/babel-babel-runtime';
 
 type ChromeEventLike<Listener> = {
@@ -116,10 +117,6 @@ function failure(reason: string, message?: string, fallbackAllowed = true): Gold
   return message === undefined ? { ok: false, reason, fallbackAllowed } : { ok: false, reason, message, fallbackAllowed };
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 const timeoutFailure = () => failure('gold-drafting-broker-timeout', 'Gold Drafting took too long. Try again.');
 
 function publishGoldDraftingAiBrokerClientBuild(): void {
@@ -191,7 +188,7 @@ async function requestGoldDraftingAiBrokerViaPort(
   try {
     port = chrome.runtime.connect(extensionId, { name: AI_BROKER_PORT_NAME });
   } catch (error) {
-    const result = failure('gold-drafting-broker-connect-failed', errorText(error));
+    const result = failure('gold-drafting-broker-connect-failed', errorMessage(error));
     reportGoldDraftingAiBrokerFailure(payload, extensionId, result);
     return result;
   }
@@ -279,7 +276,7 @@ async function requestGoldDraftingAiBrokerViaPort(
               operation: payload.operation,
               extensionId,
               errorName: error instanceof Error ? error.name : '',
-              errorMessage: errorText(error),
+              errorMessage: errorMessage(error),
               error
             });
           }
@@ -291,7 +288,7 @@ async function requestGoldDraftingAiBrokerViaPort(
             if (!options.onAudioChunk) throw new Error('Audio enhancement stream receiver is missing.');
             options.onAudioChunk(message);
           } catch (error) {
-            finish(failure('invalid-audio-enhancement-stream', errorText(error), false));
+            finish(failure('invalid-audio-enhancement-stream', errorMessage(error), false));
           }
           return;
         }
@@ -323,7 +320,7 @@ async function requestGoldDraftingAiBrokerViaPort(
       port.postMessage(brokerRequest(payload));
       resetIdleTimeout('request-posted');
     } catch (error) {
-      finish(failure('gold-drafting-broker-port-error', errorText(error)));
+      finish(failure('gold-drafting-broker-port-error', errorMessage(error)));
     }
   });
 }
@@ -355,7 +352,7 @@ async function requestGoldDraftingAiBrokerViaMessage(
           : normalizeBrokerResponse(response));
       });
     } catch (error) {
-      finish(failure('gold-drafting-broker-error', errorText(error)));
+      finish(failure('gold-drafting-broker-error', errorMessage(error)));
     }
   });
 }

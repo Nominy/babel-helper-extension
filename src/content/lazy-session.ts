@@ -1,3 +1,4 @@
+import { errorMessage } from '../core/error-message';
 import type { FeatureContext, FeatureModule } from '../core/types';
 import { getModuleRegistrations, getRegisteredFeatureModules } from '../features/registry';
 import type { Scope } from '../mod-platform/scope';
@@ -70,7 +71,7 @@ function isFeatureWanted(ctx: FeatureContext, key: string) {
 const TIMELINE_SERVICE_FEATURES = ['timelineSelection', 'disableNativeTimelineDoubleClick', 'timelineZoomDefaults'];
 
 function reportRuntimeError(ctx: FeatureContext, stage: string, id: string, error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   ctx.helper.perf?.count?.('session-runtime.error', { stage, id, message });
   ctx.logger?.warn?.('[babel-helper] session runtime error', stage, id, message);
 }

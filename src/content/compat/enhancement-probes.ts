@@ -1,3 +1,4 @@
+import { errorMessage } from '../../core/error-message';
 import { subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import type { ENHANCEMENT_COMPAT_CHECKS } from '../../core/compat/enhancement';
 import { readSourceWavHeader, type SourceWavHeader } from '../audio-enhancement-mix';
@@ -8,7 +9,6 @@ import {
 import { AudioEnhancementWorkerClient } from '../audio-enhancement-worker-client';
 import { acquireNativeSourceReadiness, acquireNativeZoomReadiness } from '../native-waveform-readiness';
 import { readNativeStreamingSource, waitForNativeStreamingDownload, type NativeStreamingSource } from '../native-streaming-source';
-import { errorText } from '../self-test-isolated';
 import { assignable } from './assignable';
 import { fail, pass, skip, type CompatProbe, type CompatProbeContext, type CompatProbeOutcome } from './types';
 
@@ -105,7 +105,7 @@ function playerIssue(wave: NativeWave): string {
     // Any positive duration: the lease only installs the duration guard, released right away.
     acquireNativeSourceReadiness(wave, ignore, 1)?.release();
   } catch (error) {
-    return errorText(error);
+    return errorMessage(error);
   }
   const plugins = (wave.getActivePlugins?.() || []).filter(isRegionsPlugin);
   // Region restoration after a source switch runs from `once('ready')` (replaceSources).
@@ -141,7 +141,7 @@ function probePlayers(context: CompatProbeContext): CompatProbeOutcome {
     if (issue) return fail(PLAYER_CHANGED, `${snapshot.tracks[index].label}: ${issue}`);
   }
   try { subscribeBabelEditorCommits(ignore)(); }
-  catch (error) { return fail('Helper can’t follow Babel’s editor, so denoising would stop.', errorText(error)); }
+  catch (error) { return fail('Helper can’t follow Babel’s editor, so denoising would stop.', errorMessage(error)); }
   const error = sessionError(context);
   if (error) return fail('Helper lost track of Babel’s editor, so denoising would stop.', error);
   return pass('Denoising can switch both speakers’ audio.');
@@ -239,11 +239,11 @@ async function probeSource(context: CompatProbeContext): Promise<CompatProbeOutc
     download.abort();
   }
   if (!downloaded) return fail('Audio is still downloading. Denoising needs all of it.', `Not complete after ${DOWNLOAD_DEADLINE / 60000} minutes.`);
-  if (!downloaded.ok) return fail('Babel couldn’t download the audio.', errorText(downloaded.error));
+  if (!downloaded.ok) return fail('Babel couldn’t download the audio.', errorMessage(downloaded.error));
   if (nativeSnapshot()?.key !== snapshot.key) return fail(REPLACED);
   let streams: (NativeStreamingSource | null)[];
   try { streams = waves.map(wave => readNativeStreamingSource(wave)); }
-  catch (error) { return fail('Helper couldn’t read Babel’s streaming audio.', errorText(error)); }
+  catch (error) { return fail('Helper couldn’t read Babel’s streaming audio.', errorMessage(error)); }
   context.progress('Checking the audio files…');
   for (const [index, track] of snapshot.tracks.entries()) {
     const audio = waves[index].getDecodedData();
@@ -252,17 +252,17 @@ async function probeSource(context: CompatProbeContext): Promise<CompatProbeOutc
     if (!source.ok) {
       // Players that don't stream fall back to their decoded audio (worker encode, see denoise-mix).
       if (!streams[index]) continue;
-      return fail('Helper couldn’t read this task’s audio file for denoising.', `${track.label}: ${errorText(source.error)}`);
+      return fail('Helper couldn’t read this task’s audio file for denoising.', `${track.label}: ${errorMessage(source.error)}`);
     }
     try { assertCapturedSourceTiming(source.value, audio, streams[index]); }
     catch (error) {
-      return fail('This task’s audio file doesn’t match what Babel plays, so denoising would fail.', `${track.label}: ${errorText(error)}`);
+      return fail('This task’s audio file doesn’t match what Babel plays, so denoising would fail.', `${track.label}: ${errorMessage(error)}`);
     }
   }
   const served = await settle(context, servedAudioIssue(snapshot.tracks[0].audioUrl), SERVE_DEADLINE);
   if (!served?.ok || served.value) {
     return fail('Helper couldn’t hand denoised audio to Babel’s player.',
-      !served ? 'No response.' : served.ok ? served.value : errorText(served.error));
+      !served ? 'No response.' : served.ok ? served.value : errorMessage(served.error));
   }
   if (nativeSnapshot()?.key !== snapshot.key) return fail(REPLACED);
   return pass('Both speakers’ audio is ready for denoising.');
@@ -316,7 +316,7 @@ async function probeMix(context: CompatProbeContext): Promise<CompatProbeOutcome
   }
   const result = await settle(context, runPrivateWorker(bridge.workerUrl), WORKER_DEADLINE);
   if (!result) return fail('Helper’s audio processing didn’t respond.', `No result within ${WORKER_DEADLINE / 1000} seconds.`);
-  if (!result.ok) return fail('Helper’s audio processing can’t run on this page.', errorText(result.error));
+  if (!result.ok) return fail('Helper’s audio processing can’t run on this page.', errorMessage(result.error));
   return pass('Denoising levels can be mixed.');
 }
 

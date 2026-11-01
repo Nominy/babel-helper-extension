@@ -1,3 +1,4 @@
+import { errorMessage } from './error-message';
 export type SplitEditorMode = 'split-horizontal' | 'split-vertical';
 export type SplitOrientation = 'horizontal' | 'vertical';
 export type EditorMode = 'native' | 'classic' | SplitEditorMode;
@@ -67,7 +68,7 @@ export async function confirmEditorModeRegistration(mode: EditorMode): Promise<v
         }
       });
     } catch (error) {
-      fail(error instanceof Error ? error.message : String(error));
+      fail(errorMessage(error));
     }
   });
 }

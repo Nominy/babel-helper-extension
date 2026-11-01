@@ -1,3 +1,4 @@
+import { errorMessage } from '../core/error-message';
 import { createWav, mixEnhancementWav } from './audio-enhancement-mix';
 import type { AudioWorkerRequest, AudioWorkerResponse, MixedAudioTrack } from './audio-enhancement-worker-protocol';
 
@@ -45,7 +46,7 @@ async function handle(request: AudioWorkerRequest): Promise<void> {
     }
     scope.postMessage({ id: request.id, type: 'mix', tracks }, tracks.map(track => track.bytes));
   } catch (error) {
-    scope.postMessage({ id: request.id, type: 'error', message: error instanceof Error ? error.message : String(error) }, []);
+    scope.postMessage({ id: request.id, type: 'error', message: errorMessage(error) }, []);
   }
 }
 

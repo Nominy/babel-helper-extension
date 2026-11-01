@@ -1,3 +1,4 @@
+import { errorMessage } from '../core/error-message';
 import { UI_STYLES, themeRoot, applyComponent } from '@nominy/babel-extension-frontend';
 import {
   DEFAULT_WEBSITE_APPEARANCE_SETTINGS,
@@ -711,7 +712,7 @@ export function createWebsiteAppearancePanel(
     try {
       result = await options.onCommit(next);
     } catch (error) {
-      result = { saved: false, error: error instanceof Error ? error.message : String(error) };
+      result = { saved: false, error: errorMessage(error) };
     }
     if (disposed) {
       return;

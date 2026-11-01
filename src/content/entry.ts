@@ -1,3 +1,4 @@
+import { errorMessage } from '../core/error-message';
 import { createHelperKernel } from '../core/kernel';
 import { bootstrapCustomLinterBridge, preloadCustomLinterBridge } from '../features/custom-linter/feature';
 import { reportCompatibilityFailure } from '../ui/native-automation-failure';
@@ -58,5 +59,5 @@ async function boot() {
 }
 
 void boot().catch(error => {
-  reportCompatibilityFailure('Helper', error instanceof Error ? error.message : String(error));
+  reportCompatibilityFailure('Helper', errorMessage(error));
 });
