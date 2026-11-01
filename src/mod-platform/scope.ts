@@ -99,6 +99,20 @@ export function createDisposableHandle(value: DisposableValue): DisposableHandle
   return handle;
 }
 
+/**
+ * Enrolls the handle of an already-installed resource in `scope`. A disposed scope can no longer
+ * own it, so the resource is released before the enrollment error propagates.
+ */
+export function enrollOrRelease(scope: Scope | undefined, handle: DisposableHandle): void {
+  if (!scope) return;
+  try {
+    scope.add(handle);
+  } catch (error) {
+    void handle();
+    throw error;
+  }
+}
+
 async function disposeAll(owner: Owner, disposers: readonly Disposer[]): Promise<void> {
   const errors: unknown[] = [];
 

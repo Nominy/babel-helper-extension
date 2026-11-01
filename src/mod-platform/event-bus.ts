@@ -1,5 +1,6 @@
 import {
   createDisposableHandle,
+  enrollOrRelease,
   isPromiseLike,
   type DisposableHandle,
   type MaybePromise,
@@ -58,7 +59,7 @@ export class EventBus<Events extends object> {
     owned.push(entry);
     owned.sort(compareListeners);
     options.signal?.addEventListener('abort', dispose, { once: true });
-    options.scope?.add(dispose);
+    enrollOrRelease(options.scope, dispose);
     return dispose;
   }
 

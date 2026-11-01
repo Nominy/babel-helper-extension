@@ -1,5 +1,6 @@
 import {
   createDisposableHandle,
+  enrollOrRelease,
   isPromiseLike,
   type DisposableHandle,
   type DisposableValue,
@@ -260,7 +261,7 @@ export class ServiceRegistry<Services extends object> {
       remove();
     });
 
-    scope?.add(layer.handle);
+    enrollOrRelease(scope, layer.handle);
     return layer.handle;
   }
 

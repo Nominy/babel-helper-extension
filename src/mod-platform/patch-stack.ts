@@ -1,5 +1,6 @@
 import {
   createDisposableHandle,
+  enrollOrRelease,
   type DisposableHandle,
   type Owner,
   type Scope
@@ -73,7 +74,7 @@ export class PatchStack {
       throw error;
     }
 
-    options.scope?.add(handle);
+    enrollOrRelease(options.scope, handle);
     return handle;
   }
 

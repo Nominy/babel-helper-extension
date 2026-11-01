@@ -1,5 +1,6 @@
 import {
   createDisposableHandle,
+  enrollOrRelease,
   type DisposableHandle,
   type Owner,
   type Scope
@@ -60,7 +61,7 @@ export class ContributionRegistry<Points extends object> {
 
     owned.push(entry);
     owned.sort(compareContributions);
-    registration.scope?.add(dispose);
+    enrollOrRelease(registration.scope, dispose);
     return dispose;
   }
 

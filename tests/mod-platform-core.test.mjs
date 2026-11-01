@@ -74,6 +74,34 @@ test('a scope is disposed before its first disposer runs, so cleanup cannot enro
   await disposal;
 });
 
+test('registering with a disposed scope throws and leaves nothing installed', async () => {
+  const { createScope } = await importBundledTs('src/mod-platform/scope.ts');
+  const { createEventBus } = await importBundledTs('src/mod-platform/event-bus.ts');
+  const { createContributionRegistry } = await importBundledTs('src/mod-platform/contribution-registry.ts');
+  const { createServiceRegistry } = await importBundledTs('src/mod-platform/service-registry.ts');
+  const { createPatchStack } = await importBundledTs('src/mod-platform/patch-stack.ts');
+  const scope = createScope('late.mod');
+  await scope.dispose();
+
+  const bus = createEventBus();
+  const heard = [];
+  assert.throws(() => bus.on('change', () => heard.push('late'), { scope }), /disposed scope/);
+  await bus.emit('change', null);
+  assert.deepEqual(heard, []);
+
+  const contributions = createContributionRegistry();
+  assert.throws(() => contributions.add('linter.rules', { owner: 'late.mod', id: 'late', value: 1, scope }), /disposed scope/);
+  assert.deepEqual(contributions.values('linter.rules'), []);
+
+  const services = createServiceRegistry();
+  assert.throws(() => services.provide('math', { label: 'late' }, { scope }), /disposed scope/);
+  assert.equal(services.optional('math'), undefined);
+
+  const target = { value: 'original' };
+  assert.throws(() => createPatchStack().replace(target, 'value', 'late', { scope }), /disposed scope/);
+  assert.equal(target.value, 'original');
+});
+
 test('child scopes and disposable handles are enrolled in parent LIFO ownership', async () => {
   const { createDisposableHandle, createScope } = await importBundledTs('src/mod-platform/scope.ts');
   const root = createScope('root');
