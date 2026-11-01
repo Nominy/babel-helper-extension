@@ -299,6 +299,93 @@ test('a completed earlier options save never reverts an edit whose save is still
   assert.equal(stored.features.minimap, true);
 });
 
+test('an options form whose settings failed to load never saves its defaults over the stored settings', async t => {
+  const roles = new Map();
+  const root = new Element();
+  const role = key => {
+    const existing = root.all().find(element => element.dataset.role === key);
+    if (existing) return existing;
+    if (!roles.has(key)) { const element = new Element(); roles.set(key, element); root.appendChild(element); }
+    return roles.get(key);
+  };
+  const document = {
+    createElement: tag => new Element(tag), createDocumentFragment: () => new Element('fragment'), addEventListener() {},
+    querySelector(selector) {
+      const input = /^input\[name="([^"]+)"\]$/.exec(selector);
+      if (input) return root.all().find(element => element.tagName === 'input' && element.name === input[1]) ?? null;
+      const match = /^\[data-role="([^"]+)"\]$/.exec(selector);
+      return match ? role(match[1]) : null;
+    }
+  };
+  let stored = { features: { audioEnhancement: false, minimap: true } };
+  const writes = [];
+  const runtime = {};
+  let failNextRead = true;
+  globals(t, { window: new Element('window'), document, HTMLElement: Element, HTMLInputElement: Element,
+    chrome: { runtime, storage: { local: {
+      get(key, callback) {
+        if (failNextRead) runtime.lastError = { message: 'storage read failed' };
+        failNextRead = false;
+        callback(runtime.lastError ? undefined : { [key]: stored });
+        delete runtime.lastError;
+      },
+      set(values, callback) { stored = Object.values(values)[0]; writes.push(stored); callback(); }
+    } } }
+  });
+  await load("import './src/options/options.ts'; globalThis.__optionsFailedLoadRun = true;", new Map([
+    ['@nominy/babel-extension-frontend', 'export const ensureUiStyles = () => {}; export const themeRoot = () => {}; export const applyComponent = () => {}; export const UI_STYLES = ""; export const confirmDialog = async () => false;']
+  ]));
+  await settle();
+  const minimap = document.querySelector('input[name="minimap"]');
+  minimap.checked = false; minimap.emit('change');
+  await settle();
+  assert.deepEqual(writes, [], 'the form holds defaults, not the stored settings it would replace');
+  assert.equal(stored.features.audioEnhancement, false);
+  assert.match(role('status').textContent, /load settings/i);
+
+  role('reset').emit('click');
+  await settle();
+  assert.equal(writes.length, 1, 'Reset replaces every setting explicitly');
+  assert.equal(stored.features.audioEnhancement, true);
+});
+
+test('a failed log read reports the failure instead of saying there are no logs', async t => {
+  const roles = new Map();
+  const root = new Element();
+  const role = key => {
+    const existing = root.all().find(element => element.dataset.role === key);
+    if (existing) return existing;
+    if (!roles.has(key)) { const element = new Element(); roles.set(key, element); root.appendChild(element); }
+    return roles.get(key);
+  };
+  const document = {
+    createElement: tag => new Element(tag), createDocumentFragment: () => new Element('fragment'), addEventListener() {},
+    querySelector(selector) {
+      const match = /^\[data-role="([^"]+)"\]$/.exec(selector);
+      return match ? role(match[1]) : null;
+    }
+  };
+  const runtime = {};
+  globals(t, { window: new Element('window'), document, HTMLElement: Element, HTMLInputElement: Element,
+    chrome: { runtime, storage: { local: {
+      get(key, callback) {
+        if (key !== 'babel_helper_analytics') { callback({ [key]: {} }); return; }
+        runtime.lastError = { message: 'storage read failed' };
+        callback(undefined);
+        delete runtime.lastError;
+      },
+      set(_values, callback) { callback(); }
+    } } }
+  });
+  await load("import './src/options/options.ts'; globalThis.__optionsLogReadRun = true;", new Map([
+    ['@nominy/babel-extension-frontend', 'export const ensureUiStyles = () => {}; export const themeRoot = () => {}; export const applyComponent = () => {}; export const UI_STYLES = ""; export const confirmDialog = async () => false;']
+  ]));
+  await settle();
+  role('download-logs').emit('click');
+  await settle();
+  assert.equal(role('status').textContent, 'Couldn\'t read logs.');
+});
+
 test('automatic enhancement requires an explicit stored boolean opt-in', async () => {
   const { normalizeExtensionSettings } = await load("export { normalizeExtensionSettings } from './src/core/settings';");
   for (const value of [undefined, null, {}, { autoGenerate: 'true' }, { autoGenerate: 1 }, true]) {

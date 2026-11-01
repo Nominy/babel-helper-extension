@@ -372,7 +372,9 @@ async function loadAnalyticsData(): Promise<unknown> {
       return;
     }
     chromeApi.storage.local.get('babel_helper_analytics', (items: Record<string, unknown> | undefined) => {
-      resolve(items?.['babel_helper_analytics'] ?? null);
+      const lastError = chromeApi.runtime?.lastError;
+      if (lastError) reject(new Error(lastError.message || 'Could not read logs.'));
+      else resolve(items?.['babel_helper_analytics'] ?? null);
     });
   });
 }
@@ -437,6 +439,8 @@ async function boot() {
 
   let retainedWebsiteAppearance = DEFAULT_EXTENSION_SETTINGS.websiteAppearance;
   let initialShortcuts = DEFAULT_EXTENSION_SETTINGS.shortcuts;
+  // Until the form shows the stored settings, saving it would replace them with these defaults.
+  let formLoaded = false;
 
   try {
     const { loaded, settings } = await loadExtensionSettings();
@@ -445,6 +449,7 @@ async function boot() {
     applySettingsToForm(settings);
     refreshGhostCursorShare(settings.ghostCursor);
     if (!loaded) throw new Error('Couldn\'t load settings. Reopen this page.');
+    formLoaded = true;
     await confirmEditorModeRegistration(settings.editorMode);
     setStatus('Ready.');
   } catch (error) {
@@ -461,6 +466,10 @@ async function boot() {
     zipEnhancerOverride?: ExtensionSettings['zipEnhancer'],
     startupCheckOverride?: StartupCheckSettings
   ) => {
+    if (!formLoaded) {
+      setStatus('Couldn\'t load settings. Reopen this page.');
+      return saveQueue;
+    }
     const features = {} as ExtensionSettings['features'];
     for (const key of FEATURE_KEYS) {
       features[key] = inputs[key].checked;
@@ -556,6 +565,8 @@ async function boot() {
     retainedWebsiteAppearance = DEFAULT_EXTENSION_SETTINGS.websiteAppearance;
     shortcutEditor.setSettings(DEFAULT_EXTENSION_SETTINGS.shortcuts);
     applySettingsToForm(DEFAULT_EXTENSION_SETTINGS);
+    // Every field now holds an explicitly chosen default, so the form may replace the stored settings.
+    formLoaded = true;
     void save(DEFAULT_EXTENSION_SETTINGS.websiteAppearance, DEFAULT_EXTENSION_SETTINGS.editorMode,
       DEFAULT_EXTENSION_SETTINGS.zipEnhancer, DEFAULT_EXTENSION_SETTINGS.startupCheck);
   });
