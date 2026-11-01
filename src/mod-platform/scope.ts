@@ -71,8 +71,14 @@ export class Scope implements Disposable {
     if (this.disposePromise) return this.disposePromise;
 
     this.controller.abort(reason);
+    // An abort listener may already have disposed this scope.
+    if (this.disposePromise) return this.disposePromise;
     const pending = this.disposers.splice(0).reverse();
-    this.disposePromise = disposeAll(this.owner, pending);
+    // Disposed before the first disposer runs synchronously: it can neither enroll a resource
+    // nobody would release nor start a second disposal.
+    const disposal = Promise.withResolvers<void>();
+    this.disposePromise = disposal.promise;
+    disposal.resolve(disposeAll(this.owner, pending));
     return this.disposePromise;
   }
 }

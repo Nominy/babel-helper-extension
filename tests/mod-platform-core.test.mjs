@@ -55,6 +55,25 @@ test('owned scopes abort synchronously and dispose asynchronously in LIFO order 
   assert.throws(() => scope.defer(() => undefined), /disposed scope/);
 });
 
+test('a scope is disposed before its first disposer runs, so cleanup cannot enroll or restart disposal', async () => {
+  const { createScope } = await importBundledTs('src/mod-platform/scope.ts');
+  const scope = createScope('mod.example');
+  let enrollError = null;
+  let nested = null;
+  scope.defer(() => {
+    try {
+      scope.defer(() => undefined);
+    } catch (error) {
+      enrollError = error;
+    }
+    nested = scope.dispose('reentrant');
+  });
+  const disposal = scope.dispose();
+  assert.match(enrollError?.message ?? '', /disposed scope/, 'a resource added during disposal would never be released');
+  assert.strictEqual(nested, disposal);
+  await disposal;
+});
+
 test('child scopes and disposable handles are enrolled in parent LIFO ownership', async () => {
   const { createDisposableHandle, createScope } = await importBundledTs('src/mod-platform/scope.ts');
   const root = createScope('root');
