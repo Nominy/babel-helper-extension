@@ -26,10 +26,10 @@ import {
   readCompatibilityFailures,
   type NativeAutomationFailure
 } from '../ui/native-automation-failure';
+import {
+  NATIVE_ROUTE_EVENT, NATIVE_SESSION_ATTRIBUTE, NATIVE_SESSION_EVENT, parseNativeSessionPublication, type NativeSessionPublication
+} from '../core/native-session';
 
-const SESSION_ATTRIBUTE = 'data-babel-helper-native-session';
-const SESSION_EVENT = 'babel-helper:native-session-change';
-const ROUTE_EVENT = 'babel-helper:native-route-change';
 const SELF_TEST_BRIDGE_PATH = 'dist/content/self-test-bridge.js';
 const UPDATE_CHECK_MESSAGE = 'babel-helper:update-check';
 const APPLY_UPDATE_MESSAGE = 'babel-helper:apply-update';
@@ -55,14 +55,6 @@ export interface SelfTestResult {
   reviewActionId: string;
   done: boolean;
   checks: SelfTestCheck[];
-}
-
-/** MAIN's native session publication for the current href (recovered-editor-bridge). */
-export interface NativeSessionPublication {
-  status: 'ready' | 'unmounted' | 'error';
-  reviewActionId: string;
-  readOnly: boolean | null;
-  error: string;
 }
 
 export interface StartupGateSignals {
@@ -699,24 +691,6 @@ export function readCompatRoute(
   return search.get('readOnly') === 'true' ? 'review' : 'task';
 }
 
-function parseSessionPublication(raw: string | null, href: string): NativeSessionPublication | null {
-  if (!raw) return null;
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (!value || typeof value !== 'object') return null;
-    const { href: publishedHref, status, reviewActionId, readOnly, error } = value as Record<string, unknown>;
-    if (publishedHref !== href || (status !== 'ready' && status !== 'unmounted' && status !== 'error')) return null;
-    return {
-      status,
-      reviewActionId: typeof reviewActionId === 'string' ? reviewActionId : '',
-      readOnly: typeof readOnly === 'boolean' ? readOnly : null,
-      error: typeof error === 'string' ? error : ''
-    };
-  } catch {
-    return null;
-  }
-}
-
 function parseSelfTestResult(raw: unknown): SelfTestResult | null {
   if (typeof raw !== 'string') return null;
   let value: unknown;
@@ -829,7 +803,7 @@ export function createStartupGate(options: {
     getSettings: options.getSettings,
     readSignals() {
       const route = parseBabelRoute(window.location.href);
-      const session = parseSessionPublication(document.documentElement.getAttribute(SESSION_ATTRIBUTE), window.location.href);
+      const session = parseNativeSessionPublication(document.documentElement.getAttribute(NATIVE_SESSION_ATTRIBUTE), window.location.href);
       return {
         route: readCompatRoute(route.isTranscriptionRoute, session, new URL(window.location.href).searchParams),
         routeKey: `${window.location.pathname}${window.location.search}`,
@@ -845,9 +819,9 @@ export function createStartupGate(options: {
     subscribe(onChange) {
       const observer = new MutationObserver(onChange);
       observer.observe(document.documentElement, { attributes: true, attributeFilter: [
-        SESSION_ATTRIBUTE, L0_TIMING_STATUS_ATTRIBUTE, GOLD_DRAFTING_VERSION_ATTRIBUTE, AUDIO_ENHANCEMENT_STATE_ATTRIBUTE
+        NATIVE_SESSION_ATTRIBUTE, L0_TIMING_STATUS_ATTRIBUTE, GOLD_DRAFTING_VERSION_ATTRIBUTE, AUDIO_ENHANCEMENT_STATE_ATTRIBUTE
       ] });
-      const windowEvents = [SESSION_EVENT, ROUTE_EVENT, BABEL_MOD_CONTROLLER_EVENT, 'popstate', 'hashchange', 'pageshow'];
+      const windowEvents = [NATIVE_SESSION_EVENT, NATIVE_ROUTE_EVENT, BABEL_MOD_CONTROLLER_EVENT, 'popstate', 'hashchange', 'pageshow'];
       for (const type of windowEvents) window.addEventListener(type, onChange, true);
       document.addEventListener('readystatechange', onChange);
       const navigation = (window as NavigationTarget).navigation;

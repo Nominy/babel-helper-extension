@@ -1,5 +1,6 @@
 ﻿// @ts-nocheck
 import { errorMessage } from './error-message';
+import { NATIVE_ROUTE_EVENT, NATIVE_SESSION_ATTRIBUTE, NATIVE_SESSION_EVENT, parseNativeSessionPublication } from './native-session';
 import { createEditorInput } from '../features/editor-input';
 import { registerPlaybackRowTracking } from '../features/playback-row-tracking';
 import { readNativeSessionState } from '../site/editor-control';
@@ -55,10 +56,7 @@ export function registerLifecycle(helper: any) {
   }
 
   function readSessionPublication() {
-    try {
-      const publication = JSON.parse(document.documentElement.getAttribute('data-babel-helper-native-session') || 'null');
-      return publication?.href === window.location.href ? publication : null;
-    } catch { return null; }
+    return parseNativeSessionPublication(document.documentElement.getAttribute(NATIVE_SESSION_ATTRIBUTE), window.location.href);
   }
 
   /** MAIN is subscribed and Babel has mounted the editor but not yet committed this task: its next commit publishes it. */
@@ -147,10 +145,10 @@ export function registerLifecycle(helper: any) {
   const handleNavigation = () => handleRouteEvent('navigation');
   const listeners = [
     [window.navigation, 'currententrychange', handleNavigation, false],
-    [window, 'babel-helper:native-route-change', handleNavigation, true],
+    [window, NATIVE_ROUTE_EVENT, handleNavigation, true],
     // MAIN owns mount/root observation and publishes a generation even when
     // React replaces the root without changing this surface or the URL.
-    [window, 'babel-helper:native-session-change', () => {
+    [window, NATIVE_SESSION_EVENT, () => {
       if (!disposed) helper.runtime.scheduleRouteRefresh('native-session-change');
     }, true],
     [window, 'popstate', () => handleRouteEvent('popstate'), true],
