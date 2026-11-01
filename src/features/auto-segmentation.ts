@@ -64,6 +64,15 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
   }
 
 
+  function getAutoSegmentRowIdentity(row) {
+    const rowIdentity = typeof helper.getRowIdentity === 'function' ? helper.getRowIdentity(row) : null;
+    return {
+      rowIdentity,
+      annotationId: rowIdentity && typeof rowIdentity.annotationId === 'string' ? rowIdentity.annotationId : ''
+    };
+  }
+
+
   function collectAutoSegmentTargets() {
     const targets = [];
     const containers = api.site.discoverWaveformContainers();
@@ -80,7 +89,6 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       }
 
       const speakerKey = helper.getRowSpeakerKey(row);
-      const rowIdentity = typeof helper.getRowIdentity === 'function' ? helper.getRowIdentity(row) : null;
       const container =
         containers.find((candidate) => {
           const candidateSpeakerKey = api.site.getSpeakerKeyForContainer(candidate);
@@ -89,9 +97,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
 
       targets.push({
         row,
-        rowIdentity,
-        annotationId:
-          rowIdentity && typeof rowIdentity.annotationId === 'string' ? rowIdentity.annotationId : '',
+        ...getAutoSegmentRowIdentity(row),
         container,
         speakerKey,
         entry: {
@@ -159,14 +165,10 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       return null;
     }
 
-    const speakerKey = helper.getRowSpeakerKey(row);
-    const rowIdentity = typeof helper.getRowIdentity === 'function' ? helper.getRowIdentity(row) : null;
     return {
       row,
-      rowIdentity,
-      annotationId:
-        rowIdentity && typeof rowIdentity.annotationId === 'string' ? rowIdentity.annotationId : '',
-      speakerKey,
+      ...getAutoSegmentRowIdentity(row),
+      speakerKey: helper.getRowSpeakerKey(row),
       startText: labels.startText,
       endText: labels.endText,
       startSeconds: range.startSeconds,
@@ -366,10 +368,8 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
     }
 
     const nearestText = helper.getRowTextValue(nearest.row);
-    const silentComesFirst =
-      silent.endSeconds <= nearest.range.startSeconds ||
-      (silent.startSeconds < nearest.range.startSeconds &&
-        !(nearest.range.endSeconds <= silent.startSeconds));
+    // Valid row ranges end after they start, so start order decides placement.
+    const silentComesFirst = silent.startSeconds < nearest.range.startSeconds;
     const nextText = silentComesFirst
       ? helper.joinSegmentText(silentText, nearestText)
       : helper.joinSegmentText(nearestText, silentText);
@@ -437,10 +437,10 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
   }
 
 
-  function createAutoSegmentCleanupFailureResult(error) {
+  function createAutoSegmentCleanupFailureResult(error, reason = 'silent-cleanup-threw') {
     return {
       ok: false,
-      reason: 'silent-cleanup-threw',
+      reason,
       deleteCount: 0,
       stitchCount: 0,
       skippedCount: 0,
@@ -470,14 +470,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       silentRows = await collectAutoSegmentSilentRowPlans();
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed' };
     } catch (error) {
-      return {
-        ok: false,
-        reason: 'silent-cleanup-probe-failed',
-        deleteCount: 0,
-        stitchCount: 0,
-        skippedCount: 0,
-        errorMessage: getAutoSegmentErrorMessage(error)
-      };
+      return createAutoSegmentCleanupFailureResult(error, 'silent-cleanup-probe-failed');
     }
 
     let deleteCount = 0;
@@ -601,9 +594,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       return null;
     }
 
-    const rowIdentity = typeof helper.getRowIdentity === 'function' ? helper.getRowIdentity(row) : null;
-    const annotationId =
-      rowIdentity && typeof rowIdentity.annotationId === 'string' ? rowIdentity.annotationId : '';
+    const { rowIdentity, annotationId } = getAutoSegmentRowIdentity(row);
     return {
       id:
         annotationId ||
@@ -659,7 +650,12 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       current.endSeconds = Math.max(current.endSeconds, segment.endSeconds);
     }
 
-    // Segment text is already normalized, so the joined text is too.
+    return withAutoSegmentGroupText(groups);
+  }
+
+
+  // Segment text is already normalized, so the joined text is too.
+  function withAutoSegmentGroupText(groups) {
     for (const group of groups) group.fullText = group.segments.map((segment) => segment.text).filter(Boolean).join(' ');
     return groups.filter((group) => group.fullText);
   }
@@ -702,8 +698,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       current.segments.push(segment);
     }
 
-    for (const group of groups) group.fullText = group.segments.map((segment) => segment.text).filter(Boolean).join(' ');
-    return groups.filter((group) => group.fullText);
+    return withAutoSegmentGroupText(groups);
   }
 
 
@@ -987,15 +982,16 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
 
 
   function emitAutoSegmentDebug(detail) {
-    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
-      return;
+    if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('babel-helper-auto-segmentation-debug', { detail }));
     }
+  }
 
-    window.dispatchEvent(
-      new CustomEvent('babel-helper-auto-segmentation-debug', {
-        detail
-      })
-    );
+
+  // A finished run mirrors its result, plus run context, to the debug event.
+  function finishAutoSegmentRun(result, context = {}) {
+    emitAutoSegmentDebug({ phase: 'complete', targetCount: 0, ...result, ...context });
+    return result;
   }
 
 
@@ -1164,88 +1160,49 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       });
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed', splitCount: 0 };
       if (!(preTrimResult && preTrimResult.ok)) {
-        const reason = preTrimResult && preTrimResult.reason ? preTrimResult.reason : 'pre-trim-failed';
-        emitAutoSegmentDebug({
-          phase: 'complete',
+        return finishAutoSegmentRun({
           ok: false,
-          reason,
-          targetCount: 0,
-          splitCount: 0,
-          preTrim: preTrimResult || null,
-          diagnostics: getAutoSegmentTargetDiagnostics()
-        });
-        return {
-          ok: false,
-          reason,
+          reason: preTrimResult && preTrimResult.reason ? preTrimResult.reason : 'pre-trim-failed',
           splitCount: 0,
           preTrim: preTrimResult || null
-        };
+        }, { diagnostics: getAutoSegmentTargetDiagnostics() });
       }
 
       const mergeResult = await mergeAutoSegmentCloseRows();
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed', splitCount: 0 };
       if (!mergeResult || !mergeResult.ok) {
-        const reason = mergeResult && mergeResult.reason ? mergeResult.reason : 'merge-failed';
-        emitAutoSegmentDebug({
-          phase: 'complete',
+        return finishAutoSegmentRun({
           ok: false,
-          reason,
-          targetCount: 0,
-          splitCount: 0,
-          preTrim: preTrimResult,
-          merge: mergeResult || null,
-          diagnostics: getAutoSegmentTargetDiagnostics()
-        });
-        return {
-          ok: false,
-          reason,
+          reason: mergeResult && mergeResult.reason ? mergeResult.reason : 'merge-failed',
           splitCount: 0,
           preTrim: preTrimResult,
           merge: mergeResult || null
-        };
+        }, { diagnostics: getAutoSegmentTargetDiagnostics() });
       }
 
       const textBaselineGroups = collectAutoSegmentTextBaselineGroups();
       const targets = collectAutoSegmentTargets();
       if (!targets.length) {
-        emitAutoSegmentDebug({
-          phase: 'complete',
-          ok: false,
-          reason: 'missing-segments',
-          targetCount: 0,
-          splitCount: 0,
-          preTrim: preTrimResult,
-          merge: mergeResult,
-          textBaselineGroupCount: textBaselineGroups.length,
-          diagnostics: getAutoSegmentTargetDiagnostics()
-        });
-        return {
+        return finishAutoSegmentRun({
           ok: false,
           reason: 'missing-segments',
           splitCount: 0,
           preTrim: preTrimResult,
           merge: mergeResult,
           textBaselineGroupCount: textBaselineGroups.length
-        };
+        }, { diagnostics: getAutoSegmentTargetDiagnostics() });
       }
-
-      updateAutoSegmentProgress({
-        phase: 'silence',
-        current: 0,
-        total: targets.length,
-        detail: 'No pauses found'
-      });
 
       let splitCount = 0;
       let silenceRunCount = 0;
       const silenceResults = [];
+      updateAutoSegmentProgress({
+        phase: 'silence',
+        current: 0,
+        total: targets.length,
+        detail: 'Detected 0 pauses'
+      });
       for (let index = 0; index < targets.length; index += 1) {
-        updateAutoSegmentProgress({
-          phase: 'silence',
-          current: index,
-          total: targets.length,
-          detail: 'Detected ' + silenceRunCount + ' pauses'
-        });
         const silenceResult = await requestAutoSegmentSilenceRuns(targets[index]);
         if (!isCurrentTask()) return { ok: false, reason: 'task-changed', splitCount };
         silenceResults.push(silenceResult);
@@ -1303,7 +1260,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
 
         const labels = api.site.getRowTimeLabels(row);
         const range = api.site.getRowTimeRange(row);
-        const rowIdentity = typeof helper.getRowIdentity === 'function' ? helper.getRowIdentity(row) : null;
+        const { rowIdentity } = getAutoSegmentRowIdentity(row);
         const smartSplitPlan = api.split.buildSmartSplitPlanForRow(row, plan.splitSeconds, plan.speakerKey);
         const textParts = smartSplitPlan ? api.split.getSmartSplitTextParts(smartSplitPlan) : null;
         if (!textParts) {
@@ -1356,27 +1313,16 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         progressPhase: 'postTrim'
       });
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed', splitCount };
+      const runContext = { targetCount: targets.length, splitPlanCount: splitPlans.length };
       if (!(postTrimResult && postTrimResult.ok)) {
-        const reason = postTrimResult && postTrimResult.reason ? postTrimResult.reason : 'trim-failed';
-        emitAutoSegmentDebug({
-          phase: 'complete',
+        return finishAutoSegmentRun({
           ok: false,
-          reason,
-          targetCount: targets.length,
-          splitPlanCount: splitPlans.length,
+          reason: postTrimResult && postTrimResult.reason ? postTrimResult.reason : 'trim-failed',
           splitCount,
           preTrim: preTrimResult,
           merge: mergeResult,
           trim: postTrimResult || null
-        });
-        return {
-          ok: false,
-          reason,
-          splitCount,
-          preTrim: preTrimResult,
-          merge: mergeResult,
-          trim: postTrimResult || null
-        };
+        }, runContext);
       }
 
       const silentCleanupResult = await cleanupAutoSegmentSilentRows().catch(createAutoSegmentCleanupFailureResult);
@@ -1408,22 +1354,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         total: 1,
         detail: result.ok ? 'Complete' : 'Finished with issues'
       });
-      emitAutoSegmentDebug({
-        phase: 'complete',
-        ok: result.ok,
-        reason: result.reason || null,
-        changed: result.changed,
-        targetCount: targets.length,
-        splitPlanCount: splitPlans.length,
-        splitCount,
-        preTrim: preTrimResult,
-        merge: mergeResult,
-        trim: postTrimResult,
-        cleanup: silentCleanupResult,
-        redistribution: redistributionResult,
-        textBaselineGroupCount: textBaselineGroups.length
-      });
-      return result;
+      return finishAutoSegmentRun(result, runContext);
     } finally {
       if (isSameReviewTask()) {
         helper.state.autoSegmentationPending = false;
