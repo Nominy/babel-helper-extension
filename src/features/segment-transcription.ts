@@ -7,6 +7,8 @@ import { requestGoldDraftingAiBroker } from '../services/gold-drafting-ai-broker
 import type { TimelineModules } from '../services/timeline-selection-service';
 
 export function registerSegmentTranscription(helper: any, api: Pick<TimelineModules, 'site' | 'segmentation' | 'progress'>) {
+  // The progress toast belongs to the most recently started transcription.
+  let latestRun = 0;
 
   helper.transcribeCurrentSegmentWithL0 = async function transcribeCurrentSegmentWithL0() {
     const target = api.site.findCurrentSegmentTarget();
@@ -50,6 +52,8 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
       annotationId ||
       [speakerKey, Math.round(range.startSeconds * 1000), Math.round(range.endSeconds * 1000)].join(':');
 
+    const run = ++latestRun;
+    const ownsProgress = () => run === latestRun;
     api.progress.updateL0SegmentTranscriptionProgress(null, range);
     let keepFailureProgress = false;
     try {
@@ -63,7 +67,9 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
         index: Math.max(0, Array.isArray(rows) ? rows.indexOf(target.row) : -1),
         request: (request) =>
           requestGoldDraftingAiBroker(request, {
-            onEvent: (event) => api.progress.updateL0SegmentTranscriptionProgress(event, range)
+            onEvent: (event) => {
+              if (ownsProgress()) api.progress.updateL0SegmentTranscriptionProgress(event, range);
+            }
           }),
         getCurrentTaskId: () => buildCurrentL0TimingTaskId(helper),
         resolveCurrentRow: (identity) => {
@@ -85,7 +91,9 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
         }
       });
 
-      if (result?.ok) {
+      if (!ownsProgress()) {
+        keepFailureProgress = true;
+      } else if (result?.ok) {
         api.progress.updateLongTaskProgress({
           label: 'Transcribing segment…',
           current: 100,
@@ -99,7 +107,7 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
       }
       return result;
     } finally {
-      if (!keepFailureProgress) {
+      if (!keepFailureProgress && ownsProgress()) {
         api.progress.dismissLongTaskProgress();
       }
     }

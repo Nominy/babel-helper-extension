@@ -123,3 +123,57 @@ test('false L0 capability stops after ping and forbids legacy fallback', async (
   assert.equal(setup.writes.length, 0);
 });
 
+
+test('a superseded segment transcription neither updates, fails, nor dismisses the newer one’s progress', async () => {
+  const stubs = {
+    'segment-transcription/request': 'export const transcribeEmptySegmentWithL0 = o => globalThis.__segmentTranscribe(o);',
+    'gold-drafting-ai-broker': 'export const requestGoldDraftingAiBroker = (r, o) => o.onEvent(r);',
+    'l0-timing-listener': 'export const getCurrentL0TimingIndex = () => null;',
+    'l0-timing-identity': 'export const buildCurrentL0TimingTaskId = () => "task"; export const resolveL0TimingTrack = () => null; export const getPreferredL0TimingLaneKey = a => a.stableId;'
+  };
+  const result = await build({
+    entryPoints: ['src/features/segment-transcription.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent',
+    plugins: [{ name: 'stubs', setup(b) {
+      b.onResolve({ filter: new RegExp(Object.keys(stubs).join('|')) }, args => ({ path: Object.keys(stubs).find(key => args.path.endsWith(key)), namespace: 'stub' }));
+      b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js' }));
+    } }]
+  });
+  const { registerSegmentTranscription } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`);
+  const runs = [];
+  globalThis.__segmentTranscribe = options => new Promise(resolve => runs.push({ options, resolve }));
+  const progress = [];
+  let target = { row: 'row-a' };
+  const helper = {
+    state: {},
+    getRowEditor: () => ({ readOnly: false }),
+    getRowTextValue: () => '',
+    getRowIdentity: row => ({ annotationId: row }),
+    getTranscriptRows: () => ['row-a', 'row-b']
+  };
+  registerSegmentTranscription(helper, {
+    site: { findCurrentSegmentTarget: () => target, getRowTimeRange: () => ({ startSeconds: 1, endSeconds: 2 }) },
+    segmentation: { getL0TimingLaneAliases: () => ({ stableId: 'lane' }) },
+    progress: {
+      updateL0SegmentTranscriptionProgress: (event, range) => progress.push(['event', event]),
+      updateLongTaskProgress: detail => progress.push(['done', detail.detail]),
+      showL0SegmentTranscriptionFailure: failure => progress.push(['failure', failure.reason]),
+      dismissLongTaskProgress: () => progress.push(['dismiss'])
+    }
+  });
+  try {
+    const first = helper.transcribeCurrentSegmentWithL0();
+    target = { row: 'row-b' };
+    const second = helper.transcribeCurrentSegmentWithL0();
+    progress.length = 0;
+    runs[0].options.request({ event: 'backend-waiting' });
+    runs[0].resolve({ ok: false, reason: 'row-changed' });
+    await first;
+    assert.deepEqual(progress, []);
+    runs[1].options.request({ event: 'calling-backend' });
+    runs[1].resolve({ ok: true });
+    await second;
+    assert.deepEqual(progress, [['event', { event: 'calling-backend' }], ['done', 'Done'], ['dismiss']]);
+  } finally {
+    delete globalThis.__segmentTranscribe;
+  }
+});
