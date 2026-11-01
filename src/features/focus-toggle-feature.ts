@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { matchesShortcut } from '../core/shortcuts';
+import { matchesHelperShortcut } from '../core/shortcuts';
 import type { RowModules } from '../services/row-service';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
@@ -520,7 +520,7 @@ export function registerFocusInput(helper: any, hooks: EditorHooks, input: Edito
   const { isFeatureEnabled } = input;
 
   hooks.on('keydown', (event) => {
-    if (isFeatureEnabled('focusToggle') && matchesShortcut(helper.config?.shortcuts, 'focus.toggle', event, helper.state?.rightShiftPressed)) {
+    if (isFeatureEnabled('focusToggle') && matchesHelperShortcut(helper, 'focus.toggle', event)) {
       if (helper.handleEscapeWorkflow?.()) {
         event.preventDefault();
         event.stopPropagation();

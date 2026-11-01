@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { matchesShortcut } from '../core/shortcuts';
+import { matchesHelperShortcut } from '../core/shortcuts';
 import type { RowModules } from '../services/row-service';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
@@ -77,7 +77,7 @@ export function registerSpeakerInput(helper: any, hooks: EditorHooks, input: Edi
   hooks.on('capture', event => {
     if (event.defaultPrevented || !isFeatureEnabled('rowActions') ||
         !helper.runtime?.isSessionInteractive() ||
-        !matchesShortcut(helper.config?.shortcuts, 'split.swapPanes', event, helper.state?.rightShiftPressed)) return false;
+        !matchesHelperShortcut(helper, 'split.swapPanes', event)) return false;
     const root = document.querySelector<HTMLElement>('[data-babel-split]');
     if (!root) return false;
     // Own the binding even when composition blocks the layout command, so a
@@ -90,7 +90,7 @@ export function registerSpeakerInput(helper: any, hooks: EditorHooks, input: Edi
 
   SPEAKER_SHORTCUTS.forEach(([shortcut, speaker], index) => hooks.on('keydown', (event) => {
     if (!isFeatureEnabled('rowActions') || !isFeatureEnabled('speakerWorkflowHotkeys') ||
-        !matchesShortcut(helper.config?.shortcuts, shortcut, event, helper.state?.rightShiftPressed) ||
+        !matchesHelperShortcut(helper, shortcut, event) ||
         typeof helper[speaker === null ? 'resetSpeakerWorkflow' : 'switchSpeakerWorkflow'] !== 'function') return false;
     if (speaker === null) {
       void helper.resetSpeakerWorkflow();

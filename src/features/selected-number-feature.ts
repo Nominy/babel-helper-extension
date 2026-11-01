@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { matchesShortcut } from '../core/shortcuts';
+import { matchesHelperShortcut } from '../core/shortcuts';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
 import { autoConvertSelectedNumberText, convertSelectionWithDigit } from '../hooks/selected-number-to-skaz';
@@ -26,7 +26,7 @@ export function registerSelectedNumberInput(helper: any, hooks: EditorHooks, inp
       consume(event, 'hotkey:number-entry-immediate', { key: event.key });
       return true;
     }
-    if (!matchesShortcut(helper.config?.shortcuts, 'number.convert', event, helper.state?.rightShiftPressed)) return;
+    if (!matchesHelperShortcut(helper, 'number.convert', event)) return;
     if (autoConvertSelectedNumberText(event.target)) {
       consume(event, 'hotkey:selected-number-auto-convert', { ctrlKey: event.ctrlKey });
     }

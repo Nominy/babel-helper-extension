@@ -3,7 +3,7 @@ import { applyComponent, themeRoot } from '@nominy/babel-extension-frontend';
 import type { TimelineModules } from '../services/timeline-selection-service';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
-import { formatShortcut, matchesShortcut } from '../core/shortcuts';
+import { formatShortcut, matchesHelperShortcut } from '../core/shortcuts';
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
 
 export function registerTimelineSelection(helper: any, api: Pick<TimelineModules, 'site' | 'edge' | 'loop' | 'split'>) {
@@ -957,7 +957,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       return false;
     }
 
-    if (!matchesShortcut(helper.config.shortcuts, 'timeline.insert', event, helper.state.rightShiftPressed)) {
+    if (!matchesHelperShortcut(helper, 'timeline.insert', event)) {
       return false;
     }
 
@@ -984,23 +984,23 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     }
 
     for (const [action, method, scope] of TIMELINE_HOTKEYS) {
-      if (matchesShortcut(helper.config.shortcuts, action, event, helper.state.rightShiftPressed)) {
+      if (matchesHelperShortcut(helper, action, event)) {
         return runTimelineHotkey(event, method, scope);
       }
     }
 
     if (!helper.state.cutPreview) {
-      if (matchesShortcut(helper.config.shortcuts, 'preview.loop', event, helper.state.rightShiftPressed)) {
+      if (matchesHelperShortcut(helper, 'preview.loop', event)) {
         api.loop.setSelectionLoopDebug('no-preview-key');
       }
       return false;
     }
 
     if (cancelCutPreviewIfZoomChanged()) return consumeEvent(event);
-    const cancel = matchesShortcut(helper.config.shortcuts, 'preview.cancel', event, helper.state.rightShiftPressed);
-    const smartSplit = matchesShortcut(helper.config.shortcuts, 'preview.commitLeft', event, helper.state.rightShiftPressed);
-    const split = matchesShortcut(helper.config.shortcuts, 'preview.commit', event, helper.state.rightShiftPressed);
-    const loop = matchesShortcut(helper.config.shortcuts, 'preview.loop', event, helper.state.rightShiftPressed);
+    const cancel = matchesHelperShortcut(helper, 'preview.cancel', event);
+    const smartSplit = matchesHelperShortcut(helper, 'preview.commitLeft', event);
+    const split = matchesHelperShortcut(helper, 'preview.commit', event);
+    const loop = matchesHelperShortcut(helper, 'preview.loop', event);
 
     if (helper.state.cutCommitPending) {
       if (
@@ -1236,15 +1236,15 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
 export function registerTimelineInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled, isTypingInTextControl } = input;
+  const TIMELINE_SHORTCUTS = ['timeline.insert', 'timeline.trimCurrent', 'timeline.trimAll', 'timeline.autoSegment', 'timeline.transcribe'];
+  const PREVIEW_SHORTCUTS = ['preview.commitLeft', 'preview.commit', 'preview.loop'];
 
   // Keys a text control owns while typing; the timeline must not take them.
   function isTypedKey(event) {
     return event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
       (isTypingInTextControl(event) && (
         (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) ||
-        matchesShortcut(helper.config.shortcuts, 'preview.commitLeft', event, helper.state.rightShiftPressed) ||
-        matchesShortcut(helper.config.shortcuts, 'preview.commit', event, helper.state.rightShiftPressed) ||
-        matchesShortcut(helper.config.shortcuts, 'preview.loop', event, helper.state.rightShiftPressed)
+        PREVIEW_SHORTCUTS.some(id => matchesHelperShortcut(helper, id, event))
       ));
   }
 
@@ -1281,18 +1281,8 @@ export function registerTimelineInput(helper: any, hooks: EditorHooks, input: Ed
       helper.runtime.isSessionInteractive() &&
       isFeatureEnabled('timelineSelection') &&
       typeof helper.handleCutPreviewKeydown === 'function' &&
-      (
-        matchesShortcut(helper.config.shortcuts, 'timeline.insert', event, helper.state.rightShiftPressed) ||
-        matchesShortcut(helper.config.shortcuts, 'timeline.trimCurrent', event, helper.state.rightShiftPressed) ||
-        matchesShortcut(helper.config.shortcuts, 'timeline.trimAll', event, helper.state.rightShiftPressed) ||
-        matchesShortcut(helper.config.shortcuts, 'timeline.autoSegment', event, helper.state.rightShiftPressed) ||
-        matchesShortcut(helper.config.shortcuts, 'timeline.transcribe', event, helper.state.rightShiftPressed) ||
-        (helper.state.cutPreview && (
-          matchesShortcut(helper.config.shortcuts, 'preview.commitLeft', event, helper.state.rightShiftPressed) ||
-          matchesShortcut(helper.config.shortcuts, 'preview.commit', event, helper.state.rightShiftPressed) ||
-          matchesShortcut(helper.config.shortcuts, 'preview.loop', event, helper.state.rightShiftPressed)
-        ))
-      )
+      (TIMELINE_SHORTCUTS.some(id => matchesHelperShortcut(helper, id, event)) ||
+        (helper.state.cutPreview && PREVIEW_SHORTCUTS.some(id => matchesHelperShortcut(helper, id, event))))
     ) {
       const timelineHotkeyResult = helper.handleCutPreviewKeydown(event);
       if (timelineHotkeyResult) {

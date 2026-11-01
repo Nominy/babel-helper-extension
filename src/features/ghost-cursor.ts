@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { matchesShortcut } from '../core/shortcuts';
+import { matchesHelperShortcut } from '../core/shortcuts';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
 import { getCurrentL0PlaybackTimingIndex } from '../content/l0-timing-listener';
 import {
@@ -1237,7 +1237,7 @@ export function registerGhostCursorInput(helper: any, hooks: EditorHooks, input:
   // Both hooks claim the shortcut even when the toggle declines it.
   function handleGhostLaneShortcut(event, viaCapture) {
     if (!isFeatureEnabled('rowActions') ||
-      !matchesShortcut(helper.config?.shortcuts, 'ghost.lane', event, helper.state?.rightShiftPressed) ||
+      !matchesHelperShortcut(helper, 'ghost.lane', event) ||
       typeof helper.toggleGhostCursorLane !== 'function') {
       return undefined;
     }

@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { matchesShortcut } from '../core/shortcuts';
+import { matchesHelperShortcut } from '../core/shortcuts';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
 import { readBabelPlaybackBindings } from '@nominy/babel-babel-runtime';
@@ -17,7 +17,7 @@ export function registerPlaybackSpeedInput(helper: any, hooks: EditorHooks, inpu
       return;
     }
     const direction = SPEED_SHORTCUTS.find(([shortcut]) =>
-      matchesShortcut(helper.config?.shortcuts, shortcut, event, helper.state?.rightShiftPressed)
+      matchesHelperShortcut(helper, shortcut, event)
     )?.[1];
     if (!direction || isTypingInTextControl(event)) return;
     event.preventDefault();

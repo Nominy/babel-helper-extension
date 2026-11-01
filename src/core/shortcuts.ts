@@ -96,6 +96,15 @@ export function matchesShortcut(settings: ShortcutSettings | undefined, id: stri
   ));
 }
 
+/** Matches against the helper's configured bindings and its tracked Right Shift state. */
+export function matchesHelperShortcut(
+  helper: { config?: { shortcuts?: ShortcutSettings }; state?: { rightShiftPressed?: boolean } },
+  id: string,
+  event: KeyboardEvent
+): boolean {
+  return matchesShortcut(helper.config?.shortcuts, id, event, helper.state?.rightShiftPressed);
+}
+
 export function shortcutBindingFromEvent(event: KeyboardEvent): ShortcutBinding | null {
   if (event.isComposing || MODIFIER_CODES.test(event.code) || !VALID_CODE.test(event.code)) return null;
   return binding(event.code, { ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, metaKey: event.metaKey });

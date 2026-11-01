@@ -1,4 +1,4 @@
-import { matchesShortcut } from '../../core/shortcuts';
+import { matchesHelperShortcut } from '../../core/shortcuts';
 import type { FeatureContext, FeatureModule } from '../../core/types';
 import { normalizeHighlightedWords } from '../../core/highlighted-words';
 import { BABEL_MOD_CONTROLLER_EVENT, isControllerTransition } from '../../mod-platform/protocol';
@@ -249,9 +249,9 @@ export function registerLinterInput(helper: any, hooks: EditorHooks, input: Edit
 
   hooks.on('keydown', (event) => {
     if (!isFeatureEnabled('customLinter')) return false;
-    const scope = matchesShortcut(helper.config?.shortcuts, 'lint.all', event, helper.state?.rightShiftPressed)
+    const scope = matchesHelperShortcut(helper, 'lint.all', event)
       ? 'all'
-      : matchesShortcut(helper.config?.shortcuts, 'lint.current', event, helper.state?.rightShiftPressed)
+      : matchesHelperShortcut(helper, 'lint.current', event)
         ? 'current'
         : null;
     let handled = false;

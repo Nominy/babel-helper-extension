@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { matchesShortcut } from '../core/shortcuts';
+import { matchesHelperShortcut } from '../core/shortcuts';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
 import { replaceClassicEditorValues } from '../site/editor-control';
@@ -62,7 +62,7 @@ const TEXT_MOVE_SHORTCUTS = [['text.previous', -1, 'left'], ['text.next', 1, 'ri
 export function registerTextMoveInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled } = input;
   TEXT_MOVE_SHORTCUTS.forEach(([shortcut, offset, direction], index) => hooks.on('keydown', (event) => {
-    if (!isFeatureEnabled('textMove') || !matchesShortcut(helper.config?.shortcuts, shortcut, event, helper.state?.rightShiftPressed) ||
+    if (!isFeatureEnabled('textMove') || !matchesHelperShortcut(helper, shortcut, event) ||
         !helper.moveTextToAdjacentSegment(offset)) return false;
     helper.analytics?.record('hotkey:text-move', { direction });
     event.preventDefault();

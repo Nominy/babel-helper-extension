@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { matchesShortcut } from '../core/shortcuts';
+import { matchesHelperShortcut } from '../core/shortcuts';
 import type { FeatureModule } from '../core/types';
 import { getBabelRowActionLabel } from '../core/babel-editor-contract';
 import type { RowModules } from '../services/row-service';
@@ -278,8 +278,6 @@ export function createRowActionsFeature(): FeatureModule {
 
 export function registerRowActionInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled, isTypingInTextControl } = input;
-  const matches = (shortcutId, event) =>
-    matchesShortcut(helper.config?.shortcuts, shortcutId, event, helper.state?.rightShiftPressed);
   const consume = (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -324,7 +322,7 @@ export function registerRowActionInput(helper: any, hooks: EditorHooks, input: E
   hooks.on('keydown', (event) => {
     if (!isFeatureEnabled('rowActions') ||
         !helper.runtime.isSessionInteractive() ||
-        !matches('warnings.acceptAll', event)) {
+        !matchesHelperShortcut(helper, 'warnings.acceptAll', event)) {
       return false;
     }
     if (event.isComposing || event.keyCode === 229) return false;
@@ -336,7 +334,7 @@ export function registerRowActionInput(helper: any, hooks: EditorHooks, input: E
   }, 94);
 
   hooks.on('keydown', (event) => {
-    if (!isFeatureEnabled('rowActions') || !matches('row.delete', event) || isTypingInTextControl(event)) {
+    if (!isFeatureEnabled('rowActions') || !matchesHelperShortcut(helper, 'row.delete', event) || isTypingInTextControl(event)) {
       return false;
     }
     const row = getActionRow(helper, false);
@@ -351,7 +349,7 @@ export function registerRowActionInput(helper: any, hooks: EditorHooks, input: E
 
   for (const [order, actionName, direction] of [[95, 'mergePrevious', 'previous'], [96, 'mergeNext', 'next']]) {
     hooks.on('keydown', (event) => {
-      if (!isFeatureEnabled('rowActions') || !matches(`row.${actionName}`, event)) {
+      if (!isFeatureEnabled('rowActions') || !matchesHelperShortcut(helper, `row.${actionName}`, event)) {
         return false;
       }
       void helper.runRowAction(actionName);
@@ -363,7 +361,7 @@ export function registerRowActionInput(helper: any, hooks: EditorHooks, input: E
 
   hooks.on('capture', (event) => {
     if (!isFeatureEnabled('rowActions')) return false;
-    const offset = matches('row.next', event) ? 1 : matches('row.previous', event) ? -1 : 0;
+    const offset = matchesHelperShortcut(helper, 'row.next', event) ? 1 : matchesHelperShortcut(helper, 'row.previous', event) ? -1 : 0;
     if (!offset) return false;
 
     const handled = helper.moveFocus?.(offset);
