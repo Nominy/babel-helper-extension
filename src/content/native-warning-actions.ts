@@ -29,6 +29,15 @@ function source(binding: BabelNativeTranscriptBindings, annotation: BabelNativeA
   return { text: binding.pendingTextById[annotation.id] ?? annotation.content,
     recording: annotation.processedRecordingId, start: annotation.startTimeInSeconds, end: annotation.endTimeInSeconds };
 }
+/** The annotation, while its text and timing still match what the acknowledgement plan read. */
+function requireSource(binding: BabelNativeTranscriptBindings, annotation: BabelNativeAnnotation | undefined, expected: Source): BabelNativeAnnotation {
+  if (!annotation) throw new WarningOutcome('A warning annotation was removed', 'changed');
+  const now = source(binding, annotation);
+  if (now.text !== expected.text || now.recording !== expected.recording || now.start !== expected.start || now.end !== expected.end) {
+    throw new WarningOutcome('A warning annotation changed during acknowledgement', 'changed');
+  }
+  return annotation;
+}
 
 const WARNING_ASSERTION_CONTRACT: Array<[RegExp, string]> = [
   [/\.find\(\(?\w+\)?=>\w+\.id===\w+\)/, 'segment lookup'],
@@ -106,29 +115,21 @@ export async function acceptAllNativeWarnings(payload: { reviewActionId: string 
     timer = window.setTimeout(() => stop(new Error('Native warning acknowledgement timed out waiting for a commit')), 30_000);
     for (const [id, row] of plan) for (const reason of row.reasons) {
       const binding = current();
-      const annotation = binding.annotations.find(entry => entry.id === id);
-      const requireSource = (live: BabelNativeTranscriptBindings, value: BabelNativeAnnotation | undefined) => {
-        if (!value) throw new WarningOutcome('A warning annotation was removed', 'changed');
-        const now = source(live, value), expected = row.source;
-        if (now.text !== expected.text || now.recording !== expected.recording || now.start !== expected.start || now.end !== expected.end) {
-          throw new WarningOutcome('A warning annotation changed during acknowledgement', 'changed');
-        }
-      };
-      requireSource(binding, annotation);
-      if (assertions(annotation!).includes(reason)) continue;
+      const annotation = requireSource(binding, binding.annotations.find(entry => entry.id === id), row.source);
+      if (assertions(annotation).includes(reason)) continue;
       if (!issues(binding).some(issue => issue.annotationId === id && issue.reason === reason &&
           issue.severity === 'warning' && !issue.signal)) continue;
       await new Promise<void>((resolve, reject) => {
         waiting = { reject, check() {
           try {
-            const live = current(), next = live.annotations.find(entry => entry.id === id);
-            requireSource(live, next);
-            if (assertions(next!).includes(reason)) { waiting = null; resolve(); }
+            const live = current();
+            const next = requireSource(live, live.annotations.find(entry => entry.id === id), row.source);
+            if (assertions(next).includes(reason)) { waiting = null; resolve(); }
           } catch (error) { waiting = null; reject(error); }
         } };
         try {
           binding.controller!.toggleWarningAssertion(id, reason);
-          (window as LinterWindow).__babelHelperLinterBridge?.recordNativeWarningAcknowledgement(annotation!, binding.reviewActionId, reason);
+          (window as LinterWindow).__babelHelperLinterBridge?.recordNativeWarningAcknowledgement(annotation, binding.reviewActionId, reason);
         } catch (error) { waiting = null; reject(error); }
       });
       acceptedCount += 1;

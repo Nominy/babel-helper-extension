@@ -15,32 +15,6 @@ export function getRootFiber() {
   return current?.stateNode?.current || null;
 }
 
-function findFiberProps(predicate) {
-  const root = getRootFiber();
-  if (!root) {
-    return null;
-  }
-
-  const stack = [root];
-  const seen = new Set();
-  while (stack.length) {
-    const fiber = stack.pop();
-    if (!fiber || seen.has(fiber)) {
-      continue;
-    }
-    seen.add(fiber);
-
-    const props = fiber.memoizedProps;
-    if (props && typeof props === 'object' && predicate(props)) {
-      return props;
-    }
-
-    if (fiber.child) stack.push(fiber.child);
-    if (fiber.sibling) stack.push(fiber.sibling);
-  }
-  return null;
-}
-
 /** The comparison toolbar's props: its review-action list, mode switch and compare picker. */
 function isTranscriptionDiffToolbarProps(props) {
   return Array.isArray(props.availableReviewActions) &&
@@ -50,13 +24,29 @@ function isTranscriptionDiffToolbarProps(props) {
 }
 
 export function getTranscriptionDiffToolbarProps() {
-  return findFiberProps(isTranscriptionDiffToolbarProps);
+  const root = getRootFiber();
+  const stack = root ? [root] : [], seen = new Set();
+  while (stack.length) {
+    const fiber = stack.pop();
+    if (!fiber || seen.has(fiber)) continue;
+    seen.add(fiber);
+    const props = fiber.memoizedProps;
+    if (props && typeof props === 'object' && isTranscriptionDiffToolbarProps(props)) return props;
+    if (fiber.child) stack.push(fiber.child);
+    if (fiber.sibling) stack.push(fiber.sibling);
+  }
+  return null;
+}
+
+/** Whether a diff result or query input compares the current task with `actionId`, in either direction. */
+function comparesTask(ids, actionId, reviewActionId) {
+  return (ids.referenceReviewActionId === actionId && ids.currentReviewActionId === reviewActionId) ||
+    (ids.currentReviewActionId === actionId && ids.referenceReviewActionId === reviewActionId);
 }
 
 export function matchesCurrentTranscriptionDiffResult(data, action, reviewActionId = readBabelTranscriptBindings()?.reviewActionId) {
   if (!data || !Array.isArray(data.speakerDiffs) || !reviewActionId || !action?.id) return false;
-  return (data.referenceReviewActionId === action.id && data.currentReviewActionId === reviewActionId) ||
-    (data.currentReviewActionId === action.id && data.referenceReviewActionId === reviewActionId);
+  return comparesTask(data, action.id, reviewActionId);
 }
 
 /** tRPC procedure path of a query key (`[['transcriptions','getTranscriptionDiff'], {input}]`). */
@@ -65,13 +55,10 @@ export function queryKeyProcedure(key) {
 }
 
 function matchesTranscriptionDiffQuery(key, action) {
-  if (!Array.isArray(key) || !action?.id) return false;
-  if (queryKeyProcedure(key) !== TRANSCRIPTION_DIFF_PROCEDURE) return false;
+  if (!action?.id || queryKeyProcedure(key) !== TRANSCRIPTION_DIFF_PROCEDURE) return false;
   const input = key[1]?.input;
   const reviewActionId = readBabelTranscriptBindings()?.reviewActionId;
-  return Boolean(reviewActionId && input &&
-    ((input.referenceReviewActionId === reviewActionId && input.currentReviewActionId === action.id) ||
-     (input.currentReviewActionId === reviewActionId && input.referenceReviewActionId === action.id)));
+  return Boolean(reviewActionId && input && comparesTask(input, action.id, reviewActionId));
 }
 
 export function readQueryObserverKey(observer) {
@@ -81,40 +68,20 @@ export function readQueryObserverKey(observer) {
 /** First TanStack QueryObserver in the editor subtree's hooks that satisfies `matches`. */
 export function findEditorQueryObserver(matches) {
   const root = findBabelEditorFiber();
-  if (!root) {
-    return null;
-  }
-
-  const stack = [root];
-  const seenFibers = new Set();
+  const stack = root ? [root] : [], seen = new Set();
   while (stack.length) {
     const fiber = stack.pop();
-    if (!fiber || seenFibers.has(fiber)) {
-      continue;
+    if (!fiber || seen.has(fiber)) continue;
+    seen.add(fiber);
+    // The depth bound also ends a (never-native) cyclic hook list.
+    for (let hook = fiber.memoizedState, depth = 0; hook && typeof hook === 'object' && depth < 700; hook = hook.next, depth++) {
+      const state = hook.memoizedState;
+      if (typeof state?.getCurrentResult === 'function' && typeof state.getCurrentQuery === 'function' &&
+          typeof state.refetch === 'function' && matches(state)) return state;
     }
-    seenFibers.add(fiber);
-
-    let hook = fiber.memoizedState;
-    const seenHooks = new Set();
-    let depth = 0;
-    while (hook && typeof hook === 'object' && !seenHooks.has(hook) && depth < 700) {
-      seenHooks.add(hook);
-      const memoizedState = hook.memoizedState;
-      if (typeof memoizedState?.getCurrentResult === 'function' &&
-          typeof memoizedState.getCurrentQuery === 'function' &&
-          typeof memoizedState.refetch === 'function' &&
-          matches(memoizedState)) {
-        return memoizedState;
-      }
-
-      hook = hook.next;
-      depth += 1;
-    }
-
     if (fiber.child) stack.push(fiber.child);
     if (fiber !== root && fiber.sibling) stack.push(fiber.sibling);
   }
-
   return null;
 }
 

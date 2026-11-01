@@ -248,11 +248,14 @@ function commitChanges(context: ReplacementContext, owned: ReplacementSession, c
   });
 }
 
+/** The session `currentContext()` just resolved, when the request still names it. */
+function requestedSession(request: { sessionId: string }): ReplacementSession {
+  if (request?.sessionId !== session!.id) throw new Error('native-find-replace-session-changed');
+  return session!;
+}
+
 export function runNativeReplacementRules(request: { sessionId: string; rules: ReplacementRule[] }): ReplacementResult {
-  const context = currentContext(), owned = session!;
-  if (!request || typeof request.sessionId !== 'string' || request.sessionId !== owned.id) {
-    throw new Error('native-find-replace-session-changed');
-  }
+  const context = currentContext(), owned = requestedSession(request);
   const rules = compileReplacementRules(request.rules);
   const structure = readStructure(context.binding);
   const changes: ReplacementChange[] = [];
@@ -277,10 +280,7 @@ export function runNativeReplacementRules(request: { sessionId: string; rules: R
 }
 
 export function recoverNativeReplacementRules(request: { sessionId: string }): ReplacementResult {
-  const context = currentContext(), owned = session!;
-  if (!request || typeof request.sessionId !== 'string' || request.sessionId !== owned.id) {
-    throw new Error('native-find-replace-session-changed');
-  }
+  const context = currentContext(), owned = requestedSession(request);
   const receipt = owned.recovery;
   if (!receipt) throw new Error('native-find-replace-recovery-unavailable');
   try { requireRecoverable(context, receipt, true); }
