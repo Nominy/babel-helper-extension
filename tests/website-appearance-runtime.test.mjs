@@ -2000,6 +2000,26 @@ test('a kernel stopped during its initial settings read applies nothing and neve
   }
 });
 
+test('a settings change written while the initial read is in flight is not lost', async () => {
+  const storage = installFakeStorage({ storedSettings: { highlightedWords: ['before'] } });
+  const pendingReads = [];
+  chrome.storage.local.get = (_key, callback) => {
+    const snapshot = { ...storage.store };
+    pendingReads.push(() => callback(snapshot));
+  };
+  try {
+    const { kernel } = await startKernelHarness(storage);
+    const starting = kernel.start();
+    storage.emit({ highlightedWords: ['after'] });
+    pendingReads.shift()();
+    await starting;
+    assert.deepEqual(kernel.helper.settings.highlightedWords, ['after'], 'the older read result must not replace the newer change');
+    await kernel.stop();
+  } finally {
+    releaseKernelHarness();
+  }
+});
+
 test('kernel enables enhancement without other extensions and appearance edits retain its saved preference', async () => {
   const storage = installFakeStorage({
     storedSettings: { features: { audioEnhancement: true, minimap: false }, highlightedWords: ['retained'] }

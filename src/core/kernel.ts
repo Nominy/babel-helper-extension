@@ -101,6 +101,8 @@ export function createHelperKernel() {
   let appearancePreviewRevision = 0;
   let pendingAppearancePreview: PendingAppearancePreview | null = null;
   let storedSettingsLoaded = false;
+  // A storage change carries a record newer than any read still in flight.
+  let storedSettingsChanged = false;
   let startPromise: Promise<void> | null = null;
   let kernelViewServicesReady = false;
   let startupGate: StartupGate | null = null;
@@ -331,6 +333,7 @@ export function createHelperKernel() {
       }
       // The change event carries the stored record, so a failed initial read is over.
       storedSettingsLoaded = true;
+      storedSettingsChanged = true;
       reconcileStoredSettings(
         normalizeExtensionSettings(changes[SETTINGS_STORAGE_KEY]?.newValue),
         'storage-change'
@@ -441,12 +444,15 @@ export function createHelperKernel() {
           if (startupGate === gate) startupGate = null;
           gate.dispose();
         });
-        const loadedSettings = await loadExtensionSettings();
-        // A stop during the read already disposed this kernel; nothing may be applied or bound now.
-        if (kernelScope.disposed) return;
-        storedSettingsLoaded = loadedSettings.loaded;
-        reconcileStoredSettings(loadedSettings.settings, 'settings-loaded');
+        // Bound before the read: a change written while it is in flight is not missed.
         bindSettingsForwarding();
+        const loadedSettings = await loadExtensionSettings();
+        // A stop during the read already disposed this kernel and its storage listener; apply nothing.
+        if (kernelScope.disposed) return;
+        if (!storedSettingsChanged) {
+          storedSettingsLoaded = loadedSettings.loaded;
+          reconcileStoredSettings(loadedSettings.settings, 'settings-loaded');
+        }
         // Covers the task before session admission; lifecycle admits underneath it.
         gate.start();
 
