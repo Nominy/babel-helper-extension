@@ -627,11 +627,6 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
   }
 
 
-  function normalizeAutoSegmentRedistributionText(value) {
-    return normalizeAutoSegmentText(value);
-  }
-
-
   function getAutoSegmentRedistributionRowSegment(row, index) {
     if (!(row instanceof HTMLElement)) {
       return null;
@@ -664,7 +659,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       endSeconds: range.endSeconds,
       startText: labels.startText,
       endText: labels.endText,
-      text: normalizeAutoSegmentRedistributionText(helper.getRowTextValue(row))
+      text: normalizeAutoSegmentText(helper.getRowTextValue(row))
     };
   }
 
@@ -704,15 +699,15 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       current.startSeconds = Math.min(current.startSeconds, segment.startSeconds);
       current.endSeconds = Math.max(current.endSeconds, segment.endSeconds);
       current.fullText = current.segments
-        .map((item) => normalizeAutoSegmentRedistributionText(item.text))
+        .map((item) => normalizeAutoSegmentText(item.text))
         .filter(Boolean)
         .join(' ');
     }
 
     return groups.filter(
       (group) =>
-        normalizeAutoSegmentRedistributionText(group.fullText) &&
-        group.segments.some((segment) => normalizeAutoSegmentRedistributionText(segment.text))
+        normalizeAutoSegmentText(group.fullText) &&
+        group.segments.some((segment) => normalizeAutoSegmentText(segment.text))
     );
   }
 
@@ -743,7 +738,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
             speakerKey: baseline.speakerKey,
             timingLaneAliases:
               baseline.timingLaneAliases || segments[0]?.timingLaneAliases || buildL0TimingLaneAliases({ speakerKey: baseline.speakerKey }),
-            fullText: normalizeAutoSegmentRedistributionText(baseline.fullText),
+            fullText: normalizeAutoSegmentText(baseline.fullText),
             segments
           };
         })
@@ -764,12 +759,12 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       }
       current.segments.push(segment);
       current.fullText = current.segments
-        .map((item) => normalizeAutoSegmentRedistributionText(item.text))
+        .map((item) => normalizeAutoSegmentText(item.text))
         .filter(Boolean)
         .join(' ');
     }
 
-    return groups.filter((group) => group.segments.length > 0 && normalizeAutoSegmentRedistributionText(group.fullText));
+    return groups.filter((group) => group.segments.length > 0 && normalizeAutoSegmentText(group.fullText));
   }
 
 
@@ -799,7 +794,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         return { ok: false, reason: editor?.readOnly ? 'read-only' : 'missing-editor', changedCount };
       }
 
-      if (allocation.text === normalizeAutoSegmentRedistributionText(editor.value || '')) {
+      if (allocation.text === normalizeAutoSegmentText(editor.value || '')) {
         continue;
       }
 
@@ -1553,5 +1548,5 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
     }
   };
 
-  return { AUTO_SEGMENT_SPLIT_SETTLE_MS, AUTO_SEGMENT_STRUCTURAL_SILENCE_THRESHOLD, getAutoSegmentRowActionSnapshot, AUTO_SEGMENT_SPLIT_EDGE_GUARD_SECONDS, getL0TimingLaneAliases, normalizeAutoSegmentRedistributionText, updateAutoSegmentProgress };
+  return { AUTO_SEGMENT_SPLIT_SETTLE_MS, AUTO_SEGMENT_STRUCTURAL_SILENCE_THRESHOLD, getAutoSegmentRowActionSnapshot, AUTO_SEGMENT_SPLIT_EDGE_GUARD_SECONDS, getL0TimingLaneAliases, updateAutoSegmentProgress };
 }

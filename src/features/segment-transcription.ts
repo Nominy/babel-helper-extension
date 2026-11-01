@@ -2,6 +2,7 @@
 import { getCurrentL0TimingIndex } from '../content/l0-timing-listener';
 import { buildCurrentL0TimingTaskId, getPreferredL0TimingLaneKey, resolveL0TimingTrack } from '../services/l0-timing-identity';
 import { transcribeEmptySegmentWithL0 } from './segment-transcription/request';
+import { normalizeAutoSegmentText } from './auto-segmentation/text-allocation';
 import { requestGoldDraftingAiBroker } from '../services/gold-drafting-ai-broker';
 import type { TimelineModules } from '../services/timeline-selection-service';
 
@@ -17,7 +18,7 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
     if (!editor || editor.readOnly) {
       return { ok: false, reason: editor?.readOnly ? 'read-only' : 'missing-current-editor' };
     }
-    if (api.segmentation.normalizeAutoSegmentRedistributionText(helper.getRowTextValue(target.row))) {
+    if (normalizeAutoSegmentText(helper.getRowTextValue(target.row))) {
       return { ok: false, reason: 'segment-not-empty' };
     }
 
@@ -84,8 +85,8 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
           return currentRow;
         },
         isRowEmpty: (row) =>
-          !api.segmentation.normalizeAutoSegmentRedistributionText(helper.getRowTextValue(row)) &&
-          !api.segmentation.normalizeAutoSegmentRedistributionText(helper.getRowEditor(row)?.value || ''),
+          !normalizeAutoSegmentText(helper.getRowTextValue(row)) &&
+          !normalizeAutoSegmentText(helper.getRowEditor(row)?.value || ''),
         writeRowText: (row, text) => {
           const currentEditor = helper.getRowEditor(row);
           return currentEditor && !currentEditor.readOnly
