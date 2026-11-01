@@ -12,7 +12,7 @@
 // Event type definitions
 // ---------------------------------------------------------------------------
 
-export type AnalyticsEventType =
+type AnalyticsEventType =
   // Escape workflow (4-state machine)
   | 'esc:state1:focused-playing'       // Esc while focused + playing -> pause
   | 'esc:state2:unfocused-playing'     // Esc while unfocused + playing -> restore focus + pause
@@ -83,7 +83,7 @@ export type AnalyticsEventType =
   | 'timing:focus-restore'             // Time from Esc press to focus restored
   | 'timing:playback-bridge';          // Playback bridge call latency
 
-export interface AnalyticsEvent {
+interface AnalyticsEvent {
   /** Monotonic sequence number */
   seq: number;
   /** Event type */
@@ -96,39 +96,45 @@ export interface AnalyticsEvent {
   data?: Record<string, unknown>;
 }
 
-export interface EscCycleState {
-  /** When the current Esc cycle started (blur phase) */
-  blurAt: number | null;
-  blurHrt: number | null;
-  /** Playback time at blur */
-  blurPlaybackTime: number | null;
+/** The blur half of the current Esc cycle; every field is null while no cycle is open. */
+const IDLE_ESC_CYCLE = {
+  blurAt: null as number | null,
+  blurHrt: null as number | null,
+  blurPlaybackTime: null as number | null,
   /** Which Esc state triggered the blur */
-  blurState: number | null;
-  /** Row annotation ID at blur */
-  blurRowId: string | null;
-  /** Cursor position at blur */
-  blurCursorPos: number | null;
-  /** Text length at blur */
-  blurTextLength: number | null;
-}
+  blurState: null as number | null,
+  blurRowId: null as string | null,
+  blurCursorPos: null as number | null,
+  blurTextLength: null as number | null
+};
 
-export interface AnalyticsSessionSummary {
-  sessionStartedAt: number;
-  totalEscPresses: number;
-  escStateDistribution: Record<string, number>;
-  avgEscCycleDurationMs: number | null;
-  totalTextEdits: number;
-  totalTextMoves: number;
-  totalMerges: number;
-  totalSmartSplits: number;
-  totalSeeks: number;
-  totalFocusRestores: number;
-  proportionalRestoreCount: number;
-  fallbackRestoreCount: number;
-  ghostCursorStarts: number;
-  avgTimeInBlurredStateMs: number | null;
-  eventCount: number;
-}
+const SESSION_COUNTS = {
+  totalEscPresses: 0,
+  totalTextEdits: 0,
+  totalTextMoves: 0,
+  totalMerges: 0,
+  totalSmartSplits: 0,
+  totalSeeks: 0,
+  totalFocusRestores: 0,
+  proportionalRestoreCount: 0,
+  fallbackRestoreCount: 0,
+  ghostCursorStarts: 0
+};
+
+const COUNTED_EVENTS: Partial<Record<AnalyticsEventType, (keyof typeof SESSION_COUNTS)[]>> = {
+  'hotkey:escape': ['totalEscPresses'],
+  'text:edit': ['totalTextEdits'],
+  'text:move-left': ['totalTextMoves'],
+  'text:move-right': ['totalTextMoves'],
+  'text:merge-previous': ['totalMerges'],
+  'text:merge-next': ['totalMerges'],
+  'text:smart-split': ['totalSmartSplits'],
+  'playback:seek': ['totalSeeks'],
+  'focus:restore': ['totalFocusRestores'],
+  'focus:restore-proportional': ['totalFocusRestores', 'proportionalRestoreCount'],
+  'focus:restore-fallback': ['totalFocusRestores', 'fallbackRestoreCount'],
+  'ghost:start': ['ghostCursorStarts']
+};
 
 // ---------------------------------------------------------------------------
 // Analytics store implementation
@@ -138,6 +144,7 @@ const DEFAULT_MAX_EVENTS = 2000;
 const STORAGE_KEY = 'babel_helper_analytics';
 const PERSIST_DEBOUNCE_MS = 5000;
 const TEXT_EDIT_SAMPLE_INTERVAL_MS = 2000; // Don't log every keystroke
+const ESC_CYCLE_AVERAGE_WINDOW = 100;
 
 export function createAnalyticsStore(options?: { maxEvents?: number }) {
   const maxEvents = options?.maxEvents ?? DEFAULT_MAX_EVENTS;
@@ -145,100 +152,26 @@ export function createAnalyticsStore(options?: { maxEvents?: number }) {
   let seq = 0;
   let persistTimer: ReturnType<typeof setTimeout> | null = null;
   let lastTextEditTs = 0;
-
-  // Esc cycle tracking
-  const escCycle: EscCycleState = {
-    blurAt: null,
-    blurHrt: null,
-    blurPlaybackTime: null,
-    blurState: null,
-    blurRowId: null,
-    blurCursorPos: null,
-    blurTextLength: null
-  };
-
-  // Session counters for quick summaries
-  const counters = {
-    sessionStartedAt: Date.now(),
-    totalEscPresses: 0,
-    escStates: {} as Record<string, number>,
-    escCycleDurations: [] as number[],
-    blurDurations: [] as number[],
-    totalTextEdits: 0,
-    totalTextMoves: 0,
-    totalMerges: 0,
-    totalSmartSplits: 0,
-    totalSeeks: 0,
-    totalFocusRestores: 0,
-    proportionalRestoreCount: 0,
-    fallbackRestoreCount: 0,
-    ghostCursorStarts: 0
-  };
+  const escCycle = { ...IDLE_ESC_CYCLE };
+  const sessionStartedAt = Date.now();
+  const counts = { ...SESSION_COUNTS };
+  const escStates: Record<string, number> = {};
+  const escCycleDurations: number[] = [];
 
   function record(type: AnalyticsEventType, data?: Record<string, unknown>): AnalyticsEvent {
     seq += 1;
-    const event: AnalyticsEvent = {
-      seq,
-      type,
-      ts: Date.now(),
-      hrt: typeof performance !== 'undefined' ? performance.now() : 0,
-      data
-    };
-
+    const event: AnalyticsEvent = { seq, type, ts: Date.now(), hrt: performance.now(), data };
     events.push(event);
-
     // Ring buffer: drop oldest when full
-    if (events.length > maxEvents) {
-      events.shift();
-    }
+    if (events.length > maxEvents) events.shift();
 
-    // Update counters
-    updateCounters(event);
-
-    // Schedule persistence
-    schedulePersist();
-
-    return event;
-  }
-
-  function updateCounters(event: AnalyticsEvent) {
-    const { type, data } = event;
-
-    if (type === 'hotkey:escape') {
-      counters.totalEscPresses += 1;
-    }
-
+    for (const key of COUNTED_EVENTS[type] ?? []) counts[key] += 1;
     if (type.startsWith('esc:state')) {
-      const stateKey = type.split(':')[1] || type;
-      counters.escStates[stateKey] = (counters.escStates[stateKey] || 0) + 1;
+      const stateKey = type.split(':')[1];
+      escStates[stateKey] = (escStates[stateKey] || 0) + 1;
     }
-
-    if (type === 'timing:esc-cycle' && data && typeof data.durationMs === 'number') {
-      counters.escCycleDurations.push(data.durationMs as number);
-      // Keep only last 100 for averaging
-      if (counters.escCycleDurations.length > 100) {
-        counters.escCycleDurations.shift();
-      }
-    }
-
-    if (type === 'focus:blur' && data && typeof data.durationSinceRestoreMs === 'number') {
-      counters.blurDurations.push(data.durationSinceRestoreMs as number);
-      if (counters.blurDurations.length > 100) {
-        counters.blurDurations.shift();
-      }
-    }
-
-    if (type === 'text:edit') counters.totalTextEdits += 1;
-    if (type === 'text:move-left' || type === 'text:move-right') counters.totalTextMoves += 1;
-    if (type === 'text:merge-previous' || type === 'text:merge-next') counters.totalMerges += 1;
-    if (type === 'text:smart-split') counters.totalSmartSplits += 1;
-    if (type === 'playback:seek') counters.totalSeeks += 1;
-    if (type === 'focus:restore' || type === 'focus:restore-proportional' || type === 'focus:restore-fallback') {
-      counters.totalFocusRestores += 1;
-    }
-    if (type === 'focus:restore-proportional') counters.proportionalRestoreCount += 1;
-    if (type === 'focus:restore-fallback') counters.fallbackRestoreCount += 1;
-    if (type === 'ghost:start') counters.ghostCursorStarts += 1;
+    schedulePersist();
+    return event;
   }
 
   // --- Esc cycle helpers ---
@@ -249,13 +182,15 @@ export function createAnalyticsStore(options?: { maxEvents?: number }) {
     cursorPos?: number | null;
     textLength?: number | null;
   }) {
-    escCycle.blurAt = Date.now();
-    escCycle.blurHrt = typeof performance !== 'undefined' ? performance.now() : 0;
-    escCycle.blurState = state;
-    escCycle.blurPlaybackTime = data?.playbackTime ?? null;
-    escCycle.blurRowId = data?.rowId ?? null;
-    escCycle.blurCursorPos = data?.cursorPos ?? null;
-    escCycle.blurTextLength = data?.textLength ?? null;
+    Object.assign(escCycle, {
+      blurAt: Date.now(),
+      blurHrt: performance.now(),
+      blurState: state,
+      blurPlaybackTime: data?.playbackTime ?? null,
+      blurRowId: data?.rowId ?? null,
+      blurCursorPos: data?.cursorPos ?? null,
+      blurTextLength: data?.textLength ?? null
+    });
   }
 
   function endEscCycle(restoreData?: {
@@ -264,16 +199,13 @@ export function createAnalyticsStore(options?: { maxEvents?: number }) {
     proportional?: boolean;
     rowId?: string | null;
   }) {
-    if (escCycle.blurAt === null) return;
+    if (escCycle.blurHrt === null) return;
 
-    const now = Date.now();
-    const hrtNow = typeof performance !== 'undefined' ? performance.now() : 0;
-    const durationMs = escCycle.blurHrt !== null && hrtNow > 0
-      ? hrtNow - escCycle.blurHrt
-      : now - escCycle.blurAt;
-
+    const durationMs = Math.round(performance.now() - escCycle.blurHrt);
+    escCycleDurations.push(durationMs);
+    if (escCycleDurations.length > ESC_CYCLE_AVERAGE_WINDOW) escCycleDurations.shift();
     record('timing:esc-cycle', {
-      durationMs: Math.round(durationMs),
+      durationMs,
       blurState: escCycle.blurState,
       blurPlaybackTime: escCycle.blurPlaybackTime,
       restorePlaybackTime: restoreData?.playbackTime ?? null,
@@ -285,15 +217,7 @@ export function createAnalyticsStore(options?: { maxEvents?: number }) {
       sameRow: escCycle.blurRowId != null && escCycle.blurRowId === restoreData?.rowId,
       blurTextLength: escCycle.blurTextLength
     });
-
-    // Reset
-    escCycle.blurAt = null;
-    escCycle.blurHrt = null;
-    escCycle.blurPlaybackTime = null;
-    escCycle.blurState = null;
-    escCycle.blurRowId = null;
-    escCycle.blurCursorPos = null;
-    escCycle.blurTextLength = null;
+    Object.assign(escCycle, IDLE_ESC_CYCLE);
   }
 
   // --- Text edit sampling ---
@@ -311,59 +235,27 @@ export function createAnalyticsStore(options?: { maxEvents?: number }) {
     if (persistTimer !== null) return;
     persistTimer = setTimeout(() => {
       persistTimer = null;
-      void persistToStorage();
-    }, PERSIST_DEBOUNCE_MS);
-  }
-
-  async function persistToStorage() {
-    try {
-      const chromeApi = (globalThis as { chrome?: any }).chrome;
-      if (!chromeApi?.storage?.local) return;
-
-      const payload = {
-        version: 1,
-        persistedAt: Date.now(),
-        summary: getSummary(),
+      try {
         // Only persist last 500 events to keep storage small
-        recentEvents: events.slice(-500)
-      };
-
-      await new Promise<void>((resolve) => {
-        chromeApi.storage.local.set({ [STORAGE_KEY]: payload }, () => {
-          resolve();
-        });
-      });
-    } catch (_e) {
-      // Never let analytics persistence break anything
-    }
+        (globalThis as { chrome?: any }).chrome?.storage?.local?.set({
+          [STORAGE_KEY]: { version: 1, persistedAt: Date.now(), summary: getSummary(), recentEvents: events.slice(-500) }
+        }, () => {});
+      } catch {
+        // Never let analytics persistence break anything
+      }
+    }, PERSIST_DEBOUNCE_MS);
   }
 
   // --- Summary ---
 
-  function getSummary(): AnalyticsSessionSummary {
-    const avgEscCycle = counters.escCycleDurations.length > 0
-      ? Math.round(counters.escCycleDurations.reduce((a, b) => a + b, 0) / counters.escCycleDurations.length)
-      : null;
-
-    const avgBlurTime = counters.blurDurations.length > 0
-      ? Math.round(counters.blurDurations.reduce((a, b) => a + b, 0) / counters.blurDurations.length)
-      : null;
-
+  function getSummary() {
     return {
-      sessionStartedAt: counters.sessionStartedAt,
-      totalEscPresses: counters.totalEscPresses,
-      escStateDistribution: { ...counters.escStates },
-      avgEscCycleDurationMs: avgEscCycle,
-      totalTextEdits: counters.totalTextEdits,
-      totalTextMoves: counters.totalTextMoves,
-      totalMerges: counters.totalMerges,
-      totalSmartSplits: counters.totalSmartSplits,
-      totalSeeks: counters.totalSeeks,
-      totalFocusRestores: counters.totalFocusRestores,
-      proportionalRestoreCount: counters.proportionalRestoreCount,
-      fallbackRestoreCount: counters.fallbackRestoreCount,
-      ghostCursorStarts: counters.ghostCursorStarts,
-      avgTimeInBlurredStateMs: avgBlurTime,
+      sessionStartedAt,
+      escStateDistribution: { ...escStates },
+      avgEscCycleDurationMs: escCycleDurations.length > 0
+        ? Math.round(escCycleDurations.reduce((a, b) => a + b, 0) / escCycleDurations.length)
+        : null,
+      ...counts,
       eventCount: events.length
     };
   }
@@ -372,28 +264,16 @@ export function createAnalyticsStore(options?: { maxEvents?: number }) {
 
   function getEvents(filter?: { type?: AnalyticsEventType | AnalyticsEventType[]; last?: number }) {
     let result = events;
-
     if (filter?.type) {
-      const types = Array.isArray(filter.type) ? filter.type : [filter.type];
-      const typeSet = new Set(types);
+      const typeSet = new Set(Array.isArray(filter.type) ? filter.type : [filter.type]);
       result = result.filter((e) => typeSet.has(e.type));
     }
-
-    if (filter?.last && filter.last > 0) {
-      result = result.slice(-filter.last);
-    }
-
+    if (filter?.last && filter.last > 0) result = result.slice(-filter.last);
     return result;
   }
 
   function getEscWorkflowHistory(count = 20) {
-    return getEvents({ type: [
-      'esc:state1:focused-playing',
-      'esc:state2:unfocused-playing',
-      'esc:state3:focused-notplaying',
-      'esc:state4:unfocused-notplaying',
-      'timing:esc-cycle'
-    ], last: count });
+    return events.filter((e) => e.type.startsWith('esc:state') || e.type === 'timing:esc-cycle').slice(-count);
   }
 
   function getRecentTimeline(count = 50) {
@@ -403,18 +283,15 @@ export function createAnalyticsStore(options?: { maxEvents?: number }) {
   // --- Dump to console ---
 
   function dump() {
-    const summary = getSummary();
-    console.group('[babel-analytics] Session Summary');
-    console.table(summary);
-    console.groupEnd();
-
-    console.group('[babel-analytics] Esc Workflow History (last 20)');
-    console.table(getEscWorkflowHistory());
-    console.groupEnd();
-
-    console.group('[babel-analytics] Recent Timeline (last 50)');
-    console.table(getRecentTimeline());
-    console.groupEnd();
+    for (const [title, rows] of [
+      ['Session Summary', getSummary()],
+      ['Esc Workflow History (last 20)', getEscWorkflowHistory()],
+      ['Recent Timeline (last 50)', getRecentTimeline()]
+    ] as const) {
+      console.group(`[babel-analytics] ${title}`);
+      console.table(rows);
+      console.groupEnd();
+    }
   }
 
   // --- Public API ---
@@ -435,11 +312,6 @@ export function createAnalyticsStore(options?: { maxEvents?: number }) {
   };
 
   // Expose on window for console access
-  try {
-    (window as any).__babelAnalytics = store;
-  } catch (_e) {
-    // Ignore if window not available
-  }
-
+  if (typeof window !== 'undefined') (window as any).__babelAnalytics = store;
   return store;
 }
