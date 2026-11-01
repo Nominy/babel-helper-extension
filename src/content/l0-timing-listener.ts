@@ -32,11 +32,14 @@ type TimingIdentityHelper = Parameters<typeof buildCurrentL0TimingTaskId>[0];
 
 const listeners = new WeakMap<ProtocolWindow, () => void>();
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
 
 function parseTimingToken(value: unknown): L0WordTimingToken | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const token = value as Record<string, unknown>;
+  const token = asRecord(value);
   if (
+    !token ||
     typeof token.id !== 'string' ||
     !token.id.trim() ||
     typeof token.text !== 'string' ||
@@ -59,9 +62,8 @@ function parseTimingToken(value: unknown): L0WordTimingToken | null {
 }
 
 function parseTimingTrack(value: unknown): L0WordTimingTrack | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const track = value as Record<string, unknown>;
-  if (typeof track.lane !== 'string' || !track.lane.trim() || !Array.isArray(track.tokens)) return null;
+  const track = asRecord(value);
+  if (!track || typeof track.lane !== 'string' || !track.lane.trim() || !Array.isArray(track.tokens)) return null;
   const tokens: L0WordTimingToken[] = [];
   for (const value of track.tokens) {
     const token = parseTimingToken(value);
@@ -72,9 +74,9 @@ function parseTimingTrack(value: unknown): L0WordTimingTrack | null {
 }
 
 export function parseL0TimingUpdate(value: unknown): L0TimingIndex | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const message = value as Record<string, unknown>;
+  const message = asRecord(value);
   if (
+    !message ||
     message.type !== L0_TIMING_UPDATE_MESSAGE ||
     message.version !== 1 ||
     typeof message.taskId !== 'string' ||
@@ -238,14 +240,10 @@ export function showL0TimingReadyNotification(
   notification.setAttribute('role', 'status');
   notification.setAttribute('aria-live', 'polite');
   notification.textContent = 'Timestamps ready';
-  notification.style.position = 'fixed';
-  notification.style.right = '18px';
-  notification.style.bottom = '18px';
-  notification.style.padding = '7px 10px';
-
-  notification.style.pointerEvents = 'none';
-  notification.style.opacity = '1';
-  notification.style.transition = 'opacity 120ms ease';
+  Object.assign(notification.style, {
+    position: 'fixed', right: '18px', bottom: '18px', padding: '7px 10px',
+    pointerEvents: 'none', opacity: '1', transition: 'opacity 120ms ease'
+  });
   parent.appendChild(notification);
 
   schedule(() => {
