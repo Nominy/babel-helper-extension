@@ -64,7 +64,7 @@ export function installMinimapServiceProvider(ctx: FeatureContext): Scope {
     'minimap',
     () => registerMinimapService(ctx.helper),
     () => createMinimapServiceFacade(ctx.helper),
-    ['clearMinimap', 'unbindMinimap']
+    ['clearMinimap']
   );
 }
 

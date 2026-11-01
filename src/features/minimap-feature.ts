@@ -606,13 +606,8 @@ export function registerMinimapService(helper: any) {
       scheduleSync(minimap);
     }
   };
-
-  helper.unbindMinimap = function unbindMinimap() {
-    helper.clearMinimap();
-  };
 }
 
-/** Session stop clears like deactivation: `unbindMinimap` only forwards to `clearMinimap`. */
 export function createMinimapFeature(): FeatureModule {
   return createSwitchFeature('minimap', (enabled, ctx) => {
     if (enabled) ctx.services.minimap.bindMinimap();

@@ -24,7 +24,6 @@ export interface RowIdentity {
 
 export interface MinimapService {
   bindMinimap(): void;
-  unbindMinimap(): void;
   clearMinimap(): void;
 }
 
