@@ -102,6 +102,26 @@ test('registering with a disposed scope throws and leaves nothing installed', as
   assert.equal(target.value, 'original');
 });
 
+test('a provider whose cleanup fails is still removed', async () => {
+  const { createServiceRegistry } = await importBundledTs('src/mod-platform/service-registry.ts');
+  const registry = createServiceRegistry();
+  const synchronous = registry.provide('sync', () => ({
+    value: { read: () => 'stale' },
+    dispose() { throw new Error('sync cleanup failed'); }
+  }));
+  const asynchronous = registry.provide('async', () => ({
+    value: { read: () => 'stale' },
+    dispose: async () => { throw new Error('async cleanup failed'); }
+  }));
+  assert.equal(registry.get('sync').read(), 'stale');
+  assert.equal(registry.get('async').read(), 'stale');
+
+  assert.throws(() => synchronous.dispose(), /sync cleanup failed/);
+  await assert.rejects(asynchronous.dispose(), /async cleanup failed/);
+  assert.equal(registry.optional('sync'), undefined, 'a failed cleanup must not leave the disposed provider serving calls');
+  assert.equal(registry.optional('async'), undefined);
+});
+
 test('child scopes and disposable handles are enrolled in parent LIFO ownership', async () => {
   const { createDisposableHandle, createScope } = await importBundledTs('src/mod-platform/scope.ts');
   const root = createScope('root');

@@ -255,9 +255,19 @@ export class ServiceRegistry<Services extends object> {
         if (state.layers.length === 0) this.states.delete(id);
       };
 
+      // The layer leaves even when its cleanup fails: this handle cannot be disposed again.
       const cleanup = layer.kind === 'provide' || layer.kind === 'replace' ? layer.provisionDisposer : undefined;
-      const result = cleanup && (typeof cleanup === 'function' ? cleanup() : cleanup.dispose());
-      if (isPromiseLike(result)) return Promise.resolve(result).then(remove);
+      let result: unknown;
+      try {
+        result = cleanup && (typeof cleanup === 'function' ? cleanup() : cleanup.dispose());
+      } catch (error) {
+        remove();
+        throw error;
+      }
+      if (isPromiseLike(result)) return Promise.resolve(result).then(remove, (error: unknown) => {
+        remove();
+        throw error;
+      });
       remove();
     });
 
