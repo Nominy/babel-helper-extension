@@ -54,7 +54,6 @@ jobs:
         run: |
           mkdir -p ../shared
           git clone --depth 1 https://github.com/Nominy/babel-extension-platform.git ../shared/babel-extension-platform
-          git -C ../shared/babel-extension-platform checkout --detach acf76af
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -182,7 +181,6 @@ jobs:
         run: |
           mkdir -p ../shared
           git clone --depth 1 https://github.com/Nominy/babel-extension-platform.git ../shared/babel-extension-platform
-          git -C ../shared/babel-extension-platform checkout --detach acf76af
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
