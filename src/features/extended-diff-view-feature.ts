@@ -4,6 +4,7 @@ import { BABEL_DIFF_SWITCH_SELECTOR } from '../core/babel-editor-contract';
 import { queryWaveformLane } from '../site/waveform-query';
 import { createMagnifierBridgeClient } from '../services/bridge-client-service';
 import { getTimelinePixelsPerSecond, getWaveformOverlayContainer } from './extended-diff-lanes';
+import { errorMessage } from '../core/error-message';
 
 // Lane identity for overlays comes from the MAIN waveform responder in the magnifier bridge,
 // which no other enabled feature may have loaded.
@@ -532,7 +533,7 @@ function reconcileRecoveredEditorTextDiffState(state: ExtendedDiffState) {
         if (helper?.state && typeof helper.state === 'object') {
           helper.state.extendedDiffTextApplyResult = {
             ok: false,
-            reason: error instanceof Error ? error.message : String(error)
+            reason: errorMessage(error)
           };
         }
       });
@@ -829,7 +830,7 @@ async function loadAvailableDiffs(state: ExtendedDiffState) {
 function stopDiffAutomation(state: ExtendedDiffState, error: unknown) {
   if (state.disposed || state.failed) return;
   state.failed = true;
-  state.lastLoadError = error instanceof Error ? error.message : String(error);
+  state.lastLoadError = errorMessage(error);
   state.mutationObserver?.disconnect();
   state.performanceObserver?.disconnect();
   state.listenerCleanup.splice(0).forEach((cleanup) => cleanup());

@@ -13,6 +13,7 @@ import {
 } from '../services/audio-enhancement-stream';
 import { findAudioEnhancementToolbar } from '../content/audio-enhancement-native';
 import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
+import { errorMessage } from '../core/error-message';
 
 const SCRIPT_PATH = 'dist/content/audio-enhancement-bridge.js';
 const WORKER_PATH = 'dist/content/audio-enhancement-worker.js';
@@ -507,7 +508,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
         cacheStatus: completed.cacheStatus, cacheMessage: completed.cacheMessage },
         completed.tracks.map(track => track.bytes));
     } catch (error) {
-      if (isCurrent()) post('error', { sessionId, taskId, message: `Couldn't denoise this task. ${error instanceof Error ? error.message : String(error)}` });
+      if (isCurrent()) post('error', { sessionId, taskId, message: `Couldn't denoise this task. ${errorMessage(error)}` });
     } finally {
       stream.dispose();
       if (broker === controller) { broker = null; assembler = null; }
@@ -589,7 +590,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
       stopElapsed();
       if (panel) {
         const status = panel.shadowRoot!.querySelector<HTMLElement>('[data-status]')!;
-        status.textContent = error instanceof Error ? error.message : String(error);
+        status.textContent = errorMessage(error);
         status.classList.add('error');
       }
     }

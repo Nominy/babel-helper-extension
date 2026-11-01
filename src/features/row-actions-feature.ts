@@ -9,6 +9,7 @@ import { readNativeSessionState } from '../site/editor-control';
 import { reportCompatibilityFailure } from '../ui/native-automation-failure';
 import { showHelperNotice } from '../ui/helper-notice';
 import { parseTimeValue } from '../hooks/parsing';
+import { errorMessage } from '../core/error-message';
 
 const WARNING_OUTCOME_NOTICES: Record<string, string> = {
   changed: 'The task changed. Try again.',
@@ -313,7 +314,7 @@ export function registerRowActionInput(helper: any, hooks: EditorHooks, input: E
         throw new Error(result.error || 'Native warning acknowledgement did not complete');
       }
     } catch (error) {
-      reportCompatibilityFailure('Accept all warnings', error instanceof Error ? error.message : String(error));
+      reportCompatibilityFailure('Accept all warnings', errorMessage(error));
     } finally {
       acceptingWarnings = false;
     }

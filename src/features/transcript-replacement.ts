@@ -1,4 +1,5 @@
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
+import { errorMessage } from '../core/error-message';
 
 type ReplacementRow = {
   id: string;
@@ -372,7 +373,7 @@ export async function replaceTranscriptSegmentation(
       }))
     });
   } catch (error) {
-    result = { ok: false, message: error instanceof Error ? error.message : String(error) };
+    result = { ok: false, message: errorMessage(error) };
   }
 
   const receipt = (result.verification || result) as BatchMutationResult;

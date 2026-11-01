@@ -5,6 +5,7 @@ import { BABEL_MOD_CONTROLLER_EVENT } from '../mod-platform/protocol';
 import type { PreparedBaselineReset } from '../services/native-baseline-reset-client';
 import { readNativeSessionState } from '../site/editor-control';
 import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
+import { errorMessage } from '../core/error-message';
 
 const HOST_SELECTOR = '[data-babel-helper-baseline-reset]';
 const APPEARANCE_SELECTOR = '[data-babel-helper-appearance-button]';
@@ -27,10 +28,6 @@ function isPreparedBaseline(value: unknown, reviewActionId: string): value is Pr
 
 function isOk(result: unknown): boolean {
   return Boolean(result && typeof result === 'object' && 'ok' in result && result.ok === true);
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function segments(count: number): string {
@@ -89,7 +86,7 @@ export function createBaselineResetFeature(): FeatureModule {
     void new Promise(resolve => resolve(pending.discard({ token }))).then(result => {
       if (!isOk(result)) throw new Error(failureMessage(result));
     }).catch(error => {
-      if (active && !operation && sameSession(pending, currentSession())) showStatus(`Couldn't cancel the reset: ${errorText(error)}`, true);
+      if (active && !operation && sameSession(pending, currentSession())) showStatus(`Couldn't cancel the reset: ${errorMessage(error)}`, true);
     });
   }
 
@@ -231,7 +228,7 @@ export function createBaselineResetFeature(): FeatureModule {
       const ok = isOk(result);
       showStatus(ok ? `Restored ${segments(prepared.segmentCount)} from L${prepared.level}. Undo reverses it. Not saved.` : failureMessage(result), !ok);
     } catch (error) {
-      if (isCurrent(pending)) showStatus(errorText(error), true);
+      if (isCurrent(pending)) showStatus(errorMessage(error), true);
     } finally {
       discard(pending);
       if (operation === pending) {

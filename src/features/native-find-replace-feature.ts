@@ -3,6 +3,7 @@ import { NATIVE_FIND_REPLACE_ATTRIBUTE, setNativeCompatibilityAttribute } from '
 import { REPLACEMENT_MESSAGE_TYPE, parseReplacementRules } from '../core/replacement-rules';
 import type { NativeFindReplaceClient } from '../services/native-find-replace-client';
 import { BABEL_ROW_EDITOR_SELECTOR } from '../core/babel-editor-contract';
+import { errorMessage } from '../core/error-message';
 
 interface ReplacementHelper extends NativeFindReplaceClient {
   state: { nativeSessionAdmission?: object | null };
@@ -58,7 +59,7 @@ export function createNativeFindReplaceFeature(): FeatureModule {
     if (busy) { respond({ ok: false, error: 'Replace is already running.' }); return false; }
     busy = true;
     void execute(message).then(respond, (error: unknown) => {
-      respond({ ok: false, error: error instanceof Error ? error.message : String(error) });
+      respond({ ok: false, error: errorMessage(error) });
     }).finally(() => { busy = false; });
     return true;
   };
