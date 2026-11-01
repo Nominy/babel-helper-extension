@@ -18,16 +18,7 @@ function safe(callback, fallbackValue) {
 }
 
 export function parsePixels(value) {
-  if (typeof value !== 'string') {
-    return null;
-  }
-
-  const match = value.match(/(-?\d+(?:\.\d+)?)px/i);
-  if (!match) {
-    return null;
-  }
-
-  const numeric = Number(match[1]);
+  const numeric = Number(typeof value === 'string' ? value.match(/(-?\d+(?:\.\d+)?)px/i)?.[1] : NaN);
   return Number.isFinite(numeric) ? numeric : null;
 }
 
@@ -46,73 +37,26 @@ export function isVisibleElement(element) {
 }
 
 export function isVisibleWaveHost(host) {
-  if (!(host instanceof HTMLElement) || !isVisibleElement(host) || !(host.shadowRoot instanceof ShadowRoot)) {
+  if (!isVisibleElement(host) || !(host.shadowRoot instanceof ShadowRoot)) {
     return false;
   }
 
   const wrapper = host.shadowRoot.querySelector('[part="wrapper"]');
   const scroll = host.shadowRoot.querySelector('[part="scroll"]');
-  return Boolean(
-    wrapper instanceof HTMLElement &&
-      scroll instanceof HTMLElement &&
-      isVisibleElement(scroll)
-  );
+  return wrapper instanceof HTMLElement && isVisibleElement(scroll);
 }
 
 export function getVisibleWaveHosts(documentRef = document) {
-  return Array.from(documentRef.querySelectorAll('div')).filter((element) => isVisibleWaveHost(element));
+  return Array.from(documentRef.querySelectorAll('div')).filter(isVisibleWaveHost);
 }
 
-export function getElementSearchSeeds(host) {
-  if (!(host instanceof HTMLElement)) {
-    return [];
-  }
-
-  const seeds = [];
-  let current = host;
-  let depth = 0;
-
-  while (current instanceof HTMLElement && depth < 8) {
-    seeds.push({
-      value: current,
-      path: depth === 0 ? 'host' : 'host^' + depth
-    });
-
-    if (current.parentElement instanceof HTMLElement) {
-      current = current.parentElement;
-      depth += 1;
-      continue;
-    }
-
-    const root = current.getRootNode();
-    if (root instanceof ShadowRoot && root.host instanceof HTMLElement && root.host !== current) {
-      current = root.host;
-      depth += 1;
-      continue;
-    }
-
-    break;
-  }
-
-  return seeds;
-}
-
-export function getReactInternalValue(element, prefix) {
+function getReactFiber(element) {
   if (!(element instanceof HTMLElement)) {
     return null;
   }
 
-  for (const name of safe(() => Object.getOwnPropertyNames(element), [])) {
-    if (typeof name === 'string' && name.indexOf(prefix) === 0) {
-      return safe(() => element[name], null);
-    }
-  }
-
-  return null;
-}
-
-export function getReactFiber(element) {
-  return getReactInternalValue(element, '__reactFiber$');
+  const name = safe(() => Object.getOwnPropertyNames(element), []).find(key => key.startsWith('__reactFiber$'));
+  return name ? safe(() => element[name], null) : null;
 }
 
 export function getDuration(wave) {
@@ -120,27 +64,18 @@ export function getDuration(wave) {
 }
 
 export function getWaveRenderWidth(wave, wrapper, pixelsPerSecondOverride) {
+  const wrapperWidth = wrapper instanceof HTMLElement
+    ? [Number(wrapper.scrollWidth), parsePixels(wrapper.style.width || ''), safe(() => wrapper.getBoundingClientRect().width, 0)]
+      .find(width => Number.isFinite(width) && width > 0)
+    : undefined;
+  if (wrapperWidth) {
+    return wrapperWidth;
+  }
+
+  const pixelsPerSecond = Number(pixelsPerSecondOverride);
   const duration = getDuration(wave);
-  const fallbackPixelsPerSecond = Number(pixelsPerSecondOverride);
-  const candidateWidths = [];
-
-  if (wrapper instanceof HTMLElement) {
-    candidateWidths.push(Number(wrapper.scrollWidth) || 0);
-    candidateWidths.push(parsePixels(wrapper.style.width || '') || 0);
-    candidateWidths.push(safe(() => wrapper.getBoundingClientRect().width, 0) || 0);
-  }
-
-  if (duration > 0 && Number.isFinite(fallbackPixelsPerSecond) && fallbackPixelsPerSecond > 0) {
-    candidateWidths.push(fallbackPixelsPerSecond * duration);
-  }
-
-  for (const width of candidateWidths) {
-    if (Number.isFinite(width) && width > 0) {
-      return width;
-    }
-  }
-
-  return 0;
+  const width = duration > 0 && Number.isFinite(pixelsPerSecond) && pixelsPerSecond > 0 ? pixelsPerSecond * duration : 0;
+  return Number.isFinite(width) && width > 0 ? width : 0;
 }
 
 export function getSourcePixelsPerSecond(wave) {
@@ -149,24 +84,18 @@ export function getSourcePixelsPerSecond(wave) {
     return 0;
   }
 
-  const rendererWrapper =
-    safe(() => (wave && wave.renderer ? wave.renderer.wrapper : null), null);
-  const rendererWidth = getWaveRenderWidth(wave, rendererWrapper, null);
-
+  const rendererWidth = getWaveRenderWidth(wave, safe(() => wave.renderer.wrapper, null), null);
   if (rendererWidth > 0) {
     return rendererWidth / duration;
   }
 
   const container = wave.container instanceof HTMLElement ? wave.container : null;
-  const scope = container && container.shadowRoot ? container.shadowRoot : null;
-  const wrapper = scope && scope.querySelector ? scope.querySelector('[part="wrapper"]') : null;
-  const width = getWaveRenderWidth(wave, wrapper, null);
-
+  const width = getWaveRenderWidth(wave, container?.shadowRoot?.querySelector('[part="wrapper"]'), null);
   if (width > 0) {
     return width / duration;
   }
 
-  const optionValue = Number(wave.options && wave.options.minPxPerSec);
+  const optionValue = Number(wave.options?.minPxPerSec);
   return Number.isFinite(optionValue) && optionValue > 0 ? optionValue : 0;
 }
 
@@ -178,29 +107,10 @@ export function getCandidateContainer(value) {
 }
 
 export function isUsableWaveCandidate(value, host) {
-  if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
-    return false;
-  }
-
-  if (typeof value.getDuration !== 'function' || typeof value.setOptions !== 'function' ||
-      typeof value.getWrapper !== 'function') return false;
-
-  const container = getCandidateContainer(value);
-  if (container !== host) {
-    return false;
-  }
-
-  const duration = getDuration(value);
-  if (!(duration > 0)) {
-    return false;
-  }
-
-  const pixelsPerSecond = getSourcePixelsPerSecond(value);
-  if (!(pixelsPerSecond > 0)) {
-    return false;
-  }
-
-  return true;
+  return Boolean(value) && (typeof value === 'object' || typeof value === 'function') &&
+    typeof value.getDuration === 'function' && typeof value.setOptions === 'function' &&
+    typeof value.getWrapper === 'function' &&
+    getCandidateContainer(value) === host && getDuration(value) > 0 && getSourcePixelsPerSecond(value) > 0;
 }
 
 export function collectRegistryCandidates(host) {
@@ -222,8 +132,7 @@ export function findExactWaveCandidate(host) {
   let match = null;
   for (const record of collectRegistryCandidates(host)) {
     const wave = record.value;
-    if (!isUsableWaveCandidate(wave, host) || typeof wave.getWrapper !== 'function' ||
-        wave.getWrapper()?.getRootNode()?.host !== host) continue;
+    if (!isUsableWaveCandidate(wave, host) || wave.getWrapper()?.getRootNode()?.host !== host) continue;
     if (match) return null;
     match = record;
   }
@@ -242,35 +151,33 @@ export function getRegionsPlugin(wave) {
   return Object.values(safe(() => wave.plugins, null) || {}).find(plugin => typeof plugin?.getRegions === 'function') || null;
 }
 
-function findTrackFiber(startFiber) {
-  let current = startFiber;
-  let depth = 0;
-
-  while (current && typeof current === 'object' && depth < 20) {
+/** The first object memoizedProps up a fiber's return chain (at most `maxDepth` fibers) that `accept` approves. */
+function findFiberProps(fiber, maxDepth, accept) {
+  let current = fiber;
+  for (let depth = 0; current && typeof current === 'object' && depth < maxDepth; depth += 1) {
     const props = safe(() => current.memoizedProps, null);
-    if (props && typeof props === 'object' && props.track) {
-      return current;
+    if (props && typeof props === 'object' && accept(props)) {
+      return props;
     }
 
     current = safe(() => current.return, null);
-    depth += 1;
   }
 
   return null;
 }
 
+/** Track props from the fiber of the host or one of its first eight ancestors, crossing shadow roots. */
 export function getTrackPropsForHost(host) {
-  if (!(host instanceof HTMLElement)) {
-    return null;
-  }
-
-  for (const seed of getElementSearchSeeds(host)) {
-    const fiber = getReactFiber(seed.value);
-    const trackFiber = findTrackFiber(fiber);
-    const props = safe(() => trackFiber.memoizedProps, null);
-    if (props && typeof props === 'object') {
+  let current = host instanceof HTMLElement ? host : null;
+  for (let depth = 0; current instanceof HTMLElement && depth < 8; depth += 1) {
+    const props = findFiberProps(getReactFiber(current), 20, candidate => candidate.track);
+    if (props) {
       return props;
     }
+
+    const parent = current.parentElement;
+    const root = parent instanceof HTMLElement ? null : current.getRootNode();
+    current = parent instanceof HTMLElement ? parent : root instanceof ShadowRoot && root.host !== current ? root.host : null;
   }
 
   return null;
@@ -303,147 +210,68 @@ export function getTrackLabelFromTrack(track) {
   return '';
 }
 
-function getSourceCanvasMetrics(wave) {
-  const container = getCandidateContainer(wave);
-  const scope = container && container.shadowRoot ? container.shadowRoot : null;
-  const canvas =
-    scope && typeof scope.querySelector === 'function'
-      ? scope.querySelector('[part="canvases"] canvas')
-      : null;
-
-  const cssHeight =
-    canvas instanceof HTMLCanvasElement
-      ? parsePixels(canvas.style.height || '') || safe(() => canvas.getBoundingClientRect().height, 0)
-      : 0;
-  const intrinsicHeight =
-    canvas instanceof HTMLCanvasElement && Number.isFinite(canvas.height) ? canvas.height : 0;
-
-  return {
-    cssHeight: cssHeight > 0 ? cssHeight : 0,
-    intrinsicHeight: intrinsicHeight > 0 ? intrinsicHeight : 0,
-    pixelRatio:
-      cssHeight > 0 && intrinsicHeight > 0 ? intrinsicHeight / cssHeight : window.devicePixelRatio || 1
-  };
-}
-
+/** Only the drawn height matters: renderer, canvas CSS, option, track default, then host height. */
 export function getSourceRenderMetrics(sourceWave, host) {
-  const optionHeight = Number(safe(() => sourceWave.options.height, 0));
-  const rendererHeight = Number(
-    safe(() => {
-      const renderer = sourceWave && sourceWave.renderer;
-      if (!renderer || typeof renderer.getHeight !== 'function') {
-        return 0;
-      }
-
-      return renderer.getHeight();
-    }, 0)
-  );
-  const canvasMetrics = getSourceCanvasMetrics(sourceWave);
-  const trackProps = getTrackPropsForHost(host);
-  const trackHeight = Number(trackProps && trackProps.defaultTrackHeight);
-  const hostHeight = safe(() => host.getBoundingClientRect().height, 0);
-
-  const renderHeight =
-    (rendererHeight > 0 && rendererHeight) ||
-    (canvasMetrics.cssHeight > 0 && canvasMetrics.cssHeight) ||
-    (optionHeight > 0 && optionHeight) ||
-    (trackHeight > 0 && trackHeight) ||
-    (hostHeight > 0 && hostHeight) ||
-    1;
-
-  return {
-    renderHeight,
-    rendererHeight: rendererHeight > 0 ? rendererHeight : null,
-    optionHeight: optionHeight > 0 ? optionHeight : null,
-    canvasCssHeight: canvasMetrics.cssHeight > 0 ? canvasMetrics.cssHeight : null,
-    canvasIntrinsicHeight: canvasMetrics.intrinsicHeight > 0 ? canvasMetrics.intrinsicHeight : null,
-    pixelRatio:
-      Number.isFinite(canvasMetrics.pixelRatio) && canvasMetrics.pixelRatio > 0
-        ? canvasMetrics.pixelRatio
-        : 1,
-    verticalZoom: Number(trackProps && trackProps.verticalZoom) || null,
-    defaultTrackHeight: trackHeight > 0 ? trackHeight : null
-  };
-}
-
-export function buildLensOptions(sourceWave, mount, scale, sourceMetrics) {
-  const options =
-    sourceWave && sourceWave.options && typeof sourceWave.options === 'object'
-      ? Object.assign({}, sourceWave.options)
-      : {};
-
-  delete options.container;
-  delete options.plugins;
-  delete options.media;
-  delete options.url;
-
-  options.container = mount;
-  options.interact = false;
-  options.dragToSeek = false;
-  options.autoScroll = false;
-  options.autoCenter = false;
-  options.hideScrollbar = true;
-  options.height =
-    Number(sourceMetrics && sourceMetrics.renderHeight) > 0
-      ? Number(sourceMetrics.renderHeight)
-      : Math.max(1, Number(safe(() => sourceWave.options.height, 0)) || 1);
-  options.minPxPerSec = Math.max(1, (getSourcePixelsPerSecond(sourceWave) || 1) * scale);
-  options.duration = getDuration(sourceWave);
-
-  delete options.peaks;
-
-  return options;
-}
-
-export function normalizeExportPeaksChannels(exported) {
-  if (!exported) {
-    return [];
-  }
-
-  if (Array.isArray(exported) && exported.length) {
-    const first = exported[0];
-    if (ArrayBuffer.isView(first) || Array.isArray(first)) {
-      return exported;
+  const canvas = getCandidateContainer(sourceWave)?.shadowRoot?.querySelector('[part="canvases"] canvas');
+  const heightReaders = [
+    () => sourceWave.renderer.getHeight(),
+    () => canvas instanceof HTMLCanvasElement ? parsePixels(canvas.style.height || '') || canvas.getBoundingClientRect().height : 0,
+    () => sourceWave.options.height,
+    () => getTrackPropsForHost(host)?.defaultTrackHeight,
+    () => host.getBoundingClientRect().height
+  ];
+  for (const readHeight of heightReaders) {
+    const height = Number(safe(readHeight, 0));
+    if (height > 0) {
+      return { renderHeight: height };
     }
   }
 
-  if (ArrayBuffer.isView(exported) || Array.isArray(exported)) {
-    return [exported];
-  }
-
-  return [];
+  return { renderHeight: 1 };
 }
 
+export function buildLensOptions(sourceWave, mount, scale, sourceMetrics) {
+  const { plugins, media, url, peaks, ...options } =
+    sourceWave?.options && typeof sourceWave.options === 'object' ? sourceWave.options : {};
+  const renderHeight = Number(sourceMetrics?.renderHeight);
+  return {
+    ...options,
+    container: mount,
+    interact: false,
+    dragToSeek: false,
+    autoScroll: false,
+    autoCenter: false,
+    hideScrollbar: true,
+    height: renderHeight > 0 ? renderHeight : Math.max(1, Number(safe(() => sourceWave.options.height, 0)) || 1),
+    minPxPerSec: Math.max(1, (getSourcePixelsPerSecond(sourceWave) || 1) * scale),
+    duration: getDuration(sourceWave)
+  };
+}
+
+/** Per-sample maximum magnitude across the exported peak channels (a bare array is one channel). */
 export function getRawExportPeaks(wave) {
-  if (!wave || typeof wave.exportPeaks !== 'function') {
+  if (typeof wave?.exportPeaks !== 'function') {
     return null;
   }
 
   const exported = safe(() => wave.exportPeaks(), null);
-  const channels = normalizeExportPeaksChannels(exported);
-  if (!channels.length) {
+  const isChannel = value => ArrayBuffer.isView(value) || Array.isArray(value);
+  const channels = Array.isArray(exported) && isChannel(exported[0]) ? exported : isChannel(exported) ? [exported] : [];
+  const length = Math.max(0, ...channels.map(channel => channel?.length || 0));
+  if (!(length > 0)) {
     return null;
   }
 
-  const lengths = channels.map((ch) => (ch && ch.length ? ch.length : 0));
-  const maxLen = Math.max(0, ...lengths);
-  if (!(maxLen > 0)) {
-    return null;
-  }
-
-  const merged = new Array(maxLen);
-  for (let i = 0; i < maxLen; i += 1) {
+  const merged = new Array(length);
+  for (let index = 0; index < length; index += 1) {
     let max = 0;
-    for (const ch of channels) {
-      if (!ch || !ch.length) {
-        continue;
-      }
-      const v = Math.abs(Number(ch[i]) || 0);
-      if (v > max) {
-        max = v;
+    for (const channel of channels) {
+      const value = Math.abs(Number(channel?.[index]) || 0);
+      if (value > max) {
+        max = value;
       }
     }
-    merged[i] = max;
+    merged[index] = max;
   }
 
   return merged;
@@ -480,9 +308,9 @@ export function hasDecodedTrimAudio(decoded) {
   return Boolean(decoded && decoded.audio.length > 1 && decoded.audio.duration > 0);
 }
 
-export const ZOOM_SLIDER_SELECTOR =
+const ZOOM_SLIDER_SELECTOR =
   '[role="slider"][data-orientation="horizontal"][aria-valuemin="10"][aria-valuemax="2000"]';
-export const ZOOM_TOOLBAR_SELECTOR = '.flex.items-center.justify-start.gap-2';
+const ZOOM_TOOLBAR_SELECTOR = '.flex.items-center.justify-start.gap-2';
 export const WAVEFORM_SCALE_SELECTOR = '[role="slider"][data-orientation="vertical"]';
 export const WAVEFORM_SCALE_DEFAULT_MIN = 0.3;
 
@@ -498,36 +326,14 @@ export function getZoomToolbarElement(documentRef = document) {
 }
 
 export function getSliderNumericProp(slider, propName, fallbackValue) {
-  if (!(slider instanceof HTMLElement)) {
-    return fallbackValue;
-  }
-
-  let node = getReactFiber(slider);
-  let depth = 0;
-  while (node && typeof node === 'object' && depth < 40) {
-    const props = safe(() => node.memoizedProps, null);
-    const numeric = Number(props && typeof props === 'object' ? props[propName] : NaN);
-    if (Number.isFinite(numeric)) {
-      return numeric;
-    }
-
-    node = safe(() => node.return, null);
-    depth += 1;
-  }
-
-  return fallbackValue;
+  const props = findFiberProps(getReactFiber(slider), 40, candidate => Number.isFinite(Number(candidate[propName])));
+  return props ? Number(props[propName]) : fallbackValue;
 }
 
 export function isWaveformScaleSlider(slider) {
-  if (!(slider instanceof HTMLElement)) {
-    return false;
-  }
-
-  if (slider.getAttribute('data-orientation') !== 'vertical') {
-    return false;
-  }
-
-  const min = Number(slider.getAttribute('aria-valuemin'));
+  const min = slider instanceof HTMLElement && slider.getAttribute('data-orientation') === 'vertical'
+    ? Number(slider.getAttribute('aria-valuemin'))
+    : NaN;
   return Number.isFinite(min) && Math.abs(min - WAVEFORM_SCALE_DEFAULT_MIN) < 0.01;
 }
 
@@ -541,29 +347,16 @@ export function getWaveformScaleLane(slider) {
   };
 }
 
-export function getRegionPartTokens(element) {
-  const part = element instanceof Element ? element.getAttribute('part') : '';
-  return part ? part.split(/\s+/).filter(Boolean) : [];
+function getRegionPartTokens(element) {
+  const part = element instanceof HTMLElement ? element.getAttribute('part') : '';
+  return part ? part.split(/\s+/) : [];
 }
 
 export function isRegionHandle(element) {
-  if (!(element instanceof HTMLElement)) {
-    return false;
-  }
-
-  const tokens = getRegionPartTokens(element);
-  return (
-    tokens.includes('region-handle') ||
-    tokens.includes('region-handle-left') ||
-    tokens.includes('region-handle-right')
-  );
+  return getRegionPartTokens(element).some(token => /^region-handle(?:-left|-right)?$/.test(token));
 }
 
 export function isRegionBody(element) {
-  if (!(element instanceof HTMLElement)) {
-    return false;
-  }
-
   return getRegionPartTokens(element).includes('region');
 }
 
@@ -571,12 +364,11 @@ export function isRegionBody(element) {
 export function getRegionsContainer(host) {
   const root = host instanceof HTMLElement ? host.shadowRoot : null;
   if (!root) return null;
-  const container =
-    root.querySelector('[part="regions-container"]') ||
-    (() => {
-      const region = root.querySelector('[part~="region"]');
-      return region instanceof HTMLElement ? region.parentElement : null;
-    })();
+  let container = root.querySelector('[part="regions-container"]');
+  if (!container) {
+    const region = root.querySelector('[part~="region"]');
+    container = region instanceof HTMLElement ? region.parentElement : null;
+  }
   return container instanceof HTMLElement ? container : null;
 }
 
