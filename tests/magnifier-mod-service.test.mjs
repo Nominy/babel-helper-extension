@@ -550,6 +550,16 @@ test('zoom ready waits for the visible wave only and settles without Promise.wit
   visible.listeners.get('ready')();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(responses.find((entry) => entry.id === 'gated')?.result, { ok: true });
+
+  // Bridge teardown ends a pending wait instead of leaving it observing the page until its deadline.
+  visible.decoded = false;
+  await request('torn-down');
+  assert.equal(responses.find((entry) => entry.id === 'torn-down'), undefined);
+  pageWindow.dispatchEvent(new TestCustomEvent('babel-helper-bridge-teardown'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(responses.find((entry) => entry.id === 'torn-down')?.result, { ok: false, reason: 'bridge-disposed' });
+  assert.equal(visible.listeners.size, 0);
+  assert.equal(observers.at(-1).disconnected, true);
 });
 
 test('native minimap includes every committed turn and scale targets recording identity after lane reorder', async t => {

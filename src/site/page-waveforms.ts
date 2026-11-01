@@ -33,6 +33,8 @@ export function initMagnifierBridge() {
   const LOOP_HOST_ATTR = 'data-babel-helper-selection-loop-host';
   const instances = new Map();
   const loops = new Map();
+  // `finish` of each pending zoom-ready wait; teardown settles them.
+  const zoomReadyWaits = new Set();
   const selectionTargets = new WeakMap();
   const WAVEFORM_SCALE_PATCH_ATTR = 'data-babel-helper-waveform-scale-max';
   const WAVEFORM_SCALE_DEFAULT_MAX = 20;
@@ -2424,6 +2426,7 @@ export function initMagnifierBridge() {
     function finish(result) {
       if (settled) return;
       settled = true;
+      zoomReadyWaits.delete(finish);
       window.clearTimeout(timeout);
       observer.disconnect();
       for (const unsubscribe of subscriptions.values()) unsubscribe();
@@ -2473,6 +2476,7 @@ export function initMagnifierBridge() {
       if (visibleCount ? visibleDecoded : anyDecoded) finish({ ok: true });
     }
 
+    zoomReadyWaits.add(finish);
     observer.observe(document.documentElement, { childList: true, subtree: true });
     checkReady();
     return promise;
@@ -2820,6 +2824,7 @@ export function initMagnifierBridge() {
     for (const hostMarker of Array.from(loops.keys())) {
       stopLoop(hostMarker, 'bridge-disposed');
     }
+    for (const finish of Array.from(zoomReadyWaits)) finish({ ok: false, reason: 'bridge-disposed' });
     if (serviceProviderHandle) {
       serviceProviderHandle.dispose();
       serviceProviderHandle = null;
