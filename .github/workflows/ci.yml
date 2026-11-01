@@ -24,9 +24,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Check out shared extension platform
-        run: |
-          mkdir -p ../shared
-          git clone --depth 1 https://github.com/Nominy/babel-extension-platform.git ../shared/babel-extension-platform
+        uses: ./.github/actions/checkout-shared
+        with:
+          ref: ${{ vars.BABEL_EXTENSION_PLATFORM_REF }}
+          ssh-key: ${{ secrets.BABEL_EXTENSION_PLATFORM_SSH_KEY }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

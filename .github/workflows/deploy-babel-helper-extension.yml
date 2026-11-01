@@ -51,9 +51,10 @@ jobs:
           fetch-tags: true
 
       - name: Check out shared extension platform
-        run: |
-          mkdir -p ../shared
-          git clone --depth 1 https://github.com/Nominy/babel-extension-platform.git ../shared/babel-extension-platform
+        uses: ./.github/actions/checkout-shared
+        with:
+          ref: ${{ vars.BABEL_EXTENSION_PLATFORM_REF }}
+          ssh-key: ${{ secrets.BABEL_EXTENSION_PLATFORM_SSH_KEY }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -178,9 +179,10 @@ jobs:
           echo "zip_path=${GITHUB_WORKSPACE}/.artifacts/babel-helper-extension-${REQUESTED_VERSION}.zip" >> "$GITHUB_OUTPUT"
 
       - name: Check out shared extension platform
-        run: |
-          mkdir -p ../shared
-          git clone --depth 1 https://github.com/Nominy/babel-extension-platform.git ../shared/babel-extension-platform
+        uses: ./.github/actions/checkout-shared
+        with:
+          ref: ${{ vars.BABEL_EXTENSION_PLATFORM_REF }}
+          ssh-key: ${{ secrets.BABEL_EXTENSION_PLATFORM_SSH_KEY }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

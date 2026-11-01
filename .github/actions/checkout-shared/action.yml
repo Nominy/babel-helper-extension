@@ -1,0 +1,31 @@
+name: Check out shared extension platform
+description: Fetch the pinned private build dependency using a read-only deploy key.
+inputs:
+  ref:
+    description: Published shared-platform commit SHA
+    required: true
+  ssh-key:
+    description: Read-only shared-platform deploy key
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SHARED_REF: ${{ inputs.ref }}
+        SHARED_SSH_KEY: ${{ inputs.ssh-key }}
+      run: |
+        set -euo pipefail
+        [[ "$SHARED_REF" =~ ^[0-9a-f]{40}$ ]]
+        test -n "$SHARED_SSH_KEY"
+        key_file="$(mktemp)"
+        trap 'rm -f "$key_file"' EXIT
+        printf '%s\n' "$SHARED_SSH_KEY" > "$key_file"
+        chmod 600 "$key_file"
+        export GIT_SSH_COMMAND="ssh -i $key_file -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+        mkdir -p ~/.ssh ../shared
+        ssh-keyscan github.com >> ~/.ssh/known_hosts
+        git init ../shared/babel-extension-platform
+        git -C ../shared/babel-extension-platform remote add origin git@github.com:Nominy/babel-extension-platform.git
+        git -C ../shared/babel-extension-platform fetch --depth 1 origin "$SHARED_REF"
+        git -C ../shared/babel-extension-platform checkout --detach FETCH_HEAD
