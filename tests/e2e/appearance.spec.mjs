@@ -100,7 +100,7 @@ test(appearanceScenarios.websiteAppearance[3], async ({ page }) => {
   await expect(editors(page).first()).toHaveCSS('font-size', '23px');
   await panel.getByLabel('Theme string to import').fill('wa1.not-valid');
   await panel.getByRole('button', { name: 'Import', exact: true }).click();
-  await expect(panel.locator('#theme-status')).toContainText(/not a valid/i);
+  await expect(panel.locator('#theme-status')).toContainText('That isn’t a theme string.');
   await expect(editors(page).first()).toHaveCSS('font-size', '23px');
 });
 

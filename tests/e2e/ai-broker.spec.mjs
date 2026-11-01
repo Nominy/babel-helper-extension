@@ -185,7 +185,7 @@ test('empty segment transcribes through Helper, the authorized Gold port and mul
   const annotations = await emptyFirstRow(page, babel);
   await babel.control({ routes: { [DRAFT]: { delayMs: 700 } } });
   await invokeTranscription(page);
-  await expect(page.locator(PROGRESS)).toContainText(/Transcribing current segment/);
+  await expect(page.locator(PROGRESS)).toContainText(/Transcribing segment/);
   const call = await completedCall(babel, DRAFT);
   expect(call.method).toBe('POST');
   expect(call.body.options.preserveRows).toEqual([expect.objectContaining({ startSeconds: annotations[0].startTimeInSeconds, endSeconds: annotations[0].endTimeInSeconds, text: '' })]);

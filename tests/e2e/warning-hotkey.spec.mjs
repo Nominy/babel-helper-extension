@@ -86,7 +86,7 @@ test('warnings.acceptAll: Shortcuts replacement, clear and reset update the acti
   await page.bringToFront();
   await page.getByRole('button', { name: 'Hotkeys', exact: true }).click();
   const help = page.getByRole('dialog', { name: 'Keyboard Shortcuts', exact: true }).locator('[data-babel-helper-hotkeys]');
-  await expect(help.getByText('Accept all linter warnings without changing transcript text', { exact: true }).locator('..')).toContainText('Alt + Shift + W');
+  await expect(help.getByText('Accept all linter warnings', { exact: true }).locator('..')).toContainText('Alt + Shift + W');
   await page.keyboard.press('Escape');
   await editors(page).first().click();
   await page.keyboard.press('Alt+Shift+KeyA');

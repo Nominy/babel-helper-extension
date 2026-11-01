@@ -398,7 +398,7 @@ for (const extend of [false, true]) {
     await babel.reset('baseline', { action: { annotations: [...annotations, ...trailing] } });
     const options = await babel.options('helper');
     await options.locator('[data-role="editor-mode"]').selectOption('classic');
-    await expect(options.locator('[data-role="status"]')).toContainText('ready for your next dashboard refresh');
+    await expect(options.locator('[data-role="status"]')).toContainText('Layout applies after you reload the page');
     await options.close();
     await page.reload();
     const inputs = page.locator('textarea[data-babel-classic-input="true"]');
@@ -452,7 +452,7 @@ test('Classic Tab centers the destination for focused and ghost lane switches wi
   await babel.reset('baseline', { action: { annotations: [source, destination, ...filler] } });
   const options = await babel.options('helper');
   await options.locator('[data-role="editor-mode"]').selectOption('classic');
-  await expect(options.locator('[data-role="status"]')).toContainText('ready for your next dashboard refresh');
+  await expect(options.locator('[data-role="status"]')).toContainText('Layout applies after you reload the page');
   await options.close();
   await page.reload();
   const first = page.locator('tr[data-annotation-id="row-1"] textarea');
@@ -519,7 +519,7 @@ test('Classic paused focus and playback use the same segment center', async ({ p
     audio: { voicedWindows: { 'speaker-2': [] } } });
   const options = await babel.options('helper');
   await options.locator('[data-role="editor-mode"]').selectOption('classic');
-  await expect(options.locator('[data-role="status"]')).toContainText('ready for your next dashboard refresh');
+  await expect(options.locator('[data-role="status"]')).toContainText('Layout applies after you reload the page');
   await options.close();
   await page.reload();
   const target = page.locator('tr[data-annotation-id="row-1"] textarea');
