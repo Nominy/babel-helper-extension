@@ -34,19 +34,28 @@ const AI_BROKER_PORT_NAME = 'babel-gold-drafting:ai-broker-port';
 const AI_BROKER_CLIENT_BUILD = 'port-stream-postmortem-2026-06-23';
 const AI_BROKER_CLIENT_BUILD_ATTR = 'data-babel-helper-ai-broker-build';
 const AI_BROKER_VERSION = 1;
-const PING_BROKER_TIMEOUT_MS = 5000;
-const TRANSCRIBE_SEGMENT_BROKER_TIMEOUT_MS = 300000;
-const REDISTRIBUTE_TEXT_BROKER_TIMEOUT_MS = 120000;
 const GOLD_DRAFTING_BROKER_PORT_IDLE_TIMEOUT_MS = 20000;
-const ENHANCE_AUDIO_BROKER_TIMEOUT_MS = 1800000;
 const ENHANCE_AUDIO_PORT_IDLE_TIMEOUT_MS = 300000;
+const UNREACHABLE_MESSAGE = "Couldn't reach Gold Drafting. Reload the page.";
 
-export type GoldDraftingAiBrokerPayload = {
-  operation: 'ping' | 'transcribeSegment' | 'transcribeSegmentL0' | 'redistributeText' | 'enhanceAudio';
+type GoldDraftingAiBrokerOperation = 'ping' | 'transcribeSegment' | 'transcribeSegmentL0' | 'redistributeText' | 'enhanceAudio';
+
+const BROKER_TIMEOUT_MS: Record<GoldDraftingAiBrokerOperation, number> = {
+  ping: 5000,
+  transcribeSegment: 300000,
+  transcribeSegmentL0: 300000,
+  redistributeText: 120000,
+  enhanceAudio: 1800000
+};
+
+const PROGRESS_EVENTS = ['accepted', 'capturing-audio', 'calling-backend', 'backend-waiting'];
+
+type GoldDraftingAiBrokerPayload = {
+  operation: GoldDraftingAiBrokerOperation;
   [key: string]: unknown;
 };
 
-export type GoldDraftingAiBrokerResult = {
+type GoldDraftingAiBrokerResult = {
   ok: boolean;
   fallbackAllowed?: boolean;
   reason?: string;
@@ -54,13 +63,13 @@ export type GoldDraftingAiBrokerResult = {
   [key: string]: unknown;
 };
 
-export type GoldDraftingAiBrokerEvent = {
+type GoldDraftingAiBrokerEvent = {
   type: 'event';
   message?: string;
   elapsedMs?: number;
 } & ({
   event: 'accepted' | 'capturing-audio' | 'calling-backend' | 'backend-waiting';
-  operation?: GoldDraftingAiBrokerPayload['operation'];
+  operation?: GoldDraftingAiBrokerOperation;
   progress?: AudioEnhancementProgress;
 } | {
   event: 'enhancement-progress';
@@ -73,11 +82,11 @@ export function isGoldDraftingAiBrokerEvent(value: unknown): value is GoldDrafti
   const event = value as Partial<GoldDraftingAiBrokerEvent>;
   if (event.type !== 'event' || (event.message !== undefined && typeof event.message !== 'string') ||
       (event.elapsedMs !== undefined && (typeof event.elapsedMs !== 'number' || !Number.isFinite(event.elapsedMs) || event.elapsedMs < 0)) ||
-      (event.operation !== undefined && !['ping', 'transcribeSegment', 'transcribeSegmentL0', 'redistributeText', 'enhanceAudio'].includes(event.operation)) ||
+      (event.operation !== undefined && !Object.prototype.hasOwnProperty.call(BROKER_TIMEOUT_MS, event.operation)) ||
       (event.progress !== undefined && !isAudioEnhancementProgress(event.progress))) return false;
   return event.event === 'enhancement-progress'
     ? event.operation === 'enhanceAudio' && isAudioEnhancementProgress(event.progress)
-    : typeof event.event === 'string' && ['accepted', 'capturing-audio', 'calling-backend', 'backend-waiting'].includes(event.event);
+    : typeof event.event === 'string' && PROGRESS_EVENTS.includes(event.event);
 }
 
 type GoldDraftingAiBrokerPortMessage =
@@ -97,23 +106,21 @@ type GoldDraftingAiBrokerPortMessage =
       [key: string]: unknown;
     };
 
-export type GoldDraftingAiBrokerOptions = {
+type GoldDraftingAiBrokerOptions = {
   onEvent?: (event: GoldDraftingAiBrokerEvent) => void;
   onAudioChunk?: (chunk: AudioEnhancementChunk) => void;
   signal?: AbortSignal;
 };
 
-function hasChromeRuntime(): boolean {
-  return (
-    typeof chrome !== 'undefined' &&
-    Boolean(chrome.runtime) &&
-    (typeof chrome.runtime.connect === 'function' || typeof chrome.runtime.sendMessage === 'function')
-  );
+function failure(reason: string, message?: string, fallbackAllowed = true): GoldDraftingAiBrokerResult {
+  return message === undefined ? { ok: false, reason, fallbackAllowed } : { ok: false, reason, message, fallbackAllowed };
 }
 
-function canUseGoldDraftingAiBrokerPort(): boolean {
-  return hasChromeRuntime() && typeof chrome.runtime.connect === 'function';
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
+
+const timeoutFailure = () => failure('gold-drafting-broker-timeout', 'Gold Drafting took too long. Try again.');
 
 function publishGoldDraftingAiBrokerClientBuild(): void {
   if (typeof document === 'undefined' || !document.documentElement) {
@@ -124,12 +131,9 @@ function publishGoldDraftingAiBrokerClientBuild(): void {
 }
 
 function readGoldDraftingExtensionId(): string {
-  if (typeof document === 'undefined' || !document.documentElement) {
-    return '';
-  }
-
-  const rawExtensionId = document.documentElement.getAttribute(AI_BROKER_EXTENSION_ID_ATTR);
-  const extensionId = typeof rawExtensionId === 'string' ? rawExtensionId.trim() : '';
+  const extensionId = typeof document === 'undefined'
+    ? ''
+    : document.documentElement?.getAttribute(AI_BROKER_EXTENSION_ID_ATTR)?.trim();
   return extensionId || GOLD_DRAFTING_PRODUCTION_EXTENSION_ID;
 }
 
@@ -140,10 +144,6 @@ function reportGoldDraftingAiBrokerFailure(
   extensionId: string,
   result: GoldDraftingAiBrokerResult
 ): void {
-  if (typeof console === 'undefined' || typeof console.error !== 'function') {
-    return;
-  }
-
   console.error('[Babel Helper] Gold Drafting AI broker failed', {
     operation: payload.operation,
     extensionId,
@@ -154,39 +154,18 @@ function reportGoldDraftingAiBrokerFailure(
   });
 }
 
-function getGoldDraftingAiBrokerTimeoutMs(payload: GoldDraftingAiBrokerPayload): number {
-  if (payload.operation === 'enhanceAudio') {
-    return ENHANCE_AUDIO_BROKER_TIMEOUT_MS;
-  }
-  if (payload.operation === 'transcribeSegment' || payload.operation === 'transcribeSegmentL0') {
-    return TRANSCRIBE_SEGMENT_BROKER_TIMEOUT_MS;
-  }
-  if (payload.operation === 'redistributeText') {
-    return REDISTRIBUTE_TEXT_BROKER_TIMEOUT_MS;
-  }
-  return PING_BROKER_TIMEOUT_MS;
-}
-
-function getGoldDraftingBrokerFailureReason(response: GoldDraftingAiBrokerResult): string {
-  return typeof response.reason === 'string' && response.reason.trim()
-    ? response.reason.trim()
-    : 'gold-drafting-broker-empty-error-response';
-}
-
 function normalizeBrokerResponse(response: GoldDraftingAiBrokerResult | null | undefined): GoldDraftingAiBrokerResult {
   if (!response || typeof response !== 'object') {
-    return {
-      ok: false,
-      reason: 'invalid-gold-drafting-broker-response',
-      fallbackAllowed: true
-    };
+    return failure('invalid-gold-drafting-broker-response');
   }
 
   if (response.ok) {
     return response;
   }
 
-  const reason = getGoldDraftingBrokerFailureReason(response);
+  const reason = typeof response.reason === 'string' && response.reason.trim()
+    ? response.reason.trim()
+    : 'gold-drafting-broker-empty-error-response';
   return {
     ...response,
     ok: false,
@@ -199,6 +178,10 @@ function normalizeBrokerResponse(response: GoldDraftingAiBrokerResult | null | u
   };
 }
 
+function brokerRequest(payload: GoldDraftingAiBrokerPayload): Record<string, unknown> {
+  return { ...payload, type: AI_BROKER_EXTERNAL_MESSAGE_TYPE, version: AI_BROKER_VERSION };
+}
+
 async function requestGoldDraftingAiBrokerViaPort(
   extensionId: string,
   payload: GoldDraftingAiBrokerPayload,
@@ -208,12 +191,7 @@ async function requestGoldDraftingAiBrokerViaPort(
   try {
     port = chrome.runtime.connect(extensionId, { name: AI_BROKER_PORT_NAME });
   } catch (error) {
-    const result = {
-      ok: false,
-      reason: 'gold-drafting-broker-connect-failed',
-      message: error instanceof Error ? error.message : String(error),
-      fallbackAllowed: true
-    };
+    const result = failure('gold-drafting-broker-connect-failed', errorText(error));
     reportGoldDraftingAiBrokerFailure(payload, extensionId, result);
     return result;
   }
@@ -221,34 +199,21 @@ async function requestGoldDraftingAiBrokerViaPort(
   return new Promise((resolve) => {
     let settled = false;
     let idleTimeoutId: number | null = null;
-    let lastBrokerActivity = 'opening-port';
     const idleTimeoutMs = payload.operation === 'enhanceAudio'
       ? ENHANCE_AUDIO_PORT_IDLE_TIMEOUT_MS : GOLD_DRAFTING_BROKER_PORT_IDLE_TIMEOUT_MS;
-    const abort = () => finish({
-      ok: false, reason: 'gold-drafting-broker-aborted', fallbackAllowed: false
-    });
-    const timeoutId = window.setTimeout(() => finish({
-      ok: false,
-      reason: 'gold-drafting-broker-timeout',
-      message: 'Gold Drafting took too long. Try again.',
-      fallbackAllowed: payload.operation !== 'enhanceAudio'
-    }), getGoldDraftingAiBrokerTimeoutMs(payload));
-    function resetGoldDraftingBrokerPortIdleTimeout(activity: string): void {
-      lastBrokerActivity = activity;
+    const abort = () => finish(failure('gold-drafting-broker-aborted', undefined, false));
+    const timeoutId = window.setTimeout(() => finish(timeoutFailure()), BROKER_TIMEOUT_MS[payload.operation]);
+    function resetIdleTimeout(activity: string): void {
       if (idleTimeoutId !== null) {
         window.clearTimeout(idleTimeoutId);
       }
-      idleTimeoutId = window.setTimeout(() => {
-        finish({
-          ok: false,
-          reason: 'gold-drafting-broker-port-idle-timeout',
-          message: `Gold Drafting stopped responding. Try again. (${payload.operation}: ${lastBrokerActivity})`,
-          fallbackAllowed: true
-        });
-      }, idleTimeoutMs);
+      idleTimeoutId = window.setTimeout(() => finish(failure(
+        'gold-drafting-broker-port-idle-timeout',
+        `Gold Drafting stopped responding. Try again. (${payload.operation}: ${activity})`
+      )), idleTimeoutMs);
     }
 
-    const finish = (result: GoldDraftingAiBrokerResult | null, disconnectPort = true) => {
+    const finish = (result: GoldDraftingAiBrokerResult, disconnectPort = true) => {
       if (settled) {
         return;
       }
@@ -259,21 +224,22 @@ async function requestGoldDraftingAiBrokerViaPort(
         window.clearTimeout(idleTimeoutId);
         idleTimeoutId = null;
       }
-      const finalResult = result && !result.ok
-        ? {
+      const finalResult = result.ok
+        ? result
+        : {
             ...result,
             operation: payload.operation,
             extensionId,
+            // Enhancement streams audio into the page, so no other path may take over midway.
             ...(payload.operation === 'enhanceAudio' ? { fallbackAllowed: false } : {})
-          }
-        : result;
-      if (finalResult && !finalResult.ok) {
+          };
+      if (!finalResult.ok) {
         reportGoldDraftingAiBrokerFailure(payload, extensionId, finalResult);
       }
       if (disconnectPort) {
         try {
           port.disconnect();
-        } catch (_error) {
+        } catch {
           // The port may already be closed by Chrome.
         }
       }
@@ -286,20 +252,15 @@ async function requestGoldDraftingAiBrokerViaPort(
         return;
       }
       options.signal?.addEventListener('abort', abort, { once: true });
-      resetGoldDraftingBrokerPortIdleTimeout('listeners-attached');
+      resetIdleTimeout('listeners-attached');
       port.onMessage.addListener((message) => {
         if (settled) return;
         if (!message || typeof message !== 'object') {
-          resetGoldDraftingBrokerPortIdleTimeout('invalid-message');
-          finish({
-            ok: false,
-            reason: 'invalid-gold-drafting-broker-port-message',
-            fallbackAllowed: true
-          });
+          finish(failure('invalid-gold-drafting-broker-port-message'));
           return;
         }
 
-        resetGoldDraftingBrokerPortIdleTimeout(
+        resetIdleTimeout(
           message.type === 'event' && typeof message.event === 'string'
             ? message.event
             : String(message.type || 'unknown-message')
@@ -308,26 +269,19 @@ async function requestGoldDraftingAiBrokerViaPort(
         if (message.type === 'event') {
           if (!isGoldDraftingAiBrokerEvent(message) ||
               (message.event === 'enhancement-progress' && payload.operation !== 'enhanceAudio')) {
-            finish({
-              ok: false,
-              reason: 'invalid-gold-drafting-broker-progress',
-              message: 'Gold Drafting sent an unexpected update. Try again.',
-              fallbackAllowed: false
-            });
+            finish(failure('invalid-gold-drafting-broker-progress', 'Gold Drafting sent an unexpected update. Try again.', false));
             return;
           }
           try {
             options.onEvent?.(message);
           } catch (error) {
-            if (typeof console !== 'undefined' && typeof console.error === 'function') {
-              console.error('[Babel Helper] Gold Drafting AI broker progress handler failed', {
-                operation: payload.operation,
-                extensionId,
-                errorName: error instanceof Error ? error.name : '',
-                errorMessage: error instanceof Error ? error.message : String(error),
-                error
-              });
-            }
+            console.error('[Babel Helper] Gold Drafting AI broker progress handler failed', {
+              operation: payload.operation,
+              extensionId,
+              errorName: error instanceof Error ? error.name : '',
+              errorMessage: errorText(error),
+              error
+            });
           }
           return;
         }
@@ -337,12 +291,7 @@ async function requestGoldDraftingAiBrokerViaPort(
             if (!options.onAudioChunk) throw new Error('Audio enhancement stream receiver is missing.');
             options.onAudioChunk(message);
           } catch (error) {
-            finish({
-              ok: false,
-              reason: 'invalid-audio-enhancement-stream',
-              message: error instanceof Error ? error.message : String(error),
-              fallbackAllowed: false
-            });
+            finish(failure('invalid-audio-enhancement-stream', errorText(error), false));
           }
           return;
         }
@@ -353,52 +302,28 @@ async function requestGoldDraftingAiBrokerViaPort(
         }
 
         if (message.type === 'error') {
-          finish(
-            normalizeBrokerResponse(
-              message.response || {
-                ok: false,
-                reason: message.reason || 'gold-drafting-broker-error',
-                message: message.message || "Gold Drafting couldn't finish this request.",
-                fallbackAllowed: message.fallbackAllowed !== false
-              }
-            )
-          );
+          finish(normalizeBrokerResponse(message.response || failure(
+            message.reason || 'gold-drafting-broker-error',
+            message.message || "Gold Drafting couldn't finish this request.",
+            message.fallbackAllowed !== false
+          )));
           return;
         }
 
-        finish({
-          ok: false,
-          reason: 'unknown-gold-drafting-broker-port-message',
-          fallbackAllowed: true
-        });
+        finish(failure('unknown-gold-drafting-broker-port-message'));
       });
 
       port.onDisconnect.addListener(() => {
-        const runtimeError = chrome.runtime.lastError;
-        finish(
-          {
-            ok: false,
-            reason: 'gold-drafting-broker-disconnected',
-            message: runtimeError?.message || 'Lost connection to Gold Drafting. Try again.',
-            fallbackAllowed: true
-          },
-          false
-        );
+        finish(failure(
+          'gold-drafting-broker-disconnected',
+          chrome.runtime.lastError?.message || 'Lost connection to Gold Drafting. Try again.'
+        ), false);
       });
 
-      port.postMessage({
-        ...payload,
-        type: AI_BROKER_EXTERNAL_MESSAGE_TYPE,
-        version: AI_BROKER_VERSION
-      });
-      resetGoldDraftingBrokerPortIdleTimeout('request-posted');
+      port.postMessage(brokerRequest(payload));
+      resetIdleTimeout('request-posted');
     } catch (error) {
-      finish({
-        ok: false,
-        reason: 'gold-drafting-broker-port-error',
-        message: error instanceof Error ? error.message : String(error),
-        fallbackAllowed: true
-      });
+      finish(failure('gold-drafting-broker-port-error', errorText(error)));
     }
   });
 }
@@ -406,72 +331,31 @@ async function requestGoldDraftingAiBrokerViaPort(
 async function requestGoldDraftingAiBrokerViaMessage(
   extensionId: string,
   payload: GoldDraftingAiBrokerPayload
-): Promise<GoldDraftingAiBrokerResult | null> {
+): Promise<GoldDraftingAiBrokerResult> {
   return new Promise((resolve) => {
     let settled = false;
-    const timeoutMs = getGoldDraftingAiBrokerTimeoutMs(payload);
-    const finish = (result: GoldDraftingAiBrokerResult | null) => {
+    const finish = (result: GoldDraftingAiBrokerResult) => {
       if (settled) {
         return;
       }
       settled = true;
       window.clearTimeout(timeoutId);
-      if (result && !result.ok) {
+      if (!result.ok) {
         reportGoldDraftingAiBrokerFailure(payload, extensionId, result);
       }
       resolve(result);
     };
-    const timeoutId = window.setTimeout(
-      () =>
-        finish({
-          ok: false,
-          reason: 'gold-drafting-broker-timeout',
-          message: 'Gold Drafting took too long. Try again.',
-          fallbackAllowed: true
-        }),
-      timeoutMs
-    );
+    const timeoutId = window.setTimeout(() => finish(timeoutFailure()), BROKER_TIMEOUT_MS[payload.operation]);
 
     try {
-      if (typeof chrome.runtime.sendMessage !== 'function') {
-        finish({
-          ok: false,
-          reason: 'gold-drafting-broker-send-message-unavailable',
-          message: "Couldn't reach Gold Drafting. Reload the page.",
-          fallbackAllowed: true
-        });
-        return;
-      }
-
-      chrome.runtime.sendMessage(
-        extensionId,
-        {
-          ...payload,
-          type: AI_BROKER_EXTERNAL_MESSAGE_TYPE,
-          version: AI_BROKER_VERSION
-        },
-        (response) => {
-          const runtimeError = chrome.runtime.lastError;
-          if (runtimeError) {
-            finish({
-              ok: false,
-              reason: 'gold-drafting-broker-unavailable',
-              message: runtimeError.message || "Gold Drafting isn't available. Check that it's enabled.",
-              fallbackAllowed: true
-            });
-            return;
-          }
-
-          finish(normalizeBrokerResponse(response));
-        }
-      );
-    } catch (error) {
-      finish({
-        ok: false,
-        reason: 'gold-drafting-broker-error',
-        message: error instanceof Error ? error.message : String(error),
-        fallbackAllowed: true
+      chrome.runtime.sendMessage(extensionId, brokerRequest(payload), (response) => {
+        const runtimeError = chrome.runtime.lastError;
+        finish(runtimeError
+          ? failure('gold-drafting-broker-unavailable', runtimeError.message || "Gold Drafting isn't available. Check that it's enabled.")
+          : normalizeBrokerResponse(response));
       });
+    } catch (error) {
+      finish(failure('gold-drafting-broker-error', errorText(error)));
     }
   });
 }
@@ -482,37 +366,16 @@ export async function requestGoldDraftingAiBroker(
 ): Promise<GoldDraftingAiBrokerResult | null> {
   publishGoldDraftingAiBrokerClientBuild();
   const extensionId = readGoldDraftingExtensionId();
-  if (!extensionId) {
-    reportGoldDraftingAiBrokerFailure(payload, extensionId, {
-      ok: false,
-      reason: 'gold-drafting-broker-marker-missing',
-      message: "Gold Drafting isn't ready on this page. Reload the page.",
-      fallbackAllowed: true
-    });
-    return null;
-  }
-  if (!hasChromeRuntime()) {
-    reportGoldDraftingAiBrokerFailure(payload, extensionId, {
-      ok: false,
-      reason: 'chrome-runtime-unavailable',
-      message: "Couldn't reach Gold Drafting. Reload the page.",
-      fallbackAllowed: true
-    });
-    return null;
-  }
-
-  if (canUseGoldDraftingAiBrokerPort()) {
+  const runtime = typeof chrome === 'undefined' ? undefined : chrome.runtime;
+  if (typeof runtime?.connect === 'function') {
     return requestGoldDraftingAiBrokerViaPort(extensionId, payload, options);
   }
-
-  if (payload.operation === 'enhanceAudio') {
-    return {
-      ok: false,
-      reason: 'gold-drafting-streaming-port-unavailable',
-      message: "Couldn't reach Gold Drafting. Reload the page.",
-      fallbackAllowed: false
-    };
+  if (typeof runtime?.sendMessage !== 'function') {
+    reportGoldDraftingAiBrokerFailure(payload, extensionId, failure('chrome-runtime-unavailable', UNREACHABLE_MESSAGE));
+    return null;
   }
-
+  if (payload.operation === 'enhanceAudio') {
+    return failure('gold-drafting-streaming-port-unavailable', UNREACHABLE_MESSAGE, false);
+  }
   return requestGoldDraftingAiBrokerViaMessage(extensionId, payload);
 }
