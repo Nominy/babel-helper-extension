@@ -20,7 +20,6 @@ export function initPlaybackBridge() {
   const subscriptions = new Map();
   const pendingCommands = new Set();
 
-
   function respond(id, result) {
     window.dispatchEvent(
       new CustomEvent(RESPONSE_EVENT, {
@@ -37,45 +36,58 @@ export function initPlaybackBridge() {
     return Number.isFinite(speed) && speed > 0 && speed <= 4 ? speed : null;
   }
 
-  const stateFromBindings = readNativePlaybackState;
-
   function getPlaybackState() {
-    return stateFromBindings(readBabelPlaybackBindings());
+    return readNativePlaybackState(readBabelPlaybackBindings());
+  }
+
+  /**
+   * One native command, settled by `finish`, its deadline or bridge disposal. `start`
+   * receives `finish` and `own(release)` for its subscriptions; a throw settles with `failure`.
+   */
+  function nativeCommand(deadlineMs, timeout, failure, start) {
+    const { promise, resolve } = Promise.withResolvers();
+    const releases = [];
+    let settled = false;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(deadline);
+      for (const release of releases) release();
+      pendingCommands.delete(finish);
+      resolve(result);
+    };
+    const own = release => { if (settled) release(); else releases.push(release); };
+    const deadline = window.setTimeout(() => finish(timeout), deadlineMs);
+    pendingCommands.add(finish);
+    try {
+      start(finish, own);
+    } catch (error) {
+      finish({ ...failure, message: String(error) });
+    }
+    return promise;
   }
 
   function seekPlaybackBySeconds(deltaSeconds) {
     const delta = Number(deltaSeconds);
     if (!Number.isFinite(delta) || delta === 0) return { ok: false, reason: 'invalid-delta' };
     const bindings = readBabelPlaybackBindings();
-    const before = stateFromBindings(bindings);
+    const before = readNativePlaybackState(bindings);
     if (!before.ok || !bindings?.seekToTime) return { ok: false, reason: 'playback-unavailable' };
     const nextTime = Math.max(0, Math.min(before.duration > 0 ? before.duration : Infinity, before.currentTime + delta));
     bindings.seekToTime(nextTime);
-    const after = stateFromBindings(bindings);
+    const after = readNativePlaybackState(bindings);
     return { ...after, ok: after.ok && Math.abs(after.currentTime - nextTime) < 0.1 };
   }
 
   async function setPlaybackPaused(paused) {
     const desired = Boolean(paused);
     const bindings = readBabelPlaybackBindings();
-    const before = stateFromBindings(bindings);
+    const before = readNativePlaybackState(bindings);
     if (!before.ok || !bindings?.togglePlayPause) return { ok: false, reason: 'playback-unavailable' };
     if (before.paused === desired) return { ...before, changed: false, previousPaused: before.paused, via: 'noop' };
-    const { promise, resolve } = Promise.withResolvers();
-    let release = null;
-    let settled = false;
-    const finish = result => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(deadline);
-      release?.();
-      pendingCommands.delete(finish);
-      resolve(result);
-    };
-    const deadline = window.setTimeout(() => finish({ ok: false, reason: 'native-playback-timeout', paused: null }), 500);
-    pendingCommands.add(finish);
-    try {
-      release = subscribeNativePlayback(sample => {
+    return nativeCommand(500, { ok: false, reason: 'native-playback-timeout', paused: null },
+      { ok: false, reason: 'native-playback-subscription-failed', paused: null }, (finish, own) => {
+      own(subscribeNativePlayback(sample => {
         const current = readBabelPlaybackBindings();
         if (!samePlaybackBindings(bindings, current)) {
           finish({ ok: false, reason: current?.reviewActionId !== bindings.reviewActionId ? 'stale-task' : 'playback-replaced', paused: null });
@@ -88,19 +100,16 @@ export function initPlaybackBridge() {
           // user heard and saw when pausing, so resuming never skips forward.
           if (desired && sample.currentTime > before.currentTime && bindings.seekToTime) {
             bindings.seekToTime(before.currentTime);
-            const held = stateFromBindings(bindings);
+            const held = readNativePlaybackState(bindings);
             finish({ ...held, changed: true, previousPaused: before.paused, via: 'native-event' });
             return;
           }
           finish({ ...sample, changed: true, previousPaused: before.paused, via: 'native-event' });
         }
-      }, speedFix.patchNativeSpeed, { includeHidden: true });
+      }, speedFix.patchNativeSpeed, { includeHidden: true }));
       // Subscribe before the one native toggle, including synchronous pause.
       bindings.togglePlayPause();
-    } catch (error) {
-      finish({ ok: false, reason: 'native-playback-subscription-failed', message: String(error), paused: null });
-    }
-    return promise;
+    });
   }
 
   async function setPlaybackSpeed(speed) {
@@ -108,20 +117,9 @@ export function initPlaybackBridge() {
     if (targetSpeed == null) return { ok: false, reason: 'invalid-speed' };
     speedFix.patchNativeSpeed();
     const bindings = readBabelPlaybackBindings();
-    const before = stateFromBindings(bindings);
+    const before = readNativePlaybackState(bindings);
     if (!before.ok || !bindings?.setSpeed) return { ok: false, reason: 'playback-unavailable' };
-    const { promise, resolve } = Promise.withResolvers();
-    let release = null, releaseCommit = null, settled = false;
-    const finish = result => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(deadline);
-      release?.();
-      releaseCommit?.();
-      pendingCommands.delete(finish);
-      resolve(result);
-    };
-    const inspect = () => {
+    const inspect = finish => {
       const current = readBabelPlaybackBindings();
       if (!bindings.isCurrent()) {
         finish({ ok: false, reason: current?.reviewActionId !== bindings.reviewActionId ? 'stale-task' : 'playback-replaced' });
@@ -132,24 +130,20 @@ export function initPlaybackBridge() {
       // never an optimistic dropdown update or the first lane alone.
       if (current.speedValue !== targetSpeed ||
           !current.waves.every(wave => Math.abs(wave.getPlaybackRate() - targetSpeed) < 0.001)) return;
-      const after = stateFromBindings(current);
+      const after = readNativePlaybackState(current);
       if (after.ok) finish({ ...after, previousSpeed: before.playbackRate, nextSpeed: targetSpeed,
         changed: before.playbackRate !== targetSpeed, reactUpdated: true });
     };
-    const deadline = window.setTimeout(() => finish({ ok: false, reason: 'native-speed-timeout' }), 10000);
-    pendingCommands.add(finish);
-    try {
-      releaseCommit = subscribeBabelEditorCommits(inspect);
-      release = subscribeNativePlayback(sample => {
-        if (sample.fatal) finish(sample);
-        else inspect();
-      }, speedFix.patchNativeSpeed, { includeHidden: true });
-      bindings.setSpeed(String(targetSpeed));
-      inspect();
-    } catch (error) {
-      finish({ ok: false, reason: 'native-speed-failed', message: String(error) });
-    }
-    return promise;
+    return nativeCommand(10000, { ok: false, reason: 'native-speed-timeout' }, { ok: false, reason: 'native-speed-failed' },
+      (finish, own) => {
+        own(subscribeBabelEditorCommits(() => inspect(finish)));
+        own(subscribeNativePlayback(sample => {
+          if (sample.fatal) finish(sample);
+          else inspect(finish);
+        }, speedFix.patchNativeSpeed, { includeHidden: true }));
+        bindings.setSpeed(String(targetSpeed));
+        inspect(finish);
+      });
   }
 
   async function adjustPlaybackSpeed(direction, steps) {
@@ -187,6 +181,13 @@ export function initPlaybackBridge() {
   function invokeService(method, ...args) {
     return serviceRegistry.invoke(SERVICE_ID, method, ...args);
   }
+
+  const COMMANDS = {
+    'set-paused': payload => invokeService('setPlaybackPaused', payload.paused),
+    'speaker-workflow': payload => invokeService('setSpeakerWorkflow', payload.targetLabel),
+    'adjust-speed': payload => invokeService('adjustPlaybackSpeed', payload.direction, payload.steps),
+    'set-speed': payload => invokeService('setPlaybackSpeed', payload.speed)
+  };
 
   function handleRequest(event) {
     const detail = event.detail || {};
@@ -240,14 +241,9 @@ export function initPlaybackBridge() {
       return;
     }
 
-    if (operation === 'set-paused' || operation === 'speaker-workflow' ||
-        operation === 'adjust-speed' || operation === 'set-speed') {
-      const result = operation === 'set-paused'
-        ? invokeService('setPlaybackPaused', payload.paused)
-        : operation === 'speaker-workflow' ? invokeService('setSpeakerWorkflow', payload.targetLabel)
-          : operation === 'adjust-speed' ? invokeService('adjustPlaybackSpeed', payload.direction, payload.steps)
-            : invokeService('setPlaybackSpeed', payload.speed);
-      Promise.resolve(result).then(
+    const command = Object.hasOwn(COMMANDS, operation) ? COMMANDS[operation] : null;
+    if (command) {
+      Promise.resolve(command(payload)).then(
         result => respond(id, result),
         error => respond(id, { ok: false, reason: 'native-playback-failed', message: String(error) })
       );
@@ -278,15 +274,8 @@ export function initPlaybackBridge() {
   window.addEventListener(REQUEST_EVENT, handleRequest, true);
   window.addEventListener(TEARDOWN_EVENT, dispose, true);
 
-  const facade = {
-    setSpeakerWorkflow: (...args) => invokeService('setSpeakerWorkflow', ...args),
-    adjustPlaybackSpeed: (...args) => invokeService('adjustPlaybackSpeed', ...args),
-    getPlaybackState: (...args) => invokeService('getPlaybackState', ...args),
-    seekPlaybackBySeconds: (...args) => invokeService('seekPlaybackBySeconds', ...args),
-    setPlaybackPaused: (...args) => invokeService('setPlaybackPaused', ...args),
-    setPlaybackSpeed: (...args) => invokeService('setPlaybackSpeed', ...args),
-    dispose
-  };
+  const facade = { dispose };
+  for (const method of Object.keys(nativeService)) facade[method] = (...args) => invokeService(method, ...args);
   window.__babelHelperPlaybackBridge = facade;
 }
 
