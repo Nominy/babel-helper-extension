@@ -34,16 +34,13 @@ type GenerationHost = typeof globalThis & {
   __babelHelperModGeneration?: number;
 };
 
-function cloneData<T>(value: T): T {
-  if (typeof structuredClone === 'function') {
-    return structuredClone(value);
-  }
-  const serialized = JSON.stringify(value);
-  if (serialized === undefined) {
-    throw new TypeError('Mod controller payloads must be serializable.');
-  }
-  return JSON.parse(serialized) as T;
-}
+/** Transition each phase replays when a host announces itself late. */
+const HOST_READY_REPLAY: Partial<Record<ControllerPhase, ControllerTransitionType>> = {
+  started: 'extension:start',
+  ready: 'extension:ready',
+  active: 'session:activate',
+  stopping: 'extension:stop'
+};
 
 function settingsKey(settings: ModControllerSettings): string {
   return JSON.stringify(settings) || '{}';
@@ -71,18 +68,6 @@ function getDefaultHref(): string {
   return typeof window === 'undefined' ? '' : window.location.href;
 }
 
-function createDataEvent(detail: ModControllerEventDetail): Event {
-  if (typeof CustomEvent === 'function') {
-    return new CustomEvent(BABEL_MOD_CONTROLLER_EVENT, { detail });
-  }
-
-  const event = new Event(BABEL_MOD_CONTROLLER_EVENT) as Event & {
-    detail?: ModControllerEventDetail;
-  };
-  event.detail = detail;
-  return event;
-}
-
 export function createModController(options: ModControllerOptions = {}) {
   const target = options.target || getDefaultTarget();
   const generation = options.generation ?? allocateGeneration();
@@ -90,26 +75,15 @@ export function createModController(options: ModControllerOptions = {}) {
   let phase: ControllerPhase = 'created';
   let revision = 0;
   let settingsRevision = 1;
-  let settings = cloneData(options.initialSettings || EMPTY_SETTINGS);
+  let settings = structuredClone(options.initialSettings || EMPTY_SETTINGS);
   let serializedSettings = settingsKey(settings);
   let sessionTransition = 0;
   let stopPromise: Promise<void> | null = null;
   let sessionTransitionTail: Promise<void> = Promise.resolve();
   const onHostReady = (event: Event) => {
     const detail = (event as CustomEvent<unknown>).detail;
-    if (!isHostReadyDetail(detail) || phase === 'created' || phase === 'stopped') {
-      return;
-    }
-
-    const replayType: ControllerTransitionType =
-      phase === 'active'
-        ? 'session:activate'
-        : phase === 'ready'
-          ? 'extension:ready'
-          : phase === 'started'
-            ? 'extension:start'
-            : 'extension:stop';
-    publish(replayType, 'host-ready-replay');
+    const replayType = HOST_READY_REPLAY[phase];
+    if (isHostReadyDetail(detail) && replayType) publish(replayType, 'host-ready-replay');
   };
   target.addEventListener(BABEL_MOD_HOST_READY_EVENT, onHostReady);
 
@@ -137,9 +111,9 @@ export function createModController(options: ModControllerOptions = {}) {
       type,
       reason,
       href: getHref(),
-      settings: cloneData(settings)
+      settings: structuredClone(settings)
     };
-    target.dispatchEvent(createDataEvent(detail));
+    target.dispatchEvent(new CustomEvent(BABEL_MOD_CONTROLLER_EVENT, { detail }));
     return true;
   }
 
@@ -167,7 +141,7 @@ export function createModController(options: ModControllerOptions = {}) {
       return false;
     }
 
-    const nextSnapshot = cloneData(nextSettings);
+    const nextSnapshot = structuredClone(nextSettings);
     const nextSerialized = settingsKey(nextSnapshot);
     if (nextSerialized === serializedSettings) {
       return false;
