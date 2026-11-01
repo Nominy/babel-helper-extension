@@ -450,3 +450,36 @@ test('Gold is asked to replay available timing only when Helper does not hold th
   assert.equal(requestL0TimingReplay(state, available, target), false);
   assert.equal(posts.length, 1);
 });
+
+test('a Helper failure reported during the check keeps the gate open even when every check then passes', async () => {
+  const h = harness({ startupCheck: { waitForTimestamps: false, waitForDenoising: false }, features: { audioEnhancement: false },
+    signals: { session: editable(), helperSessionReviewActionId: 'task-a' } });
+  h.gate.start();
+  assert.equal(h.selfTests.length, 1);
+  await h.fail('Session automation', 'commit subscription failed');
+  assert.equal(h.view.model.phase, 'failed');
+  passAll(h.selfTests[0]);
+  await flush();
+  assert.equal(h.view.open, true, 'the failure is never dismissed without the user continuing');
+  assert.equal(h.view.model.phase, 'failed');
+  assert.deepEqual(h.view.model.failures.map(failure => failure.title), ['Session automation stopped working.']);
+  h.actions.continueTask();
+  assert.equal(h.view.open, false);
+});
+
+test('copying diagnostics never moves the visible progress bar', async () => {
+  const h = harness({ startupCheck: { enabled: false }, signals: { session: editable(), helperSessionReviewActionId: 'task-a',
+    timing: timing('available'), audio: audio('ready', { strength: 100, desiredStrength: 100 }) } });
+  h.gate.start();
+  bridgeResult(h.selfTests[0], [['transcript', 'fail'], ['playback', 'pass'], ['streaming-audio', 'pending']], false);
+  await flush();
+  assert.equal(h.view.open, true, 'a live failure shows the dialog on a task that is not held');
+  const before = h.view.model.loading.progress;
+  assert.deepEqual(before, { completed: 50, total: 200 }, 'Gold steps are not counted when the task is not held');
+  h.actions.copyDiagnostics();
+  await flush();
+  assert.deepEqual(h.copies[0].steps.map(item => item.status), ['running', 'running', 'pass', 'pass'],
+    'diagnostics still report Gold\'s state');
+  assert.equal(h.view.model.copyStatus, 'Diagnostics copied.');
+  assert.deepEqual(h.view.model.loading.progress, before);
+});

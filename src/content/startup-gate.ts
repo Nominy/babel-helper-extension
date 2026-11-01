@@ -393,8 +393,8 @@ function buildModel(signals: StartupGateSignals, run: GateRun, settings: GateSet
     denoisingStep(signals, run, settings)
   ];
   // Several internal failures can share one plain title; the user sees it once.
-  const failures: StartupFailure[] = [...new Map(run.automationFailures.map(failure => [failure.title, failure])).values()]
-    .map(failure => ({ id: 'helper-runtime', title: failure.title, detail: RUNTIME_FAILURE_DETAIL, impact: '' }));
+  const failures: StartupFailure[] = [...new Set(run.automationFailures.map(failure => failure.title))]
+    .map(title => ({ id: 'helper-runtime', title, detail: RUNTIME_FAILURE_DETAIL, impact: '' }));
   for (const item of steps) {
     if (item.status !== 'fail') continue;
     if (item.id === 'self-test' && run.selfTest?.result) {
@@ -410,7 +410,7 @@ function buildModel(signals: StartupGateSignals, run: GateRun, settings: GateSet
   return {
     phase: failures.length ? 'failed' : 'waiting',
     steps,
-    loading: heldLoading(run, loadingSummary(steps)),
+    loading: loadingSummary(steps),
     failures,
     update: run.update,
     helperVersion,
@@ -515,10 +515,17 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     view.hide();
   }
 
+  /** Ends this entry's gate: the run stays as the closed record until the task changes. */
+  function close(target: GateRun): void {
+    target.closed = true;
+    cancelSelfTest(target);
+    hide();
+  }
+
   function startSelfTest(target: GateRun, reviewActionId: string, settings: GateSettings, readOnly: boolean): void {
     const selfTest: NonNullable<GateRun['selfTest']> = { result: null, error: '', cancel: null };
     target.selfTest = selfTest;
-    const current = () => run === target && target.selfTest === selfTest && !disposed;
+    const current = () => run === target && !disposed;
     const checks = deps.selectChecks(settings, target.route, readOnly);
     if (!checks.length) {
       selfTest.result = { requestId: '', reviewActionId, done: true, checks: [] };
@@ -543,8 +550,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
 
   function checkForUpdate(target: GateRun): void {
     target.update = { state: 'checking' };
-    void deps.checkForUpdate().then(
-      result => result,
+    void deps.checkForUpdate().catch(
       (error: unknown): UpdateCheckResult => ({ ok: false, error: errorMessage(error) })
     ).then(result => {
       if (run !== target || target.update.state !== 'checking') return;
@@ -579,8 +585,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     if (session && session.reviewActionId === run.reviewActionId) run.entered = true;
     const target = run;
     if (target.closed) {
-      cancelSelfTest(target);
-      hide();
+      close(target);
       return;
     }
     // Checks always run; the task is held only on editable task pages with the startup check on.
@@ -604,10 +609,10 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
       deps.requestTimingReplay(timing);
     }
     const model = buildModel(signals, target, effective, deps.helperVersion);
-    if (model.steps.every(item => item.status === 'pass' || item.status === 'skip')) {
-      target.closed = true;
-      cancelSelfTest(target);
-      hide();
+    model.loading = heldLoading(target, model.loading);
+    // Helper failures reported during the check stay on screen until the user continues.
+    if (model.phase !== 'failed' && model.steps.every(item => item.status === 'pass' || item.status === 'skip')) {
+      close(target);
       return;
     }
     if (model.phase === 'failed' && target.update.state === 'idle') {
@@ -623,11 +628,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
   }
 
   function continueTask(): void {
-    const target = run;
-    if (!target) return;
-    target.closed = true;
-    cancelSelfTest(target);
-    hide();
+    if (run) close(run);
   }
 
   function applyUpdate(): void {
@@ -647,6 +648,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     if (!target) return;
     const settings = deps.getSettings();
     const signals = deps.readSignals();
+    // Not the visible model: its raw settings must not move this run's progress high-water mark.
     const diagnostics = buildDiagnostics(signals, target, settings, buildModel(signals, target, settings, deps.helperVersion));
     void deps.copyText(JSON.stringify(diagnostics, null, 2)).then(
       () => { target.copyStatus = 'Diagnostics copied.'; },
@@ -733,7 +735,7 @@ function parseSelfTestResult(raw: unknown): SelfTestResult | null {
     const { id, group, title, status, detail, impact, debug } = item as Record<string, unknown>;
     if (typeof id !== 'string' || typeof group !== 'string' || typeof title !== 'string' || typeof detail !== 'string' ||
         typeof impact !== 'string' || (status !== 'pending' && status !== 'pass' && status !== 'fail' && status !== 'skip')) return null;
-    checks.push(typeof debug === 'string' ? { id, group, title, status, detail, impact, debug } : { id, group, title, status, detail, impact });
+    checks.push({ id, group, title, status, detail, impact, ...(typeof debug === 'string' ? { debug } : {}) });
   }
   return { requestId, reviewActionId, done, checks };
 }
