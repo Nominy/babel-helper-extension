@@ -7,6 +7,7 @@ import {
 } from './wave-lanes';
 import { WAVEFORM_THEME_BRIDGE_KEY } from '../../content/website-appearance-contract';
 import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
+import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
 // Wavesurfer paints the waveform into a canvas and the regions plugin writes its colours as
 // inline styles inside a shadow root, so neither can be themed from a page stylesheet. This
 // page-world bridge reads the workbench's native WaveSurfer registry and drives only its
@@ -30,7 +31,6 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
 // on the lane root.
 (function waveformThemeBridge() {
   const CONFIG_EVENT = 'babel-helper-waveform-theme-config';
-  const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
   const GLOBAL_KEY = WAVEFORM_THEME_BRIDGE_KEY;
   const RESCAN_DELAY_MS = 160;
   const LANE_SLOT_COUNT = 3;
@@ -822,13 +822,13 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
     config.enabled = false;
     config.lanes = null;
     window.removeEventListener(CONFIG_EVENT, handleConfigEvent, true);
-    window.removeEventListener(TEARDOWN_EVENT, dispose, true);
+    window.removeEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
     document.removeEventListener('change', handleSpeakerChange, true);
     delete window[GLOBAL_KEY];
   }
 
   window.addEventListener(CONFIG_EVENT, handleConfigEvent, true);
-  window.addEventListener(TEARDOWN_EVENT, dispose, true);
+  window.addEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
   document.addEventListener('change', handleSpeakerChange, true);
 
   window[GLOBAL_KEY] = {

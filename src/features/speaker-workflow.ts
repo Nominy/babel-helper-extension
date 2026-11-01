@@ -6,6 +6,7 @@ import type { EditorInputState } from './editor-input';
 import { readBabelTrackBindings, flushBabelClassicInputs, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
 import { requestSplitPaneSwap } from '../core/split-layout';
+import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
 
 export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'playback' | 'cursor'>) {
   helper.state.speakerSwitchPending = false;
@@ -126,7 +127,7 @@ export async function setSpeakerWorkflow(targetLabel) {
     settled = true;
     unsubscribe?.();
     if (timer !== null) window.clearTimeout(timer);
-    window.removeEventListener('babel-helper-bridge-teardown', teardown, true);
+    window.removeEventListener(BRIDGE_TEARDOWN_EVENT, teardown, true);
     resolve(result);
   };
   const teardown = () => finish({ ok: false, reason: 'stale-task' });
@@ -146,7 +147,7 @@ export async function setSpeakerWorkflow(targetLabel) {
     finish({ ok: false, reason: 'native-commit-subscription-failed', message: String(error) });
     return promise;
   }
-  window.addEventListener('babel-helper-bridge-teardown', teardown, true);
+  window.addEventListener(BRIDGE_TEARDOWN_EVENT, teardown, true);
   timer = window.setTimeout(() => finish({ ok: false, reason: 'track-state-unsettled' }), 350);
   try {
     // Call each toggle at most once. Collapsed tracks retain mute callbacks.

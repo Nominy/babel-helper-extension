@@ -11,6 +11,7 @@ import {
   type QuickRegionTagContext,
   type QuickRegionVocabulary
 } from './vocabulary';
+import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
 
 type TextControl = HTMLTextAreaElement | EditorControl;
 type Suggestion = { label: string; insertText: string; type: string };
@@ -47,7 +48,6 @@ const consume = (event: Event) => {
   }
 
   const TOGGLE_EVENT = 'babel-helper-quick-region-autocomplete-toggle';
-  const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
   const SERVICE_ID = 'page.quickRegionAutocomplete';
   const LISTBOX_ATTR = 'data-babel-helper-quick-region-listbox';
   const OPTION_SELECTOR = `[${LISTBOX_ATTR}="true"] [role="option"]`;
@@ -808,13 +808,13 @@ const consume = (event: Event) => {
     listboxRoot?.remove();
     listboxRoot = null;
     window.removeEventListener(TOGGLE_EVENT, handleToggle, true);
-    window.removeEventListener(TEARDOWN_EVENT, dispose, true);
+    window.removeEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
     delete (window as any).__babelHelperQuickRegionAutocompleteBridge;
   }
 
   ensureServiceProvider();
   window.addEventListener(TOGGLE_EVENT, handleToggle, true);
-  window.addEventListener(TEARDOWN_EVENT, dispose, true);
+  window.addEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
   (window as any).__babelHelperQuickRegionAutocompleteBridge = {
     setEnabled: (nextEnabled: boolean) => invokeService('setEnabled', nextEnabled),
     isEnabled: () => invokeService('isEnabled'),

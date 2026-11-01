@@ -2,6 +2,7 @@
 import { findRowByTimeLabels, findRowByTimeRange } from '../site/row-time';
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
 import { createBridgeScriptLoader } from '../services/bridge-script-loader';
+import { BRIDGE_TEARDOWN_EVENT, TIMESTAMP_BRIDGE_EVENTS, requestWindowBridge } from '../core/window-bridge';
 
 export function registerTimestampEditService(helper: any) {
   if (!helper || helper.__timestampEditRegistered) {
@@ -10,8 +11,6 @@ export function registerTimestampEditService(helper: any) {
 
   helper.__timestampEditRegistered = true;
 
-  const BRIDGE_REQUEST_EVENT = 'babel-helper-timestamp-request';
-  const BRIDGE_RESPONSE_EVENT = 'babel-helper-timestamp-response';
   const bridgeLoader = createBridgeScriptLoader(
     'dist/content/timestamp-bridge.js',
     () => Boolean(window.__babelHelperTimestampBridge)
@@ -83,33 +82,20 @@ export function registerTimestampEditService(helper: any) {
     const ready = await bridgeLoader.load();
     if (isCurrentTask && !isCurrentTask()) return { ok: false, reason: 'stale-task', commandInvoked: false };
     if (!ready) return { ok: false, reason: 'bridge-unavailable', commandInvoked: false };
-    const { promise, resolve } = Promise.withResolvers();
     const id = 'timestamp-request-' + ++bridgeRequestId;
-    let settled = false;
-    let tornDown = false;
-    const finish = result => {
-      if (settled) return;
-      settled = true;
-      window.removeEventListener(BRIDGE_RESPONSE_EVENT, handleResponse, true);
-      window.removeEventListener('babel-helper-bridge-teardown', handleTeardown, true);
-      window.clearTimeout(timeoutId);
-      resolve(result && typeof result.ok === 'boolean' ? result : { ok: false, reason: 'invalid-bridge-response' });
-    };
-    const handleResponse = event => {
-      if (event.detail?.id === id) finish(event.detail.result);
-    };
     // MAIN resolves cancelled verification with its exact native receipt.
     // Do not discard that response by settling early in the teardown event.
+    let tornDown = false;
     const handleTeardown = () => { tornDown = true; };
-    const timeoutId = window.setTimeout(() => finish({
-      ok: false, reason: tornDown ? 'bridge-disposed' : 'bridge-response-timeout'
-    }), timeoutMs);
-    window.addEventListener(BRIDGE_RESPONSE_EVENT, handleResponse, true);
-    window.addEventListener('babel-helper-bridge-teardown', handleTeardown, true);
-    window.dispatchEvent(new CustomEvent(BRIDGE_REQUEST_EVENT, {
-      detail: { id, operation, payload: payload || {} }
-    }));
-    return promise;
+    window.addEventListener(BRIDGE_TEARDOWN_EVENT, handleTeardown, true);
+    let result;
+    try {
+      result = await requestWindowBridge(TIMESTAMP_BRIDGE_EVENTS, id, operation, payload || {}, timeoutMs,
+        () => ({ ok: false, reason: tornDown ? 'bridge-disposed' : 'bridge-response-timeout' }));
+    } finally {
+      window.removeEventListener(BRIDGE_TEARDOWN_EVENT, handleTeardown, true);
+    }
+    return result && typeof result.ok === 'boolean' ? result : { ok: false, reason: 'invalid-bridge-response' };
   }
 
   async function invokeTimestampMutation(operation, backend, buildPayload, timeoutMs) {

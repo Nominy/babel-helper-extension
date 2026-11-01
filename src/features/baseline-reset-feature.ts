@@ -4,12 +4,13 @@ import type { FeatureContext, FeatureModule } from '../core/types';
 import { BABEL_MOD_CONTROLLER_EVENT } from '../mod-platform/protocol';
 import type { PreparedBaselineReset } from '../services/native-baseline-reset-client';
 import { readNativeSessionState } from '../site/editor-control';
+import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
 
 const HOST_SELECTOR = '[data-babel-helper-baseline-reset]';
 const APPEARANCE_SELECTOR = '[data-babel-helper-appearance-button]';
 const TOOLBAR_ANCHOR_SELECTOR = `#babel-gold-drafting-magic-button, ${BABEL_PLAY_ALL_SELECTOR}`;
 const SESSION_EVENTS = ['babel-helper:native-session-change', 'babel-helper:native-route-change', 'popstate', 'hashchange', 'pageshow', BABEL_MOD_CONTROLLER_EVENT];
-const TEARDOWN_EVENTS = ['pagehide', 'babel-helper-bridge-teardown'];
+const TEARDOWN_EVENTS = ['pagehide', BRIDGE_TEARDOWN_EVENT];
 
 type Session = { reviewActionId: string; href: string; admission: object; revision: unknown };
 type Operation = Session & { controller: AbortController; token: string; discard: (payload: { token: string }) => unknown };

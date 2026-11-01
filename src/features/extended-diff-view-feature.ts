@@ -481,7 +481,7 @@ function clearRecoveredEditorTextDiffState(state: ExtendedDiffState) {
   state.appliedRecoveredDiffSignature = '';
   state.pendingRecoveredDiffSignature = '';
   if (shouldClearRecoveredDiff && typeof helper?.clearRecoveredEditorDiffState === 'function') {
-    void helper.clearRecoveredEditorDiffState('extended-diff-text-state');
+    void helper.clearRecoveredEditorDiffState();
   }
   if (helper?.state && typeof helper.state === 'object') {
     delete helper.state.extendedDiffTextState;
@@ -541,7 +541,7 @@ function reconcileRecoveredEditorTextDiffState(state: ExtendedDiffState) {
     state.pendingRecoveredDiffSignature = '';
     if (state.appliedRecoveredDiffSignature && typeof helper?.clearRecoveredEditorDiffState === 'function') {
       state.appliedRecoveredDiffSignature = '';
-      void helper.clearRecoveredEditorDiffState('extended-diff-text-state');
+      void helper.clearRecoveredEditorDiffState();
     }
   }
 

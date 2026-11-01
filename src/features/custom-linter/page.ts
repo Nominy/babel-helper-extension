@@ -20,6 +20,7 @@ import { getNativeReviewHooks, isLintIssueLike, readStringProp, LINT_ANNOTATION_
 import { LINTER_BRIDGE_INIT_ERROR } from './bridge-status';
 import { readNativeTurn, replaceNativeTurn, TRANSCRIPT_ROW_SELECTOR, TRANSCRIPT_EDITOR_SELECTOR } from '../../content/native-transcript';
 import { reportCompatibilityFailure } from '../../ui/native-automation-failure';
+import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
 
 export function initLinterBridge() {
   if (window.__babelHelperLinterBridge) {
@@ -28,7 +29,6 @@ export function initLinterBridge() {
 
   const TOGGLE_EVENT = "babel-helper-linter-bridge-toggle";
   const CONFIG_EVENT = "babel-helper-linter-bridge-config";
-  const TEARDOWN_EVENT = "babel-helper-bridge-teardown";
   const LINT_PATH = "/api/trpc/transcriptions.lintAnnotations";
   const SAVE_ANNOTATIONS_PATH =
     "/api/trpc/transcriptions.saveAnnotationsByReviewActionId";
@@ -3211,7 +3211,7 @@ export function initLinterBridge() {
     ["popstate", handlePopState, true],
     ["babel-helper:native-editor-commit", handleNativeLinterCommit, false],
     ["babel-helper:native-session-change", handleNativeLinterSession, false],
-    [TEARDOWN_EVENT, dispose, true],
+    [BRIDGE_TEARDOWN_EVENT, dispose, true],
   ];
   patchHistoryMethod("pushState");
   patchHistoryMethod("replaceState");

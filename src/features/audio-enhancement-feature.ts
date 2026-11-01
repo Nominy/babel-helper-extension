@@ -12,6 +12,7 @@ import {
   AudioEnhancementStreamAssembler, isAudioEnhancementState, isEnhancementSourceTrack, type EnhancementSourceTrack
 } from '../services/audio-enhancement-stream';
 import { findAudioEnhancementToolbar } from '../content/audio-enhancement-native';
+import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
 
 const SCRIPT_PATH = 'dist/content/audio-enhancement-bridge.js';
 const WORKER_PATH = 'dist/content/audio-enhancement-worker.js';
@@ -653,7 +654,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
     [BABEL_MOD_CONTROLLER_EVENT, handleSettingsChange],
     ['pagehide', handlePageHide],
     ['popstate', handleSelectionNavigation],
-    ['babel-helper-bridge-teardown', handlePageHide],
+    [BRIDGE_TEARDOWN_EVENT, handlePageHide],
     ['pointerup', handleSliderPointerEnd as EventListener, true],
     ['pointercancel', handleSliderPointerEnd as EventListener, true]
   ];
