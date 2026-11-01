@@ -1381,18 +1381,22 @@ export function initLinterBridge() {
     return compactMatches(matches.filter(Boolean));
   }
 
-  // The last spoken character of a segment that ends without terminal punctuation.
-  function getTerminalPunctuationMatches(text) {
+  // Where a segment that ends without terminal punctuation needs it: after
+  // its last spoken character, before trailing tags; -1 when none is missing.
+  function getMissingTerminalPunctuationIndex(text) {
     if (typeof text !== "string" || TERMINAL_INDECIPHERABLE_TAG_PATTERN.test(text)) {
-      return [];
+      return -1;
     }
 
     const trimmed = stripTrailingTagTokens(text);
-    if (!trimmed || /(?:\.\.\.|--|[.,?!:;"-])$/.test(normalizeUnicodeDoubleQuoteVariants(trimmed))) {
-      return [];
-    }
+    return !trimmed || /(?:\.\.\.|--|[.,?!:;"-])$/.test(normalizeUnicodeDoubleQuoteVariants(trimmed))
+      ? -1
+      : trimmed.length;
+  }
 
-    return toMatches(text, [{ start: trimmed.length - 1, end: trimmed.length }]);
+  function getTerminalPunctuationMatches(text) {
+    const end = getMissingTerminalPunctuationIndex(text);
+    return end === -1 ? [] : toMatches(text, [{ start: end - 1, end }]);
   }
 
   // A segment's first letter, when lowercase without an ellipsis start or a
@@ -3617,21 +3621,8 @@ export function initLinterBridge() {
   }
 
   function fixTerminalPunctuation(text) {
-    if (typeof text !== "string") {
-      return text;
-    }
-
-    if (TERMINAL_INDECIPHERABLE_TAG_PATTERN.test(text)) {
-      return text;
-    }
-
-    const trimmed = stripTrailingTagTokens(text);
-    if (!trimmed || /(?:\.\.\.|--|[.,?!:;"-])$/.test(trimmed)) {
-      return text;
-    }
-
-    const insertionIndex = trimmed.length;
-    return text.slice(0, insertionIndex) + "." + text.slice(insertionIndex);
+    const index = getMissingTerminalPunctuationIndex(text);
+    return index === -1 ? text : text.slice(0, index) + "." + text.slice(index);
   }
 
   function fixSentenceBoundaryCapitalization(text) {

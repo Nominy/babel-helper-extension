@@ -624,6 +624,23 @@ test('stutter errors reject internal substrings without inventing an autofix', a
   assert.deepEqual(linter.buildIssues([{ annotationId: 'stutter-row', text: 'Ни- ник- никто.' }])
     .filter(issue => issue.reason === rule.reason), []);
 });
+
+test('terminal punctuation autofix leaves a closing Unicode quote the rule accepts', async () => {
+  const { linter, window } = await bootLinterBridgeOverNativeFetch();
+  const rule = linter.getRules().find(rule => rule.id === 'terminal-punctuation');
+  const input = 'Он сказал «привет»';
+  assert.deepEqual(linter.buildIssues([{ annotationId: 'quote-row', text: input }])
+    .filter(issue => issue.reason === rule.reason), []);
+  assert.equal(window.__babelHelperLinterBridge.fixTerminalPunctuation(input), input);
+  window.dispatchEvent(new CustomEvent('babel-helper-linter-bridge-config', {
+    detail: { disabledCustomLinterRuleIds: ['unicode-quotes'] }
+  }));
+  assert.equal(window.__babelHelperLinterBridge.applyAllFixes(input), input);
+  assert.equal(window.__babelHelperLinterBridge.fixTerminalPunctuation('Он сказал «привет» [шум]'),
+    'Он сказал «привет» [шум]');
+  assert.equal(window.__babelHelperLinterBridge.fixTerminalPunctuation('Он сказал привет [шум]'),
+    'Он сказал привет. [шум]');
+});
 // A second page bridge (Review) stacked on top of the linter wrapper: it captures whatever
 // window.fetch was at wrap time and calls it only after an await, so the linter's synchronous
 // re-entrancy guard cannot see it. Rejecting on re-entry turns a cycle into a failure instead
