@@ -55,8 +55,6 @@ export function registerTextMove(helper: any) {
     });
     return true;
   };
-
-  return {};
 }
 
 const TEXT_MOVE_SHORTCUTS = [['text.previous', -1, 'left'], ['text.next', 1, 'right']] as const;

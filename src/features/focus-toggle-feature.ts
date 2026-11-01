@@ -514,8 +514,6 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
     escapePlaybackQueue = escapePlaybackQueue.then(task, task);
     return true;
   };
-
-  return {};
 }
 
 export function registerFocusInput(helper: any, hooks: EditorHooks, input: EditorInputState) {

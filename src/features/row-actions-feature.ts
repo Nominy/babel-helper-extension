@@ -263,8 +263,6 @@ export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
     }, 180);
     return true;
   };
-
-  return {};
 }
 
 export function createRowActionsFeature(): FeatureModule {
