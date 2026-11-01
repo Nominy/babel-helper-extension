@@ -474,7 +474,7 @@ export function initRecoveredEditorBridge() {
   }
 
   function getNumber(value) {
-    const number = Number(value);
+    const number = value == null ? NaN : Number(value);
     return Number.isFinite(number) ? number : null;
   }
 
@@ -487,9 +487,7 @@ export function initRecoveredEditorBridge() {
     return String(text || '').match(/\S+/g) || [];
   }
 
-  function buildFullWordDiffs(beforeText, afterText) {
-    const left = splitFullDiffTokens(beforeText);
-    const right = splitFullDiffTokens(afterText);
+  function buildFullWordDiffs(left, right) {
     const dp = Array.from({ length: left.length + 1 }, () => Array(right.length + 1).fill(0));
 
     for (let i = left.length - 1; i >= 0; i -= 1) {
@@ -531,24 +529,15 @@ export function initRecoveredEditorBridge() {
     let substitutions = 0;
     let insertions = 0;
     let deletions = 0;
-    let index = 0;
-
-    while (index < wordDiffs.length) {
-      const diff = wordDiffs[index];
-      if (diff?.status === 'removed') {
-        const next = wordDiffs[index + 1];
-        if (next?.status === 'added') {
-          substitutions += 1;
-          index += 2;
-        } else {
-          deletions += 1;
-          index += 1;
-        }
-      } else if (diff?.status === 'added') {
+    for (let index = 0; index < wordDiffs.length; index += 1) {
+      const status = wordDiffs[index].status;
+      if (status === 'removed' && wordDiffs[index + 1]?.status === 'added') {
+        substitutions += 1;
+        index += 1;
+      } else if (status === 'removed') {
+        deletions += 1;
+      } else if (status === 'added') {
         insertions += 1;
-        index += 1;
-      } else {
-        index += 1;
       }
     }
 
@@ -589,9 +578,9 @@ export function initRecoveredEditorBridge() {
           continue;
         }
 
-        const referenceText = getString(mapping.referenceText);
-        const hypothesisText = getString(mapping.hypothesisText);
-        const wordDiffs = buildFullWordDiffs(referenceText, hypothesisText);
+        const referenceTokens = splitFullDiffTokens(getString(mapping.referenceText));
+        const hypothesisTokens = splitFullDiffTokens(getString(mapping.hypothesisText));
+        const wordDiffs = buildFullWordDiffs(referenceTokens, hypothesisTokens);
         const editCounts = countFullWordDiffEdits(wordDiffs);
         const tags = new Map((mapping.wordDiffs || []).filter(word => word.kind === 'tag')
           .map(word => [word.value, word]));
@@ -608,8 +597,8 @@ export function initRecoveredEditorBridge() {
           }
         }
 
-        totalReferenceWords += splitFullDiffTokens(referenceText).length;
-        totalHypothesisWords += splitFullDiffTokens(hypothesisText).length;
+        totalReferenceWords += referenceTokens.length;
+        totalHypothesisWords += hypothesisTokens.length;
         totalSubstitutions += editCounts.substitutions;
         totalInsertions += editCounts.insertions;
         totalDeletions += editCounts.deletions;
@@ -642,7 +631,6 @@ export function initRecoveredEditorBridge() {
   }
 
   function patchTranscriptionDiffJson(root, textMode = 'fusion', patch = null) {
-    textMode = normalizeExtendedDiffTextMode(textMode);
     let patched = false;
     const stack = [root];
     const seen = new Set();
@@ -675,7 +663,6 @@ export function initRecoveredEditorBridge() {
   }
 
   function patchTranscriptionDiffResponseText(text, textMode = 'fusion', patch = null) {
-    textMode = normalizeExtendedDiffTextMode(textMode);
     try {
       const json = JSON.parse(text);
       return patchTranscriptionDiffJson(json, textMode, patch) ? JSON.stringify(json) : text;
@@ -693,10 +680,7 @@ export function initRecoveredEditorBridge() {
             patched = true;
             return JSON.stringify(json);
           }
-        } catch (_lineError) {
-          return line;
-        }
-
+        } catch {}
         return line;
       });
 
@@ -704,21 +688,11 @@ export function initRecoveredEditorBridge() {
     }
   }
 
-  function getFetchRequestUrl(input) {
-    if (typeof input === 'string') {
-      return input;
-    }
-    if (input instanceof URL) {
-      return input.toString();
-    }
-    if (input instanceof Request) {
-      return input.url || '';
-    }
-    return '';
-  }
-
   function isTranscriptionDiffFetch(input) {
-    return getFetchRequestUrl(input).includes('/api/trpc/transcriptions.getTranscriptionDiff');
+    const url = typeof input === 'string' ? input
+      : input instanceof URL ? input.toString()
+        : input instanceof Request ? input.url || '' : '';
+    return url.includes('/api/trpc/transcriptions.getTranscriptionDiff');
   }
 
   async function patchTranscriptionDiffFetchResponse(response, patch) {
@@ -826,38 +800,6 @@ export function initRecoveredEditorBridge() {
     extendedDiffQueryRecords.clear();
   }
 
-  function findExtendedDiffReviewAction(toolbarProps, payload) {
-    const actions = Array.isArray(toolbarProps?.availableReviewActions) ? toolbarProps.availableReviewActions : [];
-    const selectedCompareActionId = getString(
-      payload?.selectedCompareActionId || payload?.compareActionId || payload?.actionId
-    );
-    if (selectedCompareActionId) {
-      return actions.find((action) => action?.id === selectedCompareActionId) || null;
-    }
-
-    const compareLevel = getNumber(payload?.compareLevel);
-    return actions.find((action) => compareLevel != null && Number(action?.level) === compareLevel) || null;
-  }
-
-  function buildSyntheticExtendedDiffAction(payload) {
-    const selectedCompareActionId = getString(
-      payload?.selectedCompareActionId || payload?.compareActionId || payload?.actionId
-    );
-    if (!selectedCompareActionId) {
-      return null;
-    }
-
-    const compareLevel = getNumber(payload?.compareLevel);
-    return {
-      id: selectedCompareActionId,
-      level: compareLevel,
-      label: compareLevel == null ? 'Extended Diff' : `L${compareLevel}`,
-      createdAt: new Date().toISOString(),
-      workerId: null,
-      __babelHelperExtendedDiff: true
-    };
-  }
-
   function removeSyntheticExtendedDiffAction(toolbarProps, syntheticExtendedDiffActionId) {
     const availableReviewActions = toolbarProps?.availableReviewActions;
     if (!Array.isArray(availableReviewActions) || !syntheticExtendedDiffActionId) {
@@ -876,34 +818,29 @@ export function initRecoveredEditorBridge() {
   }
 
   function ensureExtendedDiffReviewAction(toolbarProps, payload) {
-    const existingAction = findExtendedDiffReviewAction(toolbarProps, payload);
-    if (existingAction) {
-      return {
-        action: existingAction,
-        syntheticExtendedDiffActionId: existingAction.__babelHelperExtendedDiff === true ? existingAction.id : null
-      };
-    }
-
     const availableReviewActions = toolbarProps?.availableReviewActions;
-    if (!Array.isArray(availableReviewActions)) {
-      return {
-        action: null,
-        syntheticExtendedDiffActionId: null
+    const actions = Array.isArray(availableReviewActions) ? availableReviewActions : [];
+    const selectedCompareActionId = getString(
+      payload?.selectedCompareActionId || payload?.compareActionId || payload?.actionId
+    );
+    const compareLevel = getNumber(payload?.compareLevel);
+    let action = selectedCompareActionId
+      ? actions.find((candidate) => candidate?.id === selectedCompareActionId)
+      : compareLevel == null ? null : actions.find((candidate) => Number(candidate?.level) === compareLevel);
+    if (!action && selectedCompareActionId && actions === availableReviewActions) {
+      action = {
+        id: selectedCompareActionId,
+        level: compareLevel,
+        label: compareLevel == null ? 'Extended Diff' : `L${compareLevel}`,
+        createdAt: new Date().toISOString(),
+        workerId: null,
+        __babelHelperExtendedDiff: true
       };
+      availableReviewActions.push(action);
     }
-
-    const syntheticAction = buildSyntheticExtendedDiffAction(payload);
-    if (!syntheticAction) {
-      return {
-        action: null,
-        syntheticExtendedDiffActionId: null
-      };
-    }
-
-    availableReviewActions.push(syntheticAction);
     return {
-      action: syntheticAction,
-      syntheticExtendedDiffActionId: syntheticAction.id
+      action: action || null,
+      syntheticExtendedDiffActionId: action?.__babelHelperExtendedDiff === true ? action.id : null
     };
   }
 
@@ -912,7 +849,7 @@ export function initRecoveredEditorBridge() {
     const binding = readBabelTranscriptBindings();
     const trackState = readBabelTrackBindings()?.tracks;
     const rows = (binding?.annotations || []).filter(annotation => annotation.type === 'transcription')
-      .slice().sort((a, b) => (a.startTimeInSeconds ?? 0) - (b.startTimeInSeconds ?? 0))
+      .sort((a, b) => (a.startTimeInSeconds ?? 0) - (b.startTimeInSeconds ?? 0))
       .map((annotation, index) => {
         const speakerLabel = binding.tracks.find(track => track.id === annotation.processedRecordingId)?.label || '';
         return { index, annotationId: annotation.id, processedRecordingId: annotation.processedRecordingId,
@@ -926,6 +863,21 @@ export function initRecoveredEditorBridge() {
       activeRowId: rows.find(row => row.isActive)?.annotationId || null, rows,
       tracks: (binding?.tracks || []).map(track => ({ id: track.id, label: track.label,
         collapsed: trackState?.find(state => state.id === track.id)?.collapsed ?? null })), playback: getPlaybackSnapshot() };
+  }
+
+  function collapsedTextRange(root, offset) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (offset <= node.length) {
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.collapse(true);
+        return range;
+      }
+      offset -= node.length;
+    }
+    return null;
   }
 
   function caretRect(row, state, offset) {
@@ -955,36 +907,15 @@ export function initRecoveredEditorBridge() {
         }
       }
     }
-    if (!target) return null;
-    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
-    let textNode;
-    while ((textNode = walker.nextNode())) {
-      if (localOffset <= textNode.length) {
-        const range = document.createRange();
-        range.setStart(textNode, localOffset); range.collapse(true);
-        const rect = range.getBoundingClientRect();
-        return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height };
-      }
-      localOffset -= textNode.length;
-    }
-    return null;
+    const range = target && collapsedTextRange(target, localOffset);
+    if (!range) return null;
+    const rect = range.getBoundingClientRect();
+    return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height };
   }
 
   function slatePointRange(element, point) {
     const leaf = element.querySelectorAll('[data-slate-node="text"]')[point.path[1]];
-    if (!leaf) return null;
-    const walker = document.createTreeWalker(leaf, NodeFilter.SHOW_TEXT);
-    let offset = point.offset, node;
-    while ((node = walker.nextNode())) {
-      if (offset <= node.length) {
-        const range = document.createRange();
-        range.setStart(node, offset);
-        range.collapse(true);
-        return range;
-      }
-      offset -= node.length;
-    }
-    return null;
+    return leaf ? collapsedTextRange(leaf, point.offset) : null;
   }
 
   function pageNativeSelection(row, state, request) {
@@ -1245,9 +1176,6 @@ export function initRecoveredEditorBridge() {
         }
         if (request.source === 'intent') {
           pendingNativeSelections.delete(row);
-          pending = null;
-        }
-        if (request.source === 'intent') {
           acceptedSelection = state.editor && readNativeSlateSelection(state.editor);
         } else if (state.editor && element?.contains(selection?.anchorNode) && element.contains(selection?.focusNode)) {
           const model = pending && readNativeSlateSelection(state.editor);
@@ -1297,33 +1225,22 @@ export function initRecoveredEditorBridge() {
 
   function getPlaybackSnapshot() {
     const playbackBridge = window.__babelHelperPlaybackBridge;
+    let state = null;
+    let source = 'unavailable';
     if (playbackBridge && typeof playbackBridge.getPlaybackState === 'function') {
       try {
-        const state = playbackBridge.getPlaybackState();
-        return {
-          currentTime: Number.isFinite(Number(state?.currentTime)) ? Number(state.currentTime) : null,
-          duration: Number.isFinite(Number(state?.duration)) ? Number(state.duration) : null,
-          paused: typeof state?.paused === 'boolean' ? state.paused : null,
-          rate: Number.isFinite(Number(state?.playbackRate)) ? Number(state.playbackRate) : null,
-          source: 'playback-bridge'
-        };
-      } catch (_error) {
-        return {
-          currentTime: null,
-          duration: null,
-          paused: null,
-          rate: null,
-          source: 'playback-bridge-error'
-        };
+        state = playbackBridge.getPlaybackState();
+        source = 'playback-bridge';
+      } catch {
+        source = 'playback-bridge-error';
       }
     }
-
     return {
-      currentTime: null,
-      duration: null,
-      paused: null,
-      rate: null,
-      source: 'unavailable'
+      currentTime: getNumber(state?.currentTime),
+      duration: getNumber(state?.duration),
+      paused: typeof state?.paused === 'boolean' ? state.paused : null,
+      rate: getNumber(state?.playbackRate),
+      source
     };
   }
 
@@ -1447,11 +1364,7 @@ export function initRecoveredEditorBridge() {
       };
     }
 
-    if (
-      currentSelectedCompareActionId &&
-      extendedDiffPatch.lastAppliedActionId &&
-      currentSelectedCompareActionId !== extendedDiffPatch.lastAppliedActionId
-    ) {
+    if (currentSelectedCompareActionId && currentSelectedCompareActionId !== extendedDiffPatch.lastAppliedActionId) {
       removeSyntheticExtendedDiffAction(toolbarProps, extendedDiffPatch.syntheticExtendedDiffActionId);
       extendedDiffPatch = null;
       return {
@@ -1477,23 +1390,6 @@ export function initRecoveredEditorBridge() {
     };
   }
 
-  const rawImplementation = {
-    getEditorSnapshot,
-    readExtendedDiffState,
-    applyExtendedDiffState,
-    clearExtendedDiffState,
-    getNativeReplacementStatus,
-    runNativeReplacementRules,
-    recoverNativeReplacementRules,
-    acceptAllNativeWarnings,
-    prepareBaselineReset,
-    applyBaselineReset,
-    discardBaselineReset,
-    getTranscriptionDiffToolbarProps,
-    findCurrentTranscriptionDiffQueryResult,
-    patchTranscriptionDiffPayload,
-    patchTranscriptionDiffResponseText
-  };
   const implementation = {
     getEditorSnapshot,
     readExtendedDiffState,
@@ -1505,9 +1401,16 @@ export function initRecoveredEditorBridge() {
     acceptAllNativeWarnings,
     prepareBaselineReset,
     applyBaselineReset,
-    discardBaselineReset,
-    raw: rawImplementation
+    discardBaselineReset
   };
+  const rawImplementation = {
+    ...implementation,
+    getTranscriptionDiffToolbarProps,
+    findCurrentTranscriptionDiffQueryResult,
+    patchTranscriptionDiffPayload,
+    patchTranscriptionDiffResponseText
+  };
+  implementation.raw = rawImplementation;
 
   function getHostServiceRegistry() {
     const services = window.BabelMods?.unsafe?.services;
@@ -1605,6 +1508,19 @@ export function initRecoveredEditorBridge() {
     });
   }
 
+  const windowListeners = [
+    [RECOVERED_EDITOR_REQUEST_EVENT, handleRequest, true],
+    [TEARDOWN_EVENT, dispose, true],
+    ['babel-helper:editor-control', handleEditorControl, true],
+    ['mousedown', handleNativeActivationCapture, true],
+    ['focusin', handleNativeActivationCapture, true],
+    ['keydown', handleNativeTagDropdownKeydown, true],
+    [NATIVE_COMPATIBILITY_CHANGE_EVENT, reconcileNativeCompatibility, false],
+    ['pointerdown', handleNativeMergeInteraction, true],
+    ['keydown', handleNativeMergeInteraction, true],
+    ['click', handleNativeMergeInteraction, true]
+  ];
+
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -1634,40 +1550,18 @@ export function initRecoveredEditorBridge() {
     }
     serviceProviderHandle = null;
     serviceRegistry = null;
-    window.removeEventListener(RECOVERED_EDITOR_REQUEST_EVENT, handleRequest, true);
-    window.removeEventListener(TEARDOWN_EVENT, dispose, true);
-    window.removeEventListener('babel-helper:editor-control', handleEditorControl, true);
-    window.removeEventListener('mousedown', handleNativeActivationCapture, true);
-    window.removeEventListener('focusin', handleNativeActivationCapture, true);
-    window.removeEventListener('keydown', handleNativeTagDropdownKeydown, true);
-    window.removeEventListener(NATIVE_COMPATIBILITY_CHANGE_EVENT, reconcileNativeCompatibility);
-    window.removeEventListener('pointerdown', handleNativeMergeInteraction, true);
-    window.removeEventListener('keydown', handleNativeMergeInteraction, true);
-    window.removeEventListener('click', handleNativeMergeInteraction, true);
+    for (const [type, listener, capture] of windowListeners) window.removeEventListener(type, listener, capture);
     delete window.__babelHelperRecoveredEditorBridge;
   }
 
   ensureServiceProvider();
-  window.addEventListener(RECOVERED_EDITOR_REQUEST_EVENT, handleRequest, true);
-  window.addEventListener(TEARDOWN_EVENT, dispose, true);
-  window.addEventListener('babel-helper:editor-control', handleEditorControl, true);
-  window.addEventListener('mousedown', handleNativeActivationCapture, true);
-  window.addEventListener('focusin', handleNativeActivationCapture, true);
-  window.addEventListener('keydown', handleNativeTagDropdownKeydown, true);
-  window.addEventListener(NATIVE_COMPATIBILITY_CHANGE_EVENT, reconcileNativeCompatibility);
-  window.addEventListener('pointerdown', handleNativeMergeInteraction, true);
-  window.addEventListener('keydown', handleNativeMergeInteraction, true);
-  window.addEventListener('click', handleNativeMergeInteraction, true);
+  for (const [type, listener, capture] of windowListeners) window.addEventListener(type, listener, capture);
 
   window.__babelHelperRecoveredEditorBridge = {
-    getEditorSnapshot: (...args) => invokeService('getEditorSnapshot', ...args),
-    readExtendedDiffState: (...args) => invokeService('readExtendedDiffState', ...args),
-    applyExtendedDiffState: (...args) => invokeService('applyExtendedDiffState', ...args),
-    clearExtendedDiffState: (...args) => invokeService('clearExtendedDiffState', ...args),
-    acceptAllNativeWarnings: (...args) => invokeService('acceptAllNativeWarnings', ...args),
-    prepareBaselineReset: (...args) => invokeService('prepareBaselineReset', ...args),
-    applyBaselineReset: (...args) => invokeService('applyBaselineReset', ...args),
-    discardBaselineReset: (...args) => invokeService('discardBaselineReset', ...args),
+    ...Object.fromEntries([
+      'getEditorSnapshot', 'readExtendedDiffState', 'applyExtendedDiffState', 'clearExtendedDiffState',
+      'acceptAllNativeWarnings', 'prepareBaselineReset', 'applyBaselineReset', 'discardBaselineReset'
+    ].map(method => [method, (...args) => invokeService(method, ...args)])),
     implementation: rawImplementation,
     dispose
   };

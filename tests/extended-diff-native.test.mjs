@@ -402,3 +402,41 @@ test('an unconsumed fetched projection cannot claim a later cache-only value by 
   assert.deepEqual(h.query.state.data, fresh);
   h.bridge.dispose();
 });
+
+test('editor snapshot keeps unknown native playback duration and rate unknown', () => {
+  const h = harness();
+  const playback = () => ({ ...h.bridge.getEditorSnapshot().playback });
+  assert.deepEqual(playback(), { currentTime: null, duration: null, paused: null, rate: null, source: 'unavailable' });
+  let state = { currentTime: 5, duration: null, playbackRate: null, paused: true };
+  h.window.__babelHelperPlaybackBridge = { getPlaybackState: () => state };
+  assert.deepEqual(playback(), { currentTime: 5, duration: null, paused: true, rate: null, source: 'playback-bridge' });
+  state = { currentTime: 0, duration: 9, playbackRate: 1.5, paused: false };
+  assert.deepEqual(playback(), { currentTime: 0, duration: 9, paused: false, rate: 1.5, source: 'playback-bridge' });
+  h.window.__babelHelperPlaybackBridge = { getPlaybackState() { throw new Error('native playback failed'); } };
+  assert.deepEqual(playback(), { currentTime: null, duration: null, paused: null, rate: null, source: 'playback-bridge-error' });
+  h.bridge.dispose();
+});
+
+test('compare actions resolve by explicit ID, then level, and synthesize only an explicit missing ID', () => {
+  const h = harness();
+  const actions = h.toolbar.availableReviewActions;
+  const unknownLevel = h.bridge.applyExtendedDiffState({ selectedCompareActionId: 'other', compareLevel: null });
+  assert.equal(unknownLevel.actionId, 'other');
+  assert.equal(unknownLevel.syntheticActionInserted, true);
+  assert.equal(unknownLevel.compareLevel, null);
+  assert.equal(actions.length, 2);
+  assert.equal(actions[1].level, null);
+  assert.equal(actions[1].label, 'Extended Diff', 'an unknown level is not labelled L0');
+  assert.equal(h.bridge.applyExtendedDiffState({ compareActionId: 'other', compareLevel: 1 }).actionId, 'other',
+    'an explicit ID takes precedence over a level');
+  assert.equal(actions.length, 2, 'the synthetic action is reused');
+  const byLevel = h.bridge.applyExtendedDiffState({ compareLevel: '1' });
+  assert.equal(byLevel.actionId, 'comparison');
+  assert.equal(byLevel.syntheticActionInserted, false);
+  assert.deepEqual(actions.map(action => action.id), ['comparison'], 'the superseded synthetic action is removed');
+  assert.equal(h.bridge.applyExtendedDiffState({ compareLevel: 2 }).reason, 'compare-action-not-found');
+  assert.equal(h.bridge.applyExtendedDiffState({ actionId: 'third', compareLevel: 2 }).compareLevel, 2);
+  assert.equal(actions.at(-1).label, 'L2');
+  h.bridge.clearExtendedDiffState();
+  h.bridge.dispose();
+});
