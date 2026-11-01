@@ -5,7 +5,7 @@ type TextSelectionControl = HTMLInputElement | HTMLTextAreaElement | EditorContr
 
 const INTEGER_PATTERN = /^-?\d+$/;
 const DECIMAL_COMMA_PATTERN = /^-?\d+,\d+$/;
-const SLASH_FRACTION_PATTERN = /^-?\d+\s*\/\s*[1-9]\d*$/;
+const SLASH_FRACTION_PATTERN = /^(-?\d+)\s*\/\s*([1-9]\d*)$/;
 const INTEGER_RANGE_PATTERN = /^-?\d+(?:\s*-\s*-?\d+)+$/;
 const PERCENT_PATTERN = /^(-?\d+)\s*%$/;
 const MAX_SUPPORTED_DIGITS = 12;
@@ -46,29 +46,9 @@ const TEENS = [
   'девятнадцать'
 ];
 
-const UNITS_MALE = [
-  'один',
-  'два',
-  'три',
-  'четыре',
-  'пять',
-  'шесть',
-  'семь',
-  'восемь',
-  'девять'
-];
-
-const UNITS_FEMALE = [
-  'одна',
-  'две',
-  'три',
-  'четыре',
-  'пять',
-  'шесть',
-  'семь',
-  'восемь',
-  'девять'
-];
+/** Indexed by digit; the feminine forms serve thousands and fraction numerators. */
+const DIGIT_WORDS = ['ноль', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять'];
+const FEMININE_DIGIT_WORDS = ['ноль', 'одна', 'две', ...DIGIT_WORDS.slice(3)];
 
 const SCALE_FORMS: Array<[string, string, string]> = [
   ['', '', ''],
@@ -77,51 +57,32 @@ const SCALE_FORMS: Array<[string, string, string]> = [
   ['миллиард', 'миллиарда', 'миллиардов']
 ];
 
-const SPOKEN_DIGIT_WORDS = new Map<string, string>([
-  ['ноль', '0'],
-  ['один', '1'],
-  ['одна', '1'],
-  ['два', '2'],
-  ['две', '2'],
-  ['три', '3'],
-  ['четыре', '4'],
-  ['пять', '5'],
-  ['шесть', '6'],
-  ['семь', '7'],
-  ['восемь', '8'],
-  ['девять', '9']
-]);
+const SPOKEN_DIGIT_WORDS = new Map(
+  [...DIGIT_WORDS, ...FEMININE_DIGIT_WORDS].map((word, index) => [word, String(index % 10)])
+);
 
-const DIGIT_WORDS = ['ноль', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять'];
-
-type FractionDenominatorSpec = {
-  singular: string;
-  plural: string;
-  pluralFew?: string;
-  forms: string[];
-};
-
-const FRACTION_DENOMINATORS = new Map<number, FractionDenominatorSpec>([
-  [2, { singular: 'вторая', plural: 'вторых', forms: ['вторая', 'вторую', 'второй', 'вторых', 'вторые'] }],
-  [3, { singular: 'третья', plural: 'третьих', forms: ['третья', 'третью', 'третьей', 'третьих', 'третьи'] }],
-  [4, { singular: 'четвертая', plural: 'четвертых', pluralFew: 'четверти', forms: ['четвертая', 'четвертую', 'четвертой', 'четвертых', 'четвертые', 'четверти', 'четвертей'] }],
-  [5, { singular: 'пятая', plural: 'пятых', forms: ['пятая', 'пятую', 'пятой', 'пятых', 'пятые'] }],
-  [6, { singular: 'шестая', plural: 'шестых', forms: ['шестая', 'шестую', 'шестой', 'шестых', 'шестые'] }],
-  [7, { singular: 'седьмая', plural: 'седьмых', forms: ['седьмая', 'седьмую', 'седьмой', 'седьмых', 'седьмые'] }],
-  [8, { singular: 'восьмая', plural: 'восьмых', forms: ['восьмая', 'восьмую', 'восьмой', 'восьмых', 'восьмые'] }],
-  [9, { singular: 'девятая', plural: 'девятых', forms: ['девятая', 'девятую', 'девятой', 'девятых', 'девятые'] }],
-  [10, { singular: 'десятая', plural: 'десятых', forms: ['десятая', 'десятую', 'десятой', 'десятых', 'десятые'] }],
-  [11, { singular: 'одиннадцатая', plural: 'одиннадцатых', forms: ['одиннадцатая', 'одиннадцатую', 'одиннадцатой', 'одиннадцатых', 'одиннадцатые'] }],
-  [12, { singular: 'двенадцатая', plural: 'двенадцатых', forms: ['двенадцатая', 'двенадцатую', 'двенадцатой', 'двенадцатых', 'двенадцатые'] }],
-  [13, { singular: 'тринадцатая', plural: 'тринадцатых', forms: ['тринадцатая', 'тринадцатую', 'тринадцатой', 'тринадцатых', 'тринадцатые'] }],
-  [14, { singular: 'четырнадцатая', plural: 'четырнадцатых', forms: ['четырнадцатая', 'четырнадцатую', 'четырнадцатой', 'четырнадцатых', 'четырнадцатые'] }],
-  [15, { singular: 'пятнадцатая', plural: 'пятнадцатых', forms: ['пятнадцатая', 'пятнадцатую', 'пятнадцатой', 'пятнадцатых', 'пятнадцатые'] }],
-  [16, { singular: 'шестнадцатая', plural: 'шестнадцатых', forms: ['шестнадцатая', 'шестнадцатую', 'шестнадцатой', 'шестнадцатых', 'шестнадцатые'] }],
-  [17, { singular: 'семнадцатая', plural: 'семнадцатых', forms: ['семнадцатая', 'семнадцатую', 'семнадцатой', 'семнадцатых', 'семнадцатые'] }],
-  [18, { singular: 'восемнадцатая', plural: 'восемнадцатых', forms: ['восемнадцатая', 'восемнадцатую', 'восемнадцатой', 'восемнадцатых', 'восемнадцатые'] }],
-  [19, { singular: 'девятнадцатая', plural: 'девятнадцатых', forms: ['девятнадцатая', 'девятнадцатую', 'девятнадцатой', 'девятнадцатых', 'девятнадцатые'] }],
-  [20, { singular: 'двадцатая', plural: 'двадцатых', forms: ['двадцатая', 'двадцатую', 'двадцатой', 'двадцатых', 'двадцатые'] }]
-]);
+/** Singular and plural fraction denominators, indexed from 2. */
+const FRACTION_DENOMINATORS = [
+  ['вторая', 'вторых'],
+  ['третья', 'третьих'],
+  ['четвертая', 'четвертых'],
+  ['пятая', 'пятых'],
+  ['шестая', 'шестых'],
+  ['седьмая', 'седьмых'],
+  ['восьмая', 'восьмых'],
+  ['девятая', 'девятых'],
+  ['десятая', 'десятых'],
+  ['одиннадцатая', 'одиннадцатых'],
+  ['двенадцатая', 'двенадцатых'],
+  ['тринадцатая', 'тринадцатых'],
+  ['четырнадцатая', 'четырнадцатых'],
+  ['пятнадцатая', 'пятнадцатых'],
+  ['шестнадцатая', 'шестнадцатых'],
+  ['семнадцатая', 'семнадцатых'],
+  ['восемнадцатая', 'восемнадцатых'],
+  ['девятнадцатая', 'девятнадцатых'],
+  ['двадцатая', 'двадцатых']
+];
 
 function dispatchInputEvent(element: HTMLInputElement | HTMLTextAreaElement) {
   element.dispatchEvent(
@@ -181,7 +142,7 @@ function pickPluralForm(value: number, one: string, twoToFour: string, many: str
   return many;
 }
 
-function threeDigitToWords(value: number, isFeminine = false) {
+function threeDigitToWords(value: number, isFeminine: boolean) {
   const parts: string[] = [];
   const hundreds = Math.floor(value / 100);
   const remainder = value % 100;
@@ -202,22 +163,16 @@ function threeDigitToWords(value: number, isFeminine = false) {
   }
 
   if (units > 0) {
-    parts.push((isFeminine ? UNITS_FEMALE : UNITS_MALE)[units - 1]);
+    parts.push((isFeminine ? FEMININE_DIGIT_WORDS : DIGIT_WORDS)[units]);
   }
 
   return parts.join(' ');
 }
 
+/** Russian words for a signed integer, or '' beyond {@link MAX_SUPPORTED_DIGITS} significant digits. */
 function integerTextToRussianWords(numberText: string, lastTriadFeminine = false) {
-  let signPrefix = '';
-  let digits = numberText;
-
-  if (digits.startsWith('-')) {
-    signPrefix = 'минус ';
-    digits = digits.slice(1);
-  }
-
-  digits = digits.replace(/^0+/, '');
+  const signPrefix = numberText.startsWith('-') ? 'минус ' : '';
+  let digits = (signPrefix ? numberText.slice(1) : numberText).replace(/^0+/, '');
   if (!digits) {
     return `${signPrefix}ноль`;
   }
@@ -242,10 +197,6 @@ function integerTextToRussianWords(numberText: string, lastTriadFeminine = false
     const scaleIndex = triads.length - index - 1;
     const isFeminine = scaleIndex === 1 || (scaleIndex === 0 && lastTriadFeminine);
     const triadWords = threeDigitToWords(triadValue, isFeminine);
-    if (!triadWords) {
-      continue;
-    }
-
     if (scaleIndex > 0) {
       const [one, twoToFour, many] = SCALE_FORMS[scaleIndex];
       parts.push(`${triadWords} ${pickPluralForm(triadValue, one, twoToFour, many)}`);
@@ -254,61 +205,25 @@ function integerTextToRussianWords(numberText: string, lastTriadFeminine = false
     }
   }
 
-  if (!parts.length) {
-    return `${signPrefix}ноль`;
-  }
-
   return `${signPrefix}${parts.join(' ')}`;
-}
-
-function chooseFractionDenominatorWord(denominator: number, numerator: number) {
-  const spec = FRACTION_DENOMINATORS.get(denominator);
-  if (!spec) {
-    return null;
-  }
-
-  const absolute = Math.abs(numerator);
-  const mod10 = absolute % 10;
-  const mod100 = absolute % 100;
-  if (mod10 === 1 && mod100 !== 11) {
-    return spec.singular;
-  }
-
-  if (spec.pluralFew && mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14)) {
-    return spec.pluralFew;
-  }
-
-  return spec.plural;
 }
 
 export function buildSkazFromSlashFraction(selectedText: string) {
   const trimmed = selectedText.trim();
-  if (!SLASH_FRACTION_PATTERN.test(trimmed)) {
-    return null;
-  }
-
-  const match = trimmed.match(/^(-?\d+)\s*\/\s*(\d+)$/);
+  const match = trimmed.match(SLASH_FRACTION_PATTERN);
   if (!match) {
     return null;
   }
 
-  const numeratorText = match[1];
-  const denominatorValue = Number(match[2]);
-  if (!Number.isInteger(denominatorValue) || denominatorValue < 2 || denominatorValue > 20) {
-    return null;
-  }
-
-  const numeratorValue = Number(numeratorText);
-  if (!Number.isInteger(numeratorValue)) {
-    return null;
-  }
-
+  const [, numeratorText, denominatorText] = match;
+  const denominator = FRACTION_DENOMINATORS[Number(denominatorText) - 2];
   const numeratorWords = integerTextToRussianWords(numeratorText, true);
-  const denominatorWord = chooseFractionDenominatorWord(denominatorValue, numeratorValue);
-  if (!numeratorWords || !denominatorWord) {
+  if (!denominator || !numeratorWords) {
     return null;
   }
 
+  const [singular, plural] = denominator;
+  const denominatorWord = pickPluralForm(Number(numeratorText), singular, denominatorText === '4' ? 'четверти' : plural, plural);
   return `${trimmed} {СКАЗ: ${numeratorWords} ${denominatorWord}}`;
 }
 
@@ -319,12 +234,11 @@ export function formatGroupedIntegerText(numberText: string) {
 
   const sign = numberText.startsWith('-') ? '-' : '';
   const digits = sign ? numberText.slice(1) : numberText;
-  if (digits.length <= 3 || (digits.length > 1 && digits.startsWith('0'))) {
+  if (digits.length <= 3 || digits.startsWith('0')) {
     return numberText;
   }
 
-  const groupedDigits = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-  return `${sign}${groupedDigits}`;
+  return `${sign}${digits.replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}`;
 }
 
 export function formatGroupedDecimalText(numberText: string) {
@@ -333,81 +247,38 @@ export function formatGroupedDecimalText(numberText: string) {
   }
 
   const sign = numberText.startsWith('-') ? '-' : '';
-  const unsigned = sign ? numberText.slice(1) : numberText;
-  const [integerPart, fractionPart] = unsigned.split(',');
-  const groupedIntegerPart = formatGroupedIntegerText(`${sign}${integerPart}`);
-  const normalizedIntegerPart = sign && groupedIntegerPart.startsWith('-')
-    ? groupedIntegerPart.slice(1)
-    : groupedIntegerPart;
-
-  return `${sign}${normalizedIntegerPart},${fractionPart}`;
-}
-
-function decimalCommaTextToRussianWords(numberText: string) {
-  if (!DECIMAL_COMMA_PATTERN.test(numberText)) {
-    return '';
-  }
-
-  const signPrefix = numberText.startsWith('-') ? 'минус ' : '';
-  const unsigned = signPrefix ? numberText.slice(1) : numberText;
-  const [integerPart, fractionPart] = unsigned.split(',');
-  const integerWords = numberTextToRussianWords(integerPart);
-  if (!integerWords) {
-    return '';
-  }
-
-  const fractionWords = fractionPart
-    .split('')
-    .map((digit) => DIGIT_WORDS[Number(digit)] ?? '')
-    .filter(Boolean);
-  if (!fractionWords.length || fractionWords.length !== fractionPart.length) {
-    return '';
-  }
-
-  return `${signPrefix}${integerWords} и ${fractionWords.join(' ')}`;
-}
-
-function numberTextToRussianWords(numberText: string) {
-  return integerTextToRussianWords(numberText, false);
+  const [integerPart, fractionPart] = (sign ? numberText.slice(1) : numberText).split(',');
+  return `${sign}${formatGroupedIntegerText(integerPart)},${fractionPart}`;
 }
 
 export function buildExpandedSkazText(selectedText: string) {
   const trimmed = selectedText.trim();
-  if (!trimmed) {
-    return null;
-  }
-
   if (DECIMAL_COMMA_PATTERN.test(trimmed)) {
-    const words = decimalCommaTextToRussianWords(trimmed);
-    if (!words) {
+    const signPrefix = trimmed.startsWith('-') ? 'минус ' : '';
+    const [integerPart, fractionPart] = (signPrefix ? trimmed.slice(1) : trimmed).split(',');
+    const integerWords = integerTextToRussianWords(integerPart);
+    if (!integerWords) {
       return null;
     }
 
-    return `${formatGroupedDecimalText(trimmed)} {СКАЗ: ${words}}`;
+    const fractionWords = Array.from(fractionPart, (digit) => DIGIT_WORDS[Number(digit)]).join(' ');
+    return `${formatGroupedDecimalText(trimmed)} {СКАЗ: ${signPrefix}${integerWords} и ${fractionWords}}`;
   }
 
   if (!INTEGER_PATTERN.test(trimmed)) {
     return null;
   }
 
-  const words = numberTextToRussianWords(trimmed);
-  if (!words) {
-    return null;
-  }
-
-  return `${formatGroupedIntegerText(trimmed)} {СКАЗ: ${words}}`;
+  const words = integerTextToRussianWords(trimmed);
+  return words ? `${formatGroupedIntegerText(trimmed)} {СКАЗ: ${words}}` : null;
 }
 
 export function buildExpandedSkazForNumericPattern(selectedText: string) {
   const trimmed = selectedText.trim();
-  if (!trimmed) {
-    return null;
-  }
-
   const percentMatch = trimmed.match(PERCENT_PATTERN);
   if (percentMatch) {
     const digits = percentMatch[1];
-    const words = numberTextToRussianWords(digits);
+    const words = integerTextToRussianWords(digits);
     if (!words) {
       return null;
     }
@@ -421,27 +292,23 @@ export function buildExpandedSkazForNumericPattern(selectedText: string) {
   }
 
   const parts = trimmed.split(/\s*-\s*/);
-  const words = parts.map((part) => numberTextToRussianWords(part));
+  const words = parts.map((part) => integerTextToRussianWords(part));
   if (words.some((part) => !part)) {
     return null;
   }
 
-  return `${parts.map((part) => formatGroupedIntegerText(part)).join('-')} {СКАЗ: ${words.join(' ')}}`;
+  return `${parts.map(formatGroupedIntegerText).join('-')} {СКАЗ: ${words.join(' ')}}`;
 }
 
 export function buildSkazFromSpokenDigitSequence(selectedText: string) {
   const trimmed = selectedText.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+  const tokens = trimmed.toLowerCase().split(/\s+/);
   if (tokens.length < 2) {
     return null;
   }
 
-  const digits = tokens.map((token) => SPOKEN_DIGIT_WORDS.get(token) ?? '');
-  if (digits.some((token) => !token)) {
+  const digits = tokens.map((token) => SPOKEN_DIGIT_WORDS.get(token));
+  if (digits.some((digit) => !digit)) {
     return null;
   }
 
@@ -490,7 +357,7 @@ export function replaceSelectionInTextControl(
 }
 
 
-export function getSelectedTextFromTextControl(control: TextSelectionControl) {
+function getSelectedTextFromTextControl(control: TextSelectionControl) {
   const start = typeof control.selectionStart === 'number' ? control.selectionStart : null;
   const end = typeof control.selectionEnd === 'number' ? control.selectionEnd : null;
   if (start === null || end === null || start === end) {
