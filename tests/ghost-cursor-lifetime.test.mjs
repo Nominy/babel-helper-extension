@@ -1541,6 +1541,20 @@ test('ghost follows authoritative speed samples, rewinds within a row, and stops
   assert.equal(h.intervals.size, 0);
 });
 
+test('rewinding before every segment retires the pre-seek ghost target instead of restoring it on Escape', async t => {
+  const h = createHarness(t);
+  for (const row of h.rows) Object.assign(row.identity, { startSeconds: 5, endSeconds: 20 });
+  h.helper.invalidateRowTimeCache();
+  h.playback = { ok: true, paused: false, currentTime: 15 };
+  await h.start();
+  await h.tick();
+  assert.ok(h.helper.state.ghostCursorOffset > 0, 'the ghost advanced into the first segment');
+  h.playback = { ok: true, paused: false, currentTime: 1 };
+  await h.tick();
+  assert.equal(h.helper.state.ghostCursorElement.style.display, 'none');
+  assert.equal(h.helper.getGhostCursorTarget(h.playback), null, 'no segment owns the rewound clock yet');
+});
+
 test('blurring snapshots the native caret instead of retaining a stale input baseline', async t => {
   const h = createHarness(t);
   const row = h.rows[0];

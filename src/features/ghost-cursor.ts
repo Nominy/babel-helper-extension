@@ -999,6 +999,9 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
         ) {
           const nextEntry = findGhostCursorEntryByPlaybackTime(currentTime, rowTimeEntries);
           if (!nextEntry) {
+            // No segment owns this clock (e.g. a seek before the first one): Escape must not
+            // restore the hidden pre-seek caret, as with any other unrendered projection.
+            helper.state.ghostCursorOffset = null;
             el.style.display = 'none';
             return;
           }
