@@ -97,7 +97,7 @@ test('trusted userscript examples execute against the real high- and low-level h
   const services = host.unsafe.services;
   const playbackCalls = [];
   const playbackProvider = services.provide('page.playback', {
-    setPaused(paused) {
+    setPlaybackPaused(paused) {
       playbackCalls.push(paused);
       return paused ? 'paused' : 'playing';
     }
@@ -145,15 +145,15 @@ test('trusted userscript examples execute against the real high- and low-level h
       ]
     );
     assert.equal(indicator.textContent, 'Babel Mods active');
-    assert.equal(services.invoke('page.playback', 'setPaused', true), 'paused');
+    assert.equal(services.invoke('page.playback', 'setPlaybackPaused', true), 'paused');
     assert.deepEqual(playbackCalls, [true]);
-    assert.ok(logs.some((entry) => entry.some((value) => String(value).includes('setPaused'))));
+    assert.ok(logs.some((entry) => entry.some((value) => String(value).includes('setPlaybackPaused'))));
 
     await lifecycle(host).apply(transition(3, 3, 'session:deactivate'));
     assert.equal(indicator.removed, true);
     await lifecycle(host).apply(transition(3, 4, 'extension:stop'));
     const logCount = logs.length;
-    assert.equal(services.invoke('page.playback', 'setPaused', false), 'playing');
+    assert.equal(services.invoke('page.playback', 'setPlaybackPaused', false), 'playing');
     assert.equal(logs.length, logCount);
   } finally {
     console.info = originalInfo;
