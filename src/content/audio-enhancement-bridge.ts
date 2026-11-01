@@ -59,7 +59,7 @@ type RetainedTrack = EnhancementSourceTrack & {
   enhanced?: ArrayBuffer; enhancedBlob?: Blob;
 };
 type WavePatch = {
-  wave: NativeWave; trackId: string; load: NativeWave['load']; loadBlob: NativeWave['loadBlob'];
+  wave: NativeWave; load: NativeWave['load']; loadBlob: NativeWave['loadBlob'];
   wrappedLoad: NativeWave['load']; wrappedLoadBlob: NativeWave['loadBlob'];
   decoded: AudioBuffer | null; strength: number | null; unbind: (() => void)[];
   activeAbort: AbortController | null;
@@ -71,7 +71,7 @@ type SourcePair = {
 };
 type Session = {
   id: string; key: string; taskId: string; tracks: RetainedTrack[]; capturing: boolean; captureAbort: AbortController;
-  model: string; variantKey: string; sourceNotice: string; patches: Map<NativeWave, WavePatch>; switching: boolean;
+  variantKey: string; patches: Map<NativeWave, WavePatch>; switching: boolean;
   requested: boolean;
   selected?: SourcePair;
   worker?: AudioEnhancementWorkerClient;
@@ -79,11 +79,6 @@ type Session = {
   cache?: EnhancementCacheMetadata;
   regionAddPatches: Map<NativeRegionsPlugin, { add: NativeRegionsPlugin['addRegion']; wrapped: NativeRegionsPlugin['addRegion'] }>;
 };
-
-function sourceWavTiming(bytes: ArrayBuffer): { sampleRate: number; frameCount: number } {
-  const { sampleRate, frameCount } = readSourceWavHeader(bytes);
-  return { sampleRate, frameCount };
-}
 
 export function initAudioEnhancementBridge(workerUrl = document.currentScript?.getAttribute('data-audio-worker-url') || ''): void {
   const page = window;
@@ -142,6 +137,13 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     return !disposed && ownsBridge() && session === target && snapshot?.key === target.key;
   }
 
+  function nativeLoaded(target: Session, snapshot: NativeSnapshot | null, strength: number): boolean {
+    return Boolean(snapshot?.tracks.every(native => {
+      const patch = native.wave ? target.patches.get(native.wave) : undefined;
+      return patch?.strength === strength && patch.decoded === native.wave?.getDecodedData();
+    }));
+  }
+
   function selectionNotice(target: Session, strength: number): string {
     let selection = strength === 100 ? 'Denoised audio.' : strength === 0
       ? 'Original audio.' : `${strength}% denoised.`;
@@ -150,22 +152,35 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     }
     const warning = target.cache?.cacheStatus === 'unavailable'
       ? `Couldn't save for next time: ${target.cache.cacheMessage || 'storage unavailable.'}` : '';
-    return [selection, target.sourceNotice, warning].filter(Boolean).join(' ');
+    return [selection, warning].filter(Boolean).join(' ');
+  }
+
+  function restoreRegionAddPatches(target: Session): void {
+    for (const [plugin, patch] of target.regionAddPatches) {
+      if (plugin.addRegion === patch.wrapped) plugin.addRegion = patch.add;
+    }
+    target.regionAddPatches.clear();
+  }
+
+  function unpatchWave(patch: WavePatch): void {
+    if (patch.wave.load === patch.wrappedLoad) patch.wave.load = patch.load;
+    if (patch.wave.loadBlob === patch.wrappedLoadBlob) patch.wave.loadBlob = patch.loadBlob;
+    for (const unbind of patch.unbind) unbind();
+  }
+
+  function uninstallFetch(): void {
+    if (window.fetch === selectedFetch) window.fetch = nativeFetch;
+    fetchInstalled = false;
   }
 
   function release(target: Session): void {
     target.captureAbort.abort();
     target.worker?.dispose();
     target.queuedSwitch = undefined;
-    for (const [plugin, patch] of target.regionAddPatches) {
-      if (plugin.addRegion === patch.wrapped) plugin.addRegion = patch.add;
-    }
-    target.regionAddPatches.clear();
+    restoreRegionAddPatches(target);
     for (const patch of target.patches.values()) {
       if (patch.activeAbort && patch.wave.abortController === patch.activeAbort) patch.activeAbort.abort();
-      if (patch.wave.load === patch.wrappedLoad) patch.wave.load = patch.load;
-      if (patch.wave.loadBlob === patch.wrappedLoadBlob) patch.wave.loadBlob = patch.loadBlob;
-      for (const unbind of patch.unbind) unbind();
+      unpatchWave(patch);
     }
     target.patches.clear();
     target.selected = undefined;
@@ -210,7 +225,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     }
     if (typeof wave.load !== 'function' || typeof wave.loadBlob !== 'function') throw new Error('Native audio player does not support source replacement.');
     const patch: WavePatch = {
-      wave, trackId: track.trackId, load: wave.load, loadBlob: wave.loadBlob,
+      wave, load: wave.load, loadBlob: wave.loadBlob,
       wrappedLoad: wave.load, wrappedLoadBlob: wave.loadBlob,
       decoded: null, strength: null, unbind: [], activeAbort: null, media: wave.getMediaElement?.(),
       stream: stream === undefined ? readNativeStreamingSource(wave) : stream
@@ -340,12 +355,12 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
         // Native ready callbacks rebuild annotation regions. Let those callbacks
         // register real DOM/editing listeners, but retain the current annotation
         // membership, metadata and options rather than an old ready closure.
-        plugins: plugins.map(plugin => ({ plugin, regions: plugin.getRegions().map(region => ({ options: {
+        plugins: plugins.map(plugin => ({ plugin, regions: new Map(plugin.getRegions().map(region => [region.id, {
           id: region.id, start: region.start, end: region.end, content: region.content,
           color: region.color, drag: region.drag, resize: region.resize,
           resizeStart: region.resizeStart, resizeEnd: region.resizeEnd, contentEditable: region.contentEditable,
           channelIdx: region.channelIdx, minLength: region.minLength, maxLength: region.maxLength, data: region.data
-        } })) }))
+        }])) }))
       };
     });
     if (transport.some((saved, index) => saved.plugins.length && typeof entries[index].wave.once !== 'function')) {
@@ -399,11 +414,9 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       finally { ownPlaybackCommand = false; }
     }
     for (const saved of transport) {
-      for (const savedPlugin of saved.plugins) {
-        const { plugin } = savedPlugin;
-        const optionsById = new Map(savedPlugin.regions.map(item => [item.options.id, item.options]));
+      for (const { plugin, regions } of saved.plugins) {
         const add = plugin.addRegion;
-        const wrapped: NativeRegionsPlugin['addRegion'] = options => add.call(plugin, optionsById.get(options.id) ?? options);
+        const wrapped: NativeRegionsPlugin['addRegion'] = options => add.call(plugin, regions.get(options.id) ?? options);
         target.regionAddPatches.set(plugin, { add, wrapped });
         plugin.addRegion = wrapped;
       }
@@ -412,13 +425,12 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       if (!stillSameWaves()) return;
       for (const saved of transport) {
         for (const { plugin, regions } of saved.plugins) {
-          const retained = new Map(regions.map(item => [item.options.id, item.options]));
           const present = new Map<string, NativeRegion>();
           for (const region of plugin.getRegions()) {
-            if (!retained.has(region.id) || present.has(region.id)) region.remove();
+            if (!regions.has(region.id) || present.has(region.id)) region.remove();
             else present.set(region.id, region);
           }
-          for (const [id, options] of retained) {
+          for (const [id, options] of regions) {
             const region = present.get(id) ?? plugin.addRegion(options);
             region.setOptions(options);
             region.data = options.data;
@@ -461,8 +473,9 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
         const { promise, resolve, reject } = Promise.withResolvers<void>();
         let settled = false;
         const unbind: (() => void)[] = [];
-        let completion: Promise<void> | null = null;
         let waveReady = false;
+        // A returned loader promise stays under the deadline until it settles.
+        let loadSettled = false;
         let sourceReadiness: NativeSourceReadiness | null = null;
         const finish = (error?: unknown) => {
           if (settled) return;
@@ -474,7 +487,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
         };
         const finishWhenPlayable = () => {
           try {
-            if (waveReady && (!sourceReadiness || sourceReadiness.isReady())) finish();
+            if (waveReady && loadSettled && (!sourceReadiness || sourceReadiness.isReady())) finish();
           } catch (error) { finish(error); }
         };
         const timeout = window.setTimeout(() => {
@@ -505,13 +518,12 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
           } finally { ownPlaybackCommand = false; }
           patch.activeAbort = wave.abortController instanceof AbortController ? wave.abortController : null;
           if (pending && typeof pending.then === 'function') {
-            completion = pending;
-            pending.then(() => { waveReady = true; finishWhenPlayable(); }, finish);
-          }
-          else if (typeof wave.once !== 'function') finish(new Error('Native audio player does not expose load completion.'));
+            pending.then(() => { waveReady = loadSettled = true; finishWhenPlayable(); },
+              error => finish(error || new Error('Native audio source loading failed.')));
+          } else if (typeof wave.once !== 'function') finish(new Error('Native audio player does not expose load completion.'));
+          else { loadSettled = true; finishWhenPlayable(); }
         } catch (error) { finish(error); }
         await promise;
-        if (completion) await completion;
         if (typeof wave.once !== 'function') restoreRegions();
         if (followDesired && latestStrength() !== pair.strength) return false;
       }
@@ -584,7 +596,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
           status: !followDesired && priorStatus === 'error' ? 'error' : target.variantKey ? 'ready'
             : state.status === 'error' || priorStatus === 'error' ? 'error' : 'processing',
           message: !followDesired && priorStatus === 'error' ? priorMessage : target.variantKey
-            ? selectionNotice(target, appliedPair.strength) : state.status === 'error' ? state.message : priorMessage || target.sourceNotice
+            ? selectionNotice(target, appliedPair.strength) : state.status === 'error' ? state.message : priorMessage
         });
       }
     } catch (error) {
@@ -603,10 +615,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       }
     } finally {
       for (const cleanup of playbackCleanups) cleanup();
-      for (const [plugin, patch] of target.regionAddPatches) {
-        if (plugin.addRegion === patch.wrapped) plugin.addRegion = patch.add;
-      }
-      target.regionAddPatches.clear();
+      restoreRegionAddPatches(target);
       target.switching = false;
     }
   }
@@ -651,21 +660,20 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       const tracks = await Promise.all(snapshot.tracks.map(async (native, index): Promise<RetainedTrack> => {
         const audio = native.wave?.getDecodedData();
         if (!audio) throw new Error('The native source audio was replaced during capture.');
+        const stream = streams[index];
         let bytes: ArrayBuffer;
         let timing: { sampleRate: number; frameCount: number };
         try {
           const response = await nativeFetch.call(window, native.audioUrl, { signal: target.captureAbort.signal });
           if (!response.ok) throw new Error(`Source download returned HTTP ${response.status}.`);
           bytes = await response.arrayBuffer();
-          timing = sourceWavTiming(bytes);
+          const { sampleRate, frameCount } = readSourceWavHeader(bytes);
+          timing = { sampleRate, frameCount };
         } catch (error) {
-          if (target.captureAbort.signal.aborted || !current(target)) throw error;
-          if (streams[index]) throw error;
+          if (target.captureAbort.signal.aborted || !current(target) || stream) throw error;
           bytes = await worker(target).encode(audio);
           timing = { sampleRate: audio.sampleRate, frameCount: audio.length };
-          target.sourceNotice = '';
         }
-        const stream = streams[index];
         assertCapturedSourceTiming(timing, audio, stream);
         return {
           trackId: native.id, speakerKey: native.id, trackLabel: native.label, audioUrl: native.audioUrl,
@@ -676,12 +684,11 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       if (!enabled || !current(target)) return;
       target.tracks = tracks;
       target.selected = { strength: 0, variantKey: '', tracks: tracks.map(track => ({ bytes: track.original, blob: track.originalBlob })) };
-      for (const track of tracks) {
-        const wave = snapshot.tracks.find(item => item.id === track.trackId)?.wave;
-        if (!wave) throw new Error('The native source player was replaced during capture.');
-        const patch = patchWave(target, track, wave, streams[snapshot.tracks.findIndex(item => item.id === track.trackId)]);
+      tracks.forEach((track, index) => {
+        const wave = snapshot.tracks[index].wave!;
+        const patch = patchWave(target, track, wave, streams[index]);
         patch.strength = 0; patch.decoded = wave.getDecodedData();
-      }
+      });
       dispatchSources(target);
     } catch (error) {
       if (enabled && current(target)) publish({ status: 'error', message: `Couldn't read this task's audio. ${error instanceof Error ? error.message : String(error)}` });
@@ -691,7 +698,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
   }
 
   function dispatchSources(target: Session): void {
-    publish({ status: 'processing', message: `Getting ready… ${target.sourceNotice}`.trim() });
+    publish({ status: 'processing', message: 'Getting ready…' });
     window.postMessage({ source: AUDIO_ENHANCEMENT_EVENT_SOURCE, type: 'sources-ready',
       sessionId: target.id, taskId: target.taskId,
       tracks: target.tracks.map(({ trackId, speakerKey, trackLabel, sourceSha256, sampleRate, frameCount }) =>
@@ -709,17 +716,15 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
         return;
       }
       if (session) { release(session); session = null; publish({ taskId: '', strength: 0, desiredStrength: 0, status: 'idle', variantKey: '', message: '' }); }
-      if (window.fetch === selectedFetch) window.fetch = nativeFetch;
-      fetchInstalled = false;
+      uninstallFetch();
       return;
     }
     if (!session || session.key !== snapshot.key) {
       if (session) release(session);
       session = { id: crypto.randomUUID(), key: snapshot.key, taskId: snapshot.taskId,
-        tracks: [], capturing: false, captureAbort: new AbortController(), model: '', variantKey: '', sourceNotice: '',
+        tracks: [], capturing: false, captureAbort: new AbortController(), variantKey: '',
         patches: new Map(), regionAddPatches: new Map(), switching: false, requested: false };
-      if (window.fetch === selectedFetch) window.fetch = nativeFetch;
-      fetchInstalled = false;
+      uninstallFetch();
       publish({ taskId: session.taskId, strength: 0, desiredStrength: 0, status: 'idle', variantKey: '', model: '', message: 'Original audio. Remote processing uploads it.' });
     }
     const target = session;
@@ -729,9 +734,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     const live = new Set(snapshot.tracks.map(track => track.wave));
     for (const [wave, patch] of target.patches) {
       if (!live.has(wave)) {
-        if (wave.load === patch.wrappedLoad) wave.load = patch.load;
-        if (wave.loadBlob === patch.wrappedLoadBlob) wave.loadBlob = patch.loadBlob;
-        for (const unbind of patch.unbind) unbind();
+        unpatchWave(patch);
         target.patches.delete(wave);
       }
     }
@@ -885,19 +888,14 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     target?.captureAbort.abort();
     if (target) target.requested = false;
     target?.worker?.cancelMix();
-    if (window.fetch === selectedFetch) window.fetch = nativeFetch;
-    fetchInstalled = false;
+    uninstallFetch();
     if (target && current(target)) {
       publish({ desiredStrength: 0, progress: undefined });
       await queueSwitch(target);
       await drainSwitches();
     }
     if (target && current(target)) {
-      const snapshot = nativeSnapshot(true);
-      const restored = state.strength === 0 && snapshot?.tracks.every(native => {
-        const patch = native.wave ? target.patches.get(native.wave) : undefined;
-        return patch?.strength === 0 && patch.decoded === native.wave?.getDecodedData();
-      });
+      const restored = state.strength === 0 && nativeLoaded(target, nativeSnapshot(true), 0);
       if (!restored && target.tracks.length) {
         // Native load listeners can enqueue replays. The URL fallback owns no
         // separate writer: it must share the same region-wrapper scope queue.
@@ -905,10 +903,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
         await drainSwitches();
       }
       const finalSnapshot = nativeSnapshot(true);
-      const originalLoaded = state.strength === 0 && finalSnapshot?.tracks.every(native => {
-        const patch = native.wave ? target.patches.get(native.wave) : undefined;
-        return patch?.strength === 0 && patch.decoded === native.wave?.getDecodedData();
-      });
+      const originalLoaded = state.strength === 0 && nativeLoaded(target, finalSnapshot, 0);
       if (target.tracks.length && !originalLoaded) {
         for (const native of finalSnapshot?.tracks || []) native.wave?.pause?.();
         publish({ status: 'error', desiredStrength: 0, message: "Couldn't restore original audio. Playback is paused. Reload the page." });
@@ -944,7 +939,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     if (strength === state.desiredStrength && state.status !== 'error') return tail;
     session.worker?.cancelMix();
     publish({ desiredStrength: strength });
-    return session ? queueSwitch(session) : Promise.resolve();
+    return queueSwitch(session);
   }
 
   function getActiveAudio(requestId: string, taskId: string, selection = 'active'): ActiveAudioResponse {
@@ -953,10 +948,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     const snapshot = nativeSnapshot();
     const available = Boolean(!disposing && !disposed && target && current(target, snapshot) && target.taskId === taskId && target.tracks.length === 2 &&
       (selection === 'original' || (!target.switching && (state.desiredStrength === state.strength || state.status === 'error') &&
-        target.selected?.strength === state.strength && snapshot?.tracks.every(native => {
-          const patch = native.wave ? target.patches.get(native.wave) : undefined;
-          return patch?.strength === state.strength && patch.decoded === native.wave?.getDecodedData();
-        }))));
+        target.selected?.strength === state.strength && nativeLoaded(target, snapshot, state.strength))));
     return {
       type: AUDIO_ENHANCEMENT_ACTIVE_RESPONSE, version: AUDIO_ENHANCEMENT_PROTOCOL_VERSION,
       requestId, taskId, available, strength, variantKey: selection === 'original' ? '' : state.variantKey,
@@ -1031,9 +1023,9 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
         const output = tracks.find(track => track.trackId === source.trackId)!;
         source.enhanced = output.bytes; source.enhancedBlob = new Blob([output.bytes], { type: 'audio/wav' });
       }
-      target.variantKey = data.variantKey; target.model = String(data.model || 'ZipEnhancer');
+      target.variantKey = data.variantKey;
       target.cache = { cacheStatus: data.cacheStatus, cacheMessage: data.cacheMessage };
-      publish({ status: 'processing', model: target.model, message: state.desiredStrength > 0
+      publish({ status: 'processing', model: String(data.model || 'ZipEnhancer'), message: state.desiredStrength > 0
         ? 'Switching audio…' : 'Denoised audio ready.' });
       await queueSwitch(target);
     } catch (error) {
@@ -1048,10 +1040,9 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       typeof serviceValue.provide !== 'function') throw new Error('BabelMods page service registry is unavailable');
   // The host exposes its concrete service registry through a generic unsafe namespace.
   const registry = serviceValue as ServiceRegistry<Record<string, object>>;
-  const registrationOptions: { owner: string; priority?: number } = { owner: 'builtin:audio-enhancement' };
   const provider = registry.provide('page.audio-enhancement', {
     getState, getActiveAudio, generate, selectStrength, setEnabled
-  }, registrationOptions);
+  }, { owner: 'builtin:audio-enhancement' });
   function dispose(): Promise<void> {
     if (disposal) return disposal;
     disposing = true;
@@ -1069,7 +1060,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
         if (session) release(session);
         session = null;
         provider.dispose();
-        if (window.fetch === selectedFetch) window.fetch = nativeFetch;
+        uninstallFetch();
         window.removeEventListener('message', listener);
         window.removeEventListener('babel-helper:native-session-change', handleNativeSessionChange, true);
         window.removeEventListener('babel-helper-bridge-teardown', teardown);

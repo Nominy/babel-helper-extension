@@ -272,6 +272,7 @@ for (const scenario of [
   { name: 'failed disposal restoration and explicit retry', cache: {}, disposal: 'failure' },
   { name: 'newer transport intent during native decoding', cache: {}, transportIntent: true },
   { name: 'authoritative native editability on a feedback route', cache: {}, nativeAdmission: true },
+  { name: 'native load promise still pending after ready', cache: {}, heldLoad: true },
   { name: 'unknown cache status', cache: { cacheStatus: 'future-status' }, invalid: true },
   { name: 'non-string cache status', cache: { cacheStatus: null }, invalid: true },
   { name: 'non-string cache message', cache: { cacheStatus: 'hit', cacheMessage: {} }, invalid: true }
@@ -418,6 +419,17 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.equal(sourceFetches, 0, 'Idle observation never downloads or encodes source WAVs');
     assert.equal(AudioWorkerFixture.instances.length, 0, 'Idle observation never allocates a worker');
     assert.equal(messages.some(message => message.type === 'sources-ready'), false);
+    let holdNextLoad = null;
+    if (scenario.heldLoad) {
+      // Installed before capture, so the bridge patch delegates to this loader:
+      // native decoding and ready complete while its returned promise is held.
+      waves[0].loadBlob = function(...args) {
+        const loaded = NativeWaveFixture.prototype.loadBlob.apply(this, args);
+        const hold = holdNextLoad;
+        holdNextLoad = null;
+        return hold ? loaded.then(() => { hold.reached.resolve(); return hold.gate.promise; }) : loaded;
+      };
+    }
     await Promise.all([facade.generate(), facade.generate()]);
     assert.equal(messages.filter(message => message.type === 'sources-ready').length, 1);
     const sources = await captured;
@@ -492,6 +504,38 @@ test(`real native split and paired selection remain correct with ${scenario.name
       assert.ok(enhancedNotice.includes(scenario.cache.cacheMessage), 'Cache failure remains visible while valid Enhanced is usable');
     }
     assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [190, 190], 'Inference and cached pairs both load real 90/10 samples');
+    if (scenario.heldLoad) {
+      const loadTimeouts = new Map();
+      let nextLoadTimeout = 0;
+      window.setTimeout = (callback, delay, ...args) => {
+        if (delay !== 120000) return setTimeout(callback, delay, ...args);
+        loadTimeouts.set(--nextLoadTimeout, callback);
+        return nextLoadTimeout;
+      };
+      window.clearTimeout = id => { if (!loadTimeouts.delete(id)) clearTimeout(id); };
+      const hold = { reached: Promise.withResolvers(), gate: Promise.withResolvers() };
+      holdNextLoad = hold;
+      try {
+        const selecting = facade.selectStrength(60);
+        await hold.reached.promise;
+        for (let tick = 0; tick < 5; tick += 1) await new Promise(resolve => setImmediate(resolve));
+        assert.equal(waves[0].getDecodedData().marker, 160, 'The native loader decoded and emitted ready');
+        // Elapse the 120 s source-load deadline.
+        for (const callback of [...loadTimeouts.values()]) callback();
+        const outcome = await Promise.race([selecting.then(() => 'settled'),
+          new Promise(resolve => setTimeout(resolve, 1000, 'pending'))]);
+        assert.equal(outcome, 'settled', 'The load deadline still bounds a loader promise pending after ready');
+        assert.equal(facade.getState().status, 'error');
+        assert.match(facade.getState().message, /Native audio source loading timed out/);
+        assert.equal(facade.getState().strength, 90);
+        assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [190, 190]);
+      } finally {
+        hold.gate.resolve();
+        window.setTimeout = setTimeout;
+        window.clearTimeout = clearTimeout;
+      }
+      return;
+    }
     const defaultCapture = facade.getActiveAudio('default-mix', 'task-native');
     assert.equal(defaultCapture.available, true);
     assert.equal(defaultCapture.strength, 90);
