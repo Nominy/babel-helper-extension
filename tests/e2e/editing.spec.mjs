@@ -79,6 +79,9 @@ test.describe('Helper native editing', () => {
     await expect(editors(page)).toHaveCount(3);
     await page.keyboard.press('Escape');
     await expect(editor).not.toBeFocused();
+    // Escape resumes playback; D then acts on the ghost cursor's row, which exists only once a
+    // segment owns the playback clock (never a first-row guess, since 069ec90).
+    await expect(page.locator('[data-babel-helper-ghost-cursor]')).toBeVisible();
     await page.keyboard.press('KeyD');
     await expect(editors(page)).toHaveCount(2);
     await expect.poll(() => readText(editors(page).first())).toBe('Да, я слышу тебя хорошо.');
