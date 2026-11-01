@@ -47,15 +47,19 @@ export function useNativeSlateBeforeInput(React, callback) {
   return React.useCallback(event => current.current(event), [current]);
 }
 
+// Long tasks render every row, far beyond any fixed Fiber budget. Walk in
+// document order without a cap, so early rows stay findable.
 export function findNativeDescendant(root, predicate) {
   const pending = root ? [root] : [];
   const seen = new Set();
-  while (pending.length && seen.size < 20000) {
+  while (pending.length) {
     const fiber = pending.pop();
     if (!fiber || seen.has(fiber)) continue;
     seen.add(fiber);
     if (predicate(fiber)) return fiber;
-    for (let child = fiber.child; child; child = child.sibling) pending.push(child);
+    // Never cross from the selected component into its own siblings.
+    if (fiber !== root && fiber.sibling) pending.push(fiber.sibling);
+    if (fiber.child) pending.push(fiber.child);
   }
   return null;
 }

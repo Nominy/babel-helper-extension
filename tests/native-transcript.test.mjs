@@ -210,3 +210,20 @@ test('native beforeinput retains its DOM-ref dependency while delegating only th
     'after commit input belongs to the newly committed native document');
 });
 
+
+test('long tasks keep early rows findable beyond 20k Fibers', async () => {
+  const { findNativeDescendant } = await import(moduleUrl);
+  const transcript = { memoizedProps: { turns: [] } };
+  let previous = null;
+  for (let index = 0; index < 1200; index++) {
+    let controls = null;
+    for (let depth = 0; depth < 24; depth++) controls = { memoizedProps: {}, child: controls };
+    const row = { memoizedProps: { turn: { id: `row-${index}` }, handlers: {} }, child: controls };
+    if (previous) previous.sibling = row; else transcript.child = row;
+    previous = row;
+  }
+  const editor = { memoizedProps: {}, child: transcript };
+  for (const id of ['row-0', 'row-600', 'row-1199']) {
+    assert.equal(findNativeDescendant(editor, fiber => fiber.memoizedProps?.turn?.id === id)?.memoizedProps.turn.id, id);
+  }
+});
