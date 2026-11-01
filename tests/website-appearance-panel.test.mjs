@@ -1029,6 +1029,41 @@ test('sync never adopts storage while this panel has a commit in flight', async 
   assert.equal(control(harness, 'textSizePx').value, '19', 'a settled save adopts storage again');
 });
 
+test('a commit superseded by a later edit never reports the draft as not saved', async () => {
+  const harness = createHarness(createWebsiteAppearancePanel);
+  harness.panel.open();
+  const commitStatus = harness.shadow.querySelector('#commit-status');
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  // The first write is dropped as superseded while the next edit waits for its debounce.
+  const first = Promise.withResolvers();
+  harness.commitResult = first.promise;
+  input(harness, 'enabled', true);
+  harness.window.runTimers();
+  input(harness, 'textEnabled', true);
+  first.resolve({ saved: false });
+  await settle();
+  assert.equal(commitStatus.hidden, true, 'the pending edit has not been saved or refused yet');
+
+  // An older result arriving while a newer commit is in flight is not the draft's status either.
+  const second = Promise.withResolvers();
+  harness.commitResult = second.promise;
+  harness.window.runTimers();
+  input(harness, 'textSizePx', 19);
+  const third = Promise.withResolvers();
+  harness.commitResult = third.promise;
+  harness.window.runTimers();
+  assert.equal(harness.commits.length, 3);
+  second.resolve({ saved: false });
+  await settle();
+  assert.equal(commitStatus.hidden, true, 'the in-flight edit has not been saved or refused yet');
+
+  third.resolve({ saved: true });
+  await settle();
+  assert.equal(commitStatus.hidden, true);
+  assert.equal(commitStatus.textContent, '');
+});
+
 test('reset previews and commits a cloned default object, and dispose cancels stale work', () => {
   const harness = createHarness(createWebsiteAppearancePanel, {
     ...DEFAULTS,

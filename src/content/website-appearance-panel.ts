@@ -714,12 +714,12 @@ export function createWebsiteAppearancePanel(
     } catch (error) {
       result = { saved: false, error: errorMessage(error) };
     }
-    if (disposed) {
+    // Only the latest commit with nothing queued behind it speaks for the draft: an older
+    // result, including a write dropped as superseded, would misreport it.
+    if (disposed || sequence !== commitSequence || pendingCommit !== null) {
       return;
     }
-    if (sequence === commitSequence && pendingCommit === null) {
-      unsavedDraft = !result.saved;
-    }
+    unsavedDraft = !result.saved;
     commitStatus.textContent = result.saved ? '' : `Not saved: ${result.error ?? 'unknown error'}`;
     commitStatus.hidden = result.saved;
   }
