@@ -378,7 +378,15 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
 
   const callActivate = async (record: StoredMod): Promise<void> => {
     if (record.status !== 'setup' || record.activationContext || !record.generationContext || !sessionActive) return;
-    const context = createContext(record, record.generationContext.scope.child(`${record.metadata.id}:activation`));
+    let scope: Scope;
+    try {
+      scope = record.generationContext.scope.child(`${record.metadata.id}:activation`);
+    } catch (error) {
+      // The mod disposed its own setup scope: only its activation fails, not the rest of the order.
+      reportModError(record, ...HOOK_FAILURES.activate, error);
+      return;
+    }
+    const context = createContext(record, scope);
     record.activationContext = context;
     if (await runHook(record, 'activate', context)) {
       record.status = 'active';
@@ -490,9 +498,10 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
   const reconcile = async (): Promise<void> => {
     if (extensionState === 'stopped') return;
     const order = resolveOrder();
+    // The order is topological: a required provider not set up in this generation failed or was itself skipped.
     const requiredFailed = (record: StoredMod): boolean => record.metadata.requires.some((dependency) => {
       const provider = records.get(dependency.id);
-      return provider?.generation === generation && provider.status === 'failed';
+      return provider?.generation !== generation || provider.status === 'failed';
     });
     for (const record of order) {
       if (!requiredFailed(record)) {

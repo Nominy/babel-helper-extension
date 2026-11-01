@@ -314,6 +314,46 @@ test('missing requirements, dependency cycles, duplicate ids, and stale transiti
   assert.ok(codes.includes('duplicate-mod-id'));
 });
 
+test('a mod whose required dependency was skipped for a failed requirement is not set up or activated', async () => {
+  const { installPageHost } = await loadHostModule();
+  const host = installPageHost(new TestWindow());
+  const calls = [];
+  host.register({ id: 'example.base', apiVersion: 1, setup() { throw new Error('base setup failed'); } });
+  host.register({
+    id: 'example.middle', apiVersion: 1, requires: ['example.base'],
+    setup() { calls.push('middle:setup'); }, activate() { calls.push('middle:activate'); }
+  });
+  host.register({
+    id: 'example.top', apiVersion: 1, requires: ['example.middle'],
+    setup() { calls.push('top:setup'); }, activate() { calls.push('top:activate'); }
+  });
+
+  await lifecycle(host).apply(transition(1, 1, 'extension:start'));
+  await lifecycle(host).apply(transition(1, 2, 'session:activate'));
+  assert.deepEqual(calls, [], 'example.top requires example.middle, which never set up');
+  const statuses = Object.fromEntries(lifecycle(host).snapshot().mods.map((mod) => [mod.id, mod.status]));
+  assert.deepEqual(statuses, { 'example.base': 'failed', 'example.middle': 'registered', 'example.top': 'registered' });
+  assert.ok(host.diagnostics.list().some((entry) => entry.code === 'required-dependency-failed' && entry.modId === 'example.top'));
+});
+
+test('a mod that disposed its own setup scope fails activation alone; later mods still activate', async () => {
+  const { installPageHost } = await loadHostModule();
+  const host = installPageHost(new TestWindow());
+  const calls = [];
+  host.register({
+    id: 'example.self-disposed', apiVersion: 1,
+    async setup({ scope }) { await scope.dispose(); },
+    activate() { calls.push('self-disposed:activate'); }
+  });
+  host.register({ id: 'example.later', apiVersion: 1, activate() { calls.push('later:activate'); } });
+
+  await lifecycle(host).apply(transition(1, 1, 'extension:start'));
+  await lifecycle(host).apply(transition(1, 2, 'session:activate'));
+  assert.deepEqual(calls, ['later:activate']);
+  assert.ok(host.diagnostics.list().some((entry) =>
+    entry.code === 'activate-failed' && entry.modId === 'example.self-disposed'));
+});
+
 test('generation replacement disposes old ownership before setting up the new generation exactly once', async () => {
   const { installPageHost } = await loadHostModule();
   const host = installPageHost(new TestWindow());
