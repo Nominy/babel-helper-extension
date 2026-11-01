@@ -62,17 +62,12 @@ export function registerSmartSplit(helper: any, api: Pick<TimelineModules, 'site
 
     const sourceSpeakerKey =
       (typeof speakerKey === 'string' && speakerKey) || helper.getRowSpeakerKey(row);
-    const sameSpeakerRows = sourceSpeakerKey
-      ? rows.filter((candidate) => helper.getRowSpeakerKey(candidate) === sourceSpeakerKey)
-      : rows;
-    const sourceSpeakerIndex = sameSpeakerRows.indexOf(row);
     const sourceText = helper.getRowTextValue(row);
 
     return {
       isCurrentTask: captureSplitTaskGuard(),
       sourceRow: row,
       sourceRowIndex,
-      sourceSpeakerIndex,
       rowCount: rows.length,
       speakerKey: sourceSpeakerKey,
       sourceText,
@@ -408,8 +403,7 @@ export function registerSmartSplit(helper: any, api: Pick<TimelineModules, 'site
     const isCurrentTask = plan.isCurrentTask || captureSplitTaskGuard();
     if (!isCurrentTask()) return false;
     const rows = await waitForSmartSplitRows(plan.sourceRow, plan.sourceRowIndex, plan.rowCount, {
-      speakerKey: plan.speakerKey,
-      sourceSpeakerIndex: plan.sourceSpeakerIndex
+      speakerKey: plan.speakerKey
     });
     if (!rows || !isCurrentTask()) {
       return false;
@@ -484,11 +478,6 @@ export function registerSmartSplit(helper: any, api: Pick<TimelineModules, 'site
       return null;
     }
 
-    const sameSpeakerRows = selectionTarget
-      ? rows.filter(row => helper.getRowIdentity(row)?.processedRecordingId === selectionTarget.processedRecordingId)
-      : speakerKey ? rows.filter((row) => helper.getRowSpeakerKey(row) === speakerKey) : rows;
-    const sourceSpeakerIndex = sameSpeakerRows.indexOf(sourceRow);
-
     const sourceText = helper.getRowTextValue(sourceRow);
 
     const width = entry.rightPx - entry.leftPx;
@@ -510,7 +499,6 @@ export function registerSmartSplit(helper: any, api: Pick<TimelineModules, 'site
       isCurrentTask: captureSplitTaskGuard(),
       sourceRow,
       sourceRowIndex,
-      sourceSpeakerIndex,
       rowCount: rows.length,
       speakerKey,
       sourceText,
