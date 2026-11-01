@@ -1435,7 +1435,8 @@ export function initRecoveredEditorBridge() {
   }
 
   function respondAsync(id, invoke, errorKey) {
-    Promise.resolve().then(invoke).then(
+    // Teardown can land before the queued call: a disposed bridge must not re-provide or run its service.
+    Promise.resolve().then(() => disposed ? { ok: false, [errorKey]: 'bridge-disposed' } : invoke()).then(
       result => respond(id, result),
       error => respond(id, { ok: false, [errorKey]: errorMessage(error) })
     );

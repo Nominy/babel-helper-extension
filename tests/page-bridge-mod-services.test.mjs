@@ -319,6 +319,24 @@ test('recovered editor legacy calls resolve the live mod service and dispose its
   assert.equal(window.__babelHelperRecoveredEditorBridge, undefined);
 });
 
+test('a recovered editor request queued before teardown neither reprovides nor runs the disposed service', async () => {
+  const { window } = installPageEnvironment();
+  const harness = createServiceHarness();
+  window.BabelMods = { unsafe: { services: harness.services } };
+  await importBundledBridge('src/content/recovered-editor-bridge.ts');
+  const responses = [];
+  window.addEventListener('babel-helper-recovered-editor-response', (event) => responses.push(event.detail));
+  window.dispatchEvent(new TestEvent('babel-helper-recovered-editor-request', {
+    detail: { id: 'queued', operation: 'discard-baseline-reset', payload: {} }
+  }));
+  window.dispatchEvent(new TestEvent('babel-helper-bridge-teardown'));
+  for (let index = 0; index < 5; index += 1) await Promise.resolve();
+  assert.equal(harness.provided.length, 1, 'the disposed bridge must not register its provider again');
+  assert.equal(harness.provided[0].disposed, true);
+  assert.equal(harness.invocations.length, 0);
+  assert.deepEqual(responses, [{ id: 'queued', result: { ok: false, reason: 'bridge-disposed' } }]);
+});
+
 test('quick autocomplete toggle and bound DOM handlers resolve the live mod service', async () => {
   const { window, document } = installPageEnvironment();
   const harness = createServiceHarness();
