@@ -2,91 +2,33 @@
 import { reportCompatibilityFailure } from '../ui/native-automation-failure';
 import { showHelperNotice } from '../ui/helper-notice';
 import { readNativeSessionState } from './editor-control';
+import { createBridgeScriptLoader } from '../services/bridge-script-loader';
+
+const PLAYBACK_BRIDGE_REQUEST_EVENT = 'babel-helper-playback-request';
+const PLAYBACK_BRIDGE_RESPONSE_EVENT = 'babel-helper-playback-response';
+const PLAYBACK_BRIDGE_TIMEOUT_MS = 750;
+const PLAYBACK_SPEED_TIMEOUT_MS = 11000;
+const PLAYBACK_SPEED_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2];
+
+const TASK_CHANGED_NOTICE = 'The task changed. Try again.';
+const NO_RESPONSE_NOTICE = 'Playback didn’t respond. Try again.';
+// A play/pause the user asked for that didn't happen for a reason other than compatibility.
+const PLAYBACK_OUTCOME_NOTICES = {
+  'stale-task': TASK_CHANGED_NOTICE,
+  'playback-replaced': TASK_CHANGED_NOTICE,
+  'playback-disposed': TASK_CHANGED_NOTICE,
+  'playback-loading': 'Audio is still loading. Try again in a moment.',
+  'playback-unavailable': NO_RESPONSE_NOTICE,
+  'native-playback-timeout': NO_RESPONSE_NOTICE
+};
 
 export function createPlaybackSiteApi(helper: any) {
-  const PLAYBACK_BRIDGE_REQUEST_EVENT = 'babel-helper-playback-request';
-
-  const PLAYBACK_BRIDGE_RESPONSE_EVENT = 'babel-helper-playback-response';
-
-  const PLAYBACK_BRIDGE_SCRIPT_PATH = 'dist/content/playback-bridge.js';
-
-  const PLAYBACK_BRIDGE_TIMEOUT_MS = 750;
-
-  const PLAYBACK_SPEED_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2];
-
-  // A play/pause the user asked for that didn't happen for a reason other than compatibility.
-  const PLAYBACK_OUTCOME_NOTICES = {
-    'stale-task': 'The task changed. Try again.',
-    'playback-replaced': 'The task changed. Try again.',
-    'playback-disposed': 'The task changed. Try again.',
-    'playback-loading': 'Audio is still loading. Try again in a moment.',
-    'playback-unavailable': 'Playback didn’t respond. Try again.',
-    'native-playback-timeout': 'Playback didn’t respond. Try again.'
-  };
-
-
-  let playbackBridgeInjected = false;
-
-  let playbackBridgeLoadPromise = null;
-
+  const bridgeLoader = createBridgeScriptLoader(
+    'dist/content/playback-bridge.js',
+    () => Boolean(window.__babelHelperPlaybackBridge)
+  );
   let playbackBridgeRequestId = 0;
   let pendingStateRead = null;
-
-
-  function injectPlaybackBridge() {
-    if (window.__babelHelperPlaybackBridge) {
-      playbackBridgeInjected = true;
-      return Promise.resolve(true);
-    }
-
-    if (playbackBridgeInjected) {
-      return Promise.resolve(true);
-    }
-
-    if (playbackBridgeLoadPromise) {
-      return playbackBridgeLoadPromise;
-    }
-
-    playbackBridgeLoadPromise = new Promise((resolve) => {
-      const parent = document.documentElement || document.head || document.body;
-      if (
-        !parent ||
-        typeof chrome === 'undefined' ||
-        !chrome.runtime ||
-        typeof chrome.runtime.getURL !== 'function'
-      ) {
-        playbackBridgeLoadPromise = null;
-        resolve(false);
-        return;
-      }
-
-      const script = document.createElement('script');
-      try {
-        script.src = chrome.runtime.getURL(PLAYBACK_BRIDGE_SCRIPT_PATH);
-      } catch (_error) {
-        script.remove();
-        playbackBridgeLoadPromise = null;
-        resolve(false);
-        return;
-      }
-      script.async = false;
-      script.onload = () => {
-        script.remove();
-        playbackBridgeInjected = true;
-        resolve(true);
-      };
-      script.onerror = () => {
-        script.remove();
-        playbackBridgeLoadPromise = null;
-        resolve(false);
-      };
-
-      parent.appendChild(script);
-    });
-
-    return playbackBridgeLoadPromise;
-  }
-
 
   async function callPlaybackBridge(operation, payload) {
     // Commands invalidate concurrent reads; command clocks are never cached.
@@ -95,55 +37,34 @@ export function createPlaybackSiteApi(helper: any) {
     const reviewActionId = readNativeSessionState()?.reviewActionId;
     if (!reviewActionId) return null;
     const lifecycleRevision = helper.state?.sessionLifecycleRevision;
-    const ready = await injectPlaybackBridge();
-    if (!ready || window.location.href !== href ||
-        reviewActionId !== readNativeSessionState()?.reviewActionId ||
-        lifecycleRevision !== helper.state?.sessionLifecycleRevision) {
+    const isCurrent = () => window.location.href === href &&
+      reviewActionId === readNativeSessionState()?.reviewActionId &&
+      lifecycleRevision === helper.state?.sessionLifecycleRevision;
+    if (!await bridgeLoader.load() || !isCurrent()) {
       return null;
     }
 
-    return new Promise((resolve) => {
-      playbackBridgeRequestId += 1;
-      const id = 'playback-request-' + playbackBridgeRequestId;
-      let settled = false;
-
-      const finish = (result) => {
-        if (settled) {
-          return;
-        }
-
-        settled = true;
-        window.removeEventListener(PLAYBACK_BRIDGE_RESPONSE_EVENT, handleResponse, true);
-        window.clearTimeout(timeoutId);
-        if (operation !== 'state') pendingStateRead = null;
-        const current = window.location.href === href &&
-          reviewActionId === readNativeSessionState()?.reviewActionId &&
-          lifecycleRevision === helper.state?.sessionLifecycleRevision;
-        resolve(current ? result || null : null);
-      };
-
-      const handleResponse = (event) => {
-        const detail = event.detail || {};
-        if (detail.id !== id) {
-          return;
-        }
-
-        finish(detail.result || null);
-      };
-
-      const timeoutId = window.setTimeout(() => finish(null),
-        operation === 'set-speed' || operation === 'adjust-speed' ? 11000 : PLAYBACK_BRIDGE_TIMEOUT_MS);
-      window.addEventListener(PLAYBACK_BRIDGE_RESPONSE_EVENT, handleResponse, true);
-      window.dispatchEvent(
-        new CustomEvent(PLAYBACK_BRIDGE_REQUEST_EVENT, {
-          detail: {
-            id,
-            operation,
-            payload: { ...(payload || {}), reviewActionId }
-          }
-        })
-      );
-    });
+    const { promise, resolve } = Promise.withResolvers();
+    const id = 'playback-request-' + ++playbackBridgeRequestId;
+    const handleResponse = (event) => {
+      if (event.detail?.id === id) {
+        finish(event.detail.result);
+      }
+    };
+    const timeoutId = window.setTimeout(() => finish(null),
+      operation === 'adjust-speed' ? PLAYBACK_SPEED_TIMEOUT_MS : PLAYBACK_BRIDGE_TIMEOUT_MS);
+    // Removing the listener and clearing the timer makes finish run at most once.
+    function finish(result) {
+      window.removeEventListener(PLAYBACK_BRIDGE_RESPONSE_EVENT, handleResponse, true);
+      window.clearTimeout(timeoutId);
+      if (operation !== 'state') pendingStateRead = null;
+      resolve(isCurrent() ? result || null : null);
+    }
+    window.addEventListener(PLAYBACK_BRIDGE_RESPONSE_EVENT, handleResponse, true);
+    window.dispatchEvent(new CustomEvent(PLAYBACK_BRIDGE_REQUEST_EVENT, {
+      detail: { id, operation, payload: { ...(payload || {}), reviewActionId } }
+    }));
+    return promise;
   }
 
 
@@ -272,9 +193,7 @@ export function createPlaybackSiteApi(helper: any) {
       return false;
     }
 
-    if (helper.analytics) {
-      helper.analytics.record('playback:seek', { deltaSeconds: delta });
-    }
+    helper.analytics?.record('playback:seek', { deltaSeconds: delta });
 
     return callPlaybackBridge('seek', { deltaSeconds: delta }).then(result => Boolean(result?.ok));
   };
