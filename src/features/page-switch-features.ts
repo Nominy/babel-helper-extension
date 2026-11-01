@@ -1,4 +1,4 @@
-import type { FeatureModule } from '../core/types';
+import type { FeatureContext, FeatureModule } from '../core/types';
 import { NATIVE_MERGE_GAPS_ATTRIBUTE, setNativeCompatibilityAttribute, upsertStyleElement } from '../core/native-compatibility';
 
 /** Switches on `document.documentElement` that Helper's page-world bridges read at event time. */
@@ -26,6 +26,41 @@ function createSwitchFeature(id: string, set: (enabled: boolean) => void, fromSt
   const enable = () => set(true);
   const disable = () => set(false);
   return { id, ...(fromStart && { start: enable }), activate: enable, onLoaded: enable, deactivate: disable, stop: disable };
+}
+
+/**
+ * A switch held by a MAIN-world bridge: the bridge script loads before switching on, and a later
+ * activation or deactivation supersedes one still waiting for that load. Only settings/session
+ * activations count `bridge.inject.enabled`, not the initial load.
+ */
+export function createBridgeSwitchFeature(
+  id: string,
+  name: string,
+  loadBridge: () => Promise<boolean>,
+  set: (ctx: FeatureContext, enabled: boolean) => void
+) {
+  let activation = 0;
+  async function enable(ctx: FeatureContext, perfReason: string | null) {
+    const generation = ++activation;
+    if (!(await loadBridge())) {
+      ctx.logger.warn(`${name} bridge did not load`);
+      return;
+    }
+    if (generation !== activation) return;
+    if (perfReason !== null) ctx.helper.perf?.count?.('bridge.inject.enabled', { id, reason: perfReason });
+    set(ctx, true);
+  }
+  const disable = (ctx: FeatureContext) => {
+    ++activation;
+    set(ctx, false);
+  };
+  return {
+    id,
+    onLoaded: (ctx: FeatureContext) => enable(ctx, null),
+    activate: enable,
+    deactivate: disable,
+    stop: disable
+  } satisfies FeatureModule;
 }
 
 function setDocumentFlag(attribute: string, enabled: boolean): void {

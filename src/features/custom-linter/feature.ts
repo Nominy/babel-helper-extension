@@ -5,6 +5,7 @@ import { BABEL_MOD_CONTROLLER_EVENT, isControllerTransition } from '../../mod-pl
 import type { EditorHooks } from '../../core/editor-hooks';
 import type { EditorInputState } from '../editor-input';
 import { LINTER_BRIDGE_EVENTS, LINTER_BRIDGE_LOAD_FAILURE_ATTRIBUTE, LINTER_BRIDGE_SCRIPT_ATTRIBUTE } from './bridge-status';
+import { createBridgeSwitchFeature } from '../page-switch-features';
 
 const BRIDGE_SCRIPT_PATH = 'dist/content/linter-bridge.js';
 const AUTOFIX_TIMEOUT_MS = 2000;
@@ -175,64 +176,23 @@ function requestAutoFix(scope: 'current' | 'all'): Promise<{ ok: boolean;[key: s
 }
 
 export function createCustomLinterFeature(): FeatureModule {
-  let startPromise: Promise<boolean> | null = null;
-  let bridgeReady = false;
-  let activation = 0;
-
-  async function ensureBridgeReady(ctx: FeatureContext): Promise<boolean> {
-    if (!startPromise) {
-      startPromise = injectBridge();
-    }
-
-    const ready = await startPromise;
-    if (!ready) {
-      startPromise = null;
-      bridgeReady = false;
-      ctx.logger.warn('Custom linter bridge did not load');
-      return false;
-    }
-
-    bridgeReady = true;
-    return true;
-  }
-
+  // A loaded bridge stays loaded for this instance; a failed load is retried by the next activation.
+  let bridge: Promise<boolean> | null = null;
+  const loadBridge = () => bridge ??= injectBridge().then(ready => {
+    if (!ready) bridge = null;
+    return ready;
+  });
+  const feature = createBridgeSwitchFeature('custom-linter', 'Custom linter', loadBridge, (ctx, enabled) => {
+    if (enabled) setBridgeConfig(ctx);
+    setBridgeEnabled(enabled);
+  });
   return {
-    id: 'custom-linter',
+    ...feature,
     start(ctx: FeatureContext) {
       ctx.helper.requestAutoFix = requestAutoFix;
     },
-    async onLoaded(ctx: FeatureContext) {
-      const generation = ++activation;
-      const ready = bridgeReady || (await ensureBridgeReady(ctx));
-      if (!ready || generation !== activation) {
-        return;
-      }
-
-      setBridgeConfig(ctx);
-      setBridgeEnabled(true);
-    },
-    async activate(ctx: FeatureContext, reason: string) {
-      const generation = ++activation;
-      if (!bridgeReady) {
-        const ready = await ensureBridgeReady(ctx);
-        if (!ready) {
-          return;
-        }
-      }
-
-      if (generation !== activation) return;
-      ctx.helper.perf?.count?.('bridge.inject.enabled', { id: 'custom-linter', reason });
-      setBridgeConfig(ctx);
-      setBridgeEnabled(true);
-    },
-    deactivate() {
-      ++activation;
-      setBridgeEnabled(false);
-    },
     stop(ctx: FeatureContext) {
-      ++activation;
-      bridgeReady = false;
-      setBridgeEnabled(false);
+      feature.stop(ctx);
       if (ctx.helper.requestAutoFix === requestAutoFix) {
         delete ctx.helper.requestAutoFix;
       }
