@@ -39,6 +39,31 @@ test('unset workflow preferences survive normalization and storage round trips w
   }
 });
 
+test('an update after a failed read writes nothing instead of replacing the record with defaults', async () => {
+  const originalChrome = globalThis.chrome;
+  let stored = { workflowDefaults: { lastZoomValue: 100, waveformScales: { saved: 4 } } };
+  globalThis.chrome = {
+    runtime: {},
+    storage: {
+      local: {
+        get(_key, callback) {
+          globalThis.chrome.runtime.lastError = { message: 'read failed' };
+          callback({});
+          delete globalThis.chrome.runtime.lastError;
+        },
+        set(items, callback) { stored = items; callback(); }
+      }
+    }
+  };
+  try {
+    await assert.rejects(defaults.updateWorkflowDefaults(current => ({ ...current, lastZoomValue: 200 })), /read failed/);
+    assert.deepEqual(stored, { workflowDefaults: { lastZoomValue: 100, waveformScales: { saved: 4 } } });
+  } finally {
+    if (originalChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = originalChrome;
+  }
+});
+
 test('saved numeric preferences retain normalization and range handling', () => {
   assert.deepEqual(defaults.normalizeWorkflowDefaults({
     lastZoomValue: '240.6',

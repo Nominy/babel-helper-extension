@@ -49,23 +49,29 @@ export function normalizeWorkflowDefaults(source: unknown): WorkflowDefaults {
   return { lastZoomValue: normalizeZoomValue(incoming.lastZoomValue), waveformScales };
 }
 
-export async function loadWorkflowDefaults(): Promise<WorkflowDefaults> {
+/** Rejects when storage cannot be read: an empty result would read as a record without preferences. */
+function readWorkflowDefaults(): Promise<WorkflowDefaults> {
   const storage = chromeApi()?.storage?.local;
   if (typeof storage?.get !== 'function') {
-    return emptyWorkflowDefaults();
+    return Promise.resolve(emptyWorkflowDefaults());
   }
 
-  return new Promise((resolve) => {
-    try {
-      storage.get(WORKFLOW_DEFAULTS_STORAGE_KEY, (items: Record<string, unknown> | undefined) => {
-        resolve(chromeApi()?.runtime?.lastError
-          ? emptyWorkflowDefaults()
-          : normalizeWorkflowDefaults(items?.[WORKFLOW_DEFAULTS_STORAGE_KEY]));
-      });
-    } catch {
-      resolve(emptyWorkflowDefaults());
-    }
-  });
+  const { promise, resolve, reject } = Promise.withResolvers<WorkflowDefaults>();
+  try {
+    storage.get(WORKFLOW_DEFAULTS_STORAGE_KEY, (items: Record<string, unknown> | undefined) => {
+      const lastError = chromeApi()?.runtime?.lastError;
+      if (lastError) reject(new Error(lastError.message || 'Could not read workflow defaults.'));
+      else resolve(normalizeWorkflowDefaults(items?.[WORKFLOW_DEFAULTS_STORAGE_KEY]));
+    });
+  } catch (error) {
+    reject(error);
+  }
+  return promise;
+}
+
+/** Unreadable defaults apply nothing. */
+export async function loadWorkflowDefaults(): Promise<WorkflowDefaults> {
+  return readWorkflowDefaults().catch(() => emptyWorkflowDefaults());
 }
 
 /** Resolves with the normalized defaults whether or not storage accepted them. */
@@ -92,7 +98,8 @@ export async function updateWorkflowDefaults(
 ): Promise<WorkflowDefaults> {
   workflowDefaultsUpdateChain = workflowDefaultsUpdateChain
     .catch(() => emptyWorkflowDefaults())
-    .then(async () => saveWorkflowDefaults(await updater(await loadWorkflowDefaults())));
+    // A failed read must not authorize a write of the whole record.
+    .then(async () => saveWorkflowDefaults(await updater(await readWorkflowDefaults())));
 
   return workflowDefaultsUpdateChain;
 }

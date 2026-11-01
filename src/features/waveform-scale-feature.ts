@@ -95,7 +95,8 @@ export function registerWaveformScaleService(helper: any) {
     clearPersistTimer();
     persistTimer = window.setTimeout(() => {
       persistTimer = 0;
-      void persistCurrentScales();
+      // An unreadable record is left as stored; the next scale change saves again.
+      void persistCurrentScales().catch(() => { });
     }, SAVE_DEBOUNCE_MS);
   }
 
