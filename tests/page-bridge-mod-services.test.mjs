@@ -599,11 +599,14 @@ async function createStyleAutocompleteHarness(t) {
   }, { fresh: true, key: 'quick-region-style-vocabulary' });
   const bridge = window.__babelHelperQuickRegionAutocompleteBridge;
   t.after(() => bridge.dispose());
-  const textarea = document.createElement('textarea');
-  document.body.appendChild(textarea);
-  textarea.isConnected = true;
-  textarea.matches = () => true;
-  return { raw: bridge.implementation, textarea };
+  const [textarea, other] = ['textarea', 'textarea'].map(tag => {
+    const control = document.createElement(tag);
+    document.body.appendChild(control);
+    control.isConnected = true;
+    control.matches = () => true;
+    return control;
+  });
+  return { raw: bridge.implementation, textarea, other };
 }
 
 test('a cancelled style wrap cannot replace text typed after it when a later "<" reopens style tags', async (t) => {
@@ -623,20 +626,22 @@ test('a cancelled style wrap cannot replace text typed after it when a later "<"
   }
 });
 
-test('moving the caret away from an open style suggestion lets Enter and Tab reach the textarea', async (t) => {
-  const { raw, textarea } = await createStyleAutocompleteHarness(t);
-  for (const key of ['Enter', 'Tab']) {
+test('a style suggestion left behind by a caret move or focus change lets Enter and Tab reach the editor', async (t) => {
+  const { raw, textarea, other } = await createStyleAutocompleteHarness(t);
+  for (const [key, move] of [['Enter', 'caret'], ['Tab', 'caret'], ['Enter', 'focus']]) {
     textarea.value = 'text <em';
     textarea.setSelectionRange(8, 8);
     raw.openForTextarea(textarea);
     assert.equal(raw.state.isOpen, true);
-    textarea.setSelectionRange(0, 0); // Home
-    const event = { key, target: textarea, defaultPrevented: false,
+    if (move === 'caret') textarea.setSelectionRange(0, 0); // Home
+    else raw.onFocusOut({ target: textarea, relatedTarget: other }); // dismissal is still delayed
+    const target = move === 'caret' ? textarea : other;
+    const event = { key, target, defaultPrevented: false,
       preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} };
     raw.onKeyDown(event);
-    assert.equal(event.defaultPrevented, false, key);
-    assert.equal(textarea.value, 'text <em', key);
-    assert.equal(raw.state.isOpen, false, key);
+    assert.equal(event.defaultPrevented, false, `${move} ${key}`);
+    assert.equal(textarea.value, 'text <em', `${move} ${key}`);
+    assert.equal(raw.state.isOpen, false, `${move} ${key}`);
   }
 });
 
