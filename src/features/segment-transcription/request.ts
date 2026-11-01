@@ -1,4 +1,4 @@
-export type L0SegmentBrokerRequest =
+type L0SegmentBrokerRequest =
   | {
       operation: 'ping';
     }
@@ -28,7 +28,7 @@ type L0SegmentBrokerResult = {
   [key: string]: unknown;
 };
 
-export type L0SegmentTranscriptionOptions<Row, Identity> = {
+type L0SegmentTranscriptionOptions<Row, Identity> = {
   taskId: string;
   rowIdentity: Identity;
   rowId: string;
@@ -42,12 +42,6 @@ export type L0SegmentTranscriptionOptions<Row, Identity> = {
   isRowEmpty: (row: Row) => boolean;
   writeRowText: (row: Row, text: string) => boolean;
 };
-
-function capitalizeFirstL0TranscriptLetter(value: unknown): string {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text) return '';
-  return text.replace(/\p{L}/u, (letter) => letter.toLocaleUpperCase());
-}
 
 export function hasL0SegmentBrokerCapability(response: L0SegmentBrokerResult | null): boolean {
   return (
@@ -90,21 +84,17 @@ export async function transcribeEmptySegmentWithL0<Row, Identity>(
   if (!options.isRowEmpty(row)) return { ok: false, reason: 'segment-no-longer-empty' };
 
   if (!response || response.ok !== true) {
-    const failure: Record<string, unknown> = {
+    return {
       ok: false,
-      reason:
-        response && typeof response.reason === 'string' && response.reason.trim()
-          ? response.reason.trim()
-          : 'l0-transcription-failed',
-      broker: response
+      reason: (typeof response?.reason === 'string' && response.reason.trim()) || 'l0-transcription-failed',
+      broker: response,
+      ...(typeof response?.fallbackAllowed === 'boolean' ? { fallbackAllowed: response.fallbackAllowed } : {})
     };
-    if (typeof response?.fallbackAllowed === 'boolean') {
-      failure.fallbackAllowed = response.fallbackAllowed;
-    }
-    return failure;
   }
 
-  const text = capitalizeFirstL0TranscriptLetter(response.result?.text);
+  // Capitalize the first letter of the trimmed transcript.
+  const rawText = response.result?.text;
+  const text = (typeof rawText === 'string' ? rawText.trim() : '').replace(/\p{L}/u, (letter) => letter.toLocaleUpperCase());
   if (!text) {
     return { ok: false, reason: 'empty-transcription', broker: response };
   }

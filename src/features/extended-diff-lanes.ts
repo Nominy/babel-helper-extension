@@ -20,24 +20,19 @@ function parseSecondsLabel(text: string): number | null {
     if (parts.some((part) => !Number.isFinite(part))) return null;
     return parts.reduce((total, part) => total * 60 + part, 0);
   }
-  const numeric = Number((trimmed.match(/-?\d+(?:\.\d+)?/) || [])[0]);
-  return Number.isFinite(numeric) ? numeric : null;
+  return parseNumber(trimmed);
 }
 
-function parsePixels(value: string): number | null {
-  const match = value.match(/-?\d+(?:\.\d+)?/);
-  const number = match ? Number(match[0]) : NaN;
+function parseNumber(value: string): number | null {
+  const number = Number((value.match(/-?\d+(?:\.\d+)?/) || [])[0]);
   return Number.isFinite(number) ? number : null;
 }
 
 /** The regions layer (or, without one, the wrapper) overlays are appended to. */
 export function getWaveformOverlayContainer(root: ShadowRoot): HTMLElement | null {
+  const region = root.querySelector('[part~="region"]');
   const regions =
-    root.querySelector('[part="regions-container"]') ||
-    (() => {
-      const region = root.querySelector('[part~="region"]');
-      return region instanceof HTMLElement ? region.parentElement : null;
-    })();
+    root.querySelector('[part="regions-container"]') || (region instanceof HTMLElement ? region.parentElement : null);
   if (regions instanceof HTMLElement) return regions;
   const wrapper = root.querySelector('[part="wrapper"]');
   return wrapper instanceof HTMLElement ? wrapper : null;
@@ -45,27 +40,28 @@ export function getWaveformOverlayContainer(root: ShadowRoot): HTMLElement | nul
 
 function collectPoints(root: ShadowRoot, selector: string): ScalePoint[] {
   return Array.from(root.querySelectorAll(selector))
-    .map((notch) => {
-      if (!(notch instanceof HTMLElement)) return null;
+    .flatMap((notch) => {
+      if (!(notch instanceof HTMLElement)) return [];
       const seconds = parseSecondsLabel(notch.textContent || '');
-      const leftPx = parsePixels(notch.style.left || '');
-      if (seconds == null || leftPx == null) return null;
-      return { seconds, leftPx };
+      const leftPx = parseNumber(notch.style.left || '');
+      return seconds == null || leftPx == null ? [] : [{ seconds, leftPx }];
     })
-    .filter((point): point is ScalePoint => Boolean(point))
     .sort((left, right) => left.leftPx - right.leftPx);
 }
 
+/** Pixels per second between two notches; 0 unless both time and position advance. */
+function getPxPerSecond(from: ScalePoint, to: ScalePoint): number {
+  const dt = to.seconds - from.seconds;
+  const dx = to.leftPx - from.leftPx;
+  return dt > 0 && dx > 0 ? dx / dt : 0;
+}
+
 function getMedianPxPerSecond(points: ScalePoint[]): number {
-  const ratios: number[] = [];
-  for (let index = 1; index < points.length; index += 1) {
-    const previous = points[index - 1];
-    const current = points[index];
-    const dt = current.seconds - previous.seconds;
-    const dx = current.leftPx - previous.leftPx;
-    if (dt > 0 && dx > 0) ratios.push(dx / dt);
-  }
-  ratios.sort((left, right) => left - right);
+  const ratios = points
+    .slice(1)
+    .map((point, index) => getPxPerSecond(points[index], point))
+    .filter((ratio) => ratio > 0)
+    .sort((left, right) => left - right);
   if (!ratios.length) return 0;
   const middle = Math.floor(ratios.length / 2);
   return ratios.length % 2 === 1 ? ratios[middle] : (ratios[middle - 1] + ratios[middle]) / 2;
@@ -80,14 +76,7 @@ export function readTimelineNotchScale(root: ShadowRoot): number {
   const allScale = getMedianPxPerSecond(points);
   if (allScale > 0) return allScale;
 
-  if (points.length >= 2) {
-    const first = points[0];
-    const last = points[points.length - 1];
-    const dx = last.leftPx - first.leftPx;
-    const dt = last.seconds - first.seconds;
-    if (dx > 0 && dt > 0) return dx / dt;
-  }
-  return 0;
+  return points.length >= 2 ? getPxPerSecond(points[0], points[points.length - 1]) : 0;
 }
 
 export function getTimelinePixelsPerSecond(root: ShadowRoot, container: HTMLElement): number {
@@ -97,7 +86,7 @@ export function getTimelinePixelsPerSecond(root: ShadowRoot, container: HTMLElem
   const wrapper = root.querySelector('[part="wrapper"]');
   const width =
     wrapper instanceof HTMLElement
-      ? parsePixels(wrapper.style.width || '') || wrapper.scrollWidth || wrapper.getBoundingClientRect().width
+      ? parseNumber(wrapper.style.width || '') || wrapper.scrollWidth || wrapper.getBoundingClientRect().width
       : container.scrollWidth || container.getBoundingClientRect().width;
   return width > 0 ? width / 120 : 0;
 }

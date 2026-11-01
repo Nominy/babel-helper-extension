@@ -45,15 +45,10 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
 
     const taskId = buildCurrentL0TimingTaskId(helper);
     const rows = helper.getTranscriptRows();
-    const rowIndex = Array.isArray(rows) ? rows.indexOf(target.row) : -1;
+    const annotationId = typeof rowIdentity.annotationId === 'string' ? rowIdentity.annotationId.trim() : '';
     const rowId =
-      typeof rowIdentity.annotationId === 'string' && rowIdentity.annotationId.trim()
-        ? rowIdentity.annotationId.trim()
-        : [
-          speakerKey,
-          Math.round(range.startSeconds * 1000),
-          Math.round(range.endSeconds * 1000)
-        ].join(':');
+      annotationId ||
+      [speakerKey, Math.round(range.startSeconds * 1000), Math.round(range.endSeconds * 1000)].join(':');
 
     api.progress.updateL0SegmentTranscriptionProgress(null, range);
     let keepFailureProgress = false;
@@ -65,7 +60,7 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
         speakerKey,
         startSeconds: range.startSeconds,
         endSeconds: range.endSeconds,
-        index: Math.max(0, rowIndex),
+        index: Math.max(0, Array.isArray(rows) ? rows.indexOf(target.row) : -1),
         request: (request) =>
           requestGoldDraftingAiBroker(request, {
             onEvent: (event) => api.progress.updateL0SegmentTranscriptionProgress(event, range)
@@ -76,37 +71,31 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
             ? helper.getCurrentActionRow({ allowFallback: false })
             : api.site.findCurrentSegmentTarget()?.row;
           if (!(currentRow instanceof HTMLElement)) return null;
-          if (
-            typeof helper.rowMatchesIdentity === 'function' &&
-            !helper.rowMatchesIdentity(currentRow, identity)
-          ) {
-            return null;
-          }
-          return currentRow;
+          return typeof helper.rowMatchesIdentity !== 'function' || helper.rowMatchesIdentity(currentRow, identity)
+            ? currentRow
+            : null;
         },
         isRowEmpty: (row) =>
           !normalizeAutoSegmentText(helper.getRowTextValue(row)) &&
           !normalizeAutoSegmentText(helper.getRowEditor(row)?.value || ''),
         writeRowText: (row, text) => {
           const currentEditor = helper.getRowEditor(row);
-          return currentEditor && !currentEditor.readOnly
-            ? helper.setEditableValue(currentEditor, text)
-            : false;
+          return currentEditor && !currentEditor.readOnly ? helper.setEditableValue(currentEditor, text) : false;
         }
       });
 
-      if (!result || !result.ok) {
+      if (result?.ok) {
+        api.progress.updateLongTaskProgress({
+          label: 'Transcribing segment…',
+          current: 100,
+          total: 100,
+          percent: 100,
+          detail: 'Done'
+        });
+      } else {
         keepFailureProgress = true;
         api.progress.showL0SegmentTranscriptionFailure(result);
-        return result;
       }
-      api.progress.updateLongTaskProgress({
-        label: 'Transcribing segment…',
-        current: 100,
-        total: 100,
-        percent: 100,
-        detail: 'Done'
-      });
       return result;
     } finally {
       if (!keepFailureProgress) {

@@ -14,40 +14,20 @@ export function hasNativeArrowSeekContract(source: string): boolean {
 
 export function registerNativeArrowInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled } = input;
-  function shouldSuppressNativeArrowHotkey(event) {
-    if (!isFeatureEnabled('disableNativeArrowSeek')) {
-      return false;
-    }
-
-
-    if (event.defaultPrevented) {
-      return false;
-    }
-
-    if (event.altKey) {
-      return false;
-    }
-
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
-      return false;
-    }
-
-    if (event.ctrlKey || event.metaKey) {
-      return true;
-    }
-
-    return !event.shiftKey;
-  }
   hooks.on('bubble', (event) => {
-    if (!shouldSuppressNativeArrowHotkey(event)) {
+    if (
+      !isFeatureEnabled('disableNativeArrowSeek') ||
+      event.defaultPrevented ||
+      event.altKey ||
+      (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') ||
+      (event.shiftKey && !event.ctrlKey && !event.metaKey)
+    ) {
       return false;
     }
     // Native Slate must receive the event first. Only prevent propagation from
     // document to Babel's outer window listener, not native caret handling.
     event.stopPropagation();
-    if (helper.analytics) {
-      helper.analytics.record('hotkey:arrow-suppressed', { key: event.key, ctrlKey: event.ctrlKey });
-    }
+    helper.analytics?.record('hotkey:arrow-suppressed', { key: event.key, ctrlKey: event.ctrlKey });
     return true;
   }, 40);
 }

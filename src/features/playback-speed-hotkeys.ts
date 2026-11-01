@@ -4,60 +4,46 @@ import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
 import { readBabelPlaybackBindings } from '@nominy/babel-babel-runtime';
 
+const SPEED_SHORTCUTS = [['playback.faster', 1], ['playback.slower', -1]];
+
 export function registerPlaybackSpeedInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled, isTypingInTextControl } = input;
-  function recordPlaybackSpeedHotkey(event, direction, result) {
-    if (!helper.analytics) {
-      return;
-    }
-
-    helper.analytics.record('hotkey:playback-speed', {
-      key: event.key,
-      code: event.code,
-      direction,
-      ...(result && typeof result === 'object' ? result : {})
-    });
-  }
   hooks.on('keydown', (event) => {
     if (
-      isFeatureEnabled('rowActions') &&
-      isFeatureEnabled('playbackSpeedHotkeys') &&
-      matchesShortcut(helper.config?.shortcuts, 'playback.faster', event, helper.state?.rightShiftPressed) &&
-      !isTypingInTextControl(event) &&
-      typeof helper.adjustPlaybackSpeed === 'function'
+      !isFeatureEnabled('rowActions') ||
+      !isFeatureEnabled('playbackSpeedHotkeys') ||
+      typeof helper.adjustPlaybackSpeed !== 'function'
     ) {
-      event.preventDefault();
-      event.stopPropagation();
-      void helper.adjustPlaybackSpeed(1).then((result) =>
-        recordPlaybackSpeedHotkey(event, 1, result)
-      );
-      return true;
+      return;
     }
-    if (
-      isFeatureEnabled('rowActions') &&
-      isFeatureEnabled('playbackSpeedHotkeys') &&
-      matchesShortcut(helper.config?.shortcuts, 'playback.slower', event, helper.state?.rightShiftPressed) &&
-      !isTypingInTextControl(event) &&
-      typeof helper.adjustPlaybackSpeed === 'function'
-    ) {
-      event.preventDefault();
-      event.stopPropagation();
-      void helper.adjustPlaybackSpeed(-1).then((result) =>
-        recordPlaybackSpeedHotkey(event, -1, result)
-      );
-      return true;
-    }
+    const direction = SPEED_SHORTCUTS.find(([shortcut]) =>
+      matchesShortcut(helper.config?.shortcuts, shortcut, event, helper.state?.rightShiftPressed)
+    )?.[1];
+    if (!direction || isTypingInTextControl(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void helper.adjustPlaybackSpeed(direction).then((result) =>
+      helper.analytics?.record('hotkey:playback-speed', {
+        key: event.key,
+        code: event.code,
+        direction,
+        ...(result && typeof result === 'object' ? result : {})
+      })
+    );
+    return true;
   }, 30);
 }
 
 export function installNativeSpeedFix() {
   const speedPatches = new Map();
+  function restore(wave, patch) {
+    if (wave.setPlaybackRate === patch.wrapped) wave.setPlaybackRate = patch.original;
+    speedPatches.delete(wave);
+  }
   function patchNativeSpeed() {
     const waves = readBabelPlaybackBindings()?.waves || [];
     for (const [wave, patch] of speedPatches) {
-      if (waves.includes(wave)) continue;
-      if (wave.setPlaybackRate === patch.wrapped) wave.setPlaybackRate = patch.original;
-      speedPatches.delete(wave);
+      if (!waves.includes(wave)) restore(wave, patch);
     }
     for (const wave of waves) {
       if (speedPatches.has(wave)) continue;
@@ -77,10 +63,7 @@ export function installNativeSpeedFix() {
 
   return {
     patchNativeSpeed, dispose() {
-      for (const [wave, patch] of speedPatches) {
-        if (wave.setPlaybackRate === patch.wrapped) wave.setPlaybackRate = patch.original;
-      }
-      speedPatches.clear();
+      for (const [wave, patch] of speedPatches) restore(wave, patch);
     }
   };
 }
