@@ -15,7 +15,7 @@ import type { RowModules } from '../services/row-service';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
 
-export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 'speaker' | 'playback'>) {
+export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 'speaker'>) {
 
   const PROPORTIONAL_MIN_DELTA_SECONDS = 0.3;
 
@@ -63,7 +63,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     timingRowEntries = null;
     helper.state.ghostCursorPlaybackTime = null;
     for (const projection of Object.values(getGhostCursorLaneProjections())) projection.timingValid = false;
-    if (helper.state.ghostCursorElement) helper.state.ghostCursorElement.style.display = 'none';
+    hideGhostCursorElement();
   }
 
   function refreshPlaybackContext() {
@@ -124,10 +124,29 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     refreshPlaybackContext();
     if (document.hidden || isSourceSwitching()) {
       cursorGeneration += 1;
-      if (helper.state.ghostCursorElement) helper.state.ghostCursorElement.style.display = 'none';
+      hideGhostCursorElement();
     }
   }
 
+  function hideGhostCursorElement() {
+    if (helper.state.ghostCursorElement) helper.state.ghostCursorElement.style.display = 'none';
+  }
+
+  // Clamp a playback-derived offset to the forward-only baseline floor.
+  function applyBaselineFloor(text, offset, baseline) {
+    const floor = typeof baseline === 'number' && baseline >= 0 ? Math.min(text.length, baseline) : 0;
+    const final = Math.max(floor, offset);
+    return { offset: final, clamped: final !== offset };
+  }
+
+  function clampProjectionOffset(projection, textLength) {
+    return Math.max(0, Math.min(textLength, Math.round(Number(projection.offset) || 0)));
+  }
+
+  function findLaneEntryByPlaybackTime(playbackTime, speakerKey, entries) {
+    return api.time.findRowEntryByPlaybackTime(playbackTime, { speakerKey }, entries) ||
+      api.time.findLatestRowEntryBeforePlaybackTime(playbackTime, { speakerKey }, entries);
+  }
 
   // Reaction-time compensation: subtract this from restorePlaybackTime before
   // computing the proportional cursor offset. Accounts for the delay between
@@ -165,8 +184,6 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
   const GHOST_CURSOR_TRANSITION_MS = 66;
   const GHOST_CURSOR_ATTR = 'data-babel-helper-ghost-cursor';
-
-
 
 
   function scrollToCaret(row, offset) {
@@ -212,11 +229,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       (adjustedTime - timeRange.startSeconds) / duration
     ));
     const rawOffset = Math.round(ratio * text.length);
-    const snapped = snapToWordBoundary(text, rawOffset);
-
-    const floor = typeof baseline === 'number' && baseline >= 0 ? Math.min(text.length, baseline) : 0;
-    const final = Math.max(floor, snapped);
-    return { offset: final, clamped: final !== snapped };
+    return applyBaselineFloor(text, snapToWordBoundary(text, rawOffset), baseline);
   }
 
 
@@ -255,11 +268,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     const alignment = getL0AlignmentForRow(text, row, timeRange, timingIndex);
     if (alignment) {
       const timedOffset = computePreparedL0TimedCharacterOffset(alignment, currentTime);
-      if (timedOffset !== null) {
-        const floor = typeof baseline === 'number' && baseline >= 0 ? Math.min(text.length, baseline) : 0;
-        const final = Math.max(floor, timedOffset);
-        return { offset: final, clamped: final !== timedOffset };
-      }
+      if (timedOffset !== null) return applyBaselineFloor(text, timedOffset, baseline);
     }
     return computeRestoreOffset(text, timeRange, currentTime, blurTime, baseline);
   }
@@ -357,7 +366,6 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     el.setAttribute(GHOST_CURSOR_ATTR, '');
     el.style.position = 'fixed';
     el.style.background = '#f59e0b';
-    el.style.borderRadius = '1px';
     el.style.pointerEvents = 'none';
     el.style.zIndex = '20';
     applyGhostCursorAppearance(el, false);
@@ -384,13 +392,12 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       recordingTracks = [];
       recordingIds.clear();
     }
-    const wasActive = Boolean(helper.state.ghostCursorElement);
-    if (helper.state.ghostCursorElement) {
+    const el = helper.state.ghostCursorElement;
+    const wasActive = Boolean(el);
+    if (el) {
       try {
-        if (helper.state.ghostCursorElement.parentNode) {
-          helper.state.ghostCursorElement.parentNode.removeChild(helper.state.ghostCursorElement);
-        }
-      } catch (_e) { /* ignore */ }
+        el.parentNode?.removeChild(el);
+      } catch { /* ignore */ }
       helper.state.ghostCursorElement = null;
     }
     const stoppedRowId = helper.state.ghostCursorRow
@@ -477,7 +484,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     // Filtering changes the presented lane, not the native playback source.
     // Retire cursor actions without discarding the same-source clock/baselines.
     cursorGeneration += 1;
-    if (helper.state.ghostCursorElement) helper.state.ghostCursorElement.style.display = 'none';
+    hideGhostCursorElement();
   }
 
 
@@ -665,8 +672,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
   function findGhostCursorProjectionEntryByPlaybackTime(currentTime, speakerKey) {
     const entries = api.time.getRowTimeEntries();
-    return api.time.findRowEntryByPlaybackTime(currentTime, { speakerKey }, entries) ||
-      api.time.findLatestRowEntryBeforePlaybackTime(currentTime, { speakerKey }, entries) ||
+    return findLaneEntryByPlaybackTime(currentTime, speakerKey, entries) ||
       entries.find(entry => entry.row.closest('[data-babel-split-pane]') &&
         api.time.getRowSpeakerKeySafe(entry.row) === speakerKey);
   }
@@ -711,8 +717,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
   function updateGhostCursorLaneProjectionsForPlayback(currentTime, blurTime, activeSpeakerKey, entries, timingIndex) {
     for (const speakerKey of recordingIds) {
       if (speakerKey === activeSpeakerKey) continue;
-      const entry = api.time.findRowEntryByPlaybackTime(currentTime, { speakerKey }, entries) ||
-        api.time.findLatestRowEntryBeforePlaybackTime(currentTime, { speakerKey }, entries);
+      const entry = findLaneEntryByPlaybackTime(currentTime, speakerKey, entries);
       if (entry) computeGhostCursorProjectionForEntry(entry, currentTime, blurTime, timingIndex);
     }
   }
@@ -752,12 +757,12 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
     const textLength = textarea === sampledEditor && sampledTextLength != null
       ? sampledTextLength : (textarea.value || '').length;
-    const offset = Math.max(0, Math.min(textLength, Math.round(Number(projection.offset) || 0)));
+    const offset = clampProjectionOffset(projection, textLength);
     // Read transcript geometry before touching the overlay's styles. Style
     // invalidation here otherwise forces a synchronous layout in getCaretRect.
     const pos = textarea.getCaretRect(offset);
     if (!pos) {
-      if (helper.state.ghostCursorElement) helper.state.ghostCursorElement.style.display = 'none';
+      hideGhostCursorElement();
       return false;
     }
     const scrollParent = textarea.element?.closest('[data-transcript-scroll]');
@@ -804,8 +809,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       return false;
     }
 
-    const textLength = (textarea.value || '').length;
-    const offset = Math.max(0, Math.min(textLength, Math.round(Number(projection.offset) || 0)));
+    const offset = clampProjectionOffset(projection, (textarea.value || '').length);
     helper.state.cursorBaseline = offset;
     helper.state.blurRestorePending = false;
     helper.state.ghostCursorRow = projection.row;
@@ -827,8 +831,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     if (lock?.source === 'manual') {
       // A committed lane can temporarily have no mounted rows. Keep its lock
       // and wait for its identity, rather than selecting another lane/first row.
-      return api.time.findRowEntryByPlaybackTime(playbackTime, { speakerKey: lock.speakerKey }, entries) ||
-        api.time.findLatestRowEntryBeforePlaybackTime(playbackTime, { speakerKey: lock.speakerKey }, entries);
+      return findLaneEntryByPlaybackTime(playbackTime, lock.speakerKey, entries);
     }
     if (lock && !api.time.hasRowsForSpeakerKey(lock.speakerKey, entries)) {
       helper.state.ghostCursorLaneLock = null;
@@ -906,11 +909,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
     function tick(playback) {
       if (helper.state.ghostCursorElement !== el) return;
-      if (!helper.config.features.proportionalCursorRestore) {
-        stopGhostCursor(true);
-        return;
-      }
-      if (playback?.fatal) {
+      if (!helper.config.features.proportionalCursorRestore || playback?.fatal) {
         stopGhostCursor(true);
         return;
       }
@@ -922,7 +921,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
       // Bail if state was cleaned up or row disconnected
       try {
-        if (!helper.state.ghostCursorElement || helper.state.ghostCursorElement !== el) { return; }
+        if (helper.state.ghostCursorElement !== el) { return; }
         if (!activeTaskGuard?.()) {
           stopGhostCursor(true);
           return;
@@ -940,7 +939,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
           return;
         }
 
-        if (document.hidden || !isCurrentPlayback() || helper.state.ghostCursorElement !== el) return;
+        if (!isCurrentPlayback() || helper.state.ghostCursorElement !== el) return;
         const previousTime = helper.state.ghostCursorPlaybackTime;
         const rewound = Number.isFinite(previousTime) && Number.isFinite(playback?.currentTime) &&
           playback.currentTime < previousTime;
@@ -1142,8 +1141,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       const selectedKey = helper.state.ghostCursorProjectionSource === 'manual'
         ? helper.state.ghostCursorProjectionSpeakerKey : null;
       const entry = selectedKey
-        ? api.time.findRowEntryByPlaybackTime(playback.currentTime, { speakerKey: selectedKey }, entries) ||
-          api.time.findLatestRowEntryBeforePlaybackTime(playback.currentTime, { speakerKey: selectedKey }, entries)
+        ? findLaneEntryByPlaybackTime(playback.currentTime, selectedKey, entries)
         : findGhostCursorEntryByPlaybackTime(playback.currentTime, entries);
       const projection = computeGhostCursorProjectionForEntry(
         entry, playback.currentTime, helper.state.blurPlaybackTime,
@@ -1151,10 +1149,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       return projection ? { row: projection.row, offset: projection.offset } : null;
     }
 
-    return {
-      row,
-      offset
-    };
+    return { row, offset };
   }
 
 
@@ -1234,7 +1229,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     return rendered;
   };
 
-  return { setGhostCursorLaneLockForSpeaker, setGhostCursorLaneLockAuto, suspendGhostCursorForSpeakerWorkflow, refreshGhostCursorForSpeakerWorkflow, getGhostCursorTarget, stopGhostCursor, scrollToCaret, PROPORTIONAL_MIN_DELTA_SECONDS, computeRestoreOffset, startGhostCursor, capturePlaybackGuard, isSourceSwitching, invalidatePlaybackContext, timingAlignmentCache };
+  return { setGhostCursorLaneLockForSpeaker, setGhostCursorLaneLockAuto, suspendGhostCursorForSpeakerWorkflow, refreshGhostCursorForSpeakerWorkflow, getGhostCursorTarget, stopGhostCursor, scrollToCaret, PROPORTIONAL_MIN_DELTA_SECONDS, computeRestoreOffset, startGhostCursor, capturePlaybackGuard, isSourceSwitching, timingAlignmentCache };
 }
 
 export function registerGhostCursorInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
