@@ -51,7 +51,7 @@ export function compileReplacementRule(rule: ReplacementRule): RegExp {
   catch (error) { throw new Error(`Invalid expression for “${rule.find}”: ${error instanceof Error ? error.message : String(error)}`); }
 }
 
-export interface CompiledReplacementRule {
+interface CompiledReplacementRule {
   readonly expression: RegExp;
   readonly replace: string;
   readonly regex: boolean;

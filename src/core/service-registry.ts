@@ -4,7 +4,7 @@ import {
 } from '../mod-platform/service-registry';
 import { BUILTIN_SERVICE_KEYS, type BuiltinServiceMap } from './service-contracts';
 
-export type BuiltinServiceHandles = {
+type BuiltinServiceHandles = {
   readonly [K in keyof BuiltinServiceMap]: BuiltinServiceMap[K];
 };
 

@@ -1,5 +1,5 @@
-export type EditorInputPhase = 'capture' | 'keydown' | 'bubble' | 'keyup';
-export type EditorInputHandler = (event: KeyboardEvent) => boolean | void;
+type EditorInputPhase = 'capture' | 'keydown' | 'bubble' | 'keyup';
+type EditorInputHandler = (event: KeyboardEvent) => boolean | void;
 
 export interface EditorHooks {
   on(phase: EditorInputPhase, handler: EditorInputHandler, order?: number): () => void;

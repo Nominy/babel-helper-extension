@@ -10,7 +10,7 @@ export type CompatRoute = 'task' | 'review';
  * When the runner may start a check. `editor`: once Babel's editor shows this task.
  * `audio`: once Babel's players have loaded this task's tracks.
  */
-export type CompatPhase = 'editor' | 'audio';
+type CompatPhase = 'editor' | 'audio';
 
 /**
  * One startup compatibility check. Dependency-free so both worlds can import it.

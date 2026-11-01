@@ -6,7 +6,7 @@ const PAGE_TASK_ID_ATTRIBUTE = 'data-babel-review-action-id';
 
 type TaskLocation = Pick<Location, 'pathname' | 'search'>;
 
-export type L0TimingRowIdentity = {
+type L0TimingRowIdentity = {
   reviewActionId?: unknown;
   processedRecordingId?: unknown;
   speakerKey?: unknown;
@@ -15,7 +15,7 @@ export type L0TimingRowIdentity = {
   lane?: unknown;
 };
 
-export type L0TimingLaneAliases = {
+type L0TimingLaneAliases = {
   stableId: string;
   fallbackAliases: string[];
 };

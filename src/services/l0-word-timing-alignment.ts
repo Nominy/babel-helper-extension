@@ -17,7 +17,7 @@ export type L0TimingIndex = {
   tracks: readonly L0WordTimingTrack[];
 };
 
-export type TimedOffsetRange = {
+type TimedOffsetRange = {
   startSeconds: number;
   endSeconds: number;
 };
@@ -72,7 +72,7 @@ type PreparedLane = {
   maxEnds: number[];
 };
 
-export type PreparedL0TimingAlignment = {
+type PreparedL0TimingAlignment = {
   textLength: number;
   startSeconds: number;
   endSeconds: number;

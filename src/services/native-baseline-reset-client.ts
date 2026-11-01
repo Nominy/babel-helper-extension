@@ -1,5 +1,5 @@
-export type BaselineResetFailure = { ok: false; reason: string; message?: string };
-export type BaselineResetSummary = { ok: true; level: 0 | 1; segmentCount: number; reviewActionId: string; baselineReviewActionId: string };
+type BaselineResetFailure = { ok: false; reason: string; message?: string };
+type BaselineResetSummary = { ok: true; level: 0 | 1; segmentCount: number; reviewActionId: string; baselineReviewActionId: string };
 export type PreparedBaselineReset = BaselineResetSummary & { token: string };
 type Bridge = (operation: string, payload: unknown, timeoutMs?: number) => Promise<unknown>;
 

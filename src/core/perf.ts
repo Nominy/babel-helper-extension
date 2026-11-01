@@ -6,7 +6,7 @@ type PerfEntry = {
   detail?: PerfDetail;
 };
 
-export interface BabelHelperPerf {
+interface BabelHelperPerf {
   phase: string;
   counters: Record<string, number>;
   marks: Record<string, number>;

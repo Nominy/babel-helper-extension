@@ -38,12 +38,12 @@ export interface CompatCheckRequest {
   group: string;
 }
 
-export interface CompatFeature {
+interface CompatFeature {
   setting: { key: string; label: string };
   compat: FeatureCompat;
 }
 
-export interface CompatSelectionContext {
+interface CompatSelectionContext {
   features: Record<string, boolean | undefined>;
   mode: EditorMode;
   route: CompatRoute;
