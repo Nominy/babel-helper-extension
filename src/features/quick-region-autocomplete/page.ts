@@ -669,6 +669,14 @@ const consume = (event: Event) => {
         return;
     }
 
+    // A popup left behind by a caret move or another control no longer owns these keys.
+    const context = contextState.current;
+    if (event.key !== 'Escape' && (!context || !sameControl(context.owner, textarea) ||
+        textarea.selectionStart !== context.cursorPosition || textarea.selectionEnd !== context.cursorPosition)) {
+      dismiss();
+      return;
+    }
+
     consume(event);
     if (event.key === 'Escape') {
       dismiss();

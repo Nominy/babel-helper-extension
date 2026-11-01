@@ -579,7 +579,8 @@ test('quick autocomplete refuses a stale suggestion after text, task, ownership,
   }
 });
 
-test('a cancelled style wrap cannot replace text typed after it when a later "<" reopens style tags', async (t) => {
+/** The quick-region bridge with one style tag, "emphasis", and a laid-out quick textarea. */
+async function createStyleAutocompleteHarness(t) {
   const { window, document } = installPageEnvironment();
   Object.assign(window, { innerHeight: 800, innerWidth: 1200, getComputedStyle: () => ({}) });
   document.createTextNode = text => ({ text });
@@ -598,11 +599,15 @@ test('a cancelled style wrap cannot replace text typed after it when a later "<"
   }, { fresh: true, key: 'quick-region-style-vocabulary' });
   const bridge = window.__babelHelperQuickRegionAutocompleteBridge;
   t.after(() => bridge.dispose());
-  const raw = bridge.implementation;
   const textarea = document.createElement('textarea');
   document.body.appendChild(textarea);
   textarea.isConnected = true;
-  textarea.getBoundingClientRect = () => ({ top: 0, bottom: 10, left: 0 });
+  textarea.matches = () => true;
+  return { raw: bridge.implementation, textarea };
+}
+
+test('a cancelled style wrap cannot replace text typed after it when a later "<" reopens style tags', async (t) => {
+  const { raw, textarea } = await createStyleAutocompleteHarness(t);
   for (const typedAfterCancel of ['', 'X']) {
     // "<" over the selection "word" opened a style wrap; Escape cancelled it.
     textarea.value = 'word tail';
@@ -615,6 +620,23 @@ test('a cancelled style wrap cannot replace text typed after it when a later "<"
     assert.equal(textarea.value, typedAfterCancel
       ? '<emphasis> </emphasis>Xword tail'
       : '<emphasis> word </emphasis> tail', typedAfterCancel || 'unchanged text still wraps');
+  }
+});
+
+test('moving the caret away from an open style suggestion lets Enter and Tab reach the textarea', async (t) => {
+  const { raw, textarea } = await createStyleAutocompleteHarness(t);
+  for (const key of ['Enter', 'Tab']) {
+    textarea.value = 'text <em';
+    textarea.setSelectionRange(8, 8);
+    raw.openForTextarea(textarea);
+    assert.equal(raw.state.isOpen, true);
+    textarea.setSelectionRange(0, 0); // Home
+    const event = { key, target: textarea, defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} };
+    raw.onKeyDown(event);
+    assert.equal(event.defaultPrevented, false, key);
+    assert.equal(textarea.value, 'text <em', key);
+    assert.equal(raw.state.isOpen, false, key);
   }
 });
 
