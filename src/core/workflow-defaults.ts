@@ -1,4 +1,4 @@
-export interface WorkflowDefaults {
+interface WorkflowDefaults {
   lastZoomValue: number | null;
   waveformScales: Record<string, number | null>;
 }
@@ -9,135 +9,90 @@ const MAX_ZOOM_VALUE = 2000;
 const MIN_WAVEFORM_SCALE_VALUE = 0.3;
 const MAX_WAVEFORM_SCALE_VALUE = 1000;
 
-const DEFAULT_WORKFLOW_DEFAULTS: WorkflowDefaults = {
-  lastZoomValue: null,
-  waveformScales: {}
-};
+function emptyWorkflowDefaults(): WorkflowDefaults {
+  return { lastZoomValue: null, waveformScales: {} };
+}
 
-function getExtensionStorage() {
-  const chromeApi = (globalThis as { chrome?: any }).chrome;
-  if (!chromeApi || !chromeApi.storage || !chromeApi.storage.local) {
-    return null;
-  }
+function chromeApi() {
+  return (globalThis as { chrome?: any }).chrome;
+}
 
-  return chromeApi.storage.local;
+function finiteNumber(value: unknown): number | null {
+  if (value == null) return null;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
 }
 
 export function normalizeZoomValue(value: unknown): number | null {
-  if (value == null) {
-    return null;
-  }
-
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) {
-    return null;
-  }
-
-  return Math.min(MAX_ZOOM_VALUE, Math.max(MIN_ZOOM_VALUE, Math.round(numeric)));
+  const numeric = finiteNumber(value);
+  return numeric === null ? null : Math.min(MAX_ZOOM_VALUE, Math.max(MIN_ZOOM_VALUE, Math.round(numeric)));
 }
 
 export function normalizeWaveformScaleValue(value: unknown): number | null {
-  if (value == null) {
-    return null;
-  }
-
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) {
-    return null;
-  }
-
+  const numeric = finiteNumber(value);
+  if (numeric === null) return null;
   const clamped = Math.min(MAX_WAVEFORM_SCALE_VALUE, Math.max(MIN_WAVEFORM_SCALE_VALUE, numeric));
   return Math.round(clamped * 1000) / 1000;
 }
 
-function normalizeWaveformScaleMap(source: unknown): Record<string, number | null> {
-  const incoming =
-    source && typeof source === 'object' && source !== null ? (source as Record<string, unknown>) : {};
-  const normalized: Record<string, number | null> = {};
-
-  for (const [key, value] of Object.entries(incoming)) {
-    const trimmedKey = typeof key === 'string' ? key.trim() : '';
-    if (!trimmedKey) {
-      continue;
-    }
-
-    normalized[trimmedKey] = normalizeWaveformScaleValue(value);
-  }
-
-  return normalized;
+function asRecord(source: unknown): Record<string, unknown> {
+  return source && typeof source === 'object' ? (source as Record<string, unknown>) : {};
 }
 
 export function normalizeWorkflowDefaults(source: unknown): WorkflowDefaults {
-  const incoming =
-    source && typeof source === 'object' && source !== null ? (source as Record<string, unknown>) : {};
-
-  return {
-    lastZoomValue: normalizeZoomValue(incoming.lastZoomValue),
-    waveformScales: normalizeWaveformScaleMap(incoming.waveformScales)
-  };
+  const incoming = asRecord(source);
+  const waveformScales: Record<string, number | null> = {};
+  for (const [key, value] of Object.entries(asRecord(incoming.waveformScales))) {
+    const trimmedKey = key.trim();
+    if (trimmedKey) waveformScales[trimmedKey] = normalizeWaveformScaleValue(value);
+  }
+  return { lastZoomValue: normalizeZoomValue(incoming.lastZoomValue), waveformScales };
 }
 
 export async function loadWorkflowDefaults(): Promise<WorkflowDefaults> {
-  const storage = getExtensionStorage();
-  if (!storage || typeof storage.get !== 'function') {
-    return normalizeWorkflowDefaults(DEFAULT_WORKFLOW_DEFAULTS);
+  const storage = chromeApi()?.storage?.local;
+  if (typeof storage?.get !== 'function') {
+    return emptyWorkflowDefaults();
   }
 
   return new Promise((resolve) => {
     try {
       storage.get(WORKFLOW_DEFAULTS_STORAGE_KEY, (items: Record<string, unknown> | undefined) => {
-        const runtime = (globalThis as { chrome?: any }).chrome;
-        if (runtime?.runtime?.lastError) {
-          resolve(normalizeWorkflowDefaults(DEFAULT_WORKFLOW_DEFAULTS));
-          return;
-        }
-
-        resolve(normalizeWorkflowDefaults(items?.[WORKFLOW_DEFAULTS_STORAGE_KEY]));
+        resolve(chromeApi()?.runtime?.lastError
+          ? emptyWorkflowDefaults()
+          : normalizeWorkflowDefaults(items?.[WORKFLOW_DEFAULTS_STORAGE_KEY]));
       });
-    } catch (_error) {
-      resolve(normalizeWorkflowDefaults(DEFAULT_WORKFLOW_DEFAULTS));
+    } catch {
+      resolve(emptyWorkflowDefaults());
     }
   });
 }
 
+/** Resolves with the normalized defaults whether or not storage accepted them. */
 export async function saveWorkflowDefaults(defaults: WorkflowDefaults): Promise<WorkflowDefaults> {
   const normalized = normalizeWorkflowDefaults(defaults);
-  const storage = getExtensionStorage();
-  if (!storage || typeof storage.set !== 'function') {
+  const storage = chromeApi()?.storage?.local;
+  if (typeof storage?.set !== 'function') {
     return normalized;
   }
 
   return new Promise((resolve) => {
     try {
-      storage.set({ [WORKFLOW_DEFAULTS_STORAGE_KEY]: normalized }, () => {
-        const runtime = (globalThis as { chrome?: any }).chrome;
-        if (runtime?.runtime?.lastError) {
-          resolve(normalized);
-          return;
-        }
-
-        resolve(normalized);
-      });
-    } catch (_error) {
+      storage.set({ [WORKFLOW_DEFAULTS_STORAGE_KEY]: normalized }, () => resolve(normalized));
+    } catch {
       resolve(normalized);
     }
   });
 }
 
-let workflowDefaultsUpdateChain: Promise<WorkflowDefaults> = Promise.resolve(
-  normalizeWorkflowDefaults(DEFAULT_WORKFLOW_DEFAULTS)
-);
+let workflowDefaultsUpdateChain: Promise<WorkflowDefaults> = Promise.resolve(emptyWorkflowDefaults());
 
 export async function updateWorkflowDefaults(
   updater: (defaults: WorkflowDefaults) => WorkflowDefaults | Promise<WorkflowDefaults>
 ): Promise<WorkflowDefaults> {
   workflowDefaultsUpdateChain = workflowDefaultsUpdateChain
-    .catch(() => normalizeWorkflowDefaults(DEFAULT_WORKFLOW_DEFAULTS))
-    .then(async () => {
-      const current = await loadWorkflowDefaults();
-      const next = await updater(current);
-      return saveWorkflowDefaults(next);
-    });
+    .catch(() => emptyWorkflowDefaults())
+    .then(async () => saveWorkflowDefaults(await updater(await loadWorkflowDefaults())));
 
   return workflowDefaultsUpdateChain;
 }

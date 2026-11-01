@@ -70,7 +70,7 @@ export function normalizeShortcutSettings(source: unknown): ShortcutSettings {
           !MODIFIERS.every(modifier => typeof raw[modifier] === 'boolean')) continue;
       const next = binding(raw.code, Object.fromEntries(MODIFIERS.map(modifier => [modifier, raw[modifier]])));
       if (raw.rightShift === true && next.shiftKey) next.rightShift = true;
-      if (typeof raw.key === 'string' && raw.key === raw.code) next.key = raw.key;
+      if (raw.key === raw.code) next.key = raw.key;
       if (Array.isArray(raw.ignoreModifiers)) {
         next.ignoreModifiers = MODIFIERS.filter(modifier => raw.ignoreModifiers.includes(modifier));
       }
@@ -82,8 +82,13 @@ export function normalizeShortcutSettings(source: unknown): ShortcutSettings {
   return result;
 }
 
+/** The user's bindings for an action when it has a record (null = disabled), else its defaults. */
+function resolveBindings(settings: ShortcutSettings | undefined, id: string) {
+  return settings && Object.prototype.hasOwnProperty.call(settings, id) ? settings[id] : ACTIONS[id]?.defaults;
+}
+
 export function matchesShortcut(settings: ShortcutSettings | undefined, id: string, event: KeyboardEvent, rightShiftPressed = false): boolean {
-  const bindings = settings && Object.prototype.hasOwnProperty.call(settings, id) ? settings[id] : ACTIONS[id]?.defaults;
+  const bindings = resolveBindings(settings, id);
   return Boolean(bindings?.some(item =>
     (item.key ? event.key === item.key : event.code === item.code) &&
     (!item.rightShift || rightShiftPressed) &&
@@ -97,7 +102,7 @@ export function shortcutBindingFromEvent(event: KeyboardEvent): ShortcutBinding 
 }
 
 export function formatShortcut(settings: ShortcutSettings | undefined, id: string): string {
-  const bindings = settings && Object.prototype.hasOwnProperty.call(settings, id) ? settings[id] : ACTIONS[id]?.defaults;
+  const bindings = resolveBindings(settings, id);
   if (!bindings?.length) return 'Disabled';
   const names: Record<string, string> = { Backquote: '~', BracketLeft: '[', BracketRight: ']', Space: 'Space', Minus: '-', Equal: '=', Backslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/' };
   return bindings.map(item => [item.ctrlKey && 'Ctrl', item.altKey && 'Alt', item.shiftKey && (item.rightShift ? 'Right Shift' : 'Shift'), item.metaKey && 'Meta', names[item.code] || item.code.replace(/^(Key|Digit)/, '')].filter(Boolean).join(' + ')).join(' / ');
