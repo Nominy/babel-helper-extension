@@ -54,10 +54,7 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
 
       const handleResponse = (event) => {
         const detail = event.detail || {};
-        if (detail.id !== id) {
-          return;
-        }
-        finish(detail.result || null);
+        if (detail.id === id) finish(detail.result);
       };
 
       const timeoutId = window.setTimeout(() => {
@@ -103,7 +100,6 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
       const snapshot = result && result.ok && result.snapshot ? result.snapshot : null;
       if (isCurrentSnapshot(snapshot) && revision === helper.state.sessionLifecycleRevision) {
         helper.state.editorSnapshot = snapshot;
-        helper.state.editorSnapshotCapturedAt = Date.now();
         helper.perf?.count?.('editor-snapshot.refresh', {
           rows: Array.isArray(snapshot.rows) ? snapshot.rows.length : 0,
           reason: reason || 'refresh'

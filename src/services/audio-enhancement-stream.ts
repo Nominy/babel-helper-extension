@@ -18,7 +18,7 @@ export interface EnhancementSourceTrack {
   sampleRate: number;
   frameCount: number;
 }
-export interface EnhancementInstalledTrack extends AudioEnhancementTrackMetadata {
+interface EnhancementInstalledTrack extends AudioEnhancementTrackMetadata {
   bytes: ArrayBuffer;
 }
 
@@ -136,11 +136,10 @@ export class AudioEnhancementStreamAssembler {
     for (const source of this.sources) {
       const metadata = result.tracks.find(track => track.trackId === source.trackId);
       const stream = this.streams.get(source.trackId);
+      // isEnhancementResult already pinned mimeType, wavSha256 and chunkCount to totalBytes.
       if (!metadata || !stream || stream.next !== stream.count || stream.written !== stream.bytes.length ||
-          metadata.chunkCount !== stream.count || metadata.totalBytes !== stream.bytes.length ||
-          metadata.mimeType !== 'audio/wav' || metadata.sourceSha256 !== source.sourceSha256 ||
-          metadata.sampleRate !== source.sampleRate || metadata.frameCount !== source.frameCount ||
-          !SHA256.test(metadata.wavSha256)) {
+          metadata.totalBytes !== stream.bytes.length || metadata.sourceSha256 !== source.sourceSha256 ||
+          metadata.sampleRate !== source.sampleRate || metadata.frameCount !== source.frameCount) {
         throw new Error(`Audio enhancement output is incomplete or does not match source ${source.trackLabel}.`);
       }
       const bytes = stream.bytes.buffer as ArrayBuffer;
