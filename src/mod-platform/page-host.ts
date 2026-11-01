@@ -118,17 +118,17 @@ interface StoredMod {
   readonly sequence: number;
   generation: number;
   status: 'registered' | 'setup' | 'active' | 'failed';
-  generationScope?: Scope;
   generationContext?: ModContext;
-  activationScope?: Scope;
   activationContext?: ModContext;
-  disposed: boolean;
 }
 
-interface ResolvedOrder {
-  readonly order: StoredMod[];
-  readonly unavailable: ReadonlySet<StoredMod>;
-}
+type HookName = 'setup' | 'activate' | 'deactivate' | 'dispose';
+const HOOK_FAILURES: Readonly<Record<HookName, readonly [code: string, message: string]>> = {
+  setup: ['setup-failed', 'Setup failed'],
+  activate: ['activate-failed', 'Activation failed'],
+  deactivate: ['deactivate-failed', 'Deactivation failed'],
+  dispose: ['dispose-hook-failed', 'Dispose hook failed']
+};
 
 export function defineMod<T extends ModDefinition>(definition: T): T & { apiVersion: typeof MOD_API_VERSION } {
   validateDefinition(definition);
@@ -200,55 +200,39 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
     }
   };
 
-  const loggerFor = (modId: string): ModLogger => ({
-    debug(message, ...details) {
-      console.debug(`[BabelMods:${modId}] ${message}`, ...details);
-    },
-    info(message, ...details) {
-      console.info(`[BabelMods:${modId}] ${message}`, ...details);
-    },
-    warn(message, ...details) {
-      report('warning', 'mod-log', message, { modId });
-      console.warn(`[BabelMods:${modId}] ${message}`, ...details);
-    },
-    error(message, ...details) {
-      report('error', 'mod-log', message, { modId, error: details[0] });
-      console.error(`[BabelMods:${modId}] ${message}`, ...details);
-    }
-  });
+  const loggerFor = (modId: string): ModLogger => {
+    const prefix = `[BabelMods:${modId}]`;
+    return {
+      debug(message, ...details) {
+        console.debug(`${prefix} ${message}`, ...details);
+      },
+      info(message, ...details) {
+        console.info(`${prefix} ${message}`, ...details);
+      },
+      warn(message, ...details) {
+        report('warning', 'mod-log', message, { modId });
+        console.warn(`${prefix} ${message}`, ...details);
+      },
+      error(message, ...details) {
+        report('error', 'mod-log', message, { modId, error: details[0] });
+        console.error(`${prefix} ${message}`, ...details);
+      }
+    };
+  };
 
-  const globalServices = {
-    get: serviceRegistry.get.bind(serviceRegistry),
-    optional: serviceRegistry.optional.bind(serviceRegistry),
-    provide: serviceRegistry.provide.bind(serviceRegistry),
-    replace: serviceRegistry.replace.bind(serviceRegistry),
-    decorate: serviceRegistry.decorate.bind(serviceRegistry),
-    intercept: serviceRegistry.intercept.bind(serviceRegistry),
-    invoke: serviceRegistry.invoke.bind(serviceRegistry),
-    removeOwner: serviceRegistry.removeOwner.bind(serviceRegistry)
+  const reportModError = (record: StoredMod, code: string, message: string, error: unknown): void => {
+    report('error', code, `${message} for ${record.metadata.id}.`, { modId: record.metadata.id, error });
   };
-  const globalEvents = {
-    on: eventBus.on.bind(eventBus),
-    once: eventBus.once.bind(eventBus),
-    emit: eventBus.emit.bind(eventBus),
-    emitAsync: eventBus.emitAsync.bind(eventBus),
-    clear: eventBus.clear.bind(eventBus)
-  };
-  const globalRegistries = {
-    add: contributionRegistry.add.bind(contributionRegistry),
-    register: contributionRegistry.register.bind(contributionRegistry),
-    list: contributionRegistry.list.bind(contributionRegistry),
-    snapshot: contributionRegistry.snapshot.bind(contributionRegistry),
-    values: contributionRegistry.values.bind(contributionRegistry),
-    removeOwner: contributionRegistry.removeOwner.bind(contributionRegistry)
-  };
-  const globalPatches = {
-    patch: patchStack.patch.bind(patchStack),
-    patchDescriptor: patchStack.patchDescriptor.bind(patchStack),
-    replace: patchStack.replace.bind(patchStack),
-    decorate: patchStack.decorate.bind(patchStack),
-    removeOwner: patchStack.removeOwner.bind(patchStack)
-  };
+
+  const globalServices = bindMethods(
+    serviceRegistry, 'get', 'optional', 'provide', 'replace', 'decorate', 'intercept', 'invoke', 'removeOwner'
+  );
+  const globalEvents = bindMethods(eventBus, 'on', 'once', 'emit', 'emitAsync', 'clear');
+  const { add, list, snapshot, values, removeOwner } = bindMethods(
+    contributionRegistry, 'add', 'list', 'snapshot', 'values', 'removeOwner'
+  );
+  const globalRegistries = Object.freeze({ add, register: add, list, snapshot, values, removeOwner });
+  const globalPatches = bindMethods(patchStack, 'patch', 'patchDescriptor', 'replace', 'decorate', 'removeOwner');
 
   const createContext = (record: StoredMod, scope: Scope): ModContext => {
     const owner = record.owner;
@@ -291,9 +275,9 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
     };
     const ownedOptions = (options: { priority?: number } = {}) => ({ ...options, owner, scope });
     const scopedServices = {
-      get: serviceRegistry.get.bind(serviceRegistry),
-      optional: serviceRegistry.optional.bind(serviceRegistry),
-      invoke: serviceRegistry.invoke.bind(serviceRegistry),
+      get: globalServices.get,
+      optional: globalServices.optional,
+      invoke: globalServices.invoke,
       provide(id: string, service: object | (() => object), options?: { priority?: number }) {
         return toHandle(serviceRegistry.provide(id, service, ownedOptions(options)));
       },
@@ -319,16 +303,14 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
         );
       }
     };
+    const patch = (targetObject: object, key: PropertyKey, patcher: (next: unknown) => unknown, options?: { priority?: number }) =>
+      toHandle(patchStack.patch(targetObject, key, patcher, ownedOptions(options)));
     const scopedPatches = {
-      patch(targetObject: object, key: PropertyKey, patcher: (next: unknown) => unknown, options?: { priority?: number }) {
-        return toHandle(patchStack.patch(targetObject, key, patcher, ownedOptions(options)));
-      },
+      patch,
       replace(targetObject: object, key: PropertyKey, value: unknown, options?: { priority?: number }) {
         return toHandle(patchStack.replace(targetObject, key, value, ownedOptions(options)));
       },
-      decorate(targetObject: object, key: PropertyKey, patcher: (next: unknown) => unknown, options?: { priority?: number }) {
-        return toHandle(patchStack.patch(targetObject, key, patcher, ownedOptions(options)));
-      },
+      decorate: patch,
       patchDescriptor(
         targetObject: object,
         key: PropertyKey,
@@ -357,122 +339,86 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
     });
   };
 
-  const callSetup = async (record: StoredMod): Promise<void> => {
-    if (record.disposed || record.generation === generation || extensionState === 'stopped') return;
-    const scope = createScope(record.owner);
-    const context = createContext(record, scope);
-    record.generation = generation;
-    record.generationScope = scope;
-    record.generationContext = context;
+  const runHook = async (record: StoredMod, hook: HookName, context: ModContext): Promise<boolean> => {
     try {
-      if (record.definition.setup) {
-        const result = await Reflect.apply(record.definition.setup, record.definition, [context]);
-        if (result) scope.add(result);
+      const run = record.definition[hook];
+      if (run) {
+        const result = await Reflect.apply(run, record.definition, [context]);
+        if (result && (hook === 'setup' || hook === 'activate')) context.scope.add(result);
       }
-      record.status = 'setup';
+      return true;
     } catch (error) {
-      record.status = 'failed';
-      report('error', 'setup-failed', `Setup failed for ${record.metadata.id}.`, {
-        modId: record.metadata.id,
-        error
-      });
-      await disposeScope(record, scope, 'setup rollback');
-      record.generationScope = undefined;
-      record.generationContext = undefined;
+      if (hook === 'setup') record.status = 'failed';
+      const [code, message] = HOOK_FAILURES[hook];
+      reportModError(record, code, message, error);
+      return false;
     }
-  };
-
-  const callActivate = async (record: StoredMod): Promise<void> => {
-    if (record.disposed || record.status !== 'setup' || record.activationScope || !sessionActive) return;
-    const scope = record.generationScope?.child(`${record.metadata.id}:activation`);
-    if (!scope) return;
-    const context = createContext(record, scope);
-    record.activationScope = scope;
-    record.activationContext = context;
-    try {
-      if (record.definition.activate) {
-        const result = await Reflect.apply(record.definition.activate, record.definition, [context]);
-        if (result) scope.add(result);
-      }
-      record.status = 'active';
-    } catch (error) {
-      report('error', 'activate-failed', `Activation failed for ${record.metadata.id}.`, {
-        modId: record.metadata.id,
-        error
-      });
-      await disposeScope(record, scope, 'activation rollback');
-      record.activationScope = undefined;
-      record.activationContext = undefined;
-      record.status = 'setup';
-    }
-  };
-
-  const callDeactivate = async (record: StoredMod, reason: string): Promise<void> => {
-    const scope = record.activationScope;
-    const context = record.activationContext;
-    if (!scope || !context) return;
-    try {
-      if (record.definition.deactivate) {
-        await Reflect.apply(record.definition.deactivate, record.definition, [context]);
-      }
-    } catch (error) {
-      report('error', 'deactivate-failed', `Deactivation failed for ${record.metadata.id}.`, {
-        modId: record.metadata.id,
-        error
-      });
-    }
-    await disposeScope(record, scope, reason);
-    record.activationScope = undefined;
-    record.activationContext = undefined;
-    if (record.status === 'active') record.status = 'setup';
-  };
-
-  const disposeGeneration = async (record: StoredMod, reason: string): Promise<void> => {
-    await callDeactivate(record, reason);
-    const scope = record.generationScope;
-    const context = record.generationContext;
-    if (scope && context) {
-      try {
-        if (record.definition.dispose) {
-          await Reflect.apply(record.definition.dispose, record.definition, [context]);
-        }
-      } catch (error) {
-        report('error', 'dispose-hook-failed', `Dispose hook failed for ${record.metadata.id}.`, {
-          modId: record.metadata.id,
-          error
-        });
-      }
-      await disposeScope(record, scope, reason);
-    }
-    await serviceRegistry.removeOwner(record.owner);
-    contributionRegistry.removeOwner(record.owner);
-    patchStack.removeOwner(record.owner);
-    record.generationScope = undefined;
-    record.generationContext = undefined;
-    record.activationScope = undefined;
-    record.activationContext = undefined;
-    record.generation = -1;
-    if (!record.disposed) record.status = 'registered';
   };
 
   const disposeScope = async (record: StoredMod, scope: Scope, reason: string): Promise<void> => {
     try {
       await scope.dispose(reason);
     } catch (error) {
-      report('error', 'scope-dispose-failed', `Owned cleanup failed for ${record.metadata.id}.`, {
-        modId: record.metadata.id,
-        error
-      });
+      reportModError(record, 'scope-dispose-failed', 'Owned cleanup failed', error);
     }
   };
 
-  const resolveOrder = (): ResolvedOrder => {
-    const candidates = [...records.values()].filter((record) => !record.disposed);
+  const callSetup = async (record: StoredMod): Promise<void> => {
+    if (record.generation === generation || extensionState === 'stopped') return;
+    const context = createContext(record, createScope(record.owner));
+    record.generation = generation;
+    record.generationContext = context;
+    if (await runHook(record, 'setup', context)) {
+      record.status = 'setup';
+      return;
+    }
+    await disposeScope(record, context.scope, 'setup rollback');
+    record.generationContext = undefined;
+  };
+
+  const callActivate = async (record: StoredMod): Promise<void> => {
+    if (record.status !== 'setup' || record.activationContext || !record.generationContext || !sessionActive) return;
+    const context = createContext(record, record.generationContext.scope.child(`${record.metadata.id}:activation`));
+    record.activationContext = context;
+    if (await runHook(record, 'activate', context)) {
+      record.status = 'active';
+      return;
+    }
+    await disposeScope(record, context.scope, 'activation rollback');
+    record.activationContext = undefined;
+  };
+
+  const callDeactivate = async (record: StoredMod, reason: string): Promise<void> => {
+    const context = record.activationContext;
+    if (!context) return;
+    await runHook(record, 'deactivate', context);
+    await disposeScope(record, context.scope, reason);
+    record.activationContext = undefined;
+    if (record.status === 'active') record.status = 'setup';
+  };
+
+  const disposeGeneration = async (record: StoredMod, reason: string): Promise<void> => {
+    await callDeactivate(record, reason);
+    const context = record.generationContext;
+    if (context) {
+      await runHook(record, 'dispose', context);
+      await disposeScope(record, context.scope, reason);
+    }
+    await serviceRegistry.removeOwner(record.owner);
+    contributionRegistry.removeOwner(record.owner);
+    patchStack.removeOwner(record.owner);
+    record.generationContext = undefined;
+    record.generation = -1;
+    record.status = 'registered';
+  };
+
+  const resolveOrder = (): StoredMod[] => {
+    const candidates = [...records.values()];
     const unavailable = new Set<StoredMod>();
     for (const record of candidates) {
       for (const dependency of record.metadata.requires) {
         const provider = records.get(dependency.id);
-        if (!provider || provider.disposed || !satisfiesVersion(provider.metadata.version, dependency.version)) {
+        if (!provider || !satisfiesVersion(provider.metadata.version, dependency.version)) {
           unavailable.add(record);
           report('warning', 'required-dependency-unavailable',
             `Mod ${record.metadata.id} requires ${formatDependency(dependency)}.`, {
@@ -487,10 +433,7 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
       changed = false;
       for (const record of candidates) {
         if (unavailable.has(record)) continue;
-        if (record.metadata.requires.some((dependency) => {
-          const provider = records.get(dependency.id);
-          return provider ? unavailable.has(provider) : false;
-        })) {
+        if (record.metadata.requires.some((dependency) => unavailable.has(records.get(dependency.id)!))) {
           unavailable.add(record);
           changed = true;
         }
@@ -502,9 +445,9 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
     const edges = new Map(available.map((record) => [record, new Set<StoredMod>()]));
     const indegree = new Map(available.map((record) => [record, 0]));
     const addEdge = (from: StoredMod | undefined, to: StoredMod | undefined): void => {
-      if (!from || !to || edges.get(from)?.has(to)) return;
-      edges.get(from)?.add(to);
-      indegree.set(to, (indegree.get(to) ?? 0) + 1);
+      if (!from || !to || edges.get(from)!.has(to)) return;
+      edges.get(from)!.add(to);
+      indegree.set(to, indegree.get(to)! + 1);
     };
     for (const record of available) {
       for (const dependency of [...record.metadata.requires, ...record.metadata.optional]) {
@@ -515,13 +458,13 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
       for (const id of record.metadata.before) addEdge(record, byId.get(id));
     }
 
-    const ready = available.filter((record) => indegree.get(record) === 0).sort(compareRecords);
+    const ready = available.filter((record) => indegree.get(record) === 0);
     const order: StoredMod[] = [];
     while (ready.length) {
       const record = ready.shift()!;
       order.push(record);
-      for (const dependent of edges.get(record) ?? []) {
-        const next = (indegree.get(dependent) ?? 1) - 1;
+      for (const dependent of edges.get(record)!) {
+        const next = indegree.get(dependent)! - 1;
         indegree.set(dependent, next);
         if (next === 0) {
           ready.push(dependent);
@@ -530,49 +473,49 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
       }
     }
     if (order.length !== available.length) {
-      const blocked = available.filter((record) => !order.includes(record));
-      for (const record of blocked) unavailable.add(record);
-      const ids = blocked.map((record) => record.metadata.id).sort();
+      const ids = available.filter((record) => !order.includes(record)).map((record) => record.metadata.id).sort();
       report('error', 'dependency-cycle', `Mod dependency cycle: ${ids.join(' -> ')}.`, {
         once: `cycle:${ids.join(',')}`
       });
     }
-    return { order, unavailable };
+    return order;
+  };
+
+  /** Reverse dependency order, preceded by mods outside it (unavailable or cycled) that may still hold state. */
+  const teardownOrder = (): StoredMod[] => {
+    const order = resolveOrder();
+    return [...order, ...[...records.values()].filter((record) => !order.includes(record))].reverse();
   };
 
   const reconcile = async (): Promise<void> => {
     if (extensionState === 'stopped') return;
-    const resolved = resolveOrder();
-    for (const record of resolved.order) {
-      const requiredFailed = record.metadata.requires.some((dependency) => {
-        const provider = records.get(dependency.id);
-        return provider?.generation === generation && provider.status === 'failed';
-      });
-      if (requiredFailed) {
+    const order = resolveOrder();
+    const requiredFailed = (record: StoredMod): boolean => record.metadata.requires.some((dependency) => {
+      const provider = records.get(dependency.id);
+      return provider?.generation === generation && provider.status === 'failed';
+    });
+    for (const record of order) {
+      if (!requiredFailed(record)) {
+        await callSetup(record);
+      } else {
         report('warning', 'required-dependency-failed', `A required dependency failed for ${record.metadata.id}.`, {
           modId: record.metadata.id,
           once: `failed-dependency:${record.metadata.id}`
         });
-      } else if (record.generation !== generation) {
-        await callSetup(record);
       }
     }
     if (!sessionActive) return;
-    for (const record of resolved.order) {
-      const requiredFailed = record.metadata.requires.some((dependency) => records.get(dependency.id)?.status === 'failed');
-      if (!requiredFailed) await callActivate(record);
+    for (const record of order) {
+      if (!requiredFailed(record)) await callActivate(record);
     }
   };
 
   const deactivateAll = async (reason: string): Promise<void> => {
-    const order = resolveOrder().order;
-    for (const record of [...order].reverse()) await callDeactivate(record, reason);
+    for (const record of teardownOrder()) await callDeactivate(record, reason);
   };
 
   const disposeAll = async (reason: string): Promise<void> => {
-    const resolved = resolveOrder().order;
-    const remaining = [...records.values()].filter((record) => !resolved.includes(record)).sort(compareRecords);
-    for (const record of [...resolved, ...remaining].reverse()) await disposeGeneration(record, reason);
+    for (const record of teardownOrder()) await disposeGeneration(record, reason);
   };
 
   const applyTransition = async (transition: ControllerTransition): Promise<void> => {
@@ -596,15 +539,12 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
       return;
     }
     if (transition.generation > generation) {
-      if (generation >= 0) {
-        sessionActive = false;
-        await disposeAll('kernel generation replaced');
-      }
+      sessionActive = false;
+      if (generation >= 0) await disposeAll('kernel generation replaced');
       generation = transition.generation;
       revision = -1;
       settingsRevision = -1;
       extensionState = 'stopped';
-      sessionActive = false;
       reportedIssues.clear();
     }
     revision = Math.max(revision, transition.revision);
@@ -663,22 +603,20 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
       owner: Symbol(`mod:${metadata.id}`),
       sequence: ++registrationSequence,
       generation: -1,
-      status: 'registered',
-      disposed: false
+      status: 'registered'
     };
     records.set(metadata.id, record);
     if (extensionState !== 'stopped') void enqueue(reconcile);
     let disposePromise: Promise<void> | undefined;
     return {
       dispose() {
-        if (disposePromise) return disposePromise;
-        disposePromise = enqueue(async () => {
-          if (record.disposed) return;
+        disposePromise ??= enqueue(async () => {
           const dependents = requiredDependentClosure(record, records);
-          const resolved = resolveOrder().order;
-          const affected = resolved.filter((candidate) => candidate === record || dependents.has(candidate));
-          for (const candidate of [...affected].reverse()) await disposeGeneration(candidate, 'registration disposed');
-          record.disposed = true;
+          for (const candidate of teardownOrder()) {
+            if (candidate === record || dependents.has(candidate)) {
+              await disposeGeneration(candidate, 'registration disposed');
+            }
+          }
           records.delete(record.metadata.id);
           if (extensionState !== 'stopped') await reconcile();
         });
@@ -702,7 +640,7 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
         extensionState,
         sessionActive,
         lastTransition,
-        mods: [...records.values()].sort(compareRecords).map((record) => Object.freeze({
+        mods: [...records.values()].map((record) => Object.freeze({
           id: record.metadata.id,
           status: record.status,
           generation: record.generation
@@ -716,12 +654,11 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
     }
   });
 
-
   const unsafe = Object.freeze({
-    services: Object.freeze(globalServices),
-    patches: Object.freeze(globalPatches),
-    events: Object.freeze(globalEvents),
-    registries: Object.freeze(globalRegistries),
+    services: globalServices,
+    patches: globalPatches,
+    events: globalEvents,
+    registries: globalRegistries,
     lifecycle,
     window: target
   });
@@ -779,7 +716,7 @@ export function installPageHost(target: HostWindow = window): BabelModsHost {
   const readyDetail: HostReadyDetail = Object.freeze({
     protocolVersion: CONTROLLER_PROTOCOL_VERSION,
     apiVersion: MOD_API_VERSION,
-    generation: Math.max(generation, 0),
+    generation: 0,
     internalsVersion
   });
   target.dispatchEvent(new CustomEvent(BABEL_MOD_HOST_READY_EVENT, { detail: readyDetail }));
@@ -823,7 +760,16 @@ function normalizeMetadata(definition: ModDefinition): ModMetadata {
 }
 
 function compareRecords(left: StoredMod, right: StoredMod): number {
-  return left.sequence - right.sequence || left.metadata.id.localeCompare(right.metadata.id);
+  return left.sequence - right.sequence;
+}
+
+function bindMethods<Source extends object, Name extends keyof Source>(
+  source: Source,
+  ...names: Name[]
+): Readonly<Pick<Source, Name>> {
+  return Object.freeze(Object.fromEntries(
+    names.map((name) => [name, (source[name] as (...args: unknown[]) => unknown).bind(source)])
+  ) as Pick<Source, Name>);
 }
 
 function requiredDependentClosure(root: StoredMod, records: ReadonlyMap<string, StoredMod>): Set<StoredMod> {

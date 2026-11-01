@@ -1,5 +1,6 @@
 import {
   createDisposableHandle,
+  isPromiseLike,
   type DisposableHandle,
   type DisposableValue,
   type MaybePromise,
@@ -70,7 +71,6 @@ interface LayerBase {
   readonly owner: Owner;
   readonly priority: number;
   readonly order: number;
-  active: boolean;
   handle: DisposableHandle;
 }
 
@@ -108,35 +108,22 @@ interface ServiceState<Services extends object> {
   effectiveRevision: number;
 }
 
-interface HandleState {
-  readonly proxy: object;
-  readonly methods: Map<PropertyKey, (...args: unknown[]) => unknown>;
-}
-
 /**
  * A typed keyed service registry. `get()` returns a stable forwarding proxy:
  * method calls resolve the effective service and interceptor chain at call time.
  */
 export class ServiceRegistry<Services extends object> {
   private readonly states = new Map<keyof Services, ServiceState<Services>>();
-  private readonly handles = new Map<keyof Services, HandleState>();
+  private readonly handles = new Map<keyof Services, object>();
   private nextOrder = 0;
   private currentRevision = 0;
-
-  get revision(): number {
-    return this.currentRevision;
-  }
-
-  has<Key extends keyof Services>(id: Key): boolean {
-    return this.hasProvider(id);
-  }
 
   get<Key extends keyof Services>(id: Key): Services[Key] {
     return this.forwardingHandle(id);
   }
 
   optional<Key extends keyof Services>(id: Key): Services[Key] | undefined {
-    return this.hasProvider(id) ? this.forwardingHandle(id) : undefined;
+    return this.providerLayers(id).length > 0 ? this.forwardingHandle(id) : undefined;
   }
 
   provide<Key extends keyof Services>(
@@ -211,11 +198,11 @@ export class ServiceRegistry<Services extends object> {
     const handles: DisposableHandle[] = [];
     for (const state of this.states.values()) {
       for (const layer of state.layers) {
-        if (layer.active && Object.is(layer.owner, owner)) handles.push(layer.handle);
+        if (Object.is(layer.owner, owner)) handles.push(layer.handle);
       }
     }
 
-    let asynchronous: Promise<void> | undefined;
+    let asynchronous: Promise<unknown> | undefined;
     for (const handle of handles.reverse()) {
       if (asynchronous) {
         asynchronous = asynchronous.then(() => handle.dispose());
@@ -224,26 +211,7 @@ export class ServiceRegistry<Services extends object> {
       const result = handle.dispose();
       if (isPromiseLike(result)) asynchronous = Promise.resolve(result);
     }
-    return asynchronous;
-  }
-
-  clear(): MaybePromise<void> {
-    const handles = Array.from(this.states.values())
-      .flatMap((state) => state.layers)
-      .filter((layer) => layer.active)
-      .sort((left, right) => right.order - left.order)
-      .map((layer) => layer.handle);
-
-    let asynchronous: Promise<void> | undefined;
-    for (const handle of handles) {
-      if (asynchronous) {
-        asynchronous = asynchronous.then(() => handle.dispose());
-        continue;
-      }
-      const result = handle.dispose();
-      if (isPromiseLike(result)) asynchronous = Promise.resolve(result);
-    }
-    return asynchronous;
+    return asynchronous as Promise<void> | undefined;
   }
 
   private addProvider<Key extends keyof Services>(
@@ -258,7 +226,7 @@ export class ServiceRegistry<Services extends object> {
     return this.installLayer(id, layer, options.scope);
   }
 
-  private createLayer(kind: LayerKind, options: ServiceRegistrationOptions): LayerBase {
+  private createLayer(kind: LayerKind, options: ServiceRegistrationOptions): Omit<LayerBase, 'handle'> {
     const priority = options.priority ?? 0;
     if (!Number.isFinite(priority)) throw new TypeError('Service layer priority must be finite');
 
@@ -266,9 +234,7 @@ export class ServiceRegistry<Services extends object> {
       kind,
       owner: options.owner ?? options.scope?.owner ?? Symbol(kind),
       priority,
-      order: this.nextOrder++,
-      active: true,
-      handle: createDisposableHandle(() => undefined)
+      order: this.nextOrder++
     };
   }
 
@@ -283,26 +249,13 @@ export class ServiceRegistry<Services extends object> {
 
     layer.handle = createDisposableHandle(() => {
       const remove = () => {
-        if (!layer.active) return;
-        layer.active = false;
-        const index = state.layers.indexOf(layer);
-        if (index >= 0) state.layers.splice(index, 1);
+        state.layers.splice(state.layers.indexOf(layer), 1);
         this.invalidate(state);
         if (state.layers.length === 0) this.states.delete(id);
       };
 
-      if (layer.kind !== 'provide' && layer.kind !== 'replace') {
-        remove();
-        return;
-      }
-
-      const cleanup = layer.provisionDisposer;
-      if (!cleanup) {
-        remove();
-        return;
-      }
-
-      const result = typeof cleanup === 'function' ? cleanup() : cleanup.dispose();
+      const cleanup = layer.kind === 'provide' || layer.kind === 'replace' ? layer.provisionDisposer : undefined;
+      const result = cleanup && (typeof cleanup === 'function' ? cleanup() : cleanup.dispose());
       if (isPromiseLike(result)) return Promise.resolve(result).then(remove);
       remove();
     });
@@ -326,30 +279,26 @@ export class ServiceRegistry<Services extends object> {
     state.effectiveRevision = -1;
   }
 
-  private hasProvider<Key extends keyof Services>(id: Key): boolean {
-    const layers = this.states.get(id)?.layers ?? [];
-    return layers.some((layer) => layer.active && (layer.kind === 'provide' || layer.kind === 'replace'));
+  private providerLayers<Key extends keyof Services>(id: Key): ProviderLayer<Services>[] {
+    return (this.states.get(id)?.layers ?? []).filter(
+      (layer): layer is ProviderLayer<Services> => layer.kind === 'provide' || layer.kind === 'replace'
+    );
   }
 
   private resolve<Key extends keyof Services>(id: Key): Services[Key] {
-    const state = this.states.get(id);
-    if (!state || !this.hasProvider(id)) throw new Error(`Service ${String(id)} is not available`);
+    const providers = this.providerLayers(id);
+    if (providers.length === 0) throw new Error(`Service ${String(id)} is not available`);
+    const state = this.states.get(id)!;
     if (state.effectiveRevision === this.currentRevision && state.effective !== undefined) {
       return state.effective as Services[Key];
     }
 
-    const replacements = state.layers.filter(
-      (layer): layer is ProviderLayer<Services> => layer.active && layer.kind === 'replace'
-    );
-    const providers = state.layers.filter(
-      (layer): layer is ProviderLayer<Services> => layer.active && layer.kind === 'provide'
-    );
+    const replacements = providers.filter((layer) => layer.kind === 'replace');
     const provider = (replacements.length > 0 ? replacements : providers).sort(compareProviderPrecedence)[0];
-    if (!provider) throw new Error(`Service ${String(id)} is not available`);
 
     let effective: Services[keyof Services] = this.providerValue(id, provider);
     const decorators = state.layers
-      .filter((layer): layer is DecoratorLayer<Services> => layer.active && layer.kind === 'decorate')
+      .filter((layer): layer is DecoratorLayer<Services> => layer.kind === 'decorate')
       .sort(compareDecoratorApplication);
 
     for (const layer of decorators) {
@@ -395,16 +344,16 @@ export class ServiceRegistry<Services extends object> {
     return (this.states.get(id)?.layers ?? [])
       .filter(
         (layer): layer is InterceptorLayer =>
-          layer.active && layer.kind === 'intercept' && layer.method === method
+          layer.kind === 'intercept' && layer.method === method
       )
       .sort(compareInterceptorPrecedence);
   }
 
   private forwardingHandle<Key extends keyof Services>(id: Key): Services[Key] {
-    let handle = this.handles.get(id);
-    if (!handle) {
+    let proxy = this.handles.get(id);
+    if (!proxy) {
       const methods = new Map<PropertyKey, (...args: unknown[]) => unknown>();
-      const proxy = new Proxy(
+      proxy = new Proxy(
         {},
         {
           get: (_target, property) => {
@@ -431,10 +380,9 @@ export class ServiceRegistry<Services extends object> {
           has: (_target, property) => property in (this.resolve(id) as object)
         }
       );
-      handle = { proxy, methods };
-      this.handles.set(id, handle);
+      this.handles.set(id, proxy);
     }
-    return handle.proxy as unknown as Services[Key];
+    return proxy as Services[Key];
   }
 }
 
@@ -468,12 +416,5 @@ function isServiceProvision<Service>(value: unknown): value is ServiceProvision<
     'dispose' in value &&
     (typeof value.dispose === 'function' ||
       (typeof value.dispose === 'object' && value.dispose !== null && 'dispose' in value.dispose))
-  );
-}
-
-function isPromiseLike(value: unknown): value is PromiseLike<void> {
-  return (
-    (typeof value === 'object' && value !== null && 'then' in value) ||
-    (typeof value === 'function' && 'then' in value)
   );
 }

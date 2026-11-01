@@ -40,31 +40,14 @@ export interface HostReadyDetail {
   readonly internalsVersion: string;
 }
 
-const CONTROLLER_TRANSITION_TYPE: Record<ControllerTransitionType, true> = {
-  'extension:start': true,
-  'extension:ready': true,
-  'extension:stop': true,
-  'settings:update': true,
-  'session:activate': true,
-  'session:deactivate': true
-};
-
 export function isControllerTransition(value: unknown): value is ControllerTransition {
-  if (!isRecord(value)) return false;
-
   return (
+    isRecord(value) &&
     value.protocolVersion === CONTROLLER_PROTOCOL_VERSION &&
-    typeof value.generation === 'number' &&
-    Number.isSafeInteger(value.generation) &&
-    value.generation >= 0 &&
-    typeof value.revision === 'number' &&
-    Number.isSafeInteger(value.revision) &&
-    value.revision >= 0 &&
-    typeof value.settingsRevision === 'number' &&
-    Number.isSafeInteger(value.settingsRevision) &&
-    value.settingsRevision >= 0 &&
-    typeof value.type === 'string' &&
-    Object.prototype.hasOwnProperty.call(CONTROLLER_TRANSITION_TYPE, value.type) &&
+    isCount(value.generation) &&
+    isCount(value.revision) &&
+    isCount(value.settingsRevision) &&
+    (CONTROLLER_TRANSITION_TYPES as readonly unknown[]).includes(value.type) &&
     typeof value.reason === 'string' &&
     (value.href === undefined || typeof value.href === 'string') &&
     (value.sessionToken === undefined || typeof value.sessionToken === 'string')
@@ -72,18 +55,19 @@ export function isControllerTransition(value: unknown): value is ControllerTrans
 }
 
 export function isHostReadyDetail(value: unknown): value is HostReadyDetail {
-  if (!isRecord(value)) return false;
-
   return (
+    isRecord(value) &&
     value.protocolVersion === CONTROLLER_PROTOCOL_VERSION &&
     value.apiVersion === MOD_API_VERSION &&
-    typeof value.generation === 'number' &&
-    Number.isSafeInteger(value.generation) &&
-    value.generation >= 0 &&
+    isCount(value.generation) &&
     typeof value.internalsVersion === 'string'
   );
 }
 
 function isRecord(value: unknown): value is Record<PropertyKey, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function isCount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
 }

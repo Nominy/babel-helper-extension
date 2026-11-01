@@ -1,5 +1,6 @@
 import {
   createDisposableHandle,
+  isPromiseLike,
   type DisposableHandle,
   type MaybePromise,
   type Scope
@@ -35,34 +36,30 @@ export class EventBus<Events extends object> {
   ): DisposableHandle {
     if (options.signal?.aborted) return createDisposableHandle(() => undefined);
 
-    const entries = this.listeners.get(type) ?? [];
-    if (!this.listeners.has(type)) this.listeners.set(type, entries);
+    let entries = this.listeners.get(type);
+    if (!entries) this.listeners.set(type, (entries = []));
+    const owned = entries;
 
+    const dispose = createDisposableHandle(() => {
+      entry.active = false;
+      options.signal?.removeEventListener('abort', dispose);
+      owned.splice(owned.indexOf(entry), 1);
+      if (owned.length === 0) this.listeners.delete(type);
+    });
     const entry: ListenerEntry = {
       order: this.nextOrder++,
       priority: options.priority ?? 0,
       once: options.once ?? false,
       listener: listener as EventListener<unknown>,
       active: true,
-      dispose: createDisposableHandle(() => undefined)
+      dispose
     };
 
-    const abort = () => entry.dispose();
-    entry.dispose = createDisposableHandle(() => {
-      if (!entry.active) return;
-      entry.active = false;
-      options.signal?.removeEventListener('abort', abort);
-
-      const index = entries.indexOf(entry);
-      if (index >= 0) entries.splice(index, 1);
-      if (entries.length === 0) this.listeners.delete(type);
-    });
-
-    entries.push(entry);
-    entries.sort(compareListeners);
-    options.signal?.addEventListener('abort', abort, { once: true });
-    options.scope?.add(entry.dispose);
-    return entry.dispose;
+    owned.push(entry);
+    owned.sort(compareListeners);
+    options.signal?.addEventListener('abort', dispose, { once: true });
+    options.scope?.add(dispose);
+    return dispose;
   }
 
   once<Key extends keyof Events>(
@@ -75,10 +72,7 @@ export class EventBus<Events extends object> {
 
   emit<Key extends keyof Events>(type: Key, event: Events[Key]): MaybePromise<void> {
     const entries = this.listeners.get(type);
-    if (!entries || entries.length === 0) return;
-
-    const snapshot = entries.slice();
-    return dispatch(snapshot, event, 0);
+    if (entries) return dispatch(entries.slice(), event, 0);
   }
 
   async emitAsync<Key extends keyof Events>(type: Key, event: Events[Key]): Promise<void> {
@@ -86,18 +80,8 @@ export class EventBus<Events extends object> {
   }
 
   clear<Key extends keyof Events>(type?: Key): void {
-    if (type !== undefined) {
-      const entries = this.listeners.get(type)?.slice() ?? [];
-      for (const entry of entries) entry.dispose();
-      return;
-    }
-
-    const entries = Array.from(this.listeners.values()).flat();
+    const entries = type === undefined ? Array.from(this.listeners.values()).flat() : this.listeners.get(type)?.slice() ?? [];
     for (const entry of entries) entry.dispose();
-  }
-
-  listenerCount<Key extends keyof Events>(type: Key): number {
-    return this.listeners.get(type)?.length ?? 0;
   }
 }
 
@@ -124,11 +108,4 @@ function dispatch<Event>(
 
 function compareListeners(left: ListenerEntry, right: ListenerEntry): number {
   return right.priority - left.priority || left.order - right.order;
-}
-
-function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-  return (
-    (typeof value === 'object' && value !== null && 'then' in value) ||
-    (typeof value === 'function' && 'then' in value)
-  );
 }

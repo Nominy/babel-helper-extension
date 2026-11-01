@@ -18,14 +18,12 @@ interface PatchLayer {
   readonly priority: number;
   readonly order: number;
   readonly transform: DescriptorPatch;
-  active: boolean;
-  handle: DisposableHandle;
+  readonly handle: DisposableHandle;
 }
 
 interface PatchRecord {
   readonly target: object;
   readonly key: PropertyKey;
-  readonly hadOwnDescriptor: boolean;
   readonly originalDescriptor?: PropertyDescriptor;
   readonly baseDescriptor: PropertyDescriptor;
   readonly layers: PatchLayer[];
@@ -47,13 +45,23 @@ export class PatchStack {
     if (!Number.isFinite(priority)) throw new TypeError('Patch priority must be finite');
 
     const record = this.record(target, key);
+    const handle = createDisposableHandle(() => {
+      const index = record.layers.indexOf(layer);
+      record.layers.splice(index, 1);
+      try {
+        this.apply(record);
+      } catch (error) {
+        record.layers.splice(index, 0, layer);
+        throw error;
+      }
+      this.releaseEmptyRecord(record);
+    });
     const layer: PatchLayer = {
       owner: options.owner ?? options.scope?.owner ?? Symbol(String(key)),
       priority,
       order: this.nextOrder++,
       transform,
-      active: true,
-      handle: createDisposableHandle(() => undefined)
+      handle
     };
 
     record.layers.push(layer);
@@ -65,25 +73,8 @@ export class PatchStack {
       throw error;
     }
 
-    layer.handle = createDisposableHandle(() => {
-      if (!layer.active) return;
-      const index = record.layers.indexOf(layer);
-      if (index < 0) return;
-
-      record.layers.splice(index, 1);
-      try {
-        this.apply(record);
-      } catch (error) {
-        record.layers.splice(index, 0, layer);
-        throw error;
-      }
-
-      layer.active = false;
-      this.releaseEmptyRecord(record);
-    });
-
-    options.scope?.add(layer.handle);
-    return layer.handle;
+    options.scope?.add(handle);
+    return handle;
   }
 
   patch<Target extends object, Key extends PropertyKey>(
@@ -149,32 +140,14 @@ export class PatchStack {
   removeOwner(owner: Owner): void {
     const layers = Array.from(this.records)
       .flatMap((record) => record.layers)
-      .filter((layer) => layer.active && Object.is(layer.owner, owner))
+      .filter((layer) => Object.is(layer.owner, owner))
       .sort((left, right) => right.order - left.order);
     for (const layer of layers) layer.handle.dispose();
   }
 
-  clear(): void {
-    const layers = Array.from(this.records)
-      .flatMap((record) => record.layers)
-      .filter((layer) => layer.active)
-      .sort((left, right) => right.order - left.order);
-    for (const layer of layers) layer.handle.dispose();
-  }
-
-  layerCount(target?: object, key?: PropertyKey): number {
-    if (target === undefined) {
-      let count = 0;
-      for (const record of this.records) count += record.layers.length;
-      return count;
-    }
-
-    const records = this.targets.get(target);
-    if (!records) return 0;
-    if (key !== undefined) return records.get(key)?.layers.length ?? 0;
-
+  layerCount(): number {
     let count = 0;
-    for (const record of records.values()) count += record.layers.length;
+    for (const record of this.records) count += record.layers.length;
     return count;
   }
 
@@ -199,7 +172,6 @@ export class PatchStack {
     record = {
       target,
       key,
-      hadOwnDescriptor: originalDescriptor !== undefined,
       originalDescriptor: originalDescriptor && cloneDescriptor(originalDescriptor),
       baseDescriptor,
       layers: []
@@ -211,7 +183,7 @@ export class PatchStack {
 
   private apply(record: PatchRecord): void {
     if (record.layers.length === 0) {
-      if (record.hadOwnDescriptor && record.originalDescriptor) {
+      if (record.originalDescriptor) {
         Object.defineProperty(record.target, record.key, cloneDescriptor(record.originalDescriptor));
       } else if (!Reflect.deleteProperty(record.target, record.key)) {
         throw new TypeError(`Unable to restore absent property ${String(record.key)}`);
@@ -220,9 +192,9 @@ export class PatchStack {
     }
 
     let descriptor = cloneDescriptor(record.baseDescriptor);
-    const layers = record.layers
-      .filter((layer) => layer.active)
-      .sort((left, right) => left.priority - right.priority || left.order - right.order);
+    const layers = [...record.layers].sort(
+      (left, right) => left.priority - right.priority || left.order - right.order
+    );
 
     for (const layer of layers) {
       const transformed = layer.transform(Object.freeze(cloneDescriptor(descriptor)));

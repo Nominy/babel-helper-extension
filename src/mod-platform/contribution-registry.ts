@@ -22,8 +22,7 @@ export interface ContributionEntry<Value> {
 
 interface StoredContribution<Value> extends ContributionEntry<Value> {
   readonly order: number;
-  active: boolean;
-  dispose: DisposableHandle;
+  readonly dispose: DisposableHandle;
 }
 
 /** Owner-aware contribution points ordered by priority then registration order. */
@@ -37,52 +36,34 @@ export class ContributionRegistry<Points extends object> {
   ): DisposableHandle {
     validateRegistration(registration);
 
-    const entries = this.points.get(point) ?? [];
-    if (!this.points.has(point)) this.points.set(point, entries);
-    if (
-      entries.some(
-        (entry) =>
-          entry.active &&
-          entry.id === registration.id &&
-          Object.is(entry.owner, registration.owner)
-      )
-    ) {
+    let entries = this.points.get(point);
+    if (!entries) this.points.set(point, (entries = []));
+    const owned = entries;
+    if (owned.some((entry) => entry.id === registration.id && Object.is(entry.owner, registration.owner))) {
       throw new Error(
         `Contribution ${String(point)}:${registration.id} is already registered by this owner`
       );
     }
 
-    const entry: StoredContribution<Points[Key]> = {
+    const dispose = createDisposableHandle(() => {
+      owned.splice(owned.indexOf(entry), 1);
+      if (owned.length === 0) this.points.delete(point);
+    });
+    const entry: StoredContribution<unknown> = {
       owner: registration.owner,
       id: registration.id,
       value: registration.value,
       priority: registration.priority ?? 0,
       order: this.nextOrder++,
-      active: true,
-      dispose: createDisposableHandle(() => undefined)
+      dispose
     };
 
-    entry.dispose = createDisposableHandle(() => {
-      if (!entry.active) return;
-      entry.active = false;
-
-      const index = entries.indexOf(entry as StoredContribution<unknown>);
-      if (index >= 0) entries.splice(index, 1);
-      if (entries.length === 0) this.points.delete(point);
-    });
-
-    entries.push(entry as StoredContribution<unknown>);
-    entries.sort(compareContributions);
-    registration.scope?.add(entry.dispose);
-    return entry.dispose;
+    owned.push(entry);
+    owned.sort(compareContributions);
+    registration.scope?.add(dispose);
+    return dispose;
   }
 
-  register<Key extends keyof Points>(
-    point: Key,
-    registration: ContributionRegistration<Points[Key]>
-  ): DisposableHandle {
-    return this.add(point, registration);
-  }
   list<Key extends keyof Points>(point: Key): readonly ContributionEntry<Points[Key]>[] {
     const entries = this.points.get(point) ?? [];
     return entries.map(({ owner, id, value, priority }) => ({
@@ -106,15 +87,6 @@ export class ContributionRegistry<Points extends object> {
     for (const entry of entries) {
       if (Object.is(entry.owner, owner)) entry.dispose();
     }
-  }
-
-  clear(): void {
-    const entries = Array.from(this.points.values()).flat();
-    for (const entry of entries) entry.dispose();
-  }
-
-  size<Key extends keyof Points>(point: Key): number {
-    return this.points.get(point)?.length ?? 0;
   }
 }
 

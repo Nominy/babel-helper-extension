@@ -107,6 +107,13 @@ async function disposeAll(owner: Owner, disposers: readonly Disposer[]): Promise
   if (errors.length > 0) throw new ScopeDisposalError(owner, errors);
 }
 
+export function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    (typeof value === 'object' && value !== null && 'then' in value) ||
+    (typeof value === 'function' && 'then' in value)
+  );
+}
+
 function toDisposer(value: DisposableValue): Disposer {
   if (typeof value === 'function') return value;
   if (value && typeof value.dispose === 'function') return () => value.dispose();

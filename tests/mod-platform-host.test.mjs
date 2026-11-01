@@ -334,3 +334,33 @@ test('generation replacement disposes old ownership before setting up the new ge
   await lifecycle(host).apply(transition(2, 1, 'extension:start'));
   assert.deepEqual(calls, ['setup:1', 'dispose', 'cleanup', 'setup:2']);
 });
+
+test('mods stranded by a later dependency cycle still deactivate with the session and dispose with their registration', async () => {
+  const { installPageHost } = await loadHostModule();
+  const host = installPageHost(new TestWindow());
+  const calls = [];
+  const stranded = host.register({
+    id: 'example.stranded',
+    apiVersion: 1,
+    after: ['example.late'],
+    setup({ scope }) {
+      scope.add(() => calls.push('cleanup'));
+    },
+    deactivate() {
+      calls.push('deactivate');
+    },
+    dispose() {
+      calls.push('dispose');
+    }
+  });
+  await lifecycle(host).apply(transition(1, 1, 'extension:start'));
+  await lifecycle(host).apply(transition(1, 2, 'session:activate'));
+  host.register({ id: 'example.late', apiVersion: 1, after: ['example.stranded'] });
+  await lifecycle(host).idle();
+  assert.ok(host.diagnostics.list().some((entry) => entry.code === 'dependency-cycle'));
+
+  await lifecycle(host).apply(transition(1, 3, 'session:deactivate'));
+  assert.deepEqual(calls, ['deactivate']);
+  await stranded.dispose();
+  assert.deepEqual(calls, ['deactivate', 'dispose', 'cleanup']);
+});
