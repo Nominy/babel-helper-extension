@@ -131,13 +131,15 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
     };
   }
 
-  // Returns the merged row for focusing; `results` are already serializable.
-  async function mergeAdjacentRows(row) {
+  // Returns the merged row for focusing; `results` are already serializable, or null once the task changed.
+  async function mergeAdjacentRows(row, isCurrentTask) {
     if (typeof helper.mergeSegmentWithNativeAction !== 'function') {
       return { ok: false, changed: false, reason: 'missing-merge-action', mergeCount: 0 };
     }
 
     const { row: leftRow, ...left } = await mergeAdjacent(row, 'above');
+    // The merged row is looked up in the live transcript, which may already belong to another task.
+    if (!isCurrentTask()) return null;
     const { row: rightRow, ...right } = await mergeAdjacent(leftRow || row, 'below');
     const finalRow = rightRow || leftRow || row;
     return {
@@ -299,7 +301,7 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
           : null;
         if (!isCurrentTask()) return stale();
         const trimmed = Boolean(trimResult?.ok);
-        const mergeResult = trimmed ? await mergeAdjacentRows(trimTarget.row) : null;
+        const mergeResult = trimmed ? await mergeAdjacentRows(trimTarget.row, isCurrentTask) : null;
         if (!isCurrentTask()) return stale();
         if (trimmed) trimCount += 1;
         if (mergeResult?.ok) mergeCount += mergeResult.mergeCount;

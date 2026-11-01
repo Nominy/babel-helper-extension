@@ -91,7 +91,7 @@ function fixture(t, options = {}) {
     } }
   };
   registerAutoInsertSegment(helper, api);
-  return { run: () => helper.autoInsertSegmentAtCaret(), focusCalls, coveredRow,
+  return { run: () => helper.autoInsertSegmentAtCaret(), focusCalls, coveredRow, helper, api,
     get row() { return row; }, get createCount() { return createCount; }, get labelLookups() { return labelLookups; } };
 }
 
@@ -177,6 +177,28 @@ test('Alt+C does not apply its deferred focus after task replacement', async t =
   const f = fixture(t, { staleAfterLane: true });
   const result = await f.run();
   assert.equal(result.reason, 'stale-task');
+  assert.equal(f.focusCalls.length, 0);
+});
+
+test('Alt+C never merges rows of the task that replaced it between its adjacent merges', async t => {
+  const f = fixture(t, { staleAfterLane: true });
+  const Row = globalThis.HTMLElement;
+  const above = new Row(), nextRow = new Row(), nextNeighbor = new Row();
+  const spans = new Map([[above, [1, 1.9]], [nextRow, [2, 3]], [nextNeighbor, [3.2, 4]]]);
+  let switched = false;
+  const merges = [];
+  const sleep = f.helper.sleep;
+  f.helper.sleep = async ms => { switched = true; await sleep(ms); };
+  f.helper.getTranscriptRows = () => switched ? [nextRow, nextNeighbor] : [above, f.row];
+  f.helper.mergeSegmentWithNativeAction = async request => { merges.push(request.direction); return { ok: true }; };
+  f.api.segmentation.getAutoSegmentRowActionSnapshot = row => {
+    const [startSeconds, endSeconds] = spans.get(row) || [2, 3];
+    return { row, speakerKey: 'speaker', startSeconds, endSeconds, annotationId: 'id', startText: '', endText: '' };
+  };
+  f.api.site.findRowByTimeRange = () => nextRow;
+  const result = await f.run();
+  assert.equal(result.reason, 'stale-task');
+  assert.deepEqual(merges, ['above'], 'the replacing task’s rows are never merged');
   assert.equal(f.focusCalls.length, 0);
 });
 
