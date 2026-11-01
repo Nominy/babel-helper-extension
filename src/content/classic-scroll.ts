@@ -42,6 +42,8 @@ export function createClassicScrollPolicy({ independent = false } = {}): Classic
     setContainer: attach,
     restore(top) {
       if (!container) return;
+      // An explicit position retires any in-flight follow; its frames would overwrite it.
+      cancelTranscriptScroll(container);
       expectedTop = Math.max(0, Math.min(container.scrollHeight - container.clientHeight, top));
       container.scrollTop = expectedTop;
     },

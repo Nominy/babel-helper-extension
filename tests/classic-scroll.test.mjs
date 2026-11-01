@@ -105,6 +105,40 @@ test('Split suppresses only its own editing/manual pane and never follows hidden
   left.policy.release(); right.policy.release();
 });
 
+test('restoring a pane retires an in-flight follow animation instead of letting it overwrite the restored position', () => {
+  const frames = new Map(), listeners = new Map();
+  let nextFrame = 0, now = 0, scrollTop = 0, rect = { top: 250, bottom: 280, height: 30 };
+  const view = { matchMedia: () => ({ matches: false }), CSS: { escape: value => value },
+    getComputedStyle: () => ({ overflowY: 'auto' }), performance: { now: () => now },
+    requestAnimationFrame: callback => { frames.set(++nextFrame, callback); return nextFrame; },
+    cancelAnimationFrame: id => frames.delete(id) };
+  const container = { ownerDocument: { activeElement: null, defaultView: view }, isConnected: true,
+    get scrollTop() { return scrollTop; }, set scrollTop(value) { scrollTop = value; },
+    scrollHeight: 1000, clientHeight: 200, clientTop: 0, contains: () => false,
+    getBoundingClientRect: () => ({ top: 0, bottom: 200 }),
+    querySelector: selector => surface.querySelector(selector),
+    addEventListener(type, listener) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(listener); },
+    removeEventListener(type, listener) { listeners.get(type)?.delete(listener); },
+    dispatchEvent(event) { for (const listener of [...listeners.get(event.type) ?? []]) listener(event); return true; } };
+  const row = { getBoundingClientRect: () => rect };
+  const surface = { isConnected: true, parentElement: container,
+    querySelector: selector => selector === 'thead' ? { getBoundingClientRect: () => ({ height: 20 }) } : row };
+  const runFrames = () => { now += 200; for (const [id, callback] of [...frames]) { frames.delete(id); callback(now); } };
+  const policy = createClassicScrollPolicy({ independent: true });
+  policy.setSurface(surface); policy.setContainer(container); policy.setPlaying(true);
+  policy.follow('row');
+  assert.equal(frames.size, 1, 'follow animates toward the active row');
+  policy.restore(300);
+  runFrames();
+  assert.equal(container.scrollTop, 300, 'a stale follow frame must not overwrite the restored pane position');
+  container.dispatchEvent({ type: 'scroll' });
+  rect = { top: 450, bottom: 480, height: 30 };
+  policy.follow('row');
+  runFrames();
+  assert.equal(container.scrollTop, 655, 'restoring a pane must not suspend follow as a manual scroll');
+  policy.release();
+});
+
 test('only the native panel follow dependency and callback contract is replaced', () => {
   function nativeFollow() { container.querySelector('[data-annotation-id="row"]');
     if (document.activeElement.isContentEditable) return;
