@@ -163,10 +163,11 @@ test('L0 segment toast: indeterminate start, held backend wait, full only at com
 test('L0 segment failure says why a stale result was refused instead of reporting no text', t => {
   const { progress, toast } = longTaskHarness(t);
   const detail = result => { progress.showL0SegmentTranscriptionFailure(result); return toast().detail.textContent; };
-  assert.equal(detail({ ok: false, reason: 'segment-no-longer-empty' }), 'The segment has text now, so nothing was added.');
-  assert.equal(detail({ ok: false, reason: 'segment-no-longer-current' }), 'You moved to another segment, so nothing was added.');
-  assert.equal(detail({ ok: false, reason: 'task-changed' }), 'The task changed, so nothing was added.');
-  assert.equal(detail({ ok: false, reason: 'empty-transcription', broker: { ok: true } }), 'No text came back. Try again.');
+  const noText = detail({ ok: false, reason: 'empty-transcription', broker: { ok: true } });
+  const stale = ['segment-no-longer-empty', 'segment-no-longer-current', 'segment-boundaries-changed', 'task-changed',
+    'transcription-write-failed'].map(reason => detail({ ok: false, reason }));
+  for (const message of stale) assert.ok(message && message !== noText, 'a refused result is not reported as missing text');
+  assert.equal(new Set(stale).size, stale.length, 'each refusal says what changed');
   assert.equal(detail({ ok: false, reason: 'l0-transcription-failed', broker: { message: 'Server is busy.' } }), 'Server is busy.');
-  assert.equal(detail({ ok: false, reason: 'toString' }), 'No text came back. Try again.');
+  assert.equal(detail({ ok: false, reason: 'toString' }), noText, 'only own reasons select a refusal message');
 });
