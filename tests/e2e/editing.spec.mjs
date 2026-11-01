@@ -306,7 +306,7 @@ test.describe('Helper native editing', () => {
     // Both lanes start muted and collapsed: callbacks must work without first
     // mounting the hidden mute buttons or temporarily expanding the other lane.
     for (const number of [1, 2]) {
-      await lane(page, number).getByRole('button', { name: 'Solo track', exact: true }).click();
+      await lane(page, number).getByRole('button', { name: 'Mute', exact: true }).click();
       await lane(page, number).getByRole('button', { name: 'Hide track', exact: true }).click();
     }
     for (const number of [1, 1, 2, 2]) {
@@ -314,7 +314,7 @@ test.describe('Helper native editing', () => {
       await page.keyboard.press(`Alt+Digit${number}`);
       await expect(lane(page, number).getByRole('button', { name: 'Hide track', exact: true })).toBeVisible();
       await expect(lane(page, 3 - number).getByRole('button', { name: 'Show track', exact: true })).toBeVisible();
-      await expect(lane(page, number).getByRole('button', { name: 'Solo track', exact: true })).toBeVisible();
+      await expect(lane(page, number).getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
       await expect(page.locator('button[role="combobox"]').filter({ hasText: `Speaker ${number}` })).toBeVisible();
       // Native controls update before the asynchronous workflow releases its
       // busy guard; order independent commands on actual workflow completion.
@@ -329,7 +329,7 @@ test.describe('Helper native editing', () => {
     await page.keyboard.press('Alt+Backquote');
     for (const number of [1, 2]) {
       await expect(lane(page, number).getByRole('button', { name: 'Hide track', exact: true })).toBeVisible();
-      await expect(lane(page, number).getByRole('button', { name: 'Solo track', exact: true })).toBeVisible();
+      await expect(lane(page, number).getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
     }
     await expect(page.locator('button[role="combobox"]').filter({ hasText: 'All Tracks' })).toBeVisible();
     await expect(editors(page)).toHaveCount(4);
