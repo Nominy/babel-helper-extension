@@ -4,13 +4,42 @@ import {
   shouldHandleAngleTagPartBackspaceEvent
 } from '../../content/tag-part-backspace';
 import { type EditorControl, isEditorControl, getEditorControlFromTarget } from '../../site/editor-control';
-import { QUICK_REGION_TEXTAREA_SELECTOR, readQuickRegionVocabulary, type QuickRegionVocabulary } from './vocabulary';
+import {
+  QUICK_REGION_TEXTAREA_SELECTOR,
+  STYLE_TAG_CONTEXT,
+  readQuickRegionVocabulary,
+  type QuickRegionTagContext,
+  type QuickRegionVocabulary
+} from './vocabulary';
 
 type TextControl = HTMLTextAreaElement | EditorControl;
+type Suggestion = { label: string; insertText: string; type: string };
+type WrapSelection = {
+  textarea: TextControl;
+  fullText: string;
+  selectionStart: number;
+  selectionEnd: number;
+  selectedText: string;
+};
+type SuggestionContext = {
+  owner: TextControl;
+  route: string;
+  context: QuickRegionTagContext;
+  partial: string;
+  triggerIndex: number;
+  cursorPosition: number;
+  fullText: string;
+  wrapSelection: WrapSelection | null;
+};
+
 const controlElement = (control: TextControl): HTMLElement =>
   control instanceof HTMLTextAreaElement ? control : control.element || control.row;
 const sameControl = (left: TextControl, right: TextControl): boolean =>
   left === right || (isEditorControl(left) && isEditorControl(right) && left.row === right.row);
+const consume = (event: Event) => {
+  event.preventDefault();
+  event.stopPropagation();
+};
 
 (function quickRegionAutocompleteBridge() {
   if ((window as any).__babelHelperQuickRegionAutocompleteBridge) {
@@ -21,250 +50,163 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
   const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
   const SERVICE_ID = 'page.quickRegionAutocomplete';
   const LISTBOX_ATTR = 'data-babel-helper-quick-region-listbox';
+  const OPTION_SELECTOR = `[${LISTBOX_ATTR}="true"] [role="option"]`;
   const DISMISS_DELAY_MS = 150;
   const MAX_SUGGESTIONS = 100;
+  /** Animation frames a deferred controlled commit may take to land. */
+  const SELECTION_RESTORE_FRAMES = 5;
   const SELECTION_RESTORE_INTENT_EVENTS = [
     'keydown', 'pointerdown', 'mousedown', 'beforeinput', 'input', 'focusin', 'focusout'
+  ] as const;
+  const MIRROR_STYLE_PROPS = [
+    'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'textTransform', 'wordSpacing',
+    'textIndent', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth',
+    'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'lineHeight', 'whiteSpace', 'wordWrap',
+    'overflowWrap', 'direction'
   ] as const;
 
   let enabled = false;
   let bound = false;
   let dismissTimer = 0;
-  let mouseMoveBound = false;
   let serviceRegistry: any = null;
   let serviceProviderHandle: { dispose(): void } | null = null;
+  let cancelSelectionRestore: (() => void) | null = null;
+  let listboxRoot: HTMLUListElement | null = null;
 
   const state = {
     isOpen: false,
-    suggestions: [] as Array<{ label: string; insertText: string; type: string }>,
+    suggestions: [] as Suggestion[],
     highlightedIndex: 0,
     position: null as null | { top: number; left: number }
   };
+  const contextState = { current: null as SuggestionContext | null };
+  const pendingWrapSelection = { current: null as WrapSelection | null };
 
-  const contextState = {
-    current: null as null | {
-      owner: TextControl;
-      route: string;
-      context: { type: string; open: string; close: string };
-      partial: string;
-      triggerIndex: number;
-      cursorPosition: number;
-      fullText: string;
-      wrapSelection: null | {
-        textarea: TextControl;
-        fullText: string;
-        selectionStart: number;
-        selectionEnd: number;
-        selectedText: string;
-      };
-    }
-  };
-
-  const pendingWrapSelection = {
-    current: null as null | {
-      textarea: TextControl;
-      fullText: string;
-      selectionStart: number;
-      selectionEnd: number;
-      selectedText: string;
-    }
-  };
-
-  const selectionRestoreState = {
-    cancel: null as null | (() => void)
-  };
-
-
-  type TextareaSelectionDirection = 'forward' | 'backward' | 'none';
-
-  let listboxRoot: HTMLUListElement | null = null;
+  const currentRoute = () => window.location.pathname + window.location.search;
 
   function isQuickTextarea(target: EventTarget | null): target is HTMLTextAreaElement {
     return target instanceof HTMLTextAreaElement && target.matches(QUICK_REGION_TEXTAREA_SELECTOR);
   }
 
+  function editableQuickTextarea(target: EventTarget | null): HTMLTextAreaElement | null {
+    return isQuickTextarea(target) && !target.disabled && !target.readOnly ? target : null;
+  }
+
   function getSupportedControl(target: EventTarget | null): TextControl | null {
-    if (isQuickTextarea(target)) return target.disabled || target.readOnly ? null : target;
+    if (isQuickTextarea(target)) return editableQuickTextarea(target);
     const control = getEditorControlFromTarget(target);
     return control && !control.readOnly ? control : null;
   }
 
-  function getActiveSupportedTextarea() {
-    return getSupportedControl(document.activeElement);
+  /** Index of the suggestion option under `target`; null when outside the listbox options. */
+  function findOptionIndex(target: EventTarget | null): number | null {
+    const option = (target as Element | null)?.closest?.(OPTION_SELECTOR);
+    return option instanceof HTMLElement ? Number(option.dataset.quickRegionSuggestionIndex || '-1') : null;
   }
 
-  function setNativeTextareaValue(textarea: TextControl, value: string, start: number, end: number): boolean {
+  function setTextareaSelection(textarea: TextControl, start: number, end: number) {
+    try {
+      textarea.setSelectionRange(start, end, 'none');
+    } catch {
+      // Ignore selection failures while Babel is re-rendering the controlled textarea.
+    }
+  }
+
+  /** Writes `value` and places the selection; false when the control refused the write. */
+  function applyEdit(textarea: TextControl, value: string, start: number, end: number, inputType: string): boolean {
     if (!textarea.isConnected || textarea.readOnly) return false;
     if (isEditorControl(textarea)) return textarea.replaceValue(value, { start, end, focus: true });
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-    if (typeof setter === 'function') {
+    if (setter) {
       setter.call(textarea, value);
     } else {
       textarea.value = value;
     }
+    textarea.focus({ preventScroll: true });
+    setTextareaSelection(textarea, start, end);
+    textarea.dispatchEvent(
+      typeof InputEvent === 'function'
+        ? new InputEvent('input', { bubbles: true, cancelable: false, data: null, inputType })
+        : new Event('input', { bubbles: true, cancelable: false })
+    );
+    restoreSelectionStably(textarea, start, end, value);
     return true;
   }
 
-  function dispatchInputEvent(textarea: TextControl, inputType = 'insertText') {
-    if (isEditorControl(textarea)) return;
-    textarea.dispatchEvent(
-      typeof InputEvent === 'function'
-        ? new InputEvent('input', {
-            bubbles: true,
-            cancelable: false,
-            data: null,
-            inputType
-          })
-        : new Event('input', {
-            bubbles: true,
-            cancelable: false
-          })
-    );
-  }
-
-  function copyTextWithTemporaryTextarea(
-    text: string,
-    restoreTarget: TextControl,
-    selectionStart: number,
-    selectionEnd: number
-  ) {
+  function copyTextWithTemporaryTextarea(text: string, restoreTarget: TextControl, start: number, end: number) {
     const activeElement = document.activeElement;
     const scratch = document.createElement('textarea');
     scratch.value = text;
     scratch.tabIndex = -1;
     scratch.setAttribute('aria-hidden', 'true');
-    scratch.style.position = 'fixed';
-    scratch.style.left = '-9999px';
-    scratch.style.top = '0';
-    scratch.style.opacity = '0';
+    Object.assign(scratch.style, { position: 'fixed', left: '-9999px', top: '0', opacity: '0' });
 
     document.body.appendChild(scratch);
     try {
       scratch.focus({ preventScroll: true });
       scratch.select();
       document.execCommand('copy');
-    } catch (_error) {
+    } catch {
       // Clipboard writes are best-effort in page-world script contexts.
     } finally {
       scratch.remove();
       if (restoreTarget.isConnected) {
         restoreTarget.focus({ preventScroll: true });
-        setTextareaSelection(restoreTarget, selectionStart, selectionEnd);
+        setTextareaSelection(restoreTarget, start, end);
       } else if (activeElement instanceof HTMLElement) {
         activeElement.focus({ preventScroll: true });
       }
     }
   }
 
-  function writeRemovedTagPartToClipboard(
-    text: string,
-    textarea: TextControl,
-    selectionStart: number,
-    selectionEnd: number
-  ) {
-    const clipboard = navigator.clipboard;
-    if (clipboard && typeof clipboard.writeText === 'function') {
-      void clipboard
-        .writeText(text)
-        .catch(() => {
-          if (textarea.isConnected && !textarea.readOnly &&
-              document.activeElement === controlElement(textarea) &&
-              textarea.selectionStart === selectionStart && textarea.selectionEnd === selectionEnd) {
-            copyTextWithTemporaryTextarea(text, textarea, selectionStart, selectionEnd);
-          }
-        });
+  function writeRemovedTagPartToClipboard(text: string, textarea: TextControl, start: number, end: number) {
+    if (typeof navigator.clipboard?.writeText !== 'function') {
+      copyTextWithTemporaryTextarea(text, textarea, start, end);
       return;
     }
-
-    copyTextWithTemporaryTextarea(text, textarea, selectionStart, selectionEnd);
+    void navigator.clipboard.writeText(text).catch(() => {
+      if (textarea.isConnected && !textarea.readOnly &&
+          document.activeElement === controlElement(textarea) &&
+          textarea.selectionStart === start && textarea.selectionEnd === end) {
+        copyTextWithTemporaryTextarea(text, textarea, start, end);
+      }
+    });
   }
 
   function removeAngleTagPartOnBackspace(textarea: TextControl, event: KeyboardEvent) {
-    if (
-      !shouldHandleAngleTagPartBackspaceEvent(event) ||
-      (textarea instanceof HTMLTextAreaElement && textarea.disabled) ||
-      textarea.readOnly
-    ) {
-      return false;
-    }
-
-    const selectionStart =
-      typeof textarea.selectionStart === 'number' ? textarea.selectionStart : textarea.value.length;
-    const selectionEnd =
-      typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : selectionStart;
-    const edit = getAngleTagPartBackspaceEdit(textarea.value, selectionStart, selectionEnd, {
+    if (!shouldHandleAngleTagPartBackspaceEvent(event)) return false;
+    const edit = getAngleTagPartBackspaceEdit(textarea.value, textarea.selectionStart, textarea.selectionEnd, {
       skipAdjacentSuffix: event.ctrlKey
     });
-    if (!edit) {
-      return false;
-    }
+    if (!edit) return false;
 
-    event.preventDefault();
-    event.stopPropagation();
-    if (!setNativeTextareaValue(textarea, edit.nextValue, edit.selectionStart, edit.selectionEnd)) return false;
-    if (textarea instanceof HTMLTextAreaElement) {
-      textarea.focus({ preventScroll: true });
-      setTextareaSelection(textarea, edit.selectionStart, edit.selectionEnd);
-      dispatchInputEvent(textarea, 'deleteContentBackward');
-      restoreSelectionStably(textarea, edit.selectionStart, edit.selectionEnd, edit.nextValue);
+    consume(event);
+    if (!applyEdit(textarea, edit.nextValue, edit.selectionStart, edit.selectionEnd, 'deleteContentBackward')) {
+      return false;
     }
     writeRemovedTagPartToClipboard(edit.removedText, textarea, edit.selectionStart, edit.selectionEnd);
     dismiss();
     return true;
   }
 
-  function setTextareaSelection(
-    textarea: TextControl,
-    start: number,
-    end: number,
-    direction: TextareaSelectionDirection = 'none'
-  ) {
-    try {
-      textarea.setSelectionRange(start, end, direction);
-    } catch (_error) {
-      // Ignore selection failures while Babel is re-rendering the controlled textarea.
-    }
-  }
-
-  function restoreSelectionStably(
-    textarea: HTMLTextAreaElement,
-    start: number,
-    end: number,
-    expectedValue: string,
-    direction: TextareaSelectionDirection = 'none',
-    attempts = 6
-  ) {
-    selectionRestoreState.cancel?.();
-    if (!textarea.isConnected || document.activeElement !== controlElement(textarea)) {
+  function restoreSelectionStably(textarea: HTMLTextAreaElement, start: number, end: number, expectedValue: string) {
+    cancelSelectionRestore?.();
+    if (!textarea.isConnected || document.activeElement !== textarea) {
       return;
     }
 
     // The input dispatch may synchronously commit a controlled value and move
     // the caret. Correct that commit, but never reclaim focus from another edit.
-    setTextareaSelection(textarea, start, end, direction);
-    const value = textarea.value;
-    const selectionStart = textarea.selectionStart;
-    const selectionEnd = textarea.selectionEnd;
-    const selectionDirection = textarea.selectionDirection;
-    let remaining = Math.max(1, attempts) - 1;
-    if (value === expectedValue || remaining === 0) {
+    setTextareaSelection(textarea, start, end);
+    const { value, selectionStart, selectionEnd, selectionDirection } = textarea;
+    if (value === expectedValue) {
       return;
     }
 
+    let remaining = SELECTION_RESTORE_FRAMES;
     let frame = 0;
-    const cancel = () => {
-      window.cancelAnimationFrame(frame);
-      for (const type of SELECTION_RESTORE_INTENT_EVENTS) {
-        document.removeEventListener(type, cancel, true);
-      }
-      document.removeEventListener('select', onSelectionChange, true);
-      document.removeEventListener('selectionchange', onSelectionChange, true);
-      if (selectionRestoreState.cancel === cancel) {
-        selectionRestoreState.cancel = null;
-      }
-    };
     const canRestore = () => {
-      if (!textarea.isConnected || document.activeElement !== controlElement(textarea)) {
+      if (!textarea.isConnected || document.activeElement !== textarea) {
         return false;
       }
       if (textarea.value !== value) {
@@ -285,43 +227,47 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
         cancel();
       }
     };
+    const cancel = () => {
+      window.cancelAnimationFrame(frame);
+      for (const [type, listener] of listeners) {
+        document.removeEventListener(type, listener, true);
+      }
+      if (cancelSelectionRestore === cancel) {
+        cancelSelectionRestore = null;
+      }
+    };
+    const listeners: Array<[string, () => void]> = [
+      ...SELECTION_RESTORE_INTENT_EVENTS.map((type): [string, () => void] => [type, cancel]),
+      ['select', onSelectionChange],
+      ['selectionchange', onSelectionChange]
+    ];
     const apply = () => {
-      if (selectionRestoreState.cancel !== cancel) {
+      if (cancelSelectionRestore !== cancel) {
         return;
       }
       // Check before writing too: select-all may precede its selection event.
       if (!canRestore()) {
         cancel();
-        return;
-      }
-      if (textarea.value !== value) {
+      } else if (textarea.value !== value) {
         cancel();
-        setTextareaSelection(textarea, start, end, direction);
-        return;
-      }
-      remaining -= 1;
-      if (remaining > 0) {
+        setTextareaSelection(textarea, start, end);
+      } else if (--remaining > 0) {
         frame = window.requestAnimationFrame(apply);
       } else {
         cancel();
       }
     };
 
-    selectionRestoreState.cancel = cancel;
-    for (const type of SELECTION_RESTORE_INTENT_EVENTS) {
-      document.addEventListener(type, cancel, true);
+    cancelSelectionRestore = cancel;
+    for (const [type, listener] of listeners) {
+      document.addEventListener(type, listener, true);
     }
-    document.addEventListener('select', onSelectionChange, true);
-    document.addEventListener('selectionchange', onSelectionChange, true);
     frame = window.requestAnimationFrame(apply);
   }
 
-
   function clearDismissTimer() {
-    if (dismissTimer) {
-      window.clearTimeout(dismissTimer);
-      dismissTimer = 0;
-    }
+    window.clearTimeout(dismissTimer);
+    dismissTimer = 0;
   }
 
   function dismiss() {
@@ -334,22 +280,6 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
     renderListbox();
   }
 
-  function bindMouseMove() {
-    if (mouseMoveBound) {
-      return;
-    }
-    document.addEventListener('mousemove', serviceListeners.mousemove, true);
-    mouseMoveBound = true;
-  }
-
-  function unbindMouseMove() {
-    if (!mouseMoveBound) {
-      return;
-    }
-    document.removeEventListener('mousemove', serviceListeners.mousemove, true);
-    mouseMoveBound = false;
-  }
-
   function scheduleDismiss() {
     clearDismissTimer();
     dismissTimer = window.setTimeout(() => {
@@ -358,61 +288,34 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
     }, DISMISS_DELAY_MS);
   }
 
-  function getCaretPosition(textarea: TextControl, index: number, isRtl: boolean, suggestionCount: number) {
+  function getCaretPosition(textarea: TextControl, index: number, suggestionCount: number) {
+    const popupHeight = 28 * Math.min(suggestionCount, 5) + 8;
     if (isEditorControl(textarea)) {
       const rect = textarea.getCaretRect(index) || controlElement(textarea).getBoundingClientRect();
-      const height = 28 * Math.min(suggestionCount, 5) + 8;
       return {
-        top: Math.max(10, rect.bottom + height > window.innerHeight ? rect.top - height : rect.bottom),
+        top: Math.max(10, rect.bottom + popupHeight > window.innerHeight ? rect.top - popupHeight : rect.bottom),
         left: Math.max(10, Math.min(rect.left, window.innerWidth - 190))
       };
     }
-    const mirror = document.createElement('div');
 
+    const mirror = document.createElement('div');
     try {
       const computed = window.getComputedStyle(textarea);
-      mirror.style.position = 'absolute';
-      mirror.style.visibility = 'hidden';
-      mirror.style.whiteSpace = 'pre-wrap';
-      mirror.style.wordWrap = 'break-word';
-      mirror.style.overflow = 'hidden';
-      mirror.style.width = `${textarea.clientWidth}px`;
-
-      const copiedProps = [
-        'fontFamily',
-        'fontSize',
-        'fontWeight',
-        'fontStyle',
-        'letterSpacing',
-        'textTransform',
-        'wordSpacing',
-        'textIndent',
-        'paddingTop',
-        'paddingRight',
-        'paddingBottom',
-        'paddingLeft',
-        'borderTopWidth',
-        'borderRightWidth',
-        'borderBottomWidth',
-        'borderLeftWidth',
-        'lineHeight',
-        'whiteSpace',
-        'wordWrap',
-        'overflowWrap',
-        'direction'
-      ] as const;
-
-      for (const prop of copiedProps) {
+      Object.assign(mirror.style, {
+        position: 'absolute',
+        visibility: 'hidden',
+        overflow: 'hidden',
+        width: `${textarea.clientWidth}px`
+      });
+      for (const prop of MIRROR_STYLE_PROPS) {
         mirror.style[prop] = computed[prop];
       }
-
-      if (isRtl) {
+      if ((textarea.dir || document.documentElement.dir || '').toLowerCase() === 'rtl') {
         mirror.style.direction = 'rtl';
         mirror.style.textAlign = 'right';
       }
 
-      const beforeCaret = textarea.value.substring(0, index);
-      mirror.appendChild(document.createTextNode(beforeCaret));
+      mirror.appendChild(document.createTextNode(textarea.value.substring(0, index)));
       const marker = document.createElement('span');
       marker.textContent = '\u200b';
       mirror.appendChild(marker);
@@ -421,64 +324,39 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
       const textareaRect = textarea.getBoundingClientRect();
       const mirrorRect = mirror.getBoundingClientRect();
       const markerRect = marker.getBoundingClientRect();
-
-      let top = textareaRect.top + (markerRect.top - mirrorRect.top) - textarea.scrollTop;
-      let left = textareaRect.left + (markerRect.left - mirrorRect.left) - textarea.scrollLeft;
-      const popupHeight = 28 * Math.min(suggestionCount, 5) + 8;
-      const viewport = {
-        width: window.innerWidth,
-        height: window.innerHeight
-      };
-
-      if (top + 14 + popupHeight > viewport.height) {
-        top = Math.max(10, top - 2 - popupHeight);
-      } else {
-        top += 14;
-      }
-
-      if (left + 180 > viewport.width) {
-        left = Math.max(10, viewport.width - 180 - 10);
-      }
-
+      const top = textareaRect.top + (markerRect.top - mirrorRect.top) - textarea.scrollTop;
+      const left = textareaRect.left + (markerRect.left - mirrorRect.left) - textarea.scrollLeft;
       return {
-        top: Math.max(10, top),
-        left: Math.max(10, left)
+        top: Math.max(10, top + 14 + popupHeight > window.innerHeight ? top - 2 - popupHeight : top + 14),
+        left: Math.max(10, left + 180 > window.innerWidth ? window.innerWidth - 190 : left)
       };
     } finally {
-      if (mirror.parentNode) {
-        mirror.parentNode.removeChild(mirror);
-      }
+      mirror.remove();
     }
   }
 
-  function getSuggestions(
-    context: { type: string; open: string; close: string },
-    partial: string,
-    data: QuickRegionVocabulary
-  ) {
-    const startsWith = (values: string[], query: string, limit: number) => {
-      const lowerQuery = query.toLowerCase();
-      return values
-        .filter((value) => value.toLowerCase().startsWith(lowerQuery))
-        .sort((left, right) => left.localeCompare(right))
-        .slice(0, limit);
-    };
+  function getSuggestions(context: QuickRegionTagContext, partial: string, data: QuickRegionVocabulary): Suggestion[] {
+    const query = partial.toLowerCase();
+    const matching = (values: string[]) => values
+      .filter((value) => value.toLowerCase().startsWith(query))
+      .sort((left, right) => left.localeCompare(right))
+      .slice(0, MAX_SUGGESTIONS);
 
     switch (context.type) {
       case 'bracket':
-        return startsWith(data.bracketTags, partial, MAX_SUGGESTIONS).map((label) => ({
+        return matching(data.bracketTags).map((label) => ({
           label,
           insertText: `${context.open}${label}${context.close}`,
           type: 'bracket'
         }));
       case 'style':
-        return startsWith(data.styleTags, partial, MAX_SUGGESTIONS).map((label) => ({
+        return matching(data.styleTags).map((label) => ({
           label,
           insertText: `<${label}> </${label}>`,
           type: 'style'
         }));
       case 'curly':
-        return startsWith(data.curlyTags, partial, MAX_SUGGESTIONS).map((label) => ({
+        return matching(data.curlyTags).map((label) => ({
           label: label.trim(),
           insertText: `{${label}}`,
           type: label.trim() === 'PRO:' ? 'pro' : 'mis'
@@ -488,11 +366,7 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
     }
   }
 
-  function findTriggerContext(
-    textBeforeCursor: string,
-    openMap: Map<string, { type: string; open: string; close: string }>,
-    stopSet: Set<string>
-  ) {
+  function findTriggerContext(textBeforeCursor: string, { openMap, stopSet }: QuickRegionVocabulary) {
     for (let index = textBeforeCursor.length - 1; index >= 0; index -= 1) {
       const char = textBeforeCursor[index];
       const context = openMap.get(char);
@@ -501,11 +375,7 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
         if (partial.includes(context.close) || (context.type === 'style' && partial.includes('/'))) {
           return null;
         }
-
-        return {
-          context,
-          partial
-        };
+        return { context, partial };
       }
 
       if (stopSet.has(char)) {
@@ -516,11 +386,11 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
     return null;
   }
 
-  function renderListbox(textarea = getActiveSupportedTextarea()) {
+  function renderListbox(textarea = getSupportedControl(document.activeElement)) {
     if (!state.isOpen || !state.position || !state.suggestions.length || !textarea) {
       listboxRoot?.remove();
       listboxRoot = null;
-      unbindMouseMove();
+      document.removeEventListener('mousemove', mouseMoveListener, true);
       return;
     }
 
@@ -537,10 +407,8 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
       top = (top - rect.top) / (scaleY || 1) + host.scrollTop - host.clientTop;
     }
 
-    bindMouseMove();
-    root.style.display = 'block';
-    root.style.top = `${top}px`;
-    root.style.left = `${left}px`;
+    document.addEventListener('mousemove', mouseMoveListener, true);
+    Object.assign(root.style, { display: 'block', top: `${top}px`, left: `${left}px` });
 
     const fragment = document.createDocumentFragment();
     state.suggestions.forEach((suggestion, index) => {
@@ -574,51 +442,28 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
     root.setAttribute(LISTBOX_ATTR, 'true');
     root.className = 'bui-menu';
     themeRoot(root, 'white');
-    root.style.display = 'none';
-    root.style.position = host === document.body ? 'fixed' : 'absolute';
-    root.style.pointerEvents = 'auto';
-    root.style.zIndex = '2147483647';
-    root.style.maxHeight = '140px';
-    root.style.minWidth = '180px';
-    root.style.overflowY = 'auto';
+    Object.assign(root.style, {
+      display: 'none',
+      position: host === document.body ? 'fixed' : 'absolute',
+      pointerEvents: 'auto',
+      zIndex: '2147483647',
+      maxHeight: '140px',
+      minWidth: '180px',
+      overflowY: 'auto'
+    });
     host.appendChild(root);
     listboxRoot = root;
     return root;
   }
 
-  function openWrapSuggestions(textarea: TextControl, wrapSelection: NonNullable<typeof pendingWrapSelection.current>) {
-    const data = readQuickRegionVocabulary();
-    if (!data) {
-      dismiss();
-      return false;
-    }
-
-    const suggestions = getSuggestions({ type: 'style', open: '<', close: '>' }, '', data);
-    if (!suggestions.length) {
-      dismiss();
-      return false;
-    }
-
-    const isRtl = (controlElement(textarea).dir || document.documentElement.dir || '').toLowerCase() === 'rtl';
-    const position = getCaretPosition(textarea, wrapSelection.selectionStart, isRtl, suggestions.length);
-
+  function showSuggestions(textarea: TextControl, suggestions: Suggestion[], context: SuggestionContext) {
     clearDismissTimer();
     state.isOpen = true;
     state.suggestions = suggestions;
     state.highlightedIndex = 0;
-    state.position = position;
-    contextState.current = {
-      owner: textarea,
-      route: window.location.pathname + window.location.search,
-      context: { type: 'style', open: '<', close: '>' },
-      partial: '',
-      triggerIndex: wrapSelection.selectionStart,
-      cursorPosition: wrapSelection.selectionStart,
-      fullText: wrapSelection.fullText,
-      wrapSelection
-    };
+    state.position = getCaretPosition(textarea, context.cursorPosition, suggestions.length);
+    contextState.current = context;
     renderListbox(textarea);
-    return true;
   }
 
   function beginStyleWrap(textarea: TextControl): boolean {
@@ -631,108 +476,93 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
       textarea, fullText, selectionStart, selectionEnd,
       selectedText: fullText.slice(selectionStart, selectionEnd)
     };
-    if (!openWrapSuggestions(textarea, wrapSelection)) return false;
+    const data = readQuickRegionVocabulary();
+    const suggestions = data ? getSuggestions(STYLE_TAG_CONTEXT, '', data) : [];
+    if (!suggestions.length) {
+      dismiss();
+      return false;
+    }
+
+    showSuggestions(textarea, suggestions, {
+      owner: textarea,
+      route: currentRoute(),
+      context: STYLE_TAG_CONTEXT,
+      partial: '',
+      triggerIndex: selectionStart,
+      cursorPosition: selectionStart,
+      fullText,
+      wrapSelection
+    });
     pendingWrapSelection.current = wrapSelection;
     textarea.setSelectionRange(selectionStart, selectionStart);
     return true;
   }
 
   function openForTextarea(textarea: TextControl) {
-    if (textarea.readOnly || !textarea.isConnected) { dismiss(); return; }
-    const data = readQuickRegionVocabulary();
+    const data = textarea.readOnly || !textarea.isConnected ? null : readQuickRegionVocabulary();
     if (!data) {
       dismiss();
       return;
     }
 
-    const cursorPosition =
-      typeof textarea.selectionStart === 'number' ? textarea.selectionStart : textarea.value.length;
+    const cursorPosition = textarea.selectionStart;
     const textBeforeCursor = textarea.value.substring(0, cursorPosition);
-    const trigger = findTriggerContext(textBeforeCursor, data.openMap, data.stopSet);
-    if (!trigger) {
-      dismiss();
-      return;
-    }
-
-    const suggestions = getSuggestions(trigger.context, trigger.partial, data);
-    if (!suggestions.length) {
+    const trigger = findTriggerContext(textBeforeCursor, data);
+    const suggestions = trigger ? getSuggestions(trigger.context, trigger.partial, data) : [];
+    if (!trigger || !suggestions.length) {
       dismiss();
       return;
     }
 
     const triggerIndex = textBeforeCursor.length - trigger.partial.length - 1;
-    const isRtl = (controlElement(textarea).dir || document.documentElement.dir || '').toLowerCase() === 'rtl';
-    const position = getCaretPosition(textarea, cursorPosition, isRtl, suggestions.length);
-
-    clearDismissTimer();
-    state.isOpen = true;
-    state.suggestions = suggestions;
-    state.highlightedIndex = 0;
-    state.position = position;
-    contextState.current = {
+    const isStyle = trigger.context.type === 'style';
+    const pending = pendingWrapSelection.current;
+    showSuggestions(textarea, suggestions, {
       owner: textarea,
-      route: window.location.pathname + window.location.search,
+      route: currentRoute(),
       context: trigger.context,
       partial: trigger.partial,
       triggerIndex,
       cursorPosition,
       fullText: textarea.value,
-      wrapSelection:
-        trigger.context.type === 'style' &&
-        pendingWrapSelection.current &&
-        sameControl(pendingWrapSelection.current.textarea, textarea) &&
-        pendingWrapSelection.current.selectionStart === triggerIndex
-          ? pendingWrapSelection.current
-          : null
-    };
-
-    if (trigger.context.type !== 'style') {
+      wrapSelection: isStyle && pending && sameControl(pending.textarea, textarea) &&
+        pending.selectionStart === triggerIndex ? pending : null
+    });
+    if (!isStyle) {
       pendingWrapSelection.current = null;
     }
-    renderListbox(textarea);
   }
 
   function insertSuggestion(textarea: TextControl, suggestionIndex: number) {
     const suggestion = state.suggestions[suggestionIndex];
     const context = contextState.current;
-    if (!suggestion || !context || !sameControl(context.owner, textarea) ||
-        context.route !== window.location.pathname + window.location.search ||
+    if (!suggestion || !context || !sameControl(context.owner, textarea) || context.route !== currentRoute() ||
         textarea.readOnly || !textarea.isConnected || textarea.value !== context.fullText) {
       return false;
     }
 
-    const wrapSelection = context.wrapSelection;
+    const { wrapSelection, triggerIndex } = context;
+    const type = context.context.type;
     const before = wrapSelection
       ? wrapSelection.fullText.substring(0, wrapSelection.selectionStart)
-      : context.fullText.substring(0, context.triggerIndex);
+      : context.fullText.substring(0, triggerIndex);
     const after = wrapSelection
       ? wrapSelection.fullText.substring(wrapSelection.selectionEnd)
       : context.fullText.substring(context.cursorPosition);
-    const insertText =
-      context.context.type === 'style' && wrapSelection
-        ? `<${suggestion.label}> ${wrapSelection.selectedText} </${suggestion.label}>`
-        : suggestion.insertText;
+    const insertText = type === 'style' && wrapSelection
+      ? `<${suggestion.label}> ${wrapSelection.selectedText} </${suggestion.label}>`
+      : suggestion.insertText;
+    // Style tags leave the caret inside "<label> |"; curly tags before the closing brace.
+    const caret = type === 'style'
+      ? (wrapSelection ? before.length + insertText.length : triggerIndex + suggestion.label.length + 3)
+      : triggerIndex + insertText.length - (type === 'curly' ? 1 : 0);
 
-    let nextCursorPosition = context.triggerIndex + insertText.length;
-    if (context.context.type === 'style') {
-      nextCursorPosition = wrapSelection
-        ? before.length + insertText.length
-        : context.triggerIndex + 1 + suggestion.label.length + 2;
-    } else if (context.context.type === 'curly') {
-      nextCursorPosition = context.triggerIndex + insertText.length - 1;
+    const applied = applyEdit(textarea, `${before}${insertText}${after}`, caret, caret, 'insertText');
+    if (applied) {
+      pendingWrapSelection.current = null;
     }
-
-    const nextValue = `${before}${insertText}${after}`;
-    if (!setNativeTextareaValue(textarea, nextValue, nextCursorPosition, nextCursorPosition)) { dismiss(); return false; }
-    if (textarea instanceof HTMLTextAreaElement) {
-      textarea.focus({ preventScroll: true });
-      setTextareaSelection(textarea, nextCursorPosition, nextCursorPosition);
-      dispatchInputEvent(textarea);
-      restoreSelectionStably(textarea, nextCursorPosition, nextCursorPosition, nextValue);
-    }
-    pendingWrapSelection.current = null;
     dismiss();
-    return true;
+    return applied;
   }
 
   function onBeforeInput(event: InputEvent) {
@@ -742,8 +572,7 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
     }
 
     if (event.inputType === 'insertText' && event.data === '<' && beginStyleWrap(textarea)) {
-      event.preventDefault();
-      event.stopPropagation();
+      consume(event);
       return;
     }
 
@@ -760,56 +589,42 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
   function onInput(event: Event) {
     // Ordinary turn completion belongs to Slate's native tag picker. Only the
     // separate quick-region dialog lacks that picker; do not render two menus.
-    if (isQuickTextarea(event.target) && !event.target.readOnly && !event.target.disabled) {
-      openForTextarea(event.target);
+    const textarea = editableQuickTextarea(event.target);
+    if (textarea) {
+      openForTextarea(textarea);
     }
   }
 
   function onClick(event: MouseEvent) {
-    const target = event.target as Element | null;
-    const activeSupportedTextarea = getActiveSupportedTextarea();
-
-    if (isQuickTextarea(target) && !target.readOnly && !target.disabled) {
-      openForTextarea(target);
+    const quickTextarea = editableQuickTextarea(event.target);
+    if (quickTextarea) {
+      openForTextarea(quickTextarea);
       return;
     }
 
-    if (!activeSupportedTextarea) {
+    const textarea = getSupportedControl(document.activeElement);
+    const index = textarea ? findOptionIndex(event.target) : null;
+    if (!textarea || index === null) {
       dismiss();
       return;
     }
 
-    const option = target?.closest?.(`[${LISTBOX_ATTR}="true"] [role="option"]`);
-    if (!(option instanceof HTMLElement)) {
-      dismiss();
-      return;
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-    const index = Number(option.dataset.quickRegionSuggestionIndex || '-1');
+    consume(event);
     if (index >= 0) {
-      insertSuggestion(activeSupportedTextarea, index);
+      insertSuggestion(textarea, index);
     }
   }
 
   function onMouseDown(event: MouseEvent) {
-    const option = (event.target as Element | null)?.closest?.(`[${LISTBOX_ATTR}="true"] [role="option"]`);
-    if (option instanceof HTMLElement) {
+    if (findOptionIndex(event.target) !== null) {
       clearDismissTimer();
-      event.preventDefault();
-      event.stopPropagation();
+      consume(event);
     }
   }
 
   function onMouseMove(event: MouseEvent) {
-    const option = (event.target as Element | null)?.closest?.(`[${LISTBOX_ATTR}="true"] [role="option"]`);
-    if (!(option instanceof HTMLElement)) {
-      return;
-    }
-
-    const index = Number(option.dataset.quickRegionSuggestionIndex || '-1');
-    if (index < 0 || index === state.highlightedIndex) {
+    const index = findOptionIndex(event.target);
+    if (index === null || index < 0 || index === state.highlightedIndex) {
       return;
     }
 
@@ -819,11 +634,7 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
 
   function onKeyDown(event: KeyboardEvent) {
     const textarea = getSupportedControl(event.target);
-    if (!textarea || event.isComposing) {
-      return;
-    }
-
-    if (removeAngleTagPartOnBackspace(textarea, event)) {
+    if (!textarea || event.isComposing || removeAngleTagPartOnBackspace(textarea, event)) {
       return;
     }
 
@@ -831,57 +642,48 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
     // Capture only selection wrapping; collapsed typing stays with its native picker.
     if (isEditorControl(textarea) && event.key === '<' &&
         !event.ctrlKey && !event.metaKey && !event.altKey && beginStyleWrap(textarea)) {
-      event.preventDefault();
-      event.stopPropagation();
+      consume(event);
       return;
     }
 
-    if (!state.isOpen || !state.suggestions.length) {
+    const count = state.suggestions.length;
+    if (!state.isOpen || !count) {
       return;
     }
 
+    let step = 0;
     switch (event.key) {
       case 'ArrowDown':
-        event.preventDefault();
-        event.stopPropagation();
-        state.highlightedIndex = (state.highlightedIndex + 1) % state.suggestions.length;
-        renderListbox();
-        return;
+        step = 1;
+        break;
       case 'ArrowUp':
-        event.preventDefault();
-        event.stopPropagation();
-        state.highlightedIndex =
-          (state.highlightedIndex - 1 + state.suggestions.length) % state.suggestions.length;
-        renderListbox();
-        return;
+        step = count - 1;
+        break;
       case 'Enter':
       case 'Tab':
-        event.preventDefault();
-        event.stopPropagation();
-        insertSuggestion(textarea, state.highlightedIndex);
-        return;
       case 'Escape':
-        event.preventDefault();
-        event.stopPropagation();
-        dismiss();
-        return;
+        break;
       default:
         return;
+    }
+
+    consume(event);
+    if (event.key === 'Escape') {
+      dismiss();
+    } else if (event.key === 'Enter' || event.key === 'Tab') {
+      insertSuggestion(textarea, state.highlightedIndex);
+    } else {
+      state.highlightedIndex = (state.highlightedIndex + step) % count;
+      renderListbox();
     }
   }
 
   function onFocusOut(event: FocusEvent) {
-    const target = event.target;
-    if (!getSupportedControl(target)) {
-      return;
-    }
-
     const nextTarget = event.relatedTarget;
-    if (nextTarget instanceof Element && nextTarget.closest(`[${LISTBOX_ATTR}="true"]`)) {
-      return;
+    if (getSupportedControl(event.target) &&
+        !(nextTarget instanceof Element && nextTarget.closest(`[${LISTBOX_ATTR}="true"]`))) {
+      scheduleDismiss();
     }
-
-    scheduleDismiss();
   }
 
   function bind() {
@@ -890,30 +692,24 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
     }
 
     ensureListboxRoot();
-    document.addEventListener('beforeinput', serviceListeners.beforeinput, true);
-    document.addEventListener('input', serviceListeners.input, true);
-    document.addEventListener('click', serviceListeners.click, true);
-    document.addEventListener('mousedown', serviceListeners.mousedown, true);
-    document.addEventListener('keydown', serviceListeners.keydown, true);
-    document.addEventListener('focusout', serviceListeners.focusout, true);
+    for (const [type, listener] of documentListeners) {
+      document.addEventListener(type, listener, true);
+    }
     bound = true;
   }
 
   function unbind() {
-    selectionRestoreState.cancel?.();
+    cancelSelectionRestore?.();
     if (!bound) {
       return;
     }
 
-    document.removeEventListener('beforeinput', serviceListeners.beforeinput, true);
-    document.removeEventListener('input', serviceListeners.input, true);
-    document.removeEventListener('click', serviceListeners.click, true);
-    document.removeEventListener('mousedown', serviceListeners.mousedown, true);
-    unbindMouseMove();
-    document.removeEventListener('keydown', serviceListeners.keydown, true);
-    document.removeEventListener('focusout', serviceListeners.focusout, true);
+    for (const [type, listener] of documentListeners) {
+      document.removeEventListener(type, listener, true);
+    }
     bound = false;
     pendingWrapSelection.current = null;
+    // Closing the listbox also drops its mousemove listener.
     dismiss();
   }
 
@@ -959,51 +755,45 @@ const sameControl = (left: TextControl, right: TextControl): boolean =>
     raw: rawImplementation
   };
 
-  function getHostServiceRegistry() {
-    const services = (window as any).BabelMods?.unsafe?.services;
-    return services && typeof services.invoke === 'function' ? services : null;
-  }
-
   function ensureServiceProvider() {
-    const currentRegistry = getHostServiceRegistry();
-    if (!currentRegistry || typeof currentRegistry.provide !== 'function') {
+    const registry = (window as any).BabelMods?.unsafe?.services;
+    if (typeof registry?.invoke !== 'function' || typeof registry.provide !== 'function') {
       return null;
     }
 
-    if (serviceRegistry === currentRegistry && serviceProviderHandle) {
-      return currentRegistry;
+    if (serviceRegistry !== registry || !serviceProviderHandle) {
+      serviceProviderHandle?.dispose();
+      serviceRegistry = registry;
+      serviceProviderHandle = registry.provide(SERVICE_ID, implementation, {
+        owner: 'builtin:quick-region-autocomplete'
+      });
     }
-
-    serviceProviderHandle?.dispose();
-    serviceRegistry = currentRegistry;
-    serviceProviderHandle = currentRegistry.provide(SERVICE_ID, implementation, {
-      owner: 'builtin:quick-region-autocomplete'
-    });
-    return currentRegistry;
+    return registry;
   }
 
-  function invokeService(method: string, ...args: any[]) {
-    const currentRegistry = ensureServiceProvider();
-    if (currentRegistry) {
-      return currentRegistry.invoke(SERVICE_ID, method, ...args);
+  function invokeService(method: string, ...args: unknown[]) {
+    const registry = ensureServiceProvider();
+    if (registry) {
+      return registry.invoke(SERVICE_ID, method, ...args);
     }
 
-    const operation = (implementation as any)[method];
+    const operation = (implementation as Record<string, unknown>)[method];
     if (typeof operation !== 'function') {
       throw new TypeError(`Unknown ${SERVICE_ID} operation: ${String(method)}`);
     }
     return operation.apply(implementation, args);
   }
 
-  const serviceListeners = {
-    beforeinput: (event: InputEvent) => invokeService('handleBeforeInput', event),
-    input: (event: Event) => invokeService('handleInput', event),
-    click: (event: MouseEvent) => invokeService('handleClick', event),
-    mousedown: (event: MouseEvent) => invokeService('handleMouseDown', event),
-    mousemove: (event: MouseEvent) => invokeService('handleMouseMove', event),
-    keydown: (event: KeyboardEvent) => invokeService('handleKeyDown', event),
-    focusout: (event: FocusEvent) => invokeService('handleFocusOut', event)
-  };
+  // DOM listeners resolve the live (possibly replaced or decorated) service on every event.
+  const documentListeners = Object.entries({
+    beforeinput: 'handleBeforeInput',
+    input: 'handleInput',
+    click: 'handleClick',
+    mousedown: 'handleMouseDown',
+    keydown: 'handleKeyDown',
+    focusout: 'handleFocusOut'
+  }).map(([type, method]): [string, (event: Event) => unknown] => [type, (event) => invokeService(method, event)]);
+  const mouseMoveListener = (event: Event) => invokeService('handleMouseMove', event);
 
   function handleToggle(event: Event) {
     const detail = (event as CustomEvent<{ enabled?: boolean }>).detail || {};
