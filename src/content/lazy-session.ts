@@ -1,5 +1,5 @@
 import type { FeatureContext, FeatureModule } from '../core/types';
-import { FEATURE_REGISTRATIONS, getRegisteredFeatureModules, type FeatureRegistration } from '../features/registry';
+import { getModuleRegistrations, getRegisteredFeatureModules } from '../features/registry';
 import type { Scope } from '../mod-platform/scope';
 import { registerRecoveredEditorSnapshotService } from '../services/recovered-editor-snapshot-service';
 import {
@@ -199,9 +199,7 @@ async function reconcileConfiguredFeatures(
   reason: string,
   applyActiveSettings: boolean
 ) {
-  const desired = (FEATURE_REGISTRATIONS as readonly FeatureRegistration[])
-    .filter(entry => entry.createModule && isFeatureWanted(ctx, entry.setting.key))
-    .sort((left, right) => (left.moduleOrder || 0) - (right.moduleOrder || 0));
+  const desired = getModuleRegistrations(key => isFeatureWanted(ctx, key));
   const desiredIds = new Set(desired.map(entry => entry.id));
   for (const feature of runtime.features.filter(feature => !desiredIds.has(feature.id))) {
     runtime.features = runtime.features.filter(candidate => candidate !== feature);
