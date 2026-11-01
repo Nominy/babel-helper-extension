@@ -296,6 +296,7 @@ export const FEATURE_REGISTRATIONS = [
       [formatShortcut(shortcuts, 'timeline.trimAll'), 'Trim silence in all visible segments'],
       [formatShortcut(shortcuts, 'preview.cancel'), 'Cancel cut preview'],
       [formatShortcut(shortcuts, 'preview.commitLeft'), 'Smart split / commit cut preview from the left'],
+      ['Shift + Ctrl/Cmd + Click', 'Split and move words'],
       [formatShortcut(shortcuts, 'preview.commit'), 'Commit cut preview'],
       [formatShortcut(shortcuts, 'preview.loop'), 'Toggle cut preview loop']
     ]
@@ -342,7 +343,9 @@ export const FEATURE_REGISTRATIONS = [
       description: 'Zoom in on the waveform while dragging segment edges.'
     },
     moduleOrder: 60,
-    createModule: createMagnifierFeature
+    createModule: createMagnifierFeature,
+    hotkeysHelpOrder: 65,
+    hotkeysHelp: () => [['Drag segment edge', 'Magnify waveform 3x']]
   }),
   defineFeature({
     id: 'minimap',

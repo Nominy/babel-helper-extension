@@ -3,7 +3,7 @@ import { applyComponent, themeRoot } from '@nominy/babel-extension-frontend';
 import type { TimelineModules } from '../services/timeline-selection-service';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
-import { formatShortcut, matchesHelperShortcut } from '../core/shortcuts';
+import { matchesHelperShortcut } from '../core/shortcuts';
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
 
 export function registerTimelineSelection(helper: any, api: Pick<TimelineModules, 'site' | 'edge' | 'loop' | 'split'>) {
@@ -32,22 +32,6 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
   helper.state.cutCommitPending = false;
 
   helper.state.cutLastContainer = null;
-
-  if (api.site.isFeatureEnabled('timelineSelection')) {
-    const row = (action, label) => [formatShortcut(helper.config.shortcuts, action), label];
-    helper.config.hotkeysHelpRows.unshift(
-      ['Alt + Drag', 'Select a range'],
-      row('preview.commitLeft', 'Smart-split selection'),
-      row('preview.commit', 'Split selection'),
-      row('preview.loop', 'Loop selection'),
-      ['Shift + Ctrl/Cmd + Click', 'Split and move words'],
-      row('timeline.trimCurrent', 'Trim current segment'),
-      row('timeline.trimAll', 'Trim all visible segments'),
-      row('timeline.autoSegment', 'Split on pauses, then trim'),
-      row('timeline.transcribe', 'Transcribe empty segment'),
-      row('timeline.insert', 'Add segment at nearest speech')
-    );
-  }
 
   const getEventPath = event => typeof event.composedPath === 'function' ? event.composedPath() : [];
   const getEventPointerId = event => typeof event.pointerId === 'number' ? event.pointerId : 1;

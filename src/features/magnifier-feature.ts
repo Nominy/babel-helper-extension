@@ -28,10 +28,6 @@ export function registerMagnifierService(helper: any) {
 
   helper.state.magnifier = null;
   helper.state.magnifierDrag = null;
-  helper.config.hotkeysHelpRows.unshift([
-    "Drag segment edge",
-    `Magnify waveform ${SCALE}x`,
-  ]);
 
   function clamp(value, min, max) {
     return Math.min(Math.max(value, min), max);
