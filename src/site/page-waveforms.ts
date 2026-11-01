@@ -6,8 +6,8 @@ import {
   getCandidateContainer, getDecodedAudioChannelsForTrim, getDecodedAudioForPeaks, getDuration,
   getRawExportPeaks, getRegionsPlugin, getSliderNumericProp, getSourcePixelsPerSecond,
   getSourceRenderMetrics, getTrackIdFromTrack, getTrackLabelFromTrack, getTrackPropsForHost, getVisibleWaveHosts,
-  getWaveRenderWidth, getZoomSliderElement, isUsableWaveCandidate, isVisibleElement, isVisibleWaveHost,
-  isWaveformScaleSlider, normalizeExportPeaksChannels, readWaveformLane
+  getWaveRenderWidth, getZoomSliderElement, hasDecodedTrimAudio, isUsableWaveCandidate, isVisibleElement, isVisibleWaveHost,
+  isWaveformScaleSlider, readWaveformLane
 } from './waveform-resolvers';
 
 export function initMagnifierBridge() {
@@ -483,38 +483,8 @@ export function initMagnifierBridge() {
   }
 
   function peaksFromExportPeaks(wave, binCount) {
-    if (!wave || typeof wave.exportPeaks !== 'function') {
-      return null;
-    }
-
-    const exported = safe(() => wave.exportPeaks(), null);
-    const channels = normalizeExportPeaksChannels(exported);
-    if (!channels.length) {
-      return null;
-    }
-
-    const lengths = channels.map((ch) => (ch && ch.length ? ch.length : 0));
-    const maxLen = Math.max(0, ...lengths);
-    if (!(maxLen > 0)) {
-      return null;
-    }
-
-    const merged = new Array(maxLen);
-    for (let i = 0; i < maxLen; i += 1) {
-      let m = 0;
-      for (const ch of channels) {
-        if (!ch || !ch.length) {
-          continue;
-        }
-        const v = Math.abs(Number(ch[i]) || 0);
-        if (v > m) {
-          m = v;
-        }
-      }
-      merged[i] = m;
-    }
-
-    return resamplePeaksLinear(merged, binCount);
+    const merged = getRawExportPeaks(wave);
+    return merged ? resamplePeaksLinear(merged, binCount) : null;
   }
 
   function getAudioBufferSignature(audio) {
@@ -595,6 +565,13 @@ export function initMagnifierBridge() {
     return downsampleAbsPeaksBounded(channelData, binCount);
   }
 
+  function describeError(error) {
+    return {
+      errorName: error && error.name ? error.name : '',
+      errorMessage: error && error.message ? error.message : ''
+    };
+  }
+
   async function getPromptApiLanguageModel() {
     const LanguageModel = safe(() => globalThis.LanguageModel, null);
     if (
@@ -602,47 +579,24 @@ export function initMagnifierBridge() {
       typeof LanguageModel.availability !== 'function' ||
       typeof LanguageModel.create !== 'function'
     ) {
-      return {
-        ok: false,
-        reason: 'prompt-api-missing'
-      };
+      return { ok: false, reason: 'prompt-api-missing' };
     }
 
     let availability = 'unavailable';
     try {
       availability = await LanguageModel.availability(AUTO_SEGMENT_PROMPT_SESSION_OPTIONS);
     } catch (error) {
-      return {
-        ok: false,
-        reason: 'prompt-api-availability-failed',
-        errorName: error && error.name ? error.name : '',
-        errorMessage: error && error.message ? error.message : ''
-      };
+      return { ok: false, reason: 'prompt-api-availability-failed', ...describeError(error) };
     }
 
     if (availability !== 'available') {
-      return {
-        ok: false,
-        reason: 'prompt-api-' + availability,
-        availability
-      };
+      return { ok: false, reason: 'prompt-api-' + availability, availability };
     }
 
     try {
-      const session = await LanguageModel.create(AUTO_SEGMENT_PROMPT_SESSION_OPTIONS);
-      return {
-        ok: true,
-        availability,
-        session
-      };
+      return { ok: true, availability, session: await LanguageModel.create(AUTO_SEGMENT_PROMPT_SESSION_OPTIONS) };
     } catch (error) {
-      return {
-        ok: false,
-        reason: 'prompt-api-create-failed',
-        availability,
-        errorName: error && error.name ? error.name : '',
-        errorMessage: error && error.message ? error.message : ''
-      };
+      return { ok: false, reason: 'prompt-api-create-failed', availability, ...describeError(error) };
     }
   }
 
@@ -822,13 +776,8 @@ export function initMagnifierBridge() {
   }
 
   function collectAutoSegmentPromptAudioSamples(group) {
-    const resolved = resolveWaveForVisibleSpeaker(group.speakerKey);
-    if (!resolved.wave || !isUsableWaveCandidate(resolved.wave, resolved.host)) {
-      return [];
-    }
-
-    const wave = resolved.wave;
-    const decoded = getDecodedAudioChannelsForTrim(wave);
+    const { host, wave } = resolveWaveForVisibleSpeaker(group.speakerKey);
+    const decoded = wave && isUsableWaveCandidate(wave, host) ? getDecodedAudioChannelsForTrim(wave) : null;
     if (!decoded) {
       return [];
     }
@@ -838,14 +787,9 @@ export function initMagnifierBridge() {
       const segment = group.segments[index];
       const audioBuffer = createAutoSegmentPromptAudioBuffer(decoded, segment);
       if (audioBuffer) {
-        samples.push({
-          id: segment.id,
-          index,
-          audioBuffer
-        });
+        samples.push({ id: segment.id, index, audioBuffer });
       }
     }
-
     return samples;
   }
 
@@ -945,10 +889,7 @@ export function initMagnifierBridge() {
   async function redistributeAutoSegmentText(payload) {
     const group = normalizeAutoSegmentPromptGroup(payload);
     if (!group) {
-      return {
-        ok: false,
-        reason: 'invalid-group'
-      };
+      return { ok: false, reason: 'invalid-group' };
     }
 
     const model = await getPromptApiLanguageModel();
@@ -965,10 +906,7 @@ export function initMagnifierBridge() {
       });
       const parsed = parseAutoSegmentPromptResponse(response);
       if (!validateAutoSegmentPromptReview(group, parsed)) {
-        return {
-          ok: false,
-          reason: 'invalid-prompt-review'
-        };
+        return { ok: false, reason: 'invalid-prompt-review' };
       }
 
       return {
@@ -981,12 +919,7 @@ export function initMagnifierBridge() {
         audioSampleCount: audioSamples.length
       };
     } catch (error) {
-      return {
-        ok: false,
-        reason: 'prompt-api-prompt-failed',
-        errorName: error && error.name ? error.name : '',
-        errorMessage: error && error.message ? error.message : ''
-      };
+      return { ok: false, reason: 'prompt-api-prompt-failed', ...describeError(error) };
     } finally {
       try {
         session.destroy?.();
@@ -1004,212 +937,76 @@ export function initMagnifierBridge() {
     return clamp((index / (length - 1)) * duration, 0, duration);
   }
 
-  function findFirstAboveThresholdInArray(values, startIndex, endIndexExclusive, threshold) {
-    if (!values || !values.length) {
-      return -1;
-    }
-
-    const from = clamp(Math.floor(startIndex), 0, values.length);
-    const to = clamp(Math.ceil(endIndexExclusive), 0, values.length);
-    for (let index = from; index < to; index += 1) {
-      if (Math.abs(Number(values[index]) || 0) >= threshold) {
-        return index;
-      }
-    }
-
-    return -1;
+  // Amplitude scans over `channels`: decoded audio channels, or export peaks
+  // passed as a single channel. An index is loud when any channel reaches the
+  // threshold; indexes past a channel's end are silent.
+  function getChannelsLength(channels) {
+    return Math.max(0, ...channels.map((channel) => channel.length));
   }
 
-  function findLastAboveThresholdInArray(values, startIndex, endIndexExclusive, threshold) {
-    if (!values || !values.length) {
-      return -1;
-    }
-
-    const from = clamp(Math.floor(startIndex), 0, values.length - 1);
-    const to = clamp(Math.ceil(endIndexExclusive), 0, values.length);
-    for (let index = to - 1; index >= from; index -= 1) {
-      if (Math.abs(Number(values[index]) || 0) >= threshold) {
-        return index;
-      }
-    }
-
-    return -1;
+  function isSilentInChannels(channels, index, threshold) {
+    return !channels.some((channel) => Math.abs(Number(channel[index]) || 0) >= threshold);
   }
 
   function findFirstAboveThresholdInChannels(channels, startIndex, endIndexExclusive, threshold) {
-    if (!Array.isArray(channels) || !channels.length) {
-      return -1;
-    }
-
-    const maxLen = Math.max(...channels.map((channel) => (channel && channel.length ? channel.length : 0)));
-    if (!(maxLen > 0)) {
-      return -1;
-    }
-
-    const from = clamp(Math.floor(startIndex), 0, maxLen);
-    const to = clamp(Math.ceil(endIndexExclusive), 0, maxLen);
-    for (let index = from; index < to; index += 1) {
-      for (const channel of channels) {
-        if (Math.abs(Number(channel[index]) || 0) >= threshold) {
-          return index;
-        }
+    const length = getChannelsLength(channels);
+    const to = clamp(Math.ceil(endIndexExclusive), 0, length);
+    for (let index = clamp(Math.floor(startIndex), 0, length); index < to; index += 1) {
+      if (!isSilentInChannels(channels, index, threshold)) {
+        return index;
       }
     }
-
     return -1;
   }
 
   function findLastAboveThresholdInChannels(channels, startIndex, endIndexExclusive, threshold) {
-    if (!Array.isArray(channels) || !channels.length) {
-      return -1;
-    }
-
-    const maxLen = Math.max(...channels.map((channel) => (channel && channel.length ? channel.length : 0)));
-    if (!(maxLen > 0)) {
-      return -1;
-    }
-
-    const from = clamp(Math.floor(startIndex), 0, maxLen - 1);
-    const to = clamp(Math.ceil(endIndexExclusive), 0, maxLen);
-    for (let index = to - 1; index >= from; index -= 1) {
-      for (const channel of channels) {
-        if (Math.abs(Number(channel[index]) || 0) >= threshold) {
-          return index;
-        }
+    const length = getChannelsLength(channels);
+    const from = clamp(Math.floor(startIndex), 0, length - 1);
+    for (let index = clamp(Math.ceil(endIndexExclusive), 0, length) - 1; index >= from; index -= 1) {
+      if (!isSilentInChannels(channels, index, threshold)) {
+        return index;
       }
     }
-
     return -1;
   }
 
-  function isSilentInChannels(channels, index, threshold) {
-    for (const channel of channels) {
-      if (Math.abs(Number(channel[index]) || 0) >= threshold) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
   function isSilentBlockInChannels(channels, startIndex, endIndexExclusive, threshold) {
-    if (!Array.isArray(channels) || !channels.length) {
-      return false;
-    }
-
-    const maxLen = Math.max(...channels.map((channel) => (channel && channel.length ? channel.length : 0)));
-    if (!(maxLen > 0)) {
-      return false;
-    }
-
-    const from = clamp(Math.floor(startIndex), 0, maxLen);
-    const to = clamp(Math.ceil(endIndexExclusive), 0, maxLen);
+    const length = getChannelsLength(channels);
+    const from = clamp(Math.floor(startIndex), 0, length);
+    const to = clamp(Math.ceil(endIndexExclusive), 0, length);
     if (to <= from) {
       return false;
     }
-
     for (let index = from; index < to; index += 1) {
       if (!isSilentInChannels(channels, index, threshold)) {
         return false;
       }
     }
-
     return true;
   }
 
-  function findPreviousSilenceInChannels(channels, startIndex, threshold, stepSamples = 1) {
-    if (!Array.isArray(channels) || !channels.length) {
-      return -1;
-    }
-
-    const maxLen = Math.max(...channels.map((channel) => (channel && channel.length ? channel.length : 0)));
-    if (!(maxLen > 0)) {
-      return -1;
-    }
-
+  // The nearest index at or before `startIndex` (stepping back `stepSamples`
+  // at a time) that ends a fully silent block of that size.
+  function findPreviousSilenceInChannels(channels, startIndex, threshold, stepSamples) {
+    const length = getChannelsLength(channels);
     const step = Math.max(1, Math.floor(Number(stepSamples) || 1));
-    for (let index = clamp(Math.floor(startIndex), 0, maxLen - 1); index >= 0; index -= step) {
-      const blockStart = Math.max(0, index - step + 1);
-      const blockEndExclusive = index + 1;
-      if (isSilentBlockInChannels(channels, blockStart, blockEndExclusive, threshold)) {
+    for (let index = clamp(Math.floor(startIndex), 0, length - 1); index >= 0 && length > 0; index -= step) {
+      if (isSilentBlockInChannels(channels, Math.max(0, index - step + 1), index + 1, threshold)) {
         return index;
       }
     }
-
     return -1;
   }
 
-  function findNextSilenceInChannels(channels, startIndex, threshold, stepSamples = 1) {
-    if (!Array.isArray(channels) || !channels.length) {
-      return -1;
-    }
-
-    const maxLen = Math.max(...channels.map((channel) => (channel && channel.length ? channel.length : 0)));
-    if (!(maxLen > 0)) {
-      return -1;
-    }
-
+  // The nearest index at or after `startIndex` that starts a fully silent block.
+  function findNextSilenceInChannels(channels, startIndex, threshold, stepSamples) {
+    const length = getChannelsLength(channels);
     const step = Math.max(1, Math.floor(Number(stepSamples) || 1));
-    for (let index = clamp(Math.ceil(startIndex), 0, maxLen - 1); index < maxLen; index += step) {
-      const blockEndExclusive = Math.min(maxLen, index + step);
-      if (isSilentBlockInChannels(channels, index, blockEndExclusive, threshold)) {
+    for (let index = clamp(Math.ceil(startIndex), 0, length - 1); index < length; index += step) {
+      if (isSilentBlockInChannels(channels, index, Math.min(length, index + step), threshold)) {
         return index;
       }
     }
-
-    return -1;
-  }
-
-  function isSilentBlockInArray(values, startIndex, endIndexExclusive, threshold) {
-    if (!values || !values.length) {
-      return false;
-    }
-
-    const from = clamp(Math.floor(startIndex), 0, values.length);
-    const to = clamp(Math.ceil(endIndexExclusive), 0, values.length);
-    if (to <= from) {
-      return false;
-    }
-
-    for (let index = from; index < to; index += 1) {
-      if (Math.abs(Number(values[index]) || 0) >= threshold) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  function findPreviousSilenceInArray(values, startIndex, threshold, stepSamples = 1) {
-    if (!values || !values.length) {
-      return -1;
-    }
-
-    const step = Math.max(1, Math.floor(Number(stepSamples) || 1));
-    for (let index = clamp(Math.floor(startIndex), 0, values.length - 1); index >= 0; index -= step) {
-      const blockStart = Math.max(0, index - step + 1);
-      const blockEndExclusive = index + 1;
-      if (isSilentBlockInArray(values, blockStart, blockEndExclusive, threshold)) {
-        return index;
-      }
-    }
-
-    return -1;
-  }
-
-  function findNextSilenceInArray(values, startIndex, threshold, stepSamples = 1) {
-    if (!values || !values.length) {
-      return -1;
-    }
-
-    const step = Math.max(1, Math.floor(Number(stepSamples) || 1));
-    for (let index = clamp(Math.ceil(startIndex), 0, values.length - 1); index < values.length; index += step) {
-      const blockEndExclusive = Math.min(values.length, index + step);
-      if (isSilentBlockInArray(values, index, blockEndExclusive, threshold)) {
-        return index;
-      }
-    }
-
     return -1;
   }
 
@@ -1354,234 +1151,68 @@ export function initMagnifierBridge() {
     };
   }
 
-  function buildNearestSpeechIslandInArrayCandidate(values, foundIndex, searchStart, searchEnd, duration, threshold, paddingSeconds, direction) {
-    const startLimit = clamp(Math.floor((searchStart / duration) * (values.length - 1)), 0, values.length - 1);
-    const endLimit = clamp(Math.ceil((searchEnd / duration) * (values.length - 1) + 1) - 1, 0, values.length - 1);
-    let leftBoundary = foundIndex;
-    while (
-      leftBoundary > startLimit &&
-      Math.abs(Number(values[leftBoundary - 1]) || 0) >= threshold
-    ) {
-      leftBoundary -= 1;
-    }
-
-    let rightBoundary = foundIndex;
-    while (
-      rightBoundary < endLimit &&
-      Math.abs(Number(values[rightBoundary + 1]) || 0) >= threshold
-    ) {
-      rightBoundary += 1;
-    }
-
-    const detectedStartSeconds = clamp(indexToSeconds(leftBoundary, values.length, duration), searchStart, searchEnd);
-    const detectedEndSeconds = clamp(indexToSeconds(rightBoundary, values.length, duration), searchStart, searchEnd);
-    const foundSeconds = indexToSeconds(foundIndex, values.length, duration);
-    const range = normalizeNearestSpeechIslandRange(
-      detectedStartSeconds,
-      detectedEndSeconds,
-      foundSeconds,
-      searchStart,
-      searchEnd,
-      paddingSeconds
-    );
-    if (!range) {
-      return null;
-    }
-
-    return {
-      direction,
-      foundIndex,
-      foundSeconds,
-      detectedStartSeconds,
-      detectedEndSeconds,
-      ...range
-    };
-  }
-
-  function findNearestSpeechIslandInArray(values, searchStart, searchEnd, caretSeconds, duration, threshold, paddingSeconds, scanLimits) {
-    if (!values || values.length <= 1 || !(duration > 0)) {
-      return null;
-    }
-
-    const leftSearchStartSeconds =
-      scanLimits && Number.isFinite(Number(scanLimits.leftSearchStartSeconds))
-        ? clamp(Number(scanLimits.leftSearchStartSeconds), searchStart, caretSeconds)
-        : searchStart;
-    const rightSearchEndSeconds =
-      scanLimits && Number.isFinite(Number(scanLimits.rightSearchEndSeconds))
-        ? clamp(Number(scanLimits.rightSearchEndSeconds), caretSeconds, searchEnd)
-        : searchEnd;
-    const openSearchStart = clamp(leftSearchStartSeconds, searchStart, caretSeconds);
-    const openSearchEnd = clamp(rightSearchEndSeconds, caretSeconds, searchEnd);
+  // Nearest loud island on either side of the caret, never scanning past the
+  // segments that border it. `axis` maps seconds to indexes of `channels`:
+  // export peaks sample both ends of a range (endPad 1), decoded samples are
+  // half-open (endPad 0).
+  function findNearestSpeechIslandInChannels(channels, axis, searchStart, searchEnd, caretSeconds, threshold, paddingSeconds, scanLimits) {
+    const openSearchStart = clamp(Number(scanLimits.leftSearchStartSeconds), searchStart, caretSeconds);
+    const openSearchEnd = clamp(Number(scanLimits.rightSearchEndSeconds), caretSeconds, searchEnd);
     if (!(openSearchEnd > openSearchStart)) {
       return null;
     }
 
-    const caretIndex = (caretSeconds / duration) * (values.length - 1);
-    const leftStartIndex = (openSearchStart / duration) * (values.length - 1);
-    const rightEndIndexExclusive = (openSearchEnd / duration) * (values.length - 1) + 1;
-    const leftIndex =
-      openSearchStart < caretSeconds
-        ? findLastAboveThresholdInArray(values, leftStartIndex, caretIndex + 1, threshold)
-        : -1;
-    const rightIndex =
-      openSearchEnd > caretSeconds
-        ? findFirstAboveThresholdInArray(values, caretIndex, rightEndIndexExclusive, threshold)
-        : -1;
-    const leftCandidate =
-      leftIndex >= 0
-        ? buildNearestSpeechIslandInArrayCandidate(
-            values,
-            leftIndex,
-            openSearchStart,
-            openSearchEnd,
-            duration,
-            threshold,
-            paddingSeconds,
-            'left'
-          )
-        : null;
-    const rightCandidate =
-      rightIndex >= 0
-        ? buildNearestSpeechIslandInArrayCandidate(
-            values,
-            rightIndex,
-            openSearchStart,
-            openSearchEnd,
-            duration,
-            threshold,
-            paddingSeconds,
-            'right'
-          )
-        : null;
-    return chooseNearestDirectionalSpeechIsland(leftCandidate, rightCandidate, caretSeconds);
-  }
+    const startLimit = clamp(Math.floor(axis.toIndex(openSearchStart)), 0, axis.length - 1);
+    const endLimit = clamp(Math.ceil(axis.toIndex(openSearchEnd) + axis.endPad) - 1, 0, axis.length - 1);
+    const candidate = (foundIndex, direction) => {
+      if (foundIndex < 0) {
+        return null;
+      }
 
-  function buildNearestSpeechIslandInChannelsCandidate(channels, foundIndex, sampleLength, sampleRate, searchStart, searchEnd, threshold, paddingSeconds, direction) {
-    const startLimit = clamp(Math.floor(searchStart * sampleRate), 0, sampleLength - 1);
-    const endLimit = clamp(Math.ceil(searchEnd * sampleRate) - 1, 0, sampleLength - 1);
-    let leftBoundary = foundIndex;
-    while (leftBoundary > startLimit && !isSilentInChannels(channels, leftBoundary - 1, threshold)) {
-      leftBoundary -= 1;
-    }
+      let leftBoundary = foundIndex;
+      while (leftBoundary > startLimit && !isSilentInChannels(channels, leftBoundary - 1, threshold)) {
+        leftBoundary -= 1;
+      }
+      let rightBoundary = foundIndex;
+      while (rightBoundary < endLimit && !isSilentInChannels(channels, rightBoundary + 1, threshold)) {
+        rightBoundary += 1;
+      }
 
-    let rightBoundary = foundIndex;
-    while (rightBoundary < endLimit && !isSilentInChannels(channels, rightBoundary + 1, threshold)) {
-      rightBoundary += 1;
-    }
-
-    const detectedStartSeconds = clamp(leftBoundary / sampleRate, searchStart, searchEnd);
-    const detectedEndSeconds = clamp(rightBoundary / sampleRate, searchStart, searchEnd);
-    const foundSeconds = foundIndex / sampleRate;
-    const range = normalizeNearestSpeechIslandRange(
-      detectedStartSeconds,
-      detectedEndSeconds,
-      foundSeconds,
-      searchStart,
-      searchEnd,
-      paddingSeconds
-    );
-    if (!range) {
-      return null;
-    }
-
-    return {
-      direction,
-      foundIndex,
-      foundSeconds,
-      detectedStartSeconds,
-      detectedEndSeconds,
-      ...range
+      const detectedStartSeconds = clamp(axis.toSeconds(leftBoundary), openSearchStart, openSearchEnd);
+      const detectedEndSeconds = clamp(axis.toSeconds(rightBoundary), openSearchStart, openSearchEnd);
+      const foundSeconds = axis.toSeconds(foundIndex);
+      const range = normalizeNearestSpeechIslandRange(
+        detectedStartSeconds, detectedEndSeconds, foundSeconds, openSearchStart, openSearchEnd, paddingSeconds
+      );
+      return range && { direction, foundIndex, foundSeconds, detectedStartSeconds, detectedEndSeconds, ...range };
     };
-  }
 
-  function findNearestSpeechIslandInChannels(channels, sampleLength, sampleRate, searchStart, searchEnd, caretSeconds, threshold, paddingSeconds, scanLimits) {
-    if (!Array.isArray(channels) || !channels.length || !(sampleLength > 1) || !(sampleRate > 0)) {
-      return null;
-    }
-
-    const leftSearchStartSeconds =
-      scanLimits && Number.isFinite(Number(scanLimits.leftSearchStartSeconds))
-        ? clamp(Number(scanLimits.leftSearchStartSeconds), searchStart, caretSeconds)
-        : searchStart;
-    const rightSearchEndSeconds =
-      scanLimits && Number.isFinite(Number(scanLimits.rightSearchEndSeconds))
-        ? clamp(Number(scanLimits.rightSearchEndSeconds), caretSeconds, searchEnd)
-        : searchEnd;
-    const openSearchStart = clamp(leftSearchStartSeconds, searchStart, caretSeconds);
-    const openSearchEnd = clamp(rightSearchEndSeconds, caretSeconds, searchEnd);
-    if (!(openSearchEnd > openSearchStart)) {
-      return null;
-    }
-
-    const caretIndex = caretSeconds * sampleRate;
-    const leftStartIndex = openSearchStart * sampleRate;
-    const rightEndIndexExclusive = openSearchEnd * sampleRate;
-    const leftIndex =
-      openSearchStart < caretSeconds
-        ? findLastAboveThresholdInChannels(channels, leftStartIndex, caretIndex + 1, threshold)
-        : -1;
-    const rightIndex =
-      openSearchEnd > caretSeconds
-        ? findFirstAboveThresholdInChannels(channels, caretIndex, rightEndIndexExclusive, threshold)
-        : -1;
-    const leftCandidate =
-      leftIndex >= 0
-        ? buildNearestSpeechIslandInChannelsCandidate(
-            channels,
-            leftIndex,
-            sampleLength,
-            sampleRate,
-            openSearchStart,
-            openSearchEnd,
-            threshold,
-            paddingSeconds,
-            'left'
-          )
-        : null;
-    const rightCandidate =
-      rightIndex >= 0
-        ? buildNearestSpeechIslandInChannelsCandidate(
-            channels,
-            rightIndex,
-            sampleLength,
-            sampleRate,
-            openSearchStart,
-            openSearchEnd,
-            threshold,
-            paddingSeconds,
-            'right'
-          )
-        : null;
-    return chooseNearestDirectionalSpeechIsland(leftCandidate, rightCandidate, caretSeconds);
+    const caretIndex = axis.toIndex(caretSeconds);
+    const left = candidate(openSearchStart < caretSeconds
+      ? findLastAboveThresholdInChannels(channels, axis.toIndex(openSearchStart), caretIndex + 1, threshold)
+      : -1, 'left');
+    const right = candidate(openSearchEnd > caretSeconds
+      ? findFirstAboveThresholdInChannels(channels, caretIndex, axis.toIndex(openSearchEnd) + axis.endPad, threshold)
+      : -1, 'right');
+    return chooseNearestDirectionalSpeechIsland(left, right, caretSeconds);
   }
 
   function createNearestSpeechIslandResponse(base, source, nearest, regions) {
-    const targetStartSeconds = nearest.targetStartSeconds;
-    const targetEndSeconds = nearest.targetEndSeconds;
-    if (hasRegionOverlap(regions, targetStartSeconds, targetEndSeconds)) {
-      return {
-        ...base,
-        ok: true,
-        foundAudio: false,
-        skipped: true,
-        reason: 'covered-candidate',
-        source,
-        detectedStartSeconds: nearest.detectedStartSeconds,
-        detectedEndSeconds: nearest.detectedEndSeconds,
-        targetStartSeconds,
-        targetEndSeconds
-      };
+    if (!nearest) {
+      return { ...base, ok: true, foundAudio: false, source };
     }
 
+    const { detectedStartSeconds, detectedEndSeconds, targetStartSeconds, targetEndSeconds } = nearest;
+    const covered = hasRegionOverlap(regions, targetStartSeconds, targetEndSeconds);
     return {
       ...base,
       ok: true,
-      foundAudio: true,
-      skipped: false,
+      foundAudio: !covered,
+      skipped: covered,
+      ...(covered && { reason: 'covered-candidate' }),
       source,
-      detectedStartSeconds: nearest.detectedStartSeconds,
-      detectedEndSeconds: nearest.detectedEndSeconds,
+      detectedStartSeconds,
+      detectedEndSeconds,
       targetStartSeconds,
       targetEndSeconds
     };
@@ -1589,18 +1220,12 @@ export function initMagnifierBridge() {
 
   function findNearestSpeechIslandForResolvedWave(host, wave, caretSecondsInput, scanWindowSeconds, amplitudeThreshold, paddingSeconds) {
     if (!(host instanceof HTMLElement) || !wave || !isUsableWaveCandidate(wave, host)) {
-      return {
-        ok: false,
-        reason: 'missing-wave'
-      };
+      return { ok: false, reason: 'missing-wave' };
     }
 
     const duration = getDuration(wave);
     if (!(duration > 0)) {
-      return {
-        ok: false,
-        reason: 'missing-duration'
-      };
+      return { ok: false, reason: 'missing-duration' };
     }
 
     const rawCaretSeconds = Number(caretSecondsInput);
@@ -1613,326 +1238,228 @@ export function initMagnifierBridge() {
     const scanWindow = clamp(Number(scanWindowSeconds) || 1, 0.05, 5);
     const searchStart = clamp(caretSeconds - scanWindow, 0, duration);
     const searchEnd = clamp(caretSeconds + scanWindow, 0, duration);
-    const base = {
-      duration,
-      caretSeconds,
-      searchStartSeconds: searchStart,
-      searchEndSeconds: searchEnd
-    };
+    const base = { duration, caretSeconds, searchStartSeconds: searchStart, searchEndSeconds: searchEnd };
     if (!(searchEnd > searchStart)) {
-      return {
-        ...base,
-        ok: false,
-        reason: 'invalid-range'
-      };
+      return { ...base, ok: false, reason: 'invalid-range' };
     }
 
     const regions = getSourceRegionEntries(wave);
     if (hasRegionCoveringTime(regions, caretSeconds)) {
-      return {
-        ...base,
-        ok: true,
-        foundAudio: false,
-        skipped: true,
-        reason: 'covered-at-caret'
-      };
+      return { ...base, ok: true, foundAudio: false, skipped: true, reason: 'covered-at-caret' };
     }
     const scanLimits = getDirectionalNearestSpeechIslandScanLimits(regions, searchStart, searchEnd, caretSeconds);
 
     const threshold = Math.max(0, Number(amplitudeThreshold) || 0);
     const rawPeaks = getRawExportPeaks(wave);
     if (rawPeaks && rawPeaks.length > 1) {
-      const nearest = findNearestSpeechIslandInArray(
-        rawPeaks,
-        searchStart,
-        searchEnd,
-        caretSeconds,
-        duration,
-        threshold,
-        paddingSeconds,
-        scanLimits
-      );
-      if (nearest) {
-        return createNearestSpeechIslandResponse(base, 'export-peaks', nearest, regions);
-      }
-
-      return {
-        ...base,
-        ok: true,
-        foundAudio: false,
-        source: 'export-peaks'
+      const axis = {
+        length: rawPeaks.length,
+        endPad: 1,
+        toIndex: (seconds) => (seconds / duration) * (rawPeaks.length - 1),
+        toSeconds: (index) => indexToSeconds(index, rawPeaks.length, duration)
       };
+      const nearest = findNearestSpeechIslandInChannels(
+        [rawPeaks], axis, searchStart, searchEnd, caretSeconds, threshold, paddingSeconds, scanLimits
+      );
+      return createNearestSpeechIslandResponse(base, 'export-peaks', nearest, regions);
     }
 
     const decoded = getDecodedAudioChannelsForTrim(wave);
-    if (decoded && decoded.audio.length > 1 && decoded.audio.duration > 0) {
-      const sampleLength = decoded.audio.length;
+    if (hasDecodedTrimAudio(decoded)) {
       const sampleRate = Number(decoded.audio.sampleRate) || 1;
+      const axis = {
+        length: decoded.audio.length,
+        endPad: 0,
+        toIndex: (seconds) => seconds * sampleRate,
+        toSeconds: (index) => index / sampleRate
+      };
       const decodedSearchStart = clamp(searchStart, 0, decoded.audio.duration);
       const decodedSearchEnd = clamp(searchEnd, 0, decoded.audio.duration);
       const decodedCaret = clamp(caretSeconds, decodedSearchStart, decodedSearchEnd);
-      const nearest = findNearestSpeechIslandInChannels(
-        decoded.channels,
-        sampleLength,
-        sampleRate,
-        decodedSearchStart,
-        decodedSearchEnd,
-        decodedCaret,
-        threshold,
-        paddingSeconds,
-        scanLimits
-      );
-      if (nearest) {
-        return createNearestSpeechIslandResponse(base, 'decoded-audio', nearest, regions);
-      }
-
-      return {
-        ...base,
-        ok: true,
-        foundAudio: false,
-        source: 'decoded-audio'
-      };
+      const nearest = sampleRate > 0
+        ? findNearestSpeechIslandInChannels(
+          decoded.channels, axis, decodedSearchStart, decodedSearchEnd, decodedCaret, threshold, paddingSeconds, scanLimits
+        )
+        : null;
+      return createNearestSpeechIslandResponse(base, 'decoded-audio', nearest, regions);
     }
 
-    return {
-      ...base,
-      ok: false,
-      reason: 'missing-audio-data'
-    };
+    return { ...base, ok: false, reason: 'missing-audio-data' };
+  }
+
+  // Checks a resolved wave and clamps the requested segment into its duration;
+  // `error` is the response when either fails.
+  function resolveSegmentOnWave(host, wave, startSeconds, endSeconds) {
+    if (!(host instanceof HTMLElement) || !wave || !isUsableWaveCandidate(wave, host)) {
+      return { error: { ok: false, reason: 'missing-wave' } };
+    }
+
+    const duration = getDuration(wave);
+    const clampSeconds = (value) => clamp(Number(value) || 0, 0, duration > 0 ? duration : Number(value) || 0);
+    const segmentStart = clampSeconds(startSeconds);
+    const segmentEnd = clampSeconds(endSeconds);
+    return segmentEnd > segmentStart
+      ? { duration, segmentStart, segmentEnd }
+      : { error: { ok: false, reason: 'invalid-range' } };
   }
 
   function findSegmentSilenceRunsForResolvedWave(host, wave, startSeconds, endSeconds, amplitudeThreshold, minimumSilenceSeconds) {
-    if (!(host instanceof HTMLElement) || !wave || !isUsableWaveCandidate(wave, host)) {
-      return {
-        ok: false,
-        reason: 'missing-wave'
-      };
-    }
-
-    const duration = getDuration(wave);
-    const segmentStart = clamp(Number(startSeconds) || 0, 0, duration > 0 ? duration : Number(startSeconds) || 0);
-    const segmentEnd = clamp(Number(endSeconds) || 0, 0, duration > 0 ? duration : Number(endSeconds) || 0);
-    if (!(segmentEnd > segmentStart)) {
-      return {
-        ok: false,
-        reason: 'invalid-range'
-      };
+    const { error, duration, segmentStart, segmentEnd } = resolveSegmentOnWave(host, wave, startSeconds, endSeconds);
+    if (error) {
+      return error;
     }
 
     const threshold = Math.max(0, Number(amplitudeThreshold) || 0);
-    const rawPeaks = getRawExportPeaks(wave);
-    if (rawPeaks && rawPeaks.length > 1 && duration > 0) {
-      const startIndex = (segmentStart / duration) * (rawPeaks.length - 1);
-      const endIndexExclusive = (segmentEnd / duration) * (rawPeaks.length - 1) + 1;
-      const runs = buildSilenceRunsFromPredicate(
+    const silenceRuns = (source, channels, startIndex, endIndexExclusive, toSeconds) => ({
+      ok: true,
+      duration,
+      source,
+      runs: buildSilenceRunsFromPredicate(
         startIndex,
         endIndexExclusive,
-        (index) => clamp(indexToSeconds(index, rawPeaks.length, duration), segmentStart, segmentEnd),
-        (index) => Math.abs(Number(rawPeaks[index]) || 0) < threshold,
+        (index) => clamp(toSeconds(index), segmentStart, segmentEnd),
+        (index) => isSilentInChannels(channels, index, threshold),
         minimumSilenceSeconds
+      )
+    });
+    const rawPeaks = getRawExportPeaks(wave);
+    if (rawPeaks && rawPeaks.length > 1 && duration > 0) {
+      return silenceRuns(
+        'export-peaks',
+        [rawPeaks],
+        (segmentStart / duration) * (rawPeaks.length - 1),
+        (segmentEnd / duration) * (rawPeaks.length - 1) + 1,
+        (index) => indexToSeconds(index, rawPeaks.length, duration)
       );
-
-      return {
-        ok: true,
-        duration,
-        source: 'export-peaks',
-        runs
-      };
     }
 
     const decoded = getDecodedAudioChannelsForTrim(wave);
-    if (decoded && decoded.audio.length > 1 && decoded.audio.duration > 0) {
-      const sampleLength = decoded.audio.length;
+    if (hasDecodedTrimAudio(decoded)) {
       const sampleRate = Number(decoded.audio.sampleRate) || 1;
-      const startIndex = (segmentStart / decoded.audio.duration) * sampleLength;
-      const endIndexExclusive = (segmentEnd / decoded.audio.duration) * sampleLength;
-      const runs = buildSilenceRunsFromPredicate(
-        startIndex,
-        endIndexExclusive,
-        (index) => clamp(index / sampleRate, segmentStart, segmentEnd),
-        (index) => isSilentInChannels(decoded.channels, index, threshold),
-        minimumSilenceSeconds
+      return silenceRuns(
+        'decoded-audio',
+        decoded.channels,
+        (segmentStart / decoded.audio.duration) * decoded.audio.length,
+        (segmentEnd / decoded.audio.duration) * decoded.audio.length,
+        (index) => index / sampleRate
       );
-
-      return {
-        ok: true,
-        duration,
-        source: 'decoded-audio',
-        runs
-      };
     }
 
-    return {
-      ok: false,
-      reason: 'missing-audio-data'
-    };
+    return { ok: false, reason: 'missing-audio-data' };
   }
 
   function findTrimTargetsForResolvedWave(host, wave, startSeconds, endSeconds, amplitudeThreshold, paddingSeconds) {
-    if (!(host instanceof HTMLElement) || !wave || !isUsableWaveCandidate(wave, host)) {
-      return {
-        ok: false,
-        reason: 'missing-wave'
-      };
-    }
-
-    const duration = getDuration(wave);
-    const segmentStart = clamp(Number(startSeconds) || 0, 0, duration > 0 ? duration : Number(startSeconds) || 0);
-    const segmentEnd = clamp(Number(endSeconds) || 0, 0, duration > 0 ? duration : Number(endSeconds) || 0);
-    if (!(segmentEnd > segmentStart)) {
-      return {
-        ok: false,
-        reason: 'invalid-range'
-      };
+    const { error, duration, segmentStart, segmentEnd } = resolveSegmentOnWave(host, wave, startSeconds, endSeconds);
+    if (error) {
+      return error;
     }
 
     const threshold = Math.max(0, Number(amplitudeThreshold) || 0);
     const padding = clamp(Number(paddingSeconds) || 0, 0, 0.05);
-
-    const decoded = getDecodedAudioChannelsForTrim(wave);
-    if (decoded && decoded.audio.length > 1 && decoded.audio.duration > 0) {
-      const sampleLength = decoded.audio.length;
-      const startIndex = (segmentStart / decoded.audio.duration) * sampleLength;
-      const endIndexExclusive = (segmentEnd / decoded.audio.duration) * sampleLength;
-      const firstIndex = findFirstAboveThresholdInChannels(
-        decoded.channels,
-        startIndex,
-        endIndexExclusive,
-        threshold
-      );
-      const lastIndex = findLastAboveThresholdInChannels(
-        decoded.channels,
-        startIndex,
-        endIndexExclusive,
-        threshold
-      );
+    const trimTargets = (source, channels, startIndex, endIndexExclusive, toSeconds) => {
+      const firstIndex = findFirstAboveThresholdInChannels(channels, startIndex, endIndexExclusive, threshold);
+      const lastIndex = findLastAboveThresholdInChannels(channels, startIndex, endIndexExclusive, threshold);
       if (firstIndex < 0 || lastIndex < 0 || lastIndex < firstIndex) {
-        return {
-          ok: true,
-          foundAudio: false,
-          duration,
-          source: 'decoded-audio'
-        };
+        return { ok: true, foundAudio: false, duration, source };
       }
 
-      const sampleRate = Number(decoded.audio.sampleRate) || 1;
-      const firstSeconds = clamp(firstIndex / sampleRate, segmentStart, segmentEnd);
-      const lastSeconds = clamp(lastIndex / sampleRate, segmentStart, segmentEnd);
+      const firstSeconds = toSeconds(firstIndex);
+      const lastSeconds = toSeconds(lastIndex);
       return {
         ok: true,
         foundAudio: true,
         duration,
-        source: 'decoded-audio',
+        source,
         detectedStartSeconds: firstSeconds,
         detectedEndSeconds: lastSeconds,
         targetStartSeconds: clamp(firstSeconds - padding, segmentStart, segmentEnd),
         targetEndSeconds: clamp(lastSeconds + padding, segmentStart, segmentEnd)
       };
+    };
+    const decoded = getDecodedAudioChannelsForTrim(wave);
+    if (hasDecodedTrimAudio(decoded)) {
+      const sampleRate = Number(decoded.audio.sampleRate) || 1;
+      return trimTargets(
+        'decoded-audio',
+        decoded.channels,
+        (segmentStart / decoded.audio.duration) * decoded.audio.length,
+        (segmentEnd / decoded.audio.duration) * decoded.audio.length,
+        (index) => clamp(index / sampleRate, segmentStart, segmentEnd)
+      );
     }
 
     const rawPeaks = getRawExportPeaks(wave);
     if (rawPeaks && rawPeaks.length > 1) {
-      const startIndex = (segmentStart / duration) * (rawPeaks.length - 1);
-      const endIndexExclusive = (segmentEnd / duration) * (rawPeaks.length - 1) + 1;
-      const firstIndex = findFirstAboveThresholdInArray(rawPeaks, startIndex, endIndexExclusive, threshold);
-      const lastIndex = findLastAboveThresholdInArray(rawPeaks, startIndex, endIndexExclusive, threshold);
-      if (firstIndex < 0 || lastIndex < 0 || lastIndex < firstIndex) {
-        return {
-          ok: true,
-          foundAudio: false,
-          duration,
-          source: 'export-peaks'
-        };
-      }
-
-      const firstSeconds = indexToSeconds(firstIndex, rawPeaks.length, duration);
-      const lastSeconds = indexToSeconds(lastIndex, rawPeaks.length, duration);
-      return {
-        ok: true,
-        foundAudio: true,
-        duration,
-        source: 'export-peaks',
-        detectedStartSeconds: firstSeconds,
-        detectedEndSeconds: lastSeconds,
-        targetStartSeconds: clamp(firstSeconds - padding, segmentStart, segmentEnd),
-        targetEndSeconds: clamp(lastSeconds + padding, segmentStart, segmentEnd)
-      };
+      return trimTargets(
+        'export-peaks',
+        [rawPeaks],
+        (segmentStart / duration) * (rawPeaks.length - 1),
+        (segmentEnd / duration) * (rawPeaks.length - 1) + 1,
+        (index) => indexToSeconds(index, rawPeaks.length, duration)
+      );
     }
 
-    return {
-      ok: false,
-      reason: 'missing-audio-data'
-    };
+    return { ok: false, reason: 'missing-audio-data' };
   }
 
   function findExtendTargetsForResolvedWave(host, wave, startSeconds, endSeconds, amplitudeThreshold, stepSeconds) {
-    if (!(host instanceof HTMLElement) || !wave || !isUsableWaveCandidate(wave, host)) {
-      return {
-        ok: false,
-        reason: 'missing-wave'
-      };
-    }
-
-    const duration = getDuration(wave);
-    const segmentStart = clamp(Number(startSeconds) || 0, 0, duration > 0 ? duration : Number(startSeconds) || 0);
-    const segmentEnd = clamp(Number(endSeconds) || 0, 0, duration > 0 ? duration : Number(endSeconds) || 0);
-    if (!(segmentEnd > segmentStart)) {
-      return {
-        ok: false,
-        reason: 'invalid-range'
-      };
+    const { error, duration, segmentStart, segmentEnd } = resolveSegmentOnWave(host, wave, startSeconds, endSeconds);
+    if (error) {
+      return error;
     }
 
     const threshold = Math.max(0, Number(amplitudeThreshold) || 0);
     const outwardStepSeconds = Math.max(0, Number(stepSeconds) || 0);
-    const decoded = getDecodedAudioChannelsForTrim(wave);
-    if (decoded && decoded.audio.length > 1 && decoded.audio.duration > 0) {
-      const sampleLength = decoded.audio.length;
-      const startIndex = (segmentStart / decoded.audio.duration) * sampleLength;
-      const endIndex = (segmentEnd / decoded.audio.duration) * sampleLength;
-      const sampleRate = Number(decoded.audio.sampleRate) || 1;
-      const stepSamples = Math.max(1, Math.floor(outwardStepSeconds * sampleRate));
-      const leftIndex = findPreviousSilenceInChannels(decoded.channels, startIndex - 1, threshold, stepSamples);
-      const rightIndex = findNextSilenceInChannels(decoded.channels, endIndex, threshold, stepSamples);
-
+    const extendTargets = (source, channels, startIndex, endIndex, stepSamples, toSeconds) => {
+      const leftIndex = findPreviousSilenceInChannels(channels, startIndex - 1, threshold, stepSamples);
+      const rightIndex = findNextSilenceInChannels(channels, endIndex, threshold, stepSamples);
       return {
         ok: true,
         foundLeftSilence: leftIndex >= 0,
         foundRightSilence: rightIndex >= 0,
         duration,
-        source: 'decoded-audio',
-        targetStartSeconds: leftIndex >= 0 ? clamp(leftIndex / sampleRate, 0, segmentStart) : segmentStart,
-        targetEndSeconds: rightIndex >= 0 ? clamp(rightIndex / sampleRate, segmentEnd, duration) : segmentEnd
+        source,
+        targetStartSeconds: leftIndex >= 0 ? clamp(toSeconds(leftIndex), 0, segmentStart) : segmentStart,
+        targetEndSeconds: rightIndex >= 0 ? clamp(toSeconds(rightIndex), segmentEnd, duration) : segmentEnd
       };
+    };
+    const decoded = getDecodedAudioChannelsForTrim(wave);
+    if (hasDecodedTrimAudio(decoded)) {
+      const sampleRate = Number(decoded.audio.sampleRate) || 1;
+      return extendTargets(
+        'decoded-audio',
+        decoded.channels,
+        (segmentStart / decoded.audio.duration) * decoded.audio.length,
+        (segmentEnd / decoded.audio.duration) * decoded.audio.length,
+        Math.max(1, Math.floor(outwardStepSeconds * sampleRate)),
+        (index) => index / sampleRate
+      );
     }
 
     const rawPeaks = getRawExportPeaks(wave);
     if (rawPeaks && rawPeaks.length > 1 && duration > 0) {
-      const startIndex = (segmentStart / duration) * (rawPeaks.length - 1);
-      const endIndex = (segmentEnd / duration) * (rawPeaks.length - 1);
-      const stepSamples = Math.max(1, Math.floor((outwardStepSeconds / duration) * (rawPeaks.length - 1)));
-      const leftIndex = findPreviousSilenceInArray(rawPeaks, startIndex - 1, threshold, stepSamples);
-      const rightIndex = findNextSilenceInArray(rawPeaks, endIndex, threshold, stepSamples);
-
-      return {
-        ok: true,
-        foundLeftSilence: leftIndex >= 0,
-        foundRightSilence: rightIndex >= 0,
-        duration,
-        source: 'export-peaks',
-        targetStartSeconds: leftIndex >= 0 ? clamp(indexToSeconds(leftIndex, rawPeaks.length, duration), 0, segmentStart) : segmentStart,
-        targetEndSeconds: rightIndex >= 0 ? clamp(indexToSeconds(rightIndex, rawPeaks.length, duration), segmentEnd, duration) : segmentEnd
-      };
+      return extendTargets(
+        'export-peaks',
+        [rawPeaks],
+        (segmentStart / duration) * (rawPeaks.length - 1),
+        (segmentEnd / duration) * (rawPeaks.length - 1),
+        Math.max(1, Math.floor((outwardStepSeconds / duration) * (rawPeaks.length - 1))),
+        (index) => indexToSeconds(index, rawPeaks.length, duration)
+      );
     }
 
-    return {
-      ok: false,
-      reason: 'missing-audio-data'
-    };
+    return { ok: false, reason: 'missing-audio-data' };
   }
 
   function normalizeSpeakerKey(value) {
     return typeof value === 'string' ? value.trim().toLowerCase() : '';
+  }
+
+  function getHostTrack(host) {
+    const trackProps = getTrackPropsForHost(host);
+    return trackProps && typeof trackProps === 'object' && trackProps.track && typeof trackProps.track === 'object'
+      ? trackProps.track
+      : null;
   }
 
   function getSpeakerKeysForHost(host) {
@@ -1940,85 +1467,47 @@ export function initMagnifierBridge() {
       return [];
     }
 
-    const trackProps = getTrackPropsForHost(host);
-    const track =
-      trackProps &&
-      typeof trackProps === 'object' &&
-      trackProps.track &&
-      typeof trackProps.track === 'object'
-        ? trackProps.track
-        : null;
+    const track = getHostTrack(host);
     const keys = [];
-
     if (track && typeof track.label === 'string' && track.label.trim()) {
       keys.push(track.label);
     }
-
     const trackId = getTrackIdFromTrack(track);
     if (trackId) {
       keys.push(trackId);
     }
-
     return Array.from(new Set(keys.map(normalizeSpeakerKey).filter(Boolean)));
   }
 
   function hostMatchesSpeaker(host, speakerKey) {
     const normalizedSpeakerKey = normalizeSpeakerKey(speakerKey);
-    if (!normalizedSpeakerKey) {
-      return true;
-    }
-
-    return getSpeakerKeysForHost(host).includes(normalizedSpeakerKey);
+    return !normalizedSpeakerKey || getSpeakerKeysForHost(host).includes(normalizedSpeakerKey);
   }
 
-  function resolveWaveForVisibleSpeaker(speakerKey) {
-    const hosts = getVisibleWaveHosts();
-    if (!hosts.length) {
-      return {
-        host: null,
-        wave: null
-      };
-    }
-
-    const normalizedSpeakerKey = normalizeSpeakerKey(speakerKey);
-    let host = null;
-
-    if (normalizedSpeakerKey) {
-      host =
-        hosts.find((candidate) => getSpeakerKeysForHost(candidate).includes(normalizedSpeakerKey)) || null;
-    }
-
-    if (!normalizedSpeakerKey && !(host instanceof HTMLElement) && hosts.length === 1) {
-      host = hosts[0];
-    }
-
+  function resolveHostWave(host) {
     if (!(host instanceof HTMLElement)) {
-      return {
-        host: null,
-        wave: null
-      };
+      return { host: null, wave: null };
     }
 
     const selection = findExactWaveCandidate(host);
-    return {
-      host,
-      wave: selection && selection.value ? selection.value : null
-    };
+    return { host, wave: selection && selection.value ? selection.value : null };
   }
 
-  function findTrimTargets(hostMarker, startSeconds, endSeconds, amplitudeThreshold, paddingSeconds) {
-    const resolved = resolveWaveForHost(hostMarker);
-    return findTrimTargetsForResolvedWave(
-      resolved.host,
-      resolved.wave,
-      startSeconds,
-      endSeconds,
-      amplitudeThreshold,
-      paddingSeconds
-    );
+  // The visible lane of the speaker, or the only visible lane when no speaker is named.
+  function resolveWaveForVisibleSpeaker(speakerKey) {
+    const hosts = getVisibleWaveHosts();
+    const normalizedSpeakerKey = normalizeSpeakerKey(speakerKey);
+    return resolveHostWave(normalizedSpeakerKey
+      ? hosts.find((candidate) => getSpeakerKeysForHost(candidate).includes(normalizedSpeakerKey))
+      : hosts.length === 1 ? hosts[0] : null);
   }
 
-  function findSegmentSilenceRuns(hostMarker, speakerKey, startSeconds, endSeconds, amplitudeThreshold, minimumSilenceSeconds) {
+  function findTrimTargets(hostMarker, ...args) {
+    const { host, wave } = resolveWaveForHost(hostMarker);
+    return findTrimTargetsForResolvedWave(host, wave, ...args);
+  }
+
+  function findSegmentSilenceRuns(hostMarker, speakerKey, ...args) {
     let resolved = resolveWaveForHost(hostMarker);
     if (
       !resolved.wave ||
@@ -2027,98 +1516,44 @@ export function initMagnifierBridge() {
     ) {
       resolved = resolveWaveForVisibleSpeaker(speakerKey);
     }
-    return findSegmentSilenceRunsForResolvedWave(
-      resolved.host,
-      resolved.wave,
-      startSeconds,
-      endSeconds,
-      amplitudeThreshold,
-      minimumSilenceSeconds
-    );
+    return findSegmentSilenceRunsForResolvedWave(resolved.host, resolved.wave, ...args);
   }
 
   function findNearestSpeechIsland(hostMarker, speakerKey, caretSeconds, scanWindowSeconds, amplitudeThreshold, paddingSeconds, strictHost) {
-    const marker = typeof hostMarker === 'string' && hostMarker ? hostMarker : '';
+    const scan = ({ host, wave }) =>
+      findNearestSpeechIslandForResolvedWave(host, wave, caretSeconds, scanWindowSeconds, amplitudeThreshold, paddingSeconds);
     const hostResolved = resolveWaveForHost(hostMarker);
-    if (marker) {
+    if (typeof hostMarker === 'string' && hostMarker) {
       if (!(hostResolved.host instanceof HTMLElement)) {
-        return {
-          ok: false,
-          reason: 'missing-host'
-        };
+        return { ok: false, reason: 'missing-host' };
       }
-
       if (!isVisibleWaveHost(hostResolved.host)) {
-        return {
-          ok: false,
-          reason: 'hidden-host'
-        };
+        return { ok: false, reason: 'hidden-host' };
       }
-
       if (hostResolved.wave && isUsableWaveCandidate(hostResolved.wave, hostResolved.host)) {
-        return findNearestSpeechIslandForResolvedWave(
-          hostResolved.host,
-          hostResolved.wave,
-          caretSeconds,
-          scanWindowSeconds,
-          amplitudeThreshold,
-          paddingSeconds
-        );
+        return scan(hostResolved);
       }
-
       if (strictHost) {
-        return {
-          ok: false,
-          reason: 'missing-wave'
-        };
+        return { ok: false, reason: 'missing-wave' };
       }
     }
 
-    const resolved = resolveWaveForVisibleSpeaker(speakerKey);
-    return findNearestSpeechIslandForResolvedWave(
-      resolved.host,
-      resolved.wave,
-      caretSeconds,
-      scanWindowSeconds,
-      amplitudeThreshold,
-      paddingSeconds
-    );
+    return scan(resolveWaveForVisibleSpeaker(speakerKey));
   }
 
-  function findTrimTargetsForSpeaker(speakerKey, startSeconds, endSeconds, amplitudeThreshold, paddingSeconds) {
-    const resolved = resolveWaveForVisibleSpeaker(speakerKey);
-    return findTrimTargetsForResolvedWave(
-      resolved.host,
-      resolved.wave,
-      startSeconds,
-      endSeconds,
-      amplitudeThreshold,
-      paddingSeconds
-    );
+  function findTrimTargetsForSpeaker(speakerKey, ...args) {
+    const { host, wave } = resolveWaveForVisibleSpeaker(speakerKey);
+    return findTrimTargetsForResolvedWave(host, wave, ...args);
   }
 
-  function findExtendTargets(hostMarker, startSeconds, endSeconds, amplitudeThreshold, stepSeconds) {
-    const resolved = resolveWaveForHost(hostMarker);
-    return findExtendTargetsForResolvedWave(
-      resolved.host,
-      resolved.wave,
-      startSeconds,
-      endSeconds,
-      amplitudeThreshold,
-      stepSeconds
-    );
+  function findExtendTargets(hostMarker, ...args) {
+    const { host, wave } = resolveWaveForHost(hostMarker);
+    return findExtendTargetsForResolvedWave(host, wave, ...args);
   }
 
-  function findExtendTargetsForSpeaker(speakerKey, startSeconds, endSeconds, amplitudeThreshold, stepSeconds) {
-    const resolved = resolveWaveForVisibleSpeaker(speakerKey);
-    return findExtendTargetsForResolvedWave(
-      resolved.host,
-      resolved.wave,
-      startSeconds,
-      endSeconds,
-      amplitudeThreshold,
-      stepSeconds
-    );
+  function findExtendTargetsForSpeaker(speakerKey, ...args) {
+    const { host, wave } = resolveWaveForVisibleSpeaker(speakerKey);
+    return findExtendTargetsForResolvedWave(host, wave, ...args);
   }
 
   function computeMinimapPeaksRaw(wave, binCount) {
@@ -2219,19 +1654,7 @@ export function initMagnifierBridge() {
   }
 
   function resolveWaveForHost(hostMarker) {
-    const host = findLoopHostElement(hostMarker) || findHostElement(hostMarker);
-    if (!(host instanceof HTMLElement)) {
-      return {
-        host: null,
-        wave: null
-      };
-    }
-
-    const selection = findExactWaveCandidate(host);
-    return {
-      host,
-      wave: selection && selection.value ? selection.value : null
-    };
+    return resolveHostWave(findLoopHostElement(hostMarker) || findHostElement(hostMarker));
   }
 
   function resolveVisibleLaneTargets(lanes) {
@@ -2261,14 +1684,7 @@ export function initMagnifierBridge() {
         continue;
       }
 
-      const trackProps = getTrackPropsForHost(host);
-      const track =
-        trackProps &&
-        typeof trackProps === 'object' &&
-        trackProps.track &&
-        typeof trackProps.track === 'object'
-          ? trackProps.track
-          : null;
+      const track = getHostTrack(host);
       const processedRecordingId = getTrackIdFromTrack(track) || '';
       const trackLabel = getTrackLabelFromTrack(track);
       const visible = isTrackLaneSemanticallyVisible(trackLabel);
@@ -3514,6 +2930,43 @@ export function initMagnifierBridge() {
     });
   }
 
+  // Synchronous request operations: operation → [service method, payload → arguments].
+  const REQUEST_OPERATIONS = new Map([
+    ['ensure', ['ensureLens', (p) => [p.hostMarker, p.mountMarker, p.height, p.scale]]],
+    ['update', ['updateLens', (p) => [p.instanceId, p.regionId, p.side, p.width, p.height, p.scale]]],
+    ['destroy', ['destroyLens', (p) => [p.instanceId]]],
+    ['selection-time-range', ['measureSelectionTimeRange', (p) => [
+      p.hostMarker, p.leftPx, p.rightPx, { captureTarget: p.captureTarget, selectionTarget: p.selectionTarget }
+    ]]],
+    ['trim-segment-audio', ['findTrimTargets', (p) => [
+      p.hostMarker, p.startSeconds, p.endSeconds, p.amplitudeThreshold, p.paddingSeconds
+    ]]],
+    ['find-segment-silence-runs', ['findSegmentSilenceRuns', (p) => [
+      p.hostMarker, p.speakerKey, p.startSeconds, p.endSeconds, p.amplitudeThreshold, p.minimumSilenceSeconds
+    ]]],
+    ['find-nearest-speech-island', ['findNearestSpeechIsland', (p) => [
+      p.hostMarker, p.speakerKey, p.caretSeconds, p.scanWindowSeconds, p.amplitudeThreshold, p.paddingSeconds,
+      p.strictHost === true
+    ]]],
+    ['resolve-visible-lane-targets', ['resolveVisibleLaneTargets', (p) => [p.lanes]]],
+    ['trim-segment-audio-for-speaker', ['findTrimTargetsForSpeaker', (p) => [
+      p.speakerKey, p.startSeconds, p.endSeconds, p.amplitudeThreshold, p.paddingSeconds
+    ]]],
+    ['extend-segment-audio-to-silence', ['findExtendTargets', (p) => [
+      p.hostMarker, p.startSeconds, p.endSeconds, p.amplitudeThreshold, p.stepSeconds
+    ]]],
+    ['extend-segment-audio-to-silence-for-speaker', ['findExtendTargetsForSpeaker', (p) => [
+      p.speakerKey, p.startSeconds, p.endSeconds, p.amplitudeThreshold, p.stepSeconds
+    ]]],
+    ['zoom-set', ['setZoomValue', (p) => [p.value]]],
+    ['waveform-scale-unlock-enable', ['enableWaveformScaleUnlock', (p) => [p.max]]],
+    ['waveform-scale-unlock-disable', ['disableWaveformScaleUnlock', () => []]],
+    ['loop-stop', ['stopLoop', (p) => [p.hostMarker]]],
+    ['navigate-source', ['navigateSource', (p) => [p.hostMarker, p.time]]],
+    ['minimap-data', ['getMinimapData', (p) => [p.hostMarker, p]]],
+    ['waveform-lanes', ['readWaveformLanes', () => []]]
+  ]);
+
   function handleRequest(event) {
     const detail = event.detail || {};
     const id = detail.id;
@@ -3524,38 +2977,9 @@ export function initMagnifierBridge() {
       return;
     }
 
-    if (operation === 'ensure') {
-      respond(
-        id,
-        invokeMagnifierService(
-          'ensureLens',
-          payload.hostMarker,
-          payload.mountMarker,
-          payload.height,
-          payload.scale
-        )
-      );
-      return;
-    }
-
-    if (operation === 'update') {
-      respond(
-        id,
-        invokeMagnifierService(
-          'updateLens',
-          payload.instanceId,
-          payload.regionId,
-          payload.side,
-          payload.width,
-          payload.height,
-          payload.scale
-        )
-      );
-      return;
-    }
-
-    if (operation === 'destroy') {
-      respond(id, invokeMagnifierService('destroyLens', payload.instanceId));
+    const syncOperation = REQUEST_OPERATIONS.get(operation);
+    if (syncOperation) {
+      respond(id, invokeMagnifierService(syncOperation[0], ...syncOperation[1](payload)));
       return;
     }
 
@@ -3569,150 +2993,16 @@ export function initMagnifierBridge() {
       return;
     }
 
-    if (operation === 'selection-time-range') {
-      respond(
-        id,
-        invokeMagnifierService(
-          'measureSelectionTimeRange',
-          payload.hostMarker,
-          payload.leftPx,
-          payload.rightPx,
-          { captureTarget: payload.captureTarget, selectionTarget: payload.selectionTarget }
-        )
-      );
-      return;
-    }
-
-    if (operation === 'trim-segment-audio') {
-      respond(
-        id,
-        invokeMagnifierService(
-          'findTrimTargets',
-          payload.hostMarker,
-          payload.startSeconds,
-          payload.endSeconds,
-          payload.amplitudeThreshold,
-          payload.paddingSeconds
-        )
-      );
-      return;
-    }
-
-    if (operation === 'find-segment-silence-runs') {
-      respond(
-        id,
-        invokeMagnifierService(
-          'findSegmentSilenceRuns',
-          payload.hostMarker,
-          payload.speakerKey,
-          payload.startSeconds,
-          payload.endSeconds,
-          payload.amplitudeThreshold,
-          payload.minimumSilenceSeconds
-        )
-      );
-      return;
-    }
-
-    if (operation === 'find-nearest-speech-island') {
-      respond(
-        id,
-        invokeMagnifierService(
-          'findNearestSpeechIsland',
-          payload.hostMarker,
-          payload.speakerKey,
-          payload.caretSeconds,
-          payload.scanWindowSeconds,
-          payload.amplitudeThreshold,
-          payload.paddingSeconds,
-          payload.strictHost === true
-        )
-      );
-      return;
-    }
-
-    if (operation === 'resolve-visible-lane-targets') {
-      respond(id, invokeMagnifierService('resolveVisibleLaneTargets', payload.lanes));
-      return;
-    }
-
     if (operation === 'auto-segment-redistribute-text') {
       Promise.resolve(invokeMagnifierService('redistributeAutoSegmentText', payload))
         .then((result) => respond(id, result))
-        .catch((error) =>
-          respond(id, {
-            ok: false,
-            reason: 'prompt-api-redistribution-failed',
-            errorName: error && error.name ? error.name : '',
-            errorMessage: error && error.message ? error.message : ''
-          })
-        );
-      return;
-    }
-
-    if (operation === 'trim-segment-audio-for-speaker') {
-      respond(
-        id,
-        invokeMagnifierService(
-          'findTrimTargetsForSpeaker',
-          payload.speakerKey,
-          payload.startSeconds,
-          payload.endSeconds,
-          payload.amplitudeThreshold,
-          payload.paddingSeconds
-        )
-      );
-      return;
-    }
-
-    if (operation === 'extend-segment-audio-to-silence') {
-      respond(
-        id,
-        invokeMagnifierService(
-          'findExtendTargets',
-          payload.hostMarker,
-          payload.startSeconds,
-          payload.endSeconds,
-          payload.amplitudeThreshold,
-          payload.stepSeconds
-        )
-      );
-      return;
-    }
-
-    if (operation === 'extend-segment-audio-to-silence-for-speaker') {
-      respond(
-        id,
-        invokeMagnifierService(
-          'findExtendTargetsForSpeaker',
-          payload.speakerKey,
-          payload.startSeconds,
-          payload.endSeconds,
-          payload.amplitudeThreshold,
-          payload.stepSeconds
-        )
-      );
+        .catch((error) => respond(id, { ok: false, reason: 'prompt-api-redistribution-failed', ...describeError(error) }));
       return;
     }
 
     if (operation === 'zoom-ready') {
       Promise.resolve(invokeMagnifierService('waitForZoomReady', payload.timeoutMs))
         .then((result) => respond(id, result));
-      return;
-    }
-
-    if (operation === 'zoom-set') {
-      respond(id, invokeMagnifierService('setZoomValue', payload.value));
-      return;
-    }
-
-    if (operation === 'waveform-scale-unlock-enable') {
-      respond(id, invokeMagnifierService('enableWaveformScaleUnlock', payload.max));
-      return;
-    }
-
-    if (operation === 'waveform-scale-unlock-disable') {
-      respond(id, invokeMagnifierService('disableWaveformScaleUnlock'));
       return;
     }
 
@@ -3726,26 +3016,6 @@ export function initMagnifierBridge() {
       )).then(result => respond(id, result)).catch(error =>
         respond(id, { ok: false, reason: 'scale-callback-failed', message: String(error) })
       );
-      return;
-    }
-
-    if (operation === 'loop-stop') {
-      respond(id, invokeMagnifierService('stopLoop', payload.hostMarker));
-      return;
-    }
-
-    if (operation === 'navigate-source') {
-      respond(id, invokeMagnifierService('navigateSource', payload.hostMarker, payload.time));
-      return;
-    }
-
-    if (operation === 'minimap-data') {
-      respond(id, invokeMagnifierService('getMinimapData', payload.hostMarker, payload));
-      return;
-    }
-
-    if (operation === 'waveform-lanes') {
-      respond(id, invokeMagnifierService('readWaveformLanes'));
     }
   }
 
