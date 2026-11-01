@@ -742,8 +742,12 @@ function parseUpdateResponse(response: unknown): UpdateCheckResult {
   return { ok: false, error: 'Helper\'s background did not answer the update check.' };
 }
 
-/** preparePlayback reads playback through Helper's own site service, which injects its bridge. */
-function createSelfTestPort(runtime: ChromeRuntime | null, preparePlayback: () => Promise<unknown>): SelfTestPort {
+/**
+ * preparePlayback reads playback through Helper's own site service, which injects its bridge. Review
+ * pages run no session features, so that service is never attached there: their checks read Babel's
+ * own players and start without it.
+ */
+export function createSelfTestPort(runtime: ChromeRuntime | null, preparePlayback: () => Promise<unknown>): SelfTestPort {
   const loader = createBridgeScriptLoader(SELF_TEST_BRIDGE_PATH, () => false);
   async function inject(): Promise<void> {
     if (!runtime) throw new Error('Helper cannot load its self-test script.');
@@ -779,7 +783,7 @@ function createSelfTestPort(runtime: ChromeRuntime | null, preparePlayback: () =
         }
       }
       window.addEventListener(SELF_TEST_EVENTS.result, handleResult);
-      void Promise.all([inject(), preparePlayback()]).then(() => {
+      void Promise.all([inject(), request.route === 'task' ? preparePlayback() : null]).then(() => {
         if (!active) return;
         requested = true;
         window.dispatchEvent(new CustomEvent(SELF_TEST_EVENTS.request, {

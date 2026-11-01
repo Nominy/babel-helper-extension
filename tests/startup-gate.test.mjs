@@ -5,7 +5,8 @@ import { importBundle } from './fixtures/bundle.mjs';
 const bundle = entryPoint => importBundle({
   entryPoints: [entryPoint], bundle: true, write: false, format: 'esm', platform: 'node', target: 'node20', logLevel: 'silent'
 });
-const { createStartupGateController, readCompatRoute } = await bundle('src/content/startup-gate.ts');
+const { createStartupGateController, createSelfTestPort, readCompatRoute } = await bundle('src/content/startup-gate.ts');
+const { SELF_TEST_EVENTS } = await bundle('src/core/window-bridge.ts');
 
 const DEFAULT_CHECKS = [
   { id: 'transcript', group: 'Helper' },
@@ -504,4 +505,37 @@ test('copying diagnostics never moves the visible progress bar', async () => {
     'diagnostics still report Gold\'s state');
   assert.equal(h.view.model.copyStatus, 'Diagnostics copied.');
   assert.deepEqual(h.view.model.loading.progress, before);
+});
+
+test('review pages start the self-test without Helper\'s playback service; task pages still require it', async (t) => {
+  const saved = { window: globalThis.window, document: globalThis.document, chrome: globalThis.chrome };
+  t.after(() => Object.assign(globalThis, saved));
+  globalThis.window = new EventTarget();
+  // The bridge script "loads" as soon as it is appended.
+  globalThis.document = {
+    documentElement: { appendChild(script) { queueMicrotask(() => script.onload()); } },
+    createElement: () => ({ setAttribute() {}, remove() {} })
+  };
+  const runtime = { getURL: path => `chrome-extension://helper/${path}`, sendMessage: async () => ({}), getManifest: () => ({ version: '1' }) };
+  globalThis.chrome = { runtime };
+  const requests = [];
+  window.addEventListener(SELF_TEST_EVENTS.request, event => requests.push(JSON.parse(event.detail)));
+  let prepared = 0;
+  // Review pages run no session features, so this is what Helper reports there.
+  const port = createSelfTestPort(runtime, async () => {
+    prepared += 1;
+    throw new Error('Helper\'s playback service is not attached to this task.');
+  });
+  const errors = [];
+  const request = { reviewActionId: 'task-a', mode: 'native', checks: [{ id: 'extended-diff', group: 'Helper' }] };
+  port.start({ ...request, route: 'review' }, () => {}, message => errors.push(message));
+  await flush();
+  assert.equal(prepared, 0);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(requests.map(item => [item.route, item.reviewActionId]), [['review', 'task-a']]);
+  port.start({ ...request, route: 'task' }, () => {}, message => errors.push(message));
+  await flush();
+  assert.equal(prepared, 1);
+  assert.deepEqual(errors, ['Helper\'s playback service is not attached to this task.']);
+  assert.equal(requests.length, 1);
 });
