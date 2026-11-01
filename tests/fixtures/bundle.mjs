@@ -21,15 +21,27 @@ function memo(outputs, options, key, compile) {
   return output;
 }
 
+function bundleCode(options, key) {
+  return memo(codes, options, key, async () => {
+    const result = await build({ ...options, write: false });
+    return Buffer.from(result.outputFiles[0].contents).toString('base64');
+  });
+}
+
+/**
+ * Builds and memoizes an in-memory bundle without evaluating it, so a test file can pay the cold
+ * esbuild work up front and import the bundle later under the globals its module code reads.
+ */
+export async function prebuildBundle(options, { key } = {}) {
+  await bundleCode(options, key);
+}
+
 /**
  * Imports an in-memory bundle from a data: URL. Identical bundles share one module
  * instance, as Node caches by URL; `fresh` imports a new instance via a distinct fragment.
  */
 export async function importBundle(options, { key, fresh = false } = {}) {
-  const code = await memo(codes, options, key, async () => {
-    const result = await build({ ...options, write: false });
-    return Buffer.from(result.outputFiles[0].contents).toString('base64');
-  });
+  const code = await bundleCode(options, key);
   return import(`data:text/javascript;base64,${code}${fresh ? `#${++instances}` : ''}`);
 }
 

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
-import { importBundle } from './fixtures/bundle.mjs';
+import { importBundle, prebuildBundle } from './fixtures/bundle.mjs';
 import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
 import { AUDIO_ENHANCEMENT_ACTIVE_REQUEST, AUDIO_ENHANCEMENT_PROTOCOL_VERSION, readAudioEnhancementState } from '@nominy/babel-babel-runtime';
 import { AudioWorkerFixture } from './fixtures/audio-enhancement-worker.mjs';
@@ -123,8 +123,12 @@ class NativeEditorFixture {
   }
 }
 
+function bundleOptions(entryPoint) {
+  return { entryPoints: [entryPoint], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' };
+}
+
 function loadEntry(entryPoint) {
-  return importBundle({ entryPoints: [entryPoint], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
+  return importBundle(bundleOptions(entryPoint));
 }
 
 function sourceWav(sample) {
@@ -153,6 +157,11 @@ function decoded(sample) {
 }
 
 const { createPitchPreservingMedia } = await loadEntry('src/content/pitch-preserving-media.ts');
+// The scenarios import the stream and bridge only after installing the page globals their module code
+// reads. Their cold esbuild builds take seconds on a loaded host, so they run here, outside every
+// scenario's timeout.
+await Promise.all(['src/services/audio-enhancement-stream.ts', 'src/content/audio-enhancement-bridge.ts']
+  .map(entryPoint => prebuildBundle(bundleOptions(entryPoint))));
 
 class NativeWaveFixture extends NativeWave {
   static instances = new Set();
@@ -277,7 +286,7 @@ for (const scenario of [
   { name: 'non-string cache status', cache: { cacheStatus: null }, invalid: true },
   { name: 'non-string cache message', cache: { cacheStatus: 'hit', cacheMessage: {} }, invalid: true }
 ]) {
-// The first scenario also pays the cold esbuild bundles of the stream and bridge entries.
+// The ordinary result also runs all 99 intermediate strengths through the real worker DSP (~5s on an idle host).
 test(`real native split and paired selection remain correct with ${scenario.name}`, { timeout: 30000 }, async t => {
   const saved = new Map();
   function install(name, value) {
