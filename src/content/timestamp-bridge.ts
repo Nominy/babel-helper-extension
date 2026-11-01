@@ -30,6 +30,9 @@ export function initTimestampBridge() {
     return byId;
   };
   const failure = (backend, reason) => ({ ok: false, backend, reason });
+  const isLocked = binding => binding.transcript?.lockSegments || binding.panel?.lockSegments;
+  const isReadOnly = binding => binding.readOnly || binding.panel?.readOnly || binding.transcript?.readOnly;
+  const hasPendingText = binding => Object.keys(binding.pendingTextById || {}).length > 0;
   const historyEpoch = crypto.randomUUID();
   const commandIds = new WeakMap();
   let nextCommandId = 0;
@@ -86,7 +89,7 @@ export function initTimestampBridge() {
     if (!binding) return { error: failure(context.backend, 'stale-task') };
     const selectionError = validateSelection(context, binding);
     if (selectionError) return { error: selectionError };
-    if (context.requiresUnlocked && (binding.transcript?.lockSegments || binding.panel?.lockSegments)) {
+    if (context.requiresUnlocked && isLocked(binding)) {
       return { error: failure(context.backend, 'segments-locked') };
     }
     if (context.sources?.length) {
@@ -114,7 +117,7 @@ export function initTimestampBridge() {
     }
     if ((context.guarded && !matchesExpectedHistory(binding, context.payload)) ||
         ((context.guarded || context.payload?.selectionTarget !== undefined) &&
-          Object.keys(binding.pendingTextById || {}).length)) {
+          hasPendingText(binding))) {
       return { error: failure(context.backend, 'history-conflict') };
     }
     return { binding };
@@ -167,13 +170,13 @@ export function initTimestampBridge() {
   function begin(payload, backend, execution) {
     const binding = readBabelTranscriptBindings(), root = findBabelEditorFiber();
     if (!root || !binding || disposed) return { error: failure(backend, 'binding-not-found') };
-    if (binding.readOnly || binding.panel?.readOnly || binding.transcript?.readOnly) return { error: failure(backend, 'read-only') };
+    if (isReadOnly(binding)) return { error: failure(backend, 'read-only') };
     const taskId = payload?.expectedReviewActionId || payload?.reviewActionId || payload?.rowIdentity?.reviewActionId;
     if ((taskId && taskId !== binding.reviewActionId) || (payload?.routeKey && payload.routeKey !== routeKey())) {
       return { error: failure(backend, 'stale-task') };
     }
     const guarded = payload?.expectedHistoryRevision !== undefined || payload?.expectedHistoryToken !== undefined;
-    if (guarded && (!matchesExpectedHistory(binding, payload) || Object.keys(binding.pendingTextById || {}).length)) {
+    if (guarded && (!matchesExpectedHistory(binding, payload) || hasPendingText(binding))) {
       return { error: failure(backend, 'history-conflict') };
     }
     const context = { binding, root, href: location.href, taskId: binding.reviewActionId, route: routeKey(), backend, guarded, payload, execution,
@@ -186,7 +189,7 @@ export function initTimestampBridge() {
     const binding = readBabelTranscriptBindings(), root = findBabelEditorFiber();
     return !disposed && sameRoot(root, context.root) && location.href === context.href &&
       routeKey() === context.route && binding?.reviewActionId === context.taskId &&
-      !binding.readOnly && !binding.panel?.readOnly && !binding.transcript?.readOnly ? binding : null;
+      !isReadOnly(binding) ? binding : null;
   }
 
   function settle(context, predicate, command = null) {
@@ -194,7 +197,7 @@ export function initTimestampBridge() {
       const binding = current(context);
       if (!binding) return { error: failure(context.backend, 'stale-task') };
       if (command && (historyToken(binding) !== command.receipt.historyToken ||
-          Object.keys(binding.pendingTextById || {}).length)) {
+          hasPendingText(binding))) {
         return { error: failure(context.backend, 'history-conflict') };
       }
       const value = (!command || binding.annotations !== command.annotationsBefore) && predicate(binding);
@@ -310,7 +313,7 @@ export function initTimestampBridge() {
     const context = begin(payload, backend, execution);
     if (context.error) return context.error;
     context.requiresUnlocked = true;
-    if (context.binding.transcript?.lockSegments || context.binding.panel?.lockSegments) return failure(backend, 'segments-locked');
+    if (isLocked(context.binding)) return failure(backend, 'segments-locked');
     const start = Number(payload?.startSeconds), end = Number(payload?.endSeconds);
     const trackId = payload?.processedRecordingId;
     if (!context.binding.tracks.some(track => track.id === trackId) || !Number.isFinite(start) ||
@@ -344,7 +347,7 @@ export function initTimestampBridge() {
     if (!turn) return failure(backend, 'row-not-found');
     context.selectionTurn = turn;
     context.requiresUnlocked = true;
-    if (context.binding.transcript?.lockSegments || context.binding.panel?.lockSegments) return failure(backend, 'segments-locked');
+    if (isLocked(context.binding)) return failure(backend, 'segments-locked');
     const flushed = await flushEdits(context, [turn]);
     if (flushed) return flushed;
     const binding = current(context);
@@ -377,7 +380,7 @@ export function initTimestampBridge() {
     if (!context.guarded) return failure(backend, 'invalid-replacement');
     context.requiresUnlocked = true;
     const { binding } = context;
-    if (binding.transcript?.lockSegments || binding.panel?.lockSegments) return failure(backend, 'segments-locked');
+    if (isLocked(binding)) return failure(backend, 'segments-locked');
     if (typeof binding.panel.onDeleteAnnotation !== 'function' || typeof binding.panel.onCreateAnnotation !== 'function') {
       return failure(backend, 'binding-not-found');
     }
@@ -470,7 +473,7 @@ export function initTimestampBridge() {
     const turn = resolveTurn(context.binding, payload);
     if (!turn) return failure(backend, 'row-not-found');
     context.requiresUnlocked = true;
-    if (context.binding.transcript?.lockSegments || context.binding.panel?.lockSegments) return failure(backend, 'segments-locked');
+    if (isLocked(context.binding)) return failure(backend, 'segments-locked');
     const lane = turns(context.binding).filter(item => item.processedRecordingId === turn.processedRecordingId);
     const adjacent = lane[lane.findIndex(item => item.id === turn.id) + (direction === 'below' ? 1 : -1)];
     if (!adjacent) return failure(backend, 'merge-disabled');
@@ -542,7 +545,7 @@ export function initTimestampBridge() {
         (expectedEnd !== undefined && turn.endTimeInSeconds !== expectedEnd)) {
       return failure(backend, 'stale-transcript');
     }
-    if (context.binding.transcript?.lockSegments || context.binding.panel?.lockSegments) return failure(backend, 'segments-locked');
+    if (isLocked(context.binding)) return failure(backend, 'segments-locked');
     if (!Number.isFinite(turn.startTimeInSeconds) || !Number.isFinite(turn.endTimeInSeconds) ||
         time <= turn.startTimeInSeconds + 0.1 || time >= turn.endTimeInSeconds - 0.1) {
       return failure(backend, 'split-out-of-range');
@@ -603,7 +606,7 @@ export function initTimestampBridge() {
     if (context.error) return context.error;
     const history = context.binding.history;
     // Undo is always guarded; depth without native command identity is unsafe.
-    if (!matchesExpectedHistory(context.binding, payload) || Object.keys(context.binding.pendingTextById || {}).length) {
+    if (!matchesExpectedHistory(context.binding, payload) || hasPendingText(context.binding)) {
       return failure(backend, 'history-conflict');
     }
     if (!history?.undoStack.length || typeof history.undo !== 'function') return failure(backend, 'history-unavailable');
