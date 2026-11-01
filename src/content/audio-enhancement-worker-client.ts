@@ -1,7 +1,8 @@
 import type { AudioWorkerRequest, AudioWorkerResponse, MixedAudioTrack } from './audio-enhancement-worker-protocol';
 
+type ResponseTo<T extends AudioWorkerRequest> = Extract<AudioWorkerResponse, { type: T['type'] }>;
 type PendingRequest = {
-  type: 'mix' | 'encode';
+  type: AudioWorkerRequest['type'];
   resolve: (response: AudioWorkerResponse) => void;
   reject: (error: Error) => void;
 };
@@ -69,10 +70,11 @@ export class AudioEnhancementWorkerClient {
     this.fail(new Error('Audio processing worker could not transfer its result.'));
   };
 
-  private request(request: AudioWorkerRequest, transfer: ArrayBuffer[] = []): Promise<AudioWorkerResponse> {
+  /** onMessage settles a request only with a response of its own type. */
+  private request<T extends AudioWorkerRequest>(request: T, transfer: ArrayBuffer[] = []): Promise<ResponseTo<T>> {
     if (this.closed || this.failure) return Promise.reject(this.failure ?? new Error('Audio source session was released.'));
-    const { promise, resolve, reject } = Promise.withResolvers<AudioWorkerResponse>();
-    this.pending.set(request.id, { type: request.type, resolve, reject });
+    const { promise, resolve, reject } = Promise.withResolvers<ResponseTo<T>>();
+    this.pending.set(request.id, { type: request.type, resolve: resolve as PendingRequest['resolve'], reject });
     try {
       if (!this.worker) {
         if (!this.scriptUrl) throw new Error('Helper cannot locate its packaged audio processing worker.');
@@ -90,9 +92,7 @@ export class AudioEnhancementWorkerClient {
   }
 
   async mix(tracks: { original: Blob; enhanced: Blob }[], strength: number): Promise<MixedAudioTrack[]> {
-    const response = await this.request({ id: ++this.nextId, type: 'mix', strength, tracks });
-    if (response.type !== 'mix') throw new Error('Audio worker did not return a paired mix.');
-    return response.tracks;
+    return (await this.request({ id: ++this.nextId, type: 'mix', strength, tracks })).tracks;
   }
 
   async encode(audio: AudioBuffer): Promise<ArrayBuffer> {
@@ -100,7 +100,6 @@ export class AudioEnhancementWorkerClient {
     const channels = Array.from({ length: audio.numberOfChannels }, (_, channel) => audio.getChannelData(channel).slice());
     const response = await this.request({ id: ++this.nextId, type: 'encode', sampleRate: audio.sampleRate, channels },
       channels.map(channel => channel.buffer));
-    if (response.type !== 'encode') throw new Error('Audio worker did not serialize the native source.');
     return response.bytes;
   }
 

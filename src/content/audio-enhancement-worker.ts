@@ -1,4 +1,4 @@
-import { mixEnhancementWav } from './audio-enhancement-mix';
+import { createWav, mixEnhancementWav } from './audio-enhancement-mix';
 import type { AudioWorkerRequest, AudioWorkerResponse, MixedAudioTrack } from './audio-enhancement-worker-protocol';
 
 const scope = globalThis as unknown as {
@@ -13,14 +13,7 @@ function encodeDecodedWav(sampleRate: number, channels: Float32Array[]): ArrayBu
       channels.length > 65535 || channels.some(channel => !(channel instanceof Float32Array) || channel.length !== frames)) {
     throw new Error('Native decoded audio has an invalid source clock or channels.');
   }
-  const bytes = new ArrayBuffer(44 + frames * channels.length * 4);
-  const view = new DataView(bytes);
-  view.setUint32(0, 0x52494646, false); view.setUint32(4, bytes.byteLength - 8, true);
-  view.setUint32(8, 0x57415645, false); view.setUint32(12, 0x666d7420, false); view.setUint32(16, 16, true);
-  view.setUint16(20, 3, true); view.setUint16(22, channels.length, true);
-  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * channels.length * 4, true);
-  view.setUint16(32, channels.length * 4, true); view.setUint16(34, 32, true);
-  view.setUint32(36, 0x64617461, false); view.setUint32(40, frames * channels.length * 4, true);
+  const view = createWav(3, channels.length, sampleRate, frames);
   let offset = 44;
   for (let frame = 0; frame < frames; frame += 1) {
     for (const channel of channels) {
@@ -28,7 +21,7 @@ function encodeDecodedWav(sampleRate: number, channels: Float32Array[]): ArrayBu
       offset += 4;
     }
   }
-  return bytes;
+  return view.buffer;
 }
 
 async function handle(request: AudioWorkerRequest): Promise<void> {

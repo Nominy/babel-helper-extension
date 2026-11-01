@@ -43,6 +43,19 @@ export function readSourceWavHeader(bytes: ArrayBuffer): SourceWavHeader {
   return { sampleRate, frameCount: dataLength / blockAlign, channels, format, bytesPerSample, blockAlign, dataOffset };
 }
 
+/** A canonical 44-byte RIFF header for `frames` interleaved PCM16 (format 1) or float32 (format 3) frames. */
+export function createWav(format: 1 | 3, channels: number, sampleRate: number, frames: number): DataView<ArrayBuffer> {
+  const bytesPerSample = format === 1 ? 2 : 4, blockAlign = channels * bytesPerSample;
+  const view = new DataView(new ArrayBuffer(44 + frames * blockAlign));
+  view.setUint32(0, 0x52494646, false); view.setUint32(4, view.byteLength - 8, true);
+  view.setUint32(8, 0x57415645, false); view.setUint32(12, 0x666d7420, false); view.setUint32(16, 16, true);
+  view.setUint16(20, format, true); view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true); view.setUint16(34, bytesPerSample * 8, true);
+  view.setUint32(36, 0x64617461, false); view.setUint32(40, frames * blockAlign, true);
+  return view;
+}
+
 function monoSample(view: DataView, header: SourceWavHeader, frame: number): number {
   let sum = 0;
   for (let channel = 0; channel < header.channels; channel += 1) {
@@ -64,16 +77,11 @@ export function mixEnhancementWav(original: ArrayBuffer, enhanced: ArrayBuffer, 
   }
   if (strength === 0) return original;
   if (strength === 100) return enhanced;
-  const bytes = new ArrayBuffer(44 + source.frameCount * 2), view = new DataView(bytes);
-  view.setUint32(0, 0x52494646, false); view.setUint32(4, bytes.byteLength - 8, true);
-  view.setUint32(8, 0x57415645, false); view.setUint32(12, 0x666d7420, false); view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, source.sampleRate, true);
-  view.setUint32(28, source.sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  view.setUint32(36, 0x64617461, false); view.setUint32(40, source.frameCount * 2, true);
+  const view = createWav(1, 1, source.sampleRate, source.frameCount);
   const originalView = new DataView(original), enhancedView = new DataView(enhanced), weight = strength / 100;
   for (let frame = 0; frame < source.frameCount; frame += 1) {
     const sample = (1 - weight) * monoSample(originalView, source, frame) + weight * monoSample(enhancedView, output, frame);
     view.setInt16(44 + frame * 2, Math.max(-32768, Math.min(32767, Math.round(sample * 32768))), true);
   }
-  return bytes;
+  return view.buffer;
 }
