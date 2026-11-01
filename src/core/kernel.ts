@@ -101,8 +101,6 @@ export function createHelperKernel() {
   let appearancePreviewRevision = 0;
   let pendingAppearancePreview: PendingAppearancePreview | null = null;
   let storedSettingsLoaded = false;
-  // A storage change carries a record newer than any read still in flight.
-  let storedSettingsChanged = false;
   let startPromise: Promise<void> | null = null;
   let kernelViewServicesReady = false;
   let startupGate: StartupGate | null = null;
@@ -333,9 +331,9 @@ export function createHelperKernel() {
       if (areaName !== 'local' || !(SETTINGS_STORAGE_KEY in changes)) {
         return;
       }
-      // The change event carries the stored record, so a failed initial read is over.
+      // The change event carries the stored record, newer than any read still in flight,
+      // so a failed initial read is over.
       storedSettingsLoaded = true;
-      storedSettingsChanged = true;
       reconcileStoredSettings(
         normalizeExtensionSettings(changes[SETTINGS_STORAGE_KEY]?.newValue),
         'storage-change'
@@ -436,8 +434,8 @@ export function createHelperKernel() {
         const gate = createStartupGate({
           getSettings: () => settings,
           timingState: helper.state,
-          readHelperSessionReviewActionId: () => modController.phase === 'active' && activatedAdmission &&
-            activatedAdmission === helper.state.nativeSessionAdmission ? activatedAdmission.reviewActionId ?? '' : '',
+          readHelperSessionReviewActionId: () => modController.phase === 'active' &&
+            activatedAdmission === helper.state.nativeSessionAdmission ? activatedAdmission?.reviewActionId ?? '' : '',
           preparePlayback: async () => {
             if (typeof helper.getPlaybackState !== 'function') {
               throw new Error('Helper\'s playback service is not attached to this task.');
@@ -455,7 +453,8 @@ export function createHelperKernel() {
         const loadedSettings = await loadExtensionSettings();
         // A stop during the read already disposed this kernel and its storage listener; apply nothing.
         if (kernelScope.disposed) return;
-        if (!storedSettingsChanged) {
+        // Only a storage change can have marked the settings loaded yet; its record is newer.
+        if (!storedSettingsLoaded) {
           storedSettingsLoaded = loadedSettings.loaded;
           reconcileStoredSettings(loadedSettings.settings, 'settings-loaded');
         }

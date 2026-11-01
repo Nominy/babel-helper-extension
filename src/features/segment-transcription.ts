@@ -91,9 +91,9 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
         }
       });
 
-      if (!ownsProgress()) {
-        keepFailureProgress = true;
-      } else if (result?.ok) {
+      // A superseded run leaves the toast to the newer one.
+      if (!ownsProgress()) return result;
+      if (result?.ok) {
         api.progress.updateLongTaskProgress({
           label: 'Transcribing segment…',
           current: 100,

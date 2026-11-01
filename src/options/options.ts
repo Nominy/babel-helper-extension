@@ -457,7 +457,6 @@ async function boot() {
   }
 
   let saveQueue = Promise.resolve();
-  let latestSave = 0;
   // Editor mode, automation and startup checks persist only when explicitly
   // overridden; otherwise the latest stored values win over this form.
   const save = (
@@ -491,7 +490,6 @@ async function boot() {
       },
       shortcuts: shortcutEditor.getSettings()
     };
-    const saveId = ++latestSave;
     const run = async () => {
       setStatus('Saving…');
       try {
@@ -509,7 +507,7 @@ async function boot() {
         });
         retainedWebsiteAppearance = persisted.websiteAppearance;
         // A newer queued save holds edits made since this snapshot; only the last result reaches the form.
-        if (saveId === latestSave) {
+        if (saveQueue === queued) {
           applySettingsToForm(persisted);
           refreshGhostCursorShare(persisted.ghostCursor);
         }
@@ -524,8 +522,8 @@ async function boot() {
       }
     };
 
-    saveQueue = saveQueue.then(run, run);
-    return saveQueue;
+    const queued = saveQueue = saveQueue.then(run, run);
+    return queued;
   };
   const shortcutEditor = createShortcutEditor(() => { void save(); });
   shortcutEditor.setSettings(initialShortcuts);
