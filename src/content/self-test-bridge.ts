@@ -3,7 +3,7 @@ import { readBabelPlaybackBindings, readBabelSessionState, subscribeBabelEditorC
 import { COMPAT_CHECKS, isCompatCheckId } from '../core/compat';
 import { isEditorMode } from '../core/editor-mode';
 import { COMPAT_PROBES } from './compat';
-import { SelfTestCancelled, SelfTestFailure, errorText } from './self-test-isolated';
+import { SelfTestCancelled, SelfTestFailure, errorText, isStreamingWave } from './self-test-isolated';
 
 const REQUEST_EVENT = 'babel-helper:self-test-request';
 const RESULT_EVENT = 'babel-helper:self-test-result';
@@ -16,14 +16,14 @@ const PLAYER_DEADLINE = 60_000;
 const REPLACED = 'The task reloaded during the check. Run it again.';
 
 /** One requested compatibility check with its spec; `group` is the feature it is listed under. */
-function createRun(request, windowRef) {
+function createRun(request, documentRef, windowRef) {
   const checks = new Map(request.checks.map(({ id, group }) => {
     const spec = COMPAT_CHECKS[id];
     return [id, { id, group, title: spec.title, status: 'pending', detail: 'Waiting…', impact: spec.impact }];
   }));
   const run = {
     requestId: request.requestId, reviewActionId: request.reviewActionId,
-    mode: request.mode, route: request.route,
+    mode: request.mode, route: request.route, documentRef, windowRef,
     cancelled: false, observeError: null, cancels: new Set(),
     ids: phase => [...checks.keys()].filter(id => COMPAT_CHECKS[id].phase === phase),
     publish(done = false) {
@@ -53,7 +53,8 @@ function createRun(request, windowRef) {
 }
 
 /** Native editor commits plus Helper's session publication (mount/unmount) as wake signals. */
-function editorChanges(run, documentRef, windowRef, wake) {
+function editorChanges(run, wake) {
+  const { documentRef, windowRef } = run;
   let release = null;
   const subscribe = () => {
     release?.();
@@ -68,8 +69,11 @@ function editorChanges(run, documentRef, windowRef, wake) {
   return [() => windowRef.removeEventListener(SESSION_EVENT, onSession, true), () => release?.()];
 }
 
-/** Resolves the first defined evaluation after each wake signal, or `timeout()` at the deadline. */
-function watch(run, deadline, evaluate, timeout, attach) {
+/**
+ * Resolves the first defined evaluation after each wake signal (editor changes plus
+ * any `attach`ed sources), or `timeout()` at the deadline.
+ */
+function watch(run, deadline, evaluate, timeout, attach = undefined) {
   const { promise, resolve, reject } = Promise.withResolvers();
   let settled = false;
   const releases = [];
@@ -91,7 +95,7 @@ function watch(run, deadline, evaluate, timeout, attach) {
   const cancel = () => finish(() => reject(new SelfTestCancelled('Self-test cancelled')));
   run.cancels.add(cancel);
   const timer = setTimeout(() => finish(() => { try { resolve(timeout()); } catch (error) { reject(error); } }), deadline);
-  try { releases.push(...attach(wake)); }
+  try { releases.push(...editorChanges(run, wake), ...(attach?.(wake) ?? [])); }
   catch (error) { finish(() => reject(error)); return promise; }
   wake();
   return promise;
@@ -100,20 +104,19 @@ function watch(run, deadline, evaluate, timeout, attach) {
 const failureText = error => error instanceof SelfTestFailure ? error.message : 'Something went wrong.';
 const failureDebug = error => error instanceof SelfTestFailure ? error.debug : errorText(error);
 
-function probeContext(run, id, documentRef, windowRef, session, playback, waves) {
+function probeContext(run, id, session, playback, waves) {
   return {
     reviewActionId: run.reviewActionId,
     readOnly: session.readOnly === true,
     mode: run.mode,
     route: run.route,
-    documentRef,
-    windowRef,
+    documentRef: run.documentRef,
+    windowRef: run.windowRef,
     session,
     playback,
     waves,
     waitFor(evaluate, deadlineMs, onTimeout, attach) {
-      return watch(run, deadlineMs, evaluate, onTimeout,
-        wake => [...editorChanges(run, documentRef, windowRef, wake), ...(attach?.(wake) ?? [])]);
+      return watch(run, deadlineMs, evaluate, onTimeout, attach);
     },
     progress(detail) { if (run.pending(id)) run.set(id, 'pending', detail); },
     get cancelled() { return run.cancelled; }
@@ -137,38 +140,32 @@ function settle(run, ids, status, detail, debug = undefined) {
 }
 
 /** Players for this task, with every track loaded; null with a plain reason otherwise. */
-async function loadPlayers(run, documentRef, windowRef) {
+async function loadPlayers(run) {
   let last = null;
   const playback = await watch(run, PLAYER_DEADLINE, () => {
-    const current = last = readBabelPlaybackBindings(documentRef);
+    const current = last = readBabelPlaybackBindings(run.documentRef);
     if (current?.reviewActionId === run.reviewActionId && current.recordingTracks.length > 0 &&
         current.waves.length === current.recordingTracks.length && current.waveTracks.length === current.waves.length) return current;
-  }, () => null, wake => editorChanges(run, documentRef, windowRef, wake));
+  }, () => null);
   if (playback) return { playback, reason: '' };
   return { playback: null, reason: !last ? 'Helper couldn’t find the audio players.'
     : last.reviewActionId !== run.reviewActionId ? 'The audio is from a different task. Reload the page.'
       : `Only ${last.waves.length} of ${last.recordingTracks.length} audio tracks loaded.` };
 }
 
-function isStreaming(wave) {
-  const media = wave.getMediaElement?.();
-  return Boolean(media) && ('pcm' in media || 'onTransportReset' in media);
-}
-
 /** Streaming waves once every player is either streaming or decoded ([] when none stream); null when they never loaded. */
-function loadWaves(run, playback, documentRef, windowRef) {
+function loadWaves(run, playback) {
   return watch(run, PLAYER_DEADLINE, () => {
     if (!playback.isCurrent()) throw new SelfTestFailure(REPLACED);
-    if (playback.waves.every(wave => isStreaming(wave) || wave.getDecodedData?.())) return playback.waves.filter(isStreaming);
-  }, () => null, wake => [...editorChanges(run, documentRef, windowRef, wake),
-    ...playback.waves.flatMap(wave => ['load', 'ready'].map(name => wave.on(name, wake)))]);
+    if (playback.waves.every(wave => isStreamingWave(wave) || wave.getDecodedData?.())) return playback.waves.filter(isStreamingWave);
+  }, () => null, wake => playback.waves.flatMap(wave => ['load', 'ready'].map(name => wave.on(name, wake))));
 }
 
-async function runAudioPhase(run, session, documentRef, windowRef) {
+async function runAudioPhase(run, session) {
   const ids = run.ids('audio');
   if (!ids.length) return;
   let players;
-  try { players = await loadPlayers(run, documentRef, windowRef); }
+  try { players = await loadPlayers(run); }
   catch (error) {
     if (error instanceof SelfTestCancelled) throw error;
     settle(run, ids, 'fail', 'Helper couldn’t reach the audio players.', errorText(error));
@@ -176,7 +173,7 @@ async function runAudioPhase(run, session, documentRef, windowRef) {
   }
   if (!players.playback) { settle(run, ids, 'fail', players.reason); return; }
   let waves;
-  try { waves = await loadWaves(run, players.playback, documentRef, windowRef); }
+  try { waves = await loadWaves(run, players.playback); }
   catch (error) {
     if (error instanceof SelfTestCancelled) throw error;
     settle(run, ids, 'fail', failureText(error), failureDebug(error));
@@ -184,22 +181,22 @@ async function runAudioPhase(run, session, documentRef, windowRef) {
   }
   if (!waves) { settle(run, ids, 'fail', 'Audio didn’t finish loading.'); return; }
   await Promise.all(ids.map(id =>
-    runProbe(run, id, probeContext(run, id, documentRef, windowRef, session, players.playback, waves))));
+    runProbe(run, id, probeContext(run, id, session, players.playback, waves))));
 }
 
-async function execute(run, documentRef, windowRef) {
+async function execute(run) {
   const session = await watch(run, EDITOR_DEADLINE, () => {
-    const state = readBabelSessionState(documentRef);
+    const state = readBabelSessionState(run.documentRef);
     if (state?.reviewActionId === run.reviewActionId) return state;
-  }, () => readBabelSessionState(documentRef) ?? false, wake => editorChanges(run, documentRef, windowRef, wake));
+  }, () => readBabelSessionState(run.documentRef) ?? false);
   if (!session || session.reviewActionId !== run.reviewActionId) {
     const detail = session ? 'The editor is showing a different task. Reload the page.' : 'Babel’s editor didn’t finish loading.';
     settle(run, run.pendingIds(), 'fail', detail, run.observeError || undefined);
     return;
   }
   await Promise.all([
-    ...run.ids('editor').map(id => runProbe(run, id, probeContext(run, id, documentRef, windowRef, session, null, null))),
-    runAudioPhase(run, session, documentRef, windowRef)
+    ...run.ids('editor').map(id => runProbe(run, id, probeContext(run, id, session, null, null))),
+    runAudioPhase(run, session)
   ]);
 }
 
@@ -227,7 +224,7 @@ export function initSelfTestBridge() {
     const request = parseRequest(event.detail);
     if (!request) return;
     active?.cancel();
-    const run = active = createRun(request, windowRef);
+    const run = active = createRun(request, documentRef, windowRef);
     if (!request.reviewActionId || !request.checks.length) {
       settle(run, run.pendingIds(), 'fail', 'No task to check.');
       run.publish(true);
@@ -235,7 +232,7 @@ export function initSelfTestBridge() {
       return;
     }
     run.publish();
-    execute(run, documentRef, windowRef).then(() => {
+    execute(run).then(() => {
       settle(run, run.pendingIds(), 'fail', 'Didn’t finish.');
     }, error => {
       if (error instanceof SelfTestCancelled) return;

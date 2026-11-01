@@ -41,10 +41,17 @@ async function step(label, action) {
   }
 }
 
+function isStreamingMedia(media) {
+  return Boolean(media) && ('pcm' in media || 'onTransportReset' in media);
+}
+export function isStreamingWave(wave) {
+  return isStreamingMedia(wave.getMediaElement?.());
+}
+
 /** Constructors of the live streaming player, or null for Babel's non-streaming players. */
 export function readLiveStreamingClasses(wave) {
   const media = wave?.getMediaElement?.();
-  if (!media || !('pcm' in media || 'onTransportReset' in media)) return null;
+  if (!isStreamingMedia(media)) return null;
   const classes = { Wave: wave.constructor, Media: media.constructor, Clock: media.clock?.constructor, Pcm: media.pcm?.constructor };
   const missing = Object.entries(classes).filter(([, value]) => typeof value !== 'function').map(([name]) => name);
   if (missing.length) {
