@@ -864,6 +864,24 @@ test('auto segmentation uses available exact or paired timestamps without requir
   });
 });
 
+test('auto segmentation interrupted by a task change releases its run claim for the next task', async t => {
+  const h = createHarness(t), pair = 'b'.repeat(64);
+  h.publish({ strength: 100, desiredStrength: 100, variantKey: pair, pairedVariantKey: pair });
+  h.installTiming([{ lane: 'stable-1', tokens: words([0, 1, 2, 10]) }]);
+  registerSegmentationWithoutAudio(h);
+  h.helper.trimAllSegmentsToAudio = async () => {
+    h.root.setAttribute('data-babel-review-action-id', 'task-two');
+    return { ok: true };
+  };
+  const interrupted = await h.helper.autoSegmentVisibleSilences();
+  assert.equal(interrupted.reason, 'task-changed');
+  assert.equal(h.helper.state.autoSegmentationPending, false, 'no run holds the claim any longer');
+  h.helper.trimAllSegmentsToAudio = async () => ({ ok: false, reason: 'missing-native-audio' });
+  h.helper.sleep = async () => {};
+  const next = await h.helper.autoSegmentVisibleSilences();
+  assert.notEqual(next.reason, 'auto-segmentation-pending');
+});
+
 const fixtureTime = seconds => `0:${String(seconds).padStart(2, '0')}`;
 
 // Waveform-backed auto segmentation over the harness rows: timing is published,

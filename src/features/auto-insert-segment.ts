@@ -347,10 +347,9 @@ export function registerAutoInsertSegment(helper: any, api: Pick<TimelineModules
         results
       };
     } finally {
-      if (isSameReviewTask()) {
-        helper.state.autoSegmentationPending = false;
-        api.progress.dismissLongTaskProgress();
-      }
+      // This run holds the only claim: no other run can start while it is set.
+      helper.state.autoSegmentationPending = false;
+      if (isSameReviewTask()) api.progress.dismissLongTaskProgress();
     }
   };
 }

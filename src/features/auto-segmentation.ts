@@ -1356,10 +1356,9 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       });
       return finishAutoSegmentRun(result, runContext);
     } finally {
-      if (isSameReviewTask()) {
-        helper.state.autoSegmentationPending = false;
-        api.progress.dismissLongTaskProgress();
-      }
+      // This run holds the only claim: no other run can start while it is set.
+      helper.state.autoSegmentationPending = false;
+      if (isSameReviewTask()) api.progress.dismissLongTaskProgress();
     }
   };
 

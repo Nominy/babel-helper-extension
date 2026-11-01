@@ -133,6 +133,15 @@ test('Alt+C preserves stale-task guard after trimming', async t => {
   assert.equal(f.focusCalls.length, 0);
 });
 
+test('Alt+C interrupted by a task change releases its run claim for the next task', async t => {
+  const f = fixture(t, { stale: true });
+  const result = await f.run();
+  assert.equal(result.reason, 'stale-task');
+  assert.equal(f.helper.state.autoSegmentationPending, false, 'no run holds the claim any longer');
+  const next = await f.run();
+  assert.notEqual(next.reason, 'auto-segmentation-pending');
+});
+
 test('Alt+C does not focus or repeat a failed partial creation', async t => {
   const f = fixture(t, { createFailure: true });
   const result = await f.run();
