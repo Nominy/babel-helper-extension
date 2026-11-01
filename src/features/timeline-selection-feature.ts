@@ -34,16 +34,19 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
   helper.state.cutLastContainer = null;
 
   if (api.site.isFeatureEnabled('timelineSelection')) {
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.insert'), 'Add segment at nearest speech']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.transcribe'), 'Transcribe empty segment']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.autoSegment'), 'Split on pauses, then trim']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.trimAll'), 'Trim all visible segments']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'timeline.trimCurrent'), 'Trim current segment']);
-    helper.config.hotkeysHelpRows.unshift(['Shift + Ctrl/Cmd + Click', 'Split and move words']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'preview.loop'), 'Loop selection']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'preview.commit'), 'Split selection']);
-    helper.config.hotkeysHelpRows.unshift([formatShortcut(helper.config.shortcuts, 'preview.commitLeft'), 'Smart-split selection']);
-    helper.config.hotkeysHelpRows.unshift(['Alt + Drag', 'Select a range']);
+    const row = (action, label) => [formatShortcut(helper.config.shortcuts, action), label];
+    helper.config.hotkeysHelpRows.unshift(
+      ['Alt + Drag', 'Select a range'],
+      row('preview.commitLeft', 'Smart-split selection'),
+      row('preview.commit', 'Split selection'),
+      row('preview.loop', 'Loop selection'),
+      ['Shift + Ctrl/Cmd + Click', 'Split and move words'],
+      row('timeline.trimCurrent', 'Trim current segment'),
+      row('timeline.trimAll', 'Trim all visible segments'),
+      row('timeline.autoSegment', 'Split on pauses, then trim'),
+      row('timeline.transcribe', 'Transcribe empty segment'),
+      row('timeline.insert', 'Add segment at nearest speech')
+    );
   }
 
 
@@ -102,37 +105,8 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
   }
 
 
-  function isValidPreviewTimeRange(timeRange) {
-    return Boolean(
-      timeRange &&
-      Number.isFinite(timeRange.startSeconds) &&
-      Number.isFinite(timeRange.endSeconds) &&
-      timeRange.endSeconds > timeRange.startSeconds
-    );
-  }
-
-
-  function getPreviewDurationSeconds(preview) {
-    if (!preview) {
-      return null;
-    }
-
-    const timeRange = getPreviewTimeRange(preview);
-    if (
-      timeRange &&
-      Number.isFinite(timeRange.startSeconds) &&
-      Number.isFinite(timeRange.endSeconds) &&
-      timeRange.endSeconds > timeRange.startSeconds
-    ) {
-      return timeRange.endSeconds - timeRange.startSeconds;
-    }
-
-    return null;
-  }
-
-
   function getPreviewCommitSafetySeconds(preview) {
-    if (!preview || !(preview.container instanceof HTMLElement)) {
+    if (!(preview.container instanceof HTMLElement)) {
       return CUT_PREVIEW_SAFETY_MIN_SECONDS;
     }
     const pixelsPerSecond = api.site.getWaveformPixelsPerSecond(preview.container);
@@ -144,28 +118,6 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       CUT_PREVIEW_SAFETY_MIN_SECONDS,
       CUT_PREVIEW_SAFETY_MAX_SECONDS
     );
-  }
-
-
-  function getPreviewTimeRange(preview, options) {
-    if (!preview) {
-      return null;
-    }
-
-    // Only trust the bridge-derived time range (Wavesurfer's native
-    // pixelsPerSecond).  No local DOM-snapshot fallback — if we don't have
-    // the bridge result yet, return null so callers see "no time" rather
-    // than a wrong time.
-    if (isValidPreviewTimeRange(preview.timeRange)) {
-      return preview.timeRange;
-    }
-
-    const settings = options || {};
-    if (!preview.timeRangeRequest && !preview.failureReason && settings.allowAsync !== false) {
-      void refreshPreviewTimeRange(preview);
-    }
-
-    return null;
   }
 
 
@@ -212,42 +164,41 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       captureTarget,
       selectionTarget: preview.selectionTarget
     }).then((result) => {
-      if (captureTarget && result?.ok && result.selectionTarget) preview.selectionTarget = result.selectionTarget;
+      const captured = captureTarget && result?.ok && result.selectionTarget;
+      if (captured) preview.selectionTarget = result.selectionTarget;
+      // A superseded response describes older pixels: it must neither clear
+      // nor reject the newer request. A failed target capture still rejects,
+      // because every later request waits on it and needs its target.
+      if (preview.timeRangeRequest !== request && (captured || !captureTarget)) {
+        return null;
+      }
       if (!result?.ok || !result.selectionTarget || !isPreviewHostCurrent(preview) || !preview.isCurrentTask?.()) {
         preview.timeRangeRequest = null;
         rejectCutPreview(preview, result?.reason || 'stale-selection-source');
         return null;
       }
-      if (preview.timeRangeRequest !== request) {
-        return null;
-      }
 
       preview.timeRangeRequest = null;
-      if (
-        preview.leftPx === requestLeftPx &&
-        preview.rightPx === requestRightPx &&
-        result &&
-        result.ok &&
-        isValidPreviewTimeRange(result)
-      ) {
-        // Always prefer the bridge result — it uses Wavesurfer's native
-        // pixelsPerSecond which is exact, unlike DOM-snapshot interpolation.
-        preview.timeRange = result;
-      } else if (
-        preview.leftPx !== requestLeftPx ||
-        preview.rightPx !== requestRightPx
-      ) {
-        // A response belongs only to its captured pixels, never a newer drag.
+      // A response belongs only to its captured pixels, never a newer drag.
+      if (preview.leftPx !== requestLeftPx || preview.rightPx !== requestRightPx) {
         return null;
-      } else {
-        preview.timeRange = null;
+      }
+      // The bridge clamps times to the audio, so a selection past its end
+      // measures as empty. Re-measuring would loop; it can never become valid.
+      if (!(Number.isFinite(result.startSeconds) && Number.isFinite(result.endSeconds) &&
+          result.endSeconds > result.startSeconds)) {
+        rejectCutPreview(preview, 'invalid-time');
+        return null;
       }
 
+      // Always prefer the bridge result — it uses Wavesurfer's native
+      // pixelsPerSecond which is exact, unlike DOM-snapshot interpolation.
+      preview.timeRange = result;
       if (helper.state.cutPreview === preview) {
         updatePreviewElement();
       }
 
-      return preview.timeRange;
+      return result;
     });
 
     preview.timeRangeRequest = request;
@@ -257,19 +208,9 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
 
   async function ensurePreviewTimeRange(preview) {
-    const cached = getPreviewTimeRange(preview, { allowAsync: false });
-    if (cached) {
-      return cached;
-    }
-
-    if (preview.timeRangeRequest) {
-      return (await preview.timeRangeRequest) || null;
-    }
-
-    return (await refreshPreviewTimeRange(preview, { force: true })) || null;
+    return preview.timeRange ||
+      await (preview.timeRangeRequest || refreshPreviewTimeRange(preview, { force: true }));
   }
-
-
 
 
   function updatePreviewElement() {
@@ -281,7 +222,14 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     preview.element.style.left = preview.leftPx + 'px';
     preview.element.style.width = Math.max(CUT_PREVIEW_MIN_WIDTH, preview.rightPx - preview.leftPx) + 'px';
 
-    const duration = getPreviewDurationSeconds(preview);
+    // Only trust the bridge-derived time range (Wavesurfer's native
+    // pixelsPerSecond). No local DOM-snapshot fallback — until the bridge
+    // answers, show "no time" rather than a wrong time.
+    const timeRange = preview.timeRange;
+    if (!timeRange && !preview.timeRangeRequest && !preview.failureReason) {
+      void refreshPreviewTimeRange(preview);
+    }
+    const duration = timeRange ? timeRange.endSeconds - timeRange.startSeconds : null;
     const safetyMargin = getPreviewCommitSafetySeconds(preview);
     const requiredDuration = CUT_PREVIEW_MIN_SECONDS + safetyMargin;
     const label = preview.element.querySelector('[data-babel-helper-cut-label]');
@@ -301,11 +249,6 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       label.style.display = labelText ? 'block' : 'none';
       label.dataset.tone = tooShort ? 'danger' : 'neutral';
     }
-  }
-
-
-  function clearCutDraft() {
-    helper.state.cutDraft = null;
   }
 
 
@@ -333,15 +276,13 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     helper.state.cutPreview = null;
     helper.state.cutCommitPending = false;
     helper.state.timelineEdgeClickDraft = null;
-    clearCutDraft();
+    helper.state.cutDraft = null;
   };
 
 
   helper.resetCutState = function resetCutState() {
     helper.state.smartSplitClickDraft = null;
     helper.state.smartSplitClickContext = null;
-    helper.state.cutDraft = null;
-    helper.state.timelineEdgeClickDraft = null;
     helper.state.cutLastContainer = null;
     helper.clearCutPreview();
   };
@@ -363,22 +304,17 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
 
   function startCutPreviewZoomWatcher(preview) {
-    if (!preview || !(preview.container instanceof HTMLElement)) {
-      return;
-    }
-
     const zoomSlider = api.site.getZoomSliderElement();
     if (!(zoomSlider instanceof HTMLElement) || typeof MutationObserver !== 'function') {
       return;
     }
 
     const observer = new MutationObserver(() => {
-      const activePreview = helper.state.cutPreview;
-      if (!activePreview || activePreview !== preview || helper.state.cutCommitPending) {
+      if (helper.state.cutPreview !== preview || helper.state.cutCommitPending) {
         return;
       }
 
-      if (activePreview.zoomSignature && api.site.getLaneZoomSignature(activePreview.container) !== activePreview.zoomSignature) {
+      if (preview.zoomSignature && api.site.getLaneZoomSignature(preview.container) !== preview.zoomSignature) {
         helper.clearCutPreview();
       }
     });
@@ -412,23 +348,17 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     preview.style.zIndex = '6';
     preview.style.touchAction = 'none';
 
-    const leftHandle = document.createElement('div');
-    leftHandle.setAttribute(CUT_PREVIEW_HANDLE_ATTR, 'left');
-    leftHandle.style.position = 'absolute';
-    leftHandle.style.left = '0';
-    leftHandle.style.top = '0';
-    leftHandle.style.width = '8px';
-    leftHandle.style.height = '100%';
-    leftHandle.style.cursor = 'ew-resize';
-
-    const rightHandle = document.createElement('div');
-    rightHandle.setAttribute(CUT_PREVIEW_HANDLE_ATTR, 'right');
-    rightHandle.style.position = 'absolute';
-    rightHandle.style.right = '0';
-    rightHandle.style.top = '0';
-    rightHandle.style.width = '8px';
-    rightHandle.style.height = '100%';
-    rightHandle.style.cursor = 'ew-resize';
+    for (const side of ['left', 'right']) {
+      const handle = document.createElement('div');
+      handle.setAttribute(CUT_PREVIEW_HANDLE_ATTR, side);
+      handle.style.position = 'absolute';
+      handle.style[side] = '0';
+      handle.style.top = '0';
+      handle.style.width = '8px';
+      handle.style.height = '100%';
+      handle.style.cursor = 'ew-resize';
+      preview.appendChild(handle);
+    }
 
     const label = document.createElement('div');
     label.setAttribute('data-babel-helper-cut-label', 'true');
@@ -440,8 +370,6 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     label.style.pointerEvents = 'none';
     label.style.whiteSpace = 'nowrap';
 
-    preview.appendChild(leftHandle);
-    preview.appendChild(rightHandle);
     preview.appendChild(label);
     draft.container.appendChild(preview);
     themeRoot(label, 'white');
@@ -473,25 +401,18 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       timeRange: null,
       timeRangeRequest: null,
       dragMode: 'create',
-      dragStartClientX: draft.startClientX,
-      originLeftPx: leftPx,
-      originRightPx: rightPx
+      dragStartClientX: draft.startClientX
     };
 
-    clearCutDraft();
+    helper.state.cutDraft = null;
     startCutPreviewZoomWatcher(helper.state.cutPreview);
+    // Rendering eagerly requests the bridge time conversion, so it is ready
+    // when the drag ends.
     updatePreviewElement();
-    // Eagerly request bridge-based time conversion so it's ready when the drag
-    // ends, rather than waiting for the first getPreviewTimeRange call.
-    void refreshPreviewTimeRange(helper.state.cutPreview);
   }
 
 
   function resetPreviewCreateAnchor(preview, clientX) {
-    if (!preview) {
-      return;
-    }
-
     const minWidth = CUT_PREVIEW_MIN_WIDTH;
     const anchorPx = api.site.clamp(
       clientX - preview.containerRect.left,
@@ -508,8 +429,6 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     preview.leftPx = leftPx;
     preview.rightPx = rightPx;
     preview.dragStartClientX = preview.containerRect.left + anchorPx;
-    preview.originLeftPx = leftPx;
-    preview.originRightPx = rightPx;
     preview.dragMode = 'create';
     preview.timeRange = null;
     preview.timeRangeRequest = null;
@@ -517,10 +436,6 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
 
   function applyAnchoredPreviewBounds(preview, anchorPx, currentPx) {
-    if (!preview) {
-      return;
-    }
-
     const minWidth = CUT_PREVIEW_MIN_WIDTH;
     const normalizedAnchor = api.site.clamp(anchorPx, preview.regionLeftPx, preview.regionRightPx);
     const normalizedCurrent = api.site.clamp(currentPx, preview.regionLeftPx, preview.regionRightPx);
@@ -529,18 +444,12 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       preview.rightPx = normalizedAnchor;
       preview.leftPx = Math.min(normalizedCurrent, normalizedAnchor - minWidth);
       preview.leftPx = Math.max(preview.regionLeftPx, preview.leftPx);
-      if (preview.rightPx - preview.leftPx < minWidth) {
-        preview.leftPx = Math.max(preview.regionLeftPx, preview.rightPx - minWidth);
-      }
       return;
     }
 
     preview.leftPx = normalizedAnchor;
     preview.rightPx = Math.max(normalizedCurrent, normalizedAnchor + minWidth);
     preview.rightPx = Math.min(preview.regionRightPx, preview.rightPx);
-    if (preview.rightPx - preview.leftPx < minWidth) {
-      preview.rightPx = Math.min(preview.regionRightPx, preview.leftPx + minWidth);
-    }
   }
 
 
@@ -575,23 +484,13 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
       resetPreviewCreateAnchor(preview, event.clientX);
       updatePreviewElement();
-    } else if (nearLeftEdge && !nearRightEdge) {
-      preview.dragStartClientX = event.clientX;
-      preview.originLeftPx = preview.leftPx;
-      preview.originRightPx = preview.rightPx;
-      preview.dragAnchorPx = preview.rightPx;
-      preview.dragMode = 'resize-left';
-    } else if (nearRightEdge) {
-      preview.dragStartClientX = event.clientX;
-      preview.originLeftPx = preview.leftPx;
-      preview.originRightPx = preview.rightPx;
-      preview.dragAnchorPx = preview.leftPx;
-      preview.dragMode = 'resize-right';
     } else {
       preview.dragStartClientX = event.clientX;
       preview.originLeftPx = preview.leftPx;
       preview.originRightPx = preview.rightPx;
-      preview.dragMode = 'locked';
+      preview.dragMode = nearLeftEdge && !nearRightEdge
+        ? 'resize-left'
+        : nearRightEdge ? 'resize-right' : 'locked';
     }
 
     event.preventDefault();
@@ -610,7 +509,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     const dx = event.clientX - preview.dragStartClientX;
     // Invalidate the cached bridge time range so a fresh request fires for the
     // new pixel bounds.  The bridge will be queried on the next
-    // updatePreviewElement → getPreviewTimeRange call.
+    // updatePreviewElement call.
     preview.timeRange = null;
     preview.timeRangeRequest = null;
     const minWidth = CUT_PREVIEW_MIN_WIDTH;
@@ -631,17 +530,9 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       preview.rightPx = Math.max(anchorLeft + minWidth, anchorRight);
       preview.rightPx = Math.min(preview.rightPx, preview.regionRightPx);
     } else if (preview.dragMode === 'resize-left') {
-      applyAnchoredPreviewBounds(
-        preview,
-        Number.isFinite(preview.dragAnchorPx) ? preview.dragAnchorPx : preview.originRightPx,
-        preview.originLeftPx + dx
-      );
+      applyAnchoredPreviewBounds(preview, preview.originRightPx, preview.originLeftPx + dx);
     } else if (preview.dragMode === 'resize-right') {
-      applyAnchoredPreviewBounds(
-        preview,
-        Number.isFinite(preview.dragAnchorPx) ? preview.dragAnchorPx : preview.originLeftPx,
-        preview.originRightPx + dx
-      );
+      applyAnchoredPreviewBounds(preview, preview.originLeftPx, preview.originRightPx + dx);
     } else if (preview.dragMode === 'locked') {
       // Absorb preview-body drags so they do not fall through to Babel.
     } else {
@@ -824,24 +715,9 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
 
 
-  function collectOverlapPlan(snapshot, cutLeftPx, cutRightPx) {
-    if (!snapshot || !Array.isArray(snapshot.bounds) || !snapshot.bounds.length) {
-      return null;
-    }
-
+  function collectOverlapPlan(bounds, cutLeftPx, cutRightPx) {
     const tolerance = 1;
-    const overlapping = snapshot.bounds.filter((entry) => entry.rightPx > cutLeftPx + tolerance && entry.leftPx < cutRightPx - tolerance);
-    if (!overlapping.length) {
-      return {
-        overlapping: [],
-        toDelete: [],
-        trimLeft: null,
-        trimRight: null,
-        splitRequired: false,
-        splitRegion: null
-      };
-    }
-
+    const overlapping = bounds.filter((entry) => entry.rightPx > cutLeftPx + tolerance && entry.leftPx < cutRightPx - tolerance);
     let trimLeft = null;
     let trimRight = null;
     let splitRegion = null;
@@ -850,7 +726,6 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     for (const entry of overlapping) {
       const coversLeft = entry.leftPx < cutLeftPx - tolerance && entry.rightPx > cutLeftPx + tolerance;
       const coversRight = entry.leftPx < cutRightPx - tolerance && entry.rightPx > cutRightPx + tolerance;
-      const fullyInside = entry.leftPx >= cutLeftPx - tolerance && entry.rightPx <= cutRightPx + tolerance;
 
       if (coversLeft && coversRight) {
         splitRegion = entry;
@@ -858,19 +733,13 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
         trimLeft = entry;
       } else if (coversRight) {
         trimRight = entry;
-      } else if (fullyInside) {
+      } else {
+        // Overlapping without covering either cut edge means fully inside.
         toDelete.push(entry);
       }
     }
 
-    return {
-      overlapping,
-      toDelete,
-      trimLeft,
-      trimRight,
-      splitRequired: Boolean(splitRegion),
-      splitRegion
-    };
+    return { overlapping, toDelete, trimLeft, trimRight, splitRegion };
   }
 
 
@@ -984,16 +853,16 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
           !entry.annotationId || !Number.isFinite(entry.leftPx) || !Number.isFinite(entry.rightPx))) {
         return await fail('invalid-selection-regions');
       }
-      const plan = collectOverlapPlan(timeRange, leftPx, rightPx);
-      if (!plan?.overlapping.length) return await fail('no-overlapping-segments');
-      const smartSplitPlan = plan.splitRequired && plan.overlapping.length === 1
+      const plan = collectOverlapPlan(timeRange.bounds, leftPx, rightPx);
+      if (!plan.overlapping.length) return await fail('no-overlapping-segments');
+      const smartSplitPlan = plan.splitRegion && plan.overlapping.length === 1
         ? api.split.buildSmartSplitPlanForRegion(plan.splitRegion,
           (leftPx + rightPx) / 2, preview.container, selectionTarget)
         : null;
-      if (plan.splitRequired && !smartSplitPlan) return await fail('ambiguous-selection-segment');
-      const textParts = plan.splitRequired && options?.smartSplit
+      if (plan.splitRegion && !smartSplitPlan) return await fail('ambiguous-selection-segment');
+      const textParts = plan.splitRegion && options?.smartSplit
         ? api.split.getSmartSplitTextParts(smartSplitPlan) : null;
-      if (plan.splitRequired && options?.smartSplit && !textParts) {
+      if (plan.splitRegion && options?.smartSplit && !textParts) {
         return await fail('invalid-split-plan');
       }
       targetOptions = {
@@ -1006,7 +875,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
         previewElement.style.opacity = '0.72';
       }
       let nativeSplit = null;
-      if (plan.splitRequired) {
+      if (plan.splitRegion) {
         if (!isCurrentTarget() || !smartSplitPlan.sourceRow.isConnected) {
           return await fail('stale-selection-source');
         }
@@ -1066,26 +935,41 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
   };
 
 
-  function runAutoInsertSegmentHotkey(event) {
+  function isSessionReadonly() {
+    return typeof helper.runtime?.isSessionInteractive === 'function' && !helper.runtime.isSessionInteractive();
+  }
+
+
+  // Matched in order: a binding shared by trimAll and trimCurrent trims all.
+  const TIMELINE_HOTKEYS = [
+    ['timeline.autoSegment', 'autoSegmentVisibleSilences', 'auto-segmentation'],
+    ['timeline.transcribe', 'transcribeCurrentSegmentWithL0', 'segment-transcription'],
+    ['timeline.insert', 'autoInsertSegmentAtCaret', 'auto-insert-segment'],
+    ['timeline.trimAll', 'trimAllSegmentsToAudio', 'all'],
+    ['timeline.trimCurrent', 'trimCurrentSegmentToAudio', 'current']
+  ];
+
+
+  function runTimelineHotkey(event, method, scope) {
     event.preventDefault();
     event.stopPropagation();
-    helper.state.autoInsertSegmentHotkeyHandledAt = Date.now();
-    void helper.autoInsertSegmentAtCaret();
+    if (method === 'autoInsertSegmentAtCaret') {
+      helper.state.autoInsertSegmentHotkeyHandledAt = Date.now();
+    }
+    void helper[method]();
     return {
       handled: true,
       analyticsType: 'hotkey:trim',
       analyticsData: {
-        scope: 'auto-insert-segment'
+        scope
       }
     };
   }
 
 
   helper.handleCutPreviewKeyup = function handleCutPreviewKeyup(event) {
-    if (helper.runtime && typeof helper.runtime.isSessionInteractive === 'function') {
-      if (!helper.runtime.isSessionInteractive()) {
-        return false;
-      }
+    if (isSessionReadonly()) {
+      return false;
     }
 
     if (!matchesShortcut(helper.config.shortcuts, 'timeline.insert', event, helper.state.rightShiftPressed)) {
@@ -1106,70 +990,19 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       };
     }
 
-    return runAutoInsertSegmentHotkey(event);
+    return runTimelineHotkey(event, 'autoInsertSegmentAtCaret', 'auto-insert-segment');
   };
 
 
   helper.handleCutPreviewKeydown = function handleCutPreviewKeydown(event) {
-    if (helper.runtime && typeof helper.runtime.isSessionInteractive === 'function') {
-      if (!helper.runtime.isSessionInteractive()) {
-        return false;
+    if (isSessionReadonly()) {
+      return false;
+    }
+
+    for (const [action, method, scope] of TIMELINE_HOTKEYS) {
+      if (matchesShortcut(helper.config.shortcuts, action, event, helper.state.rightShiftPressed)) {
+        return runTimelineHotkey(event, method, scope);
       }
-    }
-
-    if (matchesShortcut(helper.config.shortcuts, 'timeline.autoSegment', event, helper.state.rightShiftPressed)) {
-      event.preventDefault();
-      event.stopPropagation();
-      void helper.autoSegmentVisibleSilences();
-      return {
-        handled: true,
-        analyticsType: 'hotkey:trim',
-        analyticsData: {
-          scope: 'auto-segmentation'
-        }
-      };
-    }
-
-    if (matchesShortcut(helper.config.shortcuts, 'timeline.transcribe', event, helper.state.rightShiftPressed)) {
-      event.preventDefault();
-      event.stopPropagation();
-      void helper.transcribeCurrentSegmentWithL0();
-      return {
-        handled: true,
-        analyticsType: 'hotkey:trim',
-        analyticsData: {
-          scope: 'segment-transcription'
-        }
-      };
-    }
-
-    if (matchesShortcut(helper.config.shortcuts, 'timeline.insert', event, helper.state.rightShiftPressed)) {
-      return runAutoInsertSegmentHotkey(event);
-    }
-
-    const trimAll = matchesShortcut(helper.config.shortcuts, 'timeline.trimAll', event, helper.state.rightShiftPressed);
-    if (trimAll || matchesShortcut(helper.config.shortcuts, 'timeline.trimCurrent', event, helper.state.rightShiftPressed)) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (trimAll) {
-        void helper.trimAllSegmentsToAudio();
-        return {
-          handled: true,
-          analyticsType: 'hotkey:trim',
-          analyticsData: {
-            scope: 'all'
-          }
-        };
-      }
-
-      void helper.trimCurrentSegmentToAudio();
-      return {
-        handled: true,
-        analyticsType: 'hotkey:trim',
-        analyticsData: {
-          scope: 'current'
-        }
-      };
     }
 
     if (!helper.state.cutPreview) {
@@ -1218,19 +1051,11 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       return true;
     }
 
-    if (smartSplit) {
+    if (smartSplit || split) {
       event.preventDefault();
       event.stopPropagation();
-      void helper.commitCutPreview({
-        smartSplit: true
-      });
-      return true;
-    }
-
-    if (split) {
-      event.preventDefault();
-      event.stopPropagation();
-      void helper.commitCutPreview();
+      if (smartSplit) void helper.commitCutPreview({ smartSplit: true });
+      else void helper.commitCutPreview();
       return true;
     }
 
@@ -1255,13 +1080,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
 
   function handlePointerDown(event) {
-    if (helper.runtime && typeof helper.runtime.isSessionInteractive === 'function') {
-      if (!helper.runtime.isSessionInteractive()) {
-        return;
-      }
-    }
-
-    if (helper.state.cutCommitPending) {
+    if (isSessionReadonly() || helper.state.cutCommitPending) {
       return;
     }
 
@@ -1296,13 +1115,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
 
   function handlePointerMove(event) {
-    if (helper.runtime && typeof helper.runtime.isSessionInteractive === 'function') {
-      if (!helper.runtime.isSessionInteractive()) {
-        return;
-      }
-    }
-
-    if (helper.state.cutCommitPending) {
+    if (isSessionReadonly() || helper.state.cutCommitPending) {
       return;
     }
 
@@ -1351,13 +1164,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
 
   function handlePointerEnd(event) {
-    if (helper.runtime && typeof helper.runtime.isSessionInteractive === 'function') {
-      if (!helper.runtime.isSessionInteractive()) {
-        return;
-      }
-    }
-
-    if (helper.state.cutCommitPending) {
+    if (isSessionReadonly() || helper.state.cutCommitPending) {
       return;
     }
 
@@ -1378,7 +1185,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
           Math.abs(currentX - draft.startClientX) < CUT_PREVIEW_DRAG_THRESHOLD &&
           Math.abs(currentY - draft.startClientY) < CUT_PREVIEW_DRAG_THRESHOLD;
         if (wasClick) {
-          clearCutDraft();
+          helper.state.cutDraft = null;
           void helper.adjustNearestTimelineSegmentEdgeFromAltClick(draft, event);
         }
         api.edge.suppressAltTimelineEdgeEvent(event);
@@ -1388,7 +1195,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
     const draft = helper.state.cutDraft;
     if (draft && draft.pointerId === pointerId) {
-      clearCutDraft();
+      helper.state.cutDraft = null;
       event.preventDefault();
       event.stopPropagation();
     }
@@ -1453,7 +1260,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     helper.state.nativeTimelineDoubleClickBlockerBound = false;
   };
 
-  return { ensurePreviewTimeRange, getPreviewTimeRange, getTimelineLaneFromEvent, CUT_PREVIEW_ATTR };
+  return { ensurePreviewTimeRange, getTimelineLaneFromEvent, CUT_PREVIEW_ATTR };
 }
 
 export function registerTimelineInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
