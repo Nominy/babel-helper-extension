@@ -300,6 +300,22 @@ test('switching back to the applied mode while another mode is in flight project
   h.helper.unbindExtendedDiffView();
 });
 
+test('a superseded projection that Babel applied is cleared even when the newer one gets no answer', async () => {
+  const h = harness();
+  const pending = [];
+  h.helper.applyRecoveredEditorDiffState = state => { h.calls.push(state); return new Promise(resolve => pending.push(resolve)); };
+  await h.settle();
+  assert.equal(h.calls.at(-1).textMode, 'fusion');
+  h.document.getElementById('bh-segmentation-mode-controls').children
+    .find(button => button.dataset.mode === 'reference').dispatchEvent(new Event('click'));
+  await h.settle();
+  pending.shift()({ ok: true }); await h.settle();
+  pending.shift()(null); await h.settle();
+  h.toggle.setAttribute('aria-checked', 'false'); h.mutation(); await h.settle();
+  assert.equal(h.clears, 1, 'the fusion projection Babel applied is cleared when the diff turns off');
+  h.helper.unbindExtendedDiffView();
+});
+
 test('a Compare label without the page review action never reads native diff state', async () => {
   for (const bodyText of ['Show Reviewers Compare: L1', 'Show Reviewers Compare:L1']) {
     const h = harness({ url: 'https://babel.test/transcription/task', bodyText });

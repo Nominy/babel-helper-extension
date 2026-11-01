@@ -509,7 +509,12 @@ function reconcileRecoveredEditorTextDiffState(state: ExtendedDiffState) {
         currentReviewActionId: recoveredDiff.currentReviewActionId,
         textMode: state.overlayMode
       }).then((result: any) => {
-        if (state.disposed || state.failed || state.routeKey !== getRouteKey() || state.pendingRecoveredDiffSignature !== textDiffSignature) return;
+        if (state.disposed || state.failed || state.routeKey !== getRouteKey()) return;
+        if (state.pendingRecoveredDiffSignature !== textDiffSignature) {
+          // Babel accepted a superseded projection: the editor shows it until the newer one lands.
+          if (result?.ok && state.pendingRecoveredDiffSignature) state.appliedRecoveredDiffSignature = textDiffSignature;
+          return;
+        }
         if (result?.ok) {
           state.pendingRecoveredDiffSignature = '';
           state.appliedRecoveredDiffSignature = textDiffSignature;
