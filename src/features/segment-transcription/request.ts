@@ -39,6 +39,7 @@ type L0SegmentTranscriptionOptions<Row, Identity> = {
   request: (request: L0SegmentBrokerRequest) => Promise<L0SegmentBrokerResult | null>;
   getCurrentTaskId: () => string;
   resolveCurrentRow: (identity: Identity) => Row | null;
+  readRowRange: (row: Row) => { startSeconds: number; endSeconds: number } | null;
   isRowEmpty: (row: Row) => boolean;
   writeRowText: (row: Row, text: string) => boolean;
 };
@@ -81,6 +82,12 @@ export async function transcribeEmptySegmentWithL0<Row, Identity>(
   }
   const row = options.resolveCurrentRow(options.rowIdentity);
   if (!row) return { ok: false, reason: 'segment-no-longer-current' };
+  // The annotation keeps its ID when resized; the text belongs to the requested interval only.
+  const range = options.readRowRange(row);
+  if (!range || Math.abs(range.startSeconds - options.startSeconds) > 0.001 ||
+      Math.abs(range.endSeconds - options.endSeconds) > 0.001) {
+    return { ok: false, reason: 'segment-boundaries-changed' };
+  }
   if (!options.isRowEmpty(row)) return { ok: false, reason: 'segment-no-longer-empty' };
 
   if (!response || response.ok !== true) {

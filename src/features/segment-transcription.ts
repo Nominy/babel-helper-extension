@@ -75,6 +75,7 @@ export function registerSegmentTranscription(helper: any, api: Pick<TimelineModu
             ? currentRow
             : null;
         },
+        readRowRange: (row) => api.site.getRowTimeRange(row),
         isRowEmpty: (row) =>
           !normalizeAutoSegmentText(helper.getRowTextValue(row)) &&
           !normalizeAutoSegmentText(helper.getRowEditor(row)?.value || ''),

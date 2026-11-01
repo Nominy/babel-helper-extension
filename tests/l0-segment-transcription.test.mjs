@@ -37,6 +37,7 @@ function createOptions(overrides = {}) {
           : { ok: true, result: { text: 'привет, мир.' } },
       getCurrentTaskId: () => 'canonical-task',
       resolveCurrentRow: () => row,
+      readRowRange: () => ({ startSeconds: 2, endSeconds: 4 }),
       isRowEmpty: (current) => current.empty,
       writeRowText: (current, text) => {
         writes.push({ current, text });
@@ -78,8 +79,8 @@ test('free L0 segment transcription sends the canonical row request and writes o
   assert.deepEqual(setup.writes, [{ current: setup.row, text: 'Привет, мир.' }]);
 });
 
-test('task, row, and emptiness are revalidated after waiting for L0', async () => {
-  for (const scenario of ['task', 'row', 'nonempty']) {
+test('task, row, boundaries, and emptiness are revalidated after waiting for L0', async () => {
+  for (const scenario of ['task', 'row', 'range', 'nonempty']) {
     let finish;
     const response = new Promise((resolve) => { finish = resolve; });
     const setup = createOptions({
@@ -91,6 +92,8 @@ test('task, row, and emptiness are revalidated after waiting for L0', async () =
     const pending = service.transcribeEmptySegmentWithL0(setup.options);
     if (scenario === 'task') setup.options.getCurrentTaskId = () => 'another-task';
     if (scenario === 'row') setup.options.resolveCurrentRow = () => null;
+    // The same annotation, resized while its old interval was transcribed.
+    if (scenario === 'range') setup.options.readRowRange = () => ({ startSeconds: 2, endSeconds: 8 });
     if (scenario === 'nonempty') setup.row.empty = false;
     finish({ ok: true, result: { text: 'late text.' } });
     const result = await pending;
