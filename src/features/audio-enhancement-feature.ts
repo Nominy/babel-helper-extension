@@ -1,5 +1,7 @@
 import { confirmDialog, UI_STYLES, themeRoot } from '@nominy/babel-extension-frontend';
-import { isAudioEnhancementProgress, isAudioEnhancementStrength, type AudioEnhancementState } from '@nominy/babel-babel-runtime';
+import {
+  isAudioEnhancementProgress, isAudioEnhancementStrength, type AudioEnhancementProgress, type AudioEnhancementState
+} from '@nominy/babel-babel-runtime';
 import { audioEnhancementOverallFraction, holdOverallProgress } from '../core/overall-progress';
 import type { FeatureContext, FeatureModule } from '../core/types';
 import type { ExtensionSettings } from '../core/settings';
@@ -18,6 +20,18 @@ const STRENGTH_KEYS: Record<string, true> = {
 };
 const STRENGTH_DEBOUNCE_MS = 200;
 const FULL_STRENGTH_APPROVAL_PREFIX = 'babel-helper:audio-enhancement:full-strength-approved:';
+const UNREADABLE_AUDIO_MESSAGE = "Couldn't read this task's audio. Original audio still plays.";
+const INJECTION_FAILED_MESSAGE = "Denoising couldn't start. Reload the page.";
+const PHASE_STAGES: Record<AudioEnhancementProgress['phase'], string> = {
+  queued: 'Waiting to start…',
+  uploading: 'Uploading original audio…',
+  'cache-lookup': 'Checking saved audio…',
+  'cache-hit': 'Using saved audio…',
+  'loading-model': 'Getting ready…',
+  enhancing: 'Denoising…',
+  encoding: 'Finishing up…',
+  transferring: 'Finishing up…'
+};
 
 interface EnhancementPageMessage {
   source?: unknown;
@@ -45,7 +59,6 @@ export function createAudioEnhancementFeature(): FeatureModule {
   let started = false;
   let active = false;
   let injection: Promise<void> | null = null;
-  let injectionScript: HTMLScriptElement | null = null;
   let cancelInjection: (() => void) | null = null;
   let disablePromise: Promise<void> | null = null;
   let currentSession = '';
@@ -113,6 +126,13 @@ export function createAudioEnhancementFeature(): FeatureModule {
     strengthTimeout = null;
   }
 
+  function scheduleStrengthCommit(delayMs: number): void {
+    strengthTimeout = window.setTimeout(() => {
+      strengthTimeout = null;
+      void commitStrengthSelection();
+    }, delayMs);
+  }
+
   function cancelStrengthConfirmation(): void {
     const pending = strengthConfirmation;
     strengthConfirmation = null;
@@ -140,10 +160,13 @@ export function createAudioEnhancementFeature(): FeatureModule {
     }
   }
 
-  function canSelectStrength(): boolean {
+  function taskIsCurrent(): boolean {
     return active && started && ctx.helper.settings.features.audioEnhancement &&
-      Boolean(currentSession && currentTask && state?.taskId === currentTask &&
-        state.status !== 'idle' && (state.status !== 'error' || state.pairedVariantKey));
+      Boolean(currentSession && currentTask && state?.taskId === currentTask);
+  }
+
+  function canSelectStrength(): boolean {
+    return taskIsCurrent() && state?.status !== 'idle' && (state?.status !== 'error' || Boolean(state.pairedVariantKey));
   }
 
   function sliderSelectionIsCurrent(): boolean {
@@ -233,10 +256,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
   function queueStrengthSelection(): void {
     clearStrengthTimeout();
     if (!sliderSelectionIsCurrent() || localOriginalMix === null || sliderPointerId !== null || heldSliderKeys.size) return;
-    strengthTimeout = window.setTimeout(() => {
-      strengthTimeout = null;
-      void commitStrengthSelection();
-    }, STRENGTH_DEBOUNCE_MS);
+    scheduleStrengthCommit(STRENGTH_DEBOUNCE_MS);
   }
 
   function handleSliderPointerEnd(event: PointerEvent): void {
@@ -248,10 +268,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
     } else if (sliderSelectionIsCurrent() && !heldSliderKeys.size) {
       clearStrengthTimeout();
       // Let the range's final input/change default action finish before the release fallback.
-      strengthTimeout = window.setTimeout(() => {
-        strengthTimeout = null;
-        void commitStrengthSelection();
-      }, 0);
+      scheduleStrengthCommit(0);
     }
   }
 
@@ -296,16 +313,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
       shownFraction = holdOverallProgress(shownFraction, audioEnhancementOverallFraction(progress));
       let stage = state?.status === 'switching' || state?.status === 'processing' && Boolean(state.model)
         ? state?.desiredStrength === 0 ? 'Restoring original audio…' : 'Switching audio…'
-        : progress ? {
-            queued: 'Waiting to start…',
-            uploading: 'Uploading original audio…',
-            'cache-lookup': 'Checking saved audio…',
-            'cache-hit': 'Using saved audio…',
-            'loading-model': 'Getting ready…',
-            enhancing: 'Denoising…',
-            encoding: 'Finishing up…',
-            transferring: 'Finishing up…'
-          }[progress.phase] : state?.status === 'idle' ? 'Waiting for audio…' : message;
+        : progress ? PHASE_STAGES[progress.phase] : state?.status === 'idle' ? 'Waiting for audio…' : message;
       // Per-speaker work reads as one denoising pass until the last speaker's windows are done.
       const lastSpeaker = progress !== undefined && progress.trackIndex === progress.trackCount - 1;
       if (progress?.phase === 'enhancing' && lastSpeaker && progress.totalChunks > 0 &&
@@ -341,8 +349,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
   }
 
   function requestGeneration(automatic = false): void {
-    if (!active || !started || !ctx.helper.settings.features.audioEnhancement ||
-        !currentSession || !currentTask || generationQueued || !state || state.taskId !== currentTask) return;
+    if (generationQueued || !state || !taskIsCurrent()) return;
     if (automatic) {
       if (!shouldAutoGenerateAudioEnhancement(ctx.helper.settings) || generationRequested || state.status !== 'idle') return;
     } else if (state.status !== 'idle' && state.status !== 'error') return;
@@ -463,7 +470,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
     if (tracks.length !== 2 || new Set(tracks.map(track => track.trackId)).size !== 2 ||
         tracks.some(track => !track.trackId || !/^[a-f0-9]{64}$/.test(track.sourceSha256) ||
           !Number.isSafeInteger(track.frameCount) || track.frameCount <= 0 || !Number.isSafeInteger(track.sampleRate) || track.sampleRate <= 0)) {
-      post('error', { sessionId, taskId, message: "Couldn't read this task's audio. Original audio still plays." });
+      post('error', { sessionId, taskId, message: UNREADABLE_AUDIO_MESSAGE });
       return;
     }
     const controller = new AbortController();
@@ -471,14 +478,14 @@ export function createAudioEnhancementFeature(): FeatureModule {
     broker = controller;
     assembler = stream;
     startElapsed(true);
+    const isCurrent = () => active && !controller.signal.aborted && currentSession === sessionId && currentTask === taskId;
     try {
       // Gold owns capture and inference. No source bytes cross the external broker request.
       const result = await requestGoldDraftingAiBroker({ operation: 'enhanceAudio', taskId }, {
         signal: controller.signal,
         onAudioChunk: chunk => stream.accept(chunk),
         onEvent: event => {
-          if (!active || controller.signal.aborted || broker !== controller ||
-              currentSession !== sessionId || currentTask !== taskId) return;
+          if (!isCurrent() || broker !== controller) return;
           if (event.progress !== undefined && (!isAudioEnhancementProgress(event.progress) ||
               event.progress.trackCount !== tracks.length || tracks[event.progress.trackIndex]?.trackId !== event.progress.trackId)) {
             post('error', { sessionId, taskId, message: "Couldn't denoise this task. Original audio still plays." });
@@ -491,17 +498,15 @@ export function createAudioEnhancementFeature(): FeatureModule {
           });
         }
       });
-      if (!active || controller.signal.aborted || currentSession !== sessionId || currentTask !== taskId) return;
+      if (!isCurrent()) return;
       if (!result?.ok) throw new Error(result?.message || result?.reason || 'Denoising needs Gold Drafting. Install or enable it, then reload.');
       const completed = await stream.finish(result, taskId);
-      if (!active || controller.signal.aborted || currentSession !== sessionId || currentTask !== taskId) return;
+      if (!isCurrent()) return;
       post('install', { sessionId, taskId, model: result.model, variantKey: completed.variantKey, tracks: completed.tracks,
         cacheStatus: completed.cacheStatus, cacheMessage: completed.cacheMessage },
         completed.tracks.map(track => track.bytes));
     } catch (error) {
-      if (active && !controller.signal.aborted && currentSession === sessionId && currentTask === taskId) {
-        post('error', { sessionId, taskId, message: `Couldn't denoise this task. ${error instanceof Error ? error.message : String(error)}` });
-      }
+      if (isCurrent()) post('error', { sessionId, taskId, message: `Couldn't denoise this task. ${error instanceof Error ? error.message : String(error)}` });
     } finally {
       stream.dispose();
       if (broker === controller) { broker = null; assembler = null; }
@@ -519,17 +524,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
       if (data.state.revision <= lastStateRevision) return;
       lastStateRevision = data.state.revision;
       const next = data.state;
-      if (data.sessionId !== currentSession || next.taskId !== currentTask) {
-        cancelStream();
-        stopElapsed();
-        shownFraction = null;
-        cancelStrengthSelection();
-        currentSession = data.sessionId;
-        currentTask = next.taskId;
-        generationRequested = false;
-        generationQueued = false;
-        generationDispatched = false;
-      }
+      if (data.sessionId !== currentSession || next.taskId !== currentTask) resetTask(data.sessionId, next.taskId);
       if (next.desiredStrength !== state?.desiredStrength) cancelStrengthConfirmation();
       generationQueued = false;
       state = next;
@@ -546,7 +541,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
         typeof data.sessionId === 'string' && typeof data.taskId === 'string') {
       const tracks: unknown[] = data.tracks;
       if (!tracks.every(isEnhancementSourceTrack)) {
-        post('error', { sessionId: data.sessionId, taskId: data.taskId, message: "Couldn't read this task's audio. Original audio still plays." });
+        post('error', { sessionId: data.sessionId, taskId: data.taskId, message: UNREADABLE_AUDIO_MESSAGE });
         return;
       }
       void dispatch(data.sessionId, data.taskId, tracks);
@@ -559,12 +554,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
     const activation = ++lifecycleRevision;
     active = true;
     window.addEventListener('message', handleMessage);
-    window.addEventListener(BABEL_MOD_CONTROLLER_EVENT, handleSettingsChange);
-    window.addEventListener('pagehide', handlePageHide);
-    window.addEventListener('popstate', handleSelectionNavigation);
-    window.addEventListener('babel-helper-bridge-teardown', handlePageHide);
-    window.addEventListener('pointerup', handleSliderPointerEnd, true);
-    window.addEventListener('pointercancel', handleSliderPointerEnd, true);
+    for (const [type, listener, capture] of windowListeners) window.addEventListener(type, listener, capture);
     if (!observer) {
       observer = new MutationObserver(() => {
         handleSelectionNavigation();
@@ -578,15 +568,14 @@ export function createAudioEnhancementFeature(): FeatureModule {
       injection = promise;
       const chromeApi = (window as HelperChromeWindow).chrome;
       try {
-        if (typeof chromeApi?.runtime?.getURL !== 'function') throw new Error("Denoising couldn't start. Reload the page.");
+        if (typeof chromeApi?.runtime?.getURL !== 'function') throw new Error(INJECTION_FAILED_MESSAGE);
         const script = document.createElement('script');
-        injectionScript = script;
-        cancelInjection = () => { script.remove(); injectionScript = null; resolve(); };
+        cancelInjection = () => { script.remove(); resolve(); };
         script.src = chromeApi.runtime.getURL(SCRIPT_PATH);
         script.setAttribute('data-audio-worker-url', chromeApi.runtime.getURL(WORKER_PATH));
         script.async = false;
-        script.onload = () => { script.remove(); injectionScript = null; cancelInjection = null; resolve(); };
-        script.onerror = () => { script.remove(); injectionScript = null; cancelInjection = null; reject(new Error("Denoising couldn't start. Reload the page.")); };
+        script.onload = () => { script.remove(); cancelInjection = null; resolve(); };
+        script.onerror = () => { script.remove(); cancelInjection = null; reject(new Error(INJECTION_FAILED_MESSAGE)); };
         (document.documentElement || document.head).appendChild(script);
       } catch (error) { reject(error); }
     }
@@ -605,26 +594,31 @@ export function createAudioEnhancementFeature(): FeatureModule {
     }
   }
 
+  /** Drops every per-task pending operation and adopts `sessionId`/`taskId` as the current task. */
+  function resetTask(sessionId: string, taskId: string, resetHeld = false): void {
+    cancelStream();
+    stopElapsed();
+    shownFraction = null;
+    cancelStrengthSelection(resetHeld);
+    currentSession = sessionId;
+    currentTask = taskId;
+    generationRequested = false;
+    generationQueued = false;
+    generationDispatched = false;
+  }
+
   function disable(): Promise<void> {
     if (disablePromise) return disablePromise;
     ++lifecycleRevision;
     active = false;
-    cancelStream();
-    stopElapsed();
-    cancelStrengthSelection(true);
+    resetTask('', '', true);
     observer?.disconnect(); observer = null;
-    window.removeEventListener(BABEL_MOD_CONTROLLER_EVENT, handleSettingsChange);
-    window.removeEventListener('pagehide', handlePageHide);
-    window.removeEventListener('popstate', handleSelectionNavigation);
-    window.removeEventListener('babel-helper-bridge-teardown', handlePageHide);
-    window.removeEventListener('pointerup', handleSliderPointerEnd, true);
-    window.removeEventListener('pointercancel', handleSliderPointerEnd, true);
-    currentSession = ''; currentTask = ''; selectedVariant = ''; state = null;
-    generationRequested = false; generationQueued = false; generationDispatched = false;
-    lastStateRevision = -1; shownFraction = null;
+    for (const [type, listener, capture] of windowListeners) window.removeEventListener(type, listener, capture);
+    selectedVariant = ''; state = null; lastStateRevision = -1;
     panel?.remove(); panel = null;
-    const pendingInjection = injectionScript !== null;
-    if (pendingInjection) { cancelInjection?.(); cancelInjection = null; }
+    const pendingInjection = cancelInjection !== null;
+    cancelInjection?.();
+    cancelInjection = null;
     const bridgeLoaded = injection !== null;
     injection = null;
     disablePromise = (async () => {
@@ -655,11 +649,19 @@ export function createAudioEnhancementFeature(): FeatureModule {
     void disable();
   }
 
+  const windowListeners: ReadonlyArray<readonly [string, EventListener, boolean?]> = [
+    [BABEL_MOD_CONTROLLER_EVENT, handleSettingsChange],
+    ['pagehide', handlePageHide],
+    ['popstate', handleSelectionNavigation],
+    ['babel-helper-bridge-teardown', handlePageHide],
+    ['pointerup', handleSliderPointerEnd as EventListener, true],
+    ['pointercancel', handleSliderPointerEnd as EventListener, true]
+  ];
+
   return {
     id: 'audio-enhancement',
     start(context) {
       ctx = context;
-      if (started) return;
       started = true;
     },
     onLoaded: enable,
@@ -667,22 +669,8 @@ export function createAudioEnhancementFeature(): FeatureModule {
     deactivate: disable,
     async stop() {
       started = false;
+      // disable() owns all teardown; a concurrent enable() cannot pass its `started` check.
       await disable();
-      cancelStream();
-      stopElapsed();
-      cancelStrengthSelection(true);
-      window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener(BABEL_MOD_CONTROLLER_EVENT, handleSettingsChange);
-      window.removeEventListener('popstate', handleSelectionNavigation);
-      window.removeEventListener('babel-helper-bridge-teardown', handlePageHide);
-      window.removeEventListener('pointerup', handleSliderPointerEnd, true);
-      window.removeEventListener('pointercancel', handleSliderPointerEnd, true);
-      observer?.disconnect(); observer = null;
-      window.removeEventListener('message', handleMessage);
-      panel?.remove(); panel = null;
-      for (const resolve of disabledRequests.values()) resolve();
-      disabledRequests.clear();
-      started = false;
     }
   };
 }
