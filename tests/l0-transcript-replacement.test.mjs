@@ -836,9 +836,9 @@ test('missing history identity refuses replacement and depth-only rollback recei
 test('disposing replacement listener cancels queued work without interrupting an active native transaction', async () => {
   const protocolWindow = new FakeWindow();
   const helper = createHelper();
-  const snapshot = helper.snapshotTranscriptWithNativeBridge.bind(helper);
+  const replace = helper.replaceTranscriptWithNativeBridge.bind(helper);
   let release;
-  helper.snapshotTranscriptWithNativeBridge = () => new Promise(resolve => { release = async () => resolve(await snapshot()); });
+  helper.replaceTranscriptWithNativeBridge = options => new Promise(resolve => { release = async () => resolve(await replace(options)); });
   const dispose = runtime.registerL0ReplaceListener(helper, protocolWindow);
   const first = request(requestedRows, helper);
   protocolWindow.send(first);
@@ -851,6 +851,23 @@ test('disposing replacement listener cancels queued work without interrupting an
   assert.equal(protocolWindow.responses.find(result => result.requestId === first.requestId)?.ok, true);
   assert.equal(protocolWindow.responses.find(result => result.requestId === 'queued')?.reason, 'service-disposed');
   assert.equal(helper.mutations.filter(([kind]) => kind === 'create').length, 2);
+});
+
+test('disposing replacement listener while a request awaits its snapshot cancels it before mutation', async () => {
+  const protocolWindow = new FakeWindow();
+  const helper = createHelper();
+  const snapshot = helper.snapshotTranscriptWithNativeBridge.bind(helper);
+  let release;
+  helper.snapshotTranscriptWithNativeBridge = () => new Promise(resolve => { release = async () => resolve(await snapshot()); });
+  const dispose = runtime.registerL0ReplaceListener(helper, protocolWindow);
+  const pending = request(requestedRows, helper);
+  protocolWindow.send(pending);
+  await settle();
+  dispose();
+  await release();
+  await settle();
+  assert.equal(protocolWindow.responses.find(result => result.requestId === pending.requestId)?.reason, 'service-disposed');
+  assert.deepEqual(helper.mutations, []);
 });
 
 test('replacement uses one batch bridge call and keeps request-order annotation mappings', async () => {

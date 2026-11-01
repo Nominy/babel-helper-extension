@@ -318,7 +318,8 @@ async function rollback(
 
 export async function replaceTranscriptSegmentation(
   helperValue: unknown,
-  value: unknown
+  value: unknown,
+  isActive: () => boolean = () => true
 ): Promise<ReplacementResponse> {
   const validation = validateRequest(value);
   if (!validation.ok) return validation.failure;
@@ -344,6 +345,7 @@ export async function replaceTranscriptSegmentation(
   if (!isCurrentTask() || original.reviewActionId !== request.expectedReviewActionId) {
     return untouchedStaleTaskResponse();
   }
+  if (!isActive()) return fail('service-disposed', 'Transcript replacement was cancelled before it started.');
   const expectedById = new Map(request.expectedRows.map(row => [row.rowId, row]));
   if (expectedById.size !== request.expectedRows.length || original.length !== expectedById.size ||
       original.some(row => {

@@ -53,7 +53,7 @@ export function registerL0ReplaceListener(
           result = failure('service-disposed', 'Transcript replacement was cancelled before it started.');
         } else {
           try {
-            result = await replaceTranscriptSegmentation(helper, data);
+            result = await replaceTranscriptSegmentation(helper, data, () => !disposed);
           } catch (error) {
             result = failure('internal-error', error instanceof Error ? error.message : 'Unexpected transcript replacement failure.');
           }
