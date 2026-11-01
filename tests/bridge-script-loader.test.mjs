@@ -108,3 +108,27 @@ test('the linter bridge retries injection after a synchronous getURL failure', a
   page.appended[0].onload();
   assert.equal(await retry, true);
 });
+
+test('a replaced magnifier bridge client generation never shares a request id with the next one', async (t) => {
+  const page = new EventTarget();
+  Object.assign(page, { __babelHelperMagnifierBridge: true, setTimeout, clearTimeout });
+  const saved = globalThis.window;
+  globalThis.window = page;
+  t.after(() => { globalThis.window = saved; });
+  const { createMagnifierBridgeClient } = await loadModule('src/services/bridge-client-service.ts');
+  const requests = [];
+  page.addEventListener('babel-helper-magnifier-request', event => requests.push(event.detail));
+  const respond = (request, result) => page.dispatchEvent(
+    new CustomEvent('babel-helper-magnifier-response', { detail: { id: request.id, result } }));
+
+  const retired = createMagnifierBridgeClient('minimap-request-')('snapshot');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const current = createMagnifierBridgeClient('minimap-request-')('state');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(requests.length, 2);
+  // MAIN answers the retired generation's request late, after the next one was sent.
+  respond(requests[0], { operation: 'snapshot' });
+  respond(requests[1], { operation: 'state' });
+  assert.deepEqual(await retired, { operation: 'snapshot' });
+  assert.deepEqual(await current, { operation: 'state' });
+});

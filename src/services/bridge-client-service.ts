@@ -12,6 +12,8 @@ export function createMagnifierBridgeClient(requestPrefix: string) {
     'dist/content/magnifier-bridge.js',
     () => typeof window !== 'undefined' && '__babelHelperMagnifierBridge' in window && Boolean(window.__babelHelperMagnifierBridge)
   );
+  // The MAIN bridge outlives this client: ids stay unique across client generations.
+  const clientPrefix = `${requestPrefix}${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-`;
   let bridgeRequestId = 0;
 
   async function callBridge(operation: string, payload?: unknown): Promise<unknown> {
@@ -25,7 +27,7 @@ export function createMagnifierBridgeClient(requestPrefix: string) {
       MAGNIFIER_TIMEOUT_MS,
       Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0 ? requestedTimeoutMs : 0
     );
-    const id = requestPrefix + ++bridgeRequestId;
+    const id = clientPrefix + ++bridgeRequestId;
     return (await requestWindowBridge(MAGNIFIER_BRIDGE_EVENTS, id, operation, payload || {}, timeoutMs)) || null;
   }
 
