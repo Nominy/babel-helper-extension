@@ -10,6 +10,7 @@ const storeOwners = new WeakMap();
 // Read by the MAIN self-test: { read(): { status: 'attached'|'idle'|'stopped', error?, reviewActionId?, tracks } }.
 const STATUS_KEY = Symbol.for('babel-helper/native-coverage');
 const STORE_METHODS = ['recordTime', 'buildSnapshot', 'publish', 'save', 'flush', 'load', 'mergeSaved', 'mergeStored', 'getSnapshot', 'nextGapStart', 'rebuildRequired', 'trackFor', 'playableDuration', 'setTrackDuration'];
+const CLOCK_METHODS = ['play', 'pause', 'seek', 'setRate', 'setBounds'];
 
 function coverageStore(value) {
   return value && STORE_METHODS.every(key => typeof value[key] === 'function') &&
@@ -64,6 +65,17 @@ function descriptorFor(object, key) {
   return null;
 }
 
+/** Install an own value; the returned restore only undoes it while it is still installed. */
+function override(target, key, value) {
+  const descriptor = Object.getOwnPropertyDescriptor(target, key);
+  Object.defineProperty(target, key, { configurable: true, writable: true, value });
+  return () => {
+    if (target[key] !== value) return;
+    if (descriptor) Object.defineProperty(target, key, descriptor);
+    else delete target[key];
+  };
+}
+
 /** Observe the verified native media clock without replacing playback or transport. */
 function bindAudioTrack(wave, trackId, owner) {
   const media = wave.getMediaElement?.();
@@ -72,7 +84,7 @@ function bindAudioTrack(wave, trackId, owner) {
   if (streaming && (!media.clock || !(media.clock.members instanceof Set) ||
       media.context !== media.clock.context || typeof media.onTransportReset !== 'function' ||
       !Array.isArray(media.pcm.channels) || typeof media.pcm.availableFrom !== 'function' ||
-      !['play', 'pause', 'seek', 'setRate', 'setBounds'].every(key => typeof media.clock[key] === 'function'))) {
+      !CLOCK_METHODS.every(key => typeof media.clock[key] === 'function'))) {
     throw new Error(`Native listening streaming transport is unsupported for ${trackId}`);
   }
   if (!media || (!streaming && !webAudio && !Number.isFinite(media.readyState)) || typeof media.addEventListener !== 'function' ||
@@ -166,31 +178,24 @@ function bindAudioTrack(wave, trackId, owner) {
   }
   function boundary(action, sourceChange = false) {
     if (!valid()) return action();
-    if (!depth) sample(true);
+    beginBoundary();
     if (sourceChange) { loading = true; generation++; }
-    depth++;
     try { return action(); }
     finally {
-      depth--;
+      // Publishing/persisting never samples, so it may run before the boundary closes.
       if (sourceChange) owner.flush(false);
-      if (!depth) reset();
+      endBoundary();
     }
   }
   function ownMethod(key) {
-    const descriptor = Object.getOwnPropertyDescriptor(media, key), original = media[key];
-    const wrapped = function(...args) {
+    const original = media[key];
+    cleanups.push(override(media, key, function(...args) {
       const result = boundary(() => original.apply(this, args), key === 'load');
       // Close/persist an explicit pause even when its native event is delivered
       // synchronously inside our boundary or queued until after the caller.
       if (key === 'pause') owner.flush(false);
       return result;
-    };
-    Object.defineProperty(media, key, { configurable: true, writable: true, value: wrapped });
-    cleanups.push(() => {
-      if (media[key] !== wrapped) return;
-      if (descriptor) Object.defineProperty(media, key, descriptor);
-      else delete media[key];
-    });
+    }));
   }
   const release = () => {
     if (!active) return;
@@ -309,15 +314,7 @@ export function attachNativeCoverage(binding, environment = window) {
     publishNow();
     if (persist) persistNow();
   }
-  function patch(key, value) {
-    const descriptor = Object.getOwnPropertyDescriptor(store, key);
-    Object.defineProperty(store, key, { configurable: true, writable: true, value });
-    patches.push(() => {
-      if (store[key] !== value) return;
-      if (descriptor) Object.defineProperty(store, key, descriptor);
-      else delete store[key];
-    });
-  }
+  function patch(key, value) { patches.push(override(store, key, value)); }
   function releaseTrack(track) {
     track.release();
     const group = clocks.get(track.clock);
@@ -335,10 +332,9 @@ export function attachNativeCoverage(binding, environment = window) {
     if (group) { group.tracks.add(track); return; }
     group = { tracks: new Set([track]), restores: [] };
     clocks.set(track.clock, group);
-    for (const key of ['play', 'pause', 'seek', 'setRate', 'setBounds']) {
+    for (const key of CLOCK_METHODS) {
       const clock = track.clock, original = clock[key];
-      const descriptor = Object.getOwnPropertyDescriptor(clock, key);
-      const wrapped = function(...args) {
+      group.restores.push(override(clock, key, function(...args) {
         if (this !== clock || !owner.isCurrent()) return original.apply(this, args);
         const members = [...group.tracks];
         for (const member of members) member.beginBoundary();
@@ -347,13 +343,7 @@ export function attachNativeCoverage(binding, environment = window) {
           for (const member of members) member.endBoundary();
           if (key === 'pause') flush(false);
         }
-      };
-      Object.defineProperty(clock, key, { configurable: true, writable: true, value: wrapped });
-      group.restores.push(() => {
-        if (clock[key] !== wrapped) return;
-        if (descriptor) Object.defineProperty(clock, key, descriptor);
-        else delete clock[key];
-      });
+      }));
     }
   }
   function stopObservation(error) {
@@ -366,8 +356,7 @@ export function attachNativeCoverage(binding, environment = window) {
   function observeMediaReplacement(wave, trackId) {
     const original = wave.setMediaElement;
     if (typeof original !== 'function') return;
-    const descriptor = Object.getOwnPropertyDescriptor(wave, 'setMediaElement');
-    const wrapped = function(...args) {
+    patches.push(override(wave, 'setMediaElement', function(...args) {
       if (this === wave && owner.isCurrent()) {
         try { tracks.get(trackId)?.sample(true); } catch (error) { stopObservation(error); }
       }
@@ -380,13 +369,7 @@ export function attachNativeCoverage(binding, environment = window) {
         } catch (error) { stopObservation(error); }
       }
       return result;
-    };
-    Object.defineProperty(wave, 'setMediaElement', { configurable: true, writable: true, value: wrapped });
-    patches.push(() => {
-      if (wave.setMediaElement !== wrapped) return;
-      if (descriptor) Object.defineProperty(wave, 'setMediaElement', descriptor);
-      else delete wave.setMediaElement;
-    });
+    }));
   }
   function dispose() {
     if (!active) return;
