@@ -1676,96 +1676,46 @@ export function initLinterBridge() {
   }
 
 
-  function normalizeAngleTagText(text) {
-    if (typeof text !== "string" || text.length < 2) {
-      return text;
-    }
-
-    const inner = text
+  // Angle and square-bracket tags share one spacing rule: no padding inside the
+  // delimiters or after a closing slash, and whitespace on both sides.
+  function normalizeDelimitedTagText(tag) {
+    const inner = tag
       .slice(1, -1)
       .trim()
       .replace(/^\/\s+/u, "/");
-    return `<${inner}>`;
+    return `${tag[0]}${inner}${tag[tag.length - 1]}`;
   }
 
-  function normalizeSquareBracketTagText(text) {
-    if (typeof text !== "string" || text.length < 2) {
-      return text;
-    }
-
-    const inner = text
-      .slice(1, -1)
-      .trim()
-      .replace(/^\/\s+/u, "/");
-    return `[${inner}]`;
-  }
-
-  function getAngleTagSpacingParts(text) {
-    if (typeof text !== "string" || text.indexOf("<") === -1) {
+  function getDelimitedTagSpacingMatches(text, tagPattern) {
+    if (typeof text !== "string") {
       return [];
     }
 
-    const parts = [];
-    const tagPattern = /<[^<>\r\n]*>/gu;
-    let match;
-    while ((match = tagPattern.exec(text))) {
+    const matches = [];
+    for (const match of text.matchAll(tagPattern)) {
       const tag = match[0];
       const start = match.index;
-      const end = tagPattern.lastIndex;
+      const end = start + tag.length;
       const prevChar = start > 0 ? text[start - 1] : "";
       const nextChar = end < text.length ? text[end] : "";
       if (
-        normalizeAngleTagText(tag) !== tag ||
+        normalizeDelimitedTagText(tag) !== tag ||
         (prevChar && !/\s/.test(prevChar)) ||
         (nextChar && !/\s/.test(nextChar))
       ) {
-        parts.push({ start, end });
+        matches.push(clampTextRange(text, start, end));
       }
     }
 
-    return parts;
+    return compactMatches(matches.filter(Boolean));
   }
 
   function getAngleTagSpacingMatches(text) {
-    return compactMatches(
-      getAngleTagSpacingParts(text)
-        .map((part) => clampTextRange(text, part.start, part.end))
-        .filter(Boolean),
-    );
-  }
-
-  function getSquareBracketTagSpacingParts(text) {
-    if (typeof text !== "string" || text.indexOf("[") === -1) {
-      return [];
-    }
-
-    const parts = [];
-    const tagPattern = /\[[^[\]\r\n]*\]/gu;
-    let match;
-    while ((match = tagPattern.exec(text))) {
-      const tag = match[0];
-      const start = match.index;
-      const end = tagPattern.lastIndex;
-      const prevChar = start > 0 ? text[start - 1] : "";
-      const nextChar = end < text.length ? text[end] : "";
-      if (
-        normalizeSquareBracketTagText(tag) !== tag ||
-        (prevChar && !/\s/.test(prevChar)) ||
-        (nextChar && !/\s/.test(nextChar))
-      ) {
-        parts.push({ start, end });
-      }
-    }
-
-    return parts;
+    return getDelimitedTagSpacingMatches(text, /<[^<>\r\n]*>/gu);
   }
 
   function getSquareBracketTagSpacingMatches(text) {
-    return compactMatches(
-      getSquareBracketTagSpacingParts(text)
-        .map((part) => clampTextRange(text, part.start, part.end))
-        .filter(Boolean),
-    );
+    return getDelimitedTagSpacingMatches(text, /\[[^[\]\r\n]*\]/gu);
   }
 
   function getCurlyTagSpacingMatches(text) {
@@ -4634,19 +4584,15 @@ export function initLinterBridge() {
   }
 
 
-  function fixAngleTagSpacing(text) {
-    if (typeof text !== "string" || text.indexOf("<") === -1) {
+  function fixDelimitedTagSpacing(text, tagPattern) {
+    if (typeof text !== "string") {
       return text;
     }
 
-    const tagPattern = /<[^<>\r\n]*>/gu;
     let result = "";
     let cursor = 0;
-    let match;
-    while ((match = tagPattern.exec(text))) {
-      const tagStart = match.index;
-      const tagEnd = tagPattern.lastIndex;
-      result += text.slice(cursor, tagStart);
+    for (const match of text.matchAll(tagPattern)) {
+      result += text.slice(cursor, match.index);
 
       const hasContentBefore = result.trimEnd().length > 0;
       result = result.replace(/[ \t]+$/u, "");
@@ -4654,9 +4600,9 @@ export function initLinterBridge() {
         result += " ";
       }
 
-      result += normalizeAngleTagText(match[0]);
+      result += normalizeDelimitedTagText(match[0]);
 
-      cursor = tagEnd;
+      cursor = match.index + match[0].length;
       while (cursor < text.length && /[ \t]/.test(text[cursor])) {
         cursor += 1;
       }
@@ -4669,39 +4615,12 @@ export function initLinterBridge() {
     return result + text.slice(cursor);
   }
 
+  function fixAngleTagSpacing(text) {
+    return fixDelimitedTagSpacing(text, /<[^<>\r\n]*>/gu);
+  }
+
   function fixSquareBracketTagSpacing(text) {
-    if (typeof text !== "string" || text.indexOf("[") === -1) {
-      return text;
-    }
-
-    const tagPattern = /\[[^[\]\r\n]*\]/gu;
-    let result = "";
-    let cursor = 0;
-    let match;
-    while ((match = tagPattern.exec(text))) {
-      const tagStart = match.index;
-      const tagEnd = tagPattern.lastIndex;
-      result += text.slice(cursor, tagStart);
-
-      const hasContentBefore = result.trimEnd().length > 0;
-      result = result.replace(/[ \t]+$/u, "");
-      if (hasContentBefore) {
-        result += " ";
-      }
-
-      result += normalizeSquareBracketTagText(match[0]);
-
-      cursor = tagEnd;
-      while (cursor < text.length && /[ \t]/.test(text[cursor])) {
-        cursor += 1;
-      }
-
-      if (cursor < text.length) {
-        result += " ";
-      }
-    }
-
-    return result + text.slice(cursor);
+    return fixDelimitedTagSpacing(text, /\[[^[\]\r\n]*\]/gu);
   }
 
   function fixCurlyTagSpacing(text) {
