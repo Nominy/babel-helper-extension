@@ -80,6 +80,10 @@ type Session = {
   regionAddPatches: Map<NativeRegionsPlugin, { add: NativeRegionsPlugin['addRegion']; wrapped: NativeRegionsPlugin['addRegion'] }>;
 };
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function initAudioEnhancementBridge(workerUrl = document.currentScript?.getAttribute('data-audio-worker-url') || ''): void {
   const page = window;
   if (page.__babelHelperAudioEnhancementBridge) return;
@@ -191,10 +195,16 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     return target.worker ??= new AudioEnhancementWorkerClient(workerUrl);
   }
 
+  function selectedBlob(target: Session, track: RetainedTrack): Blob | undefined {
+    return target.selected?.tracks[target.tracks.indexOf(track)]?.blob;
+  }
+
+  // A foreign wrapper may retain this function after it stops being topmost.
+  // Original URL restoration must not wait on its own pending switch queue.
+  const servesSelected = () => enabled && !disposing && !disposed && ownsBridge();
+
   const selectedFetch: typeof fetch = async (input, init) => {
-    // A foreign wrapper may retain this function after it stops being topmost.
-    // Original URL restoration must not wait on its own pending switch queue.
-    if (!enabled || disposing || disposed || !ownsBridge()) return nativeFetch.call(window, input, init);
+    if (!servesSelected()) return nativeFetch.call(window, input, init);
     const target = session;
     const url = input instanceof Request ? input.url : new URL(String(input), window.location.href).href;
     const track = target && current(target)
@@ -202,9 +212,9 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     const method = init?.method || (input instanceof Request ? input.method : 'GET');
     if (track && method.toUpperCase() === 'GET') {
       if (target?.switching) await tail;
-      if (!enabled || disposing || disposed || !ownsBridge() || !target || !current(target)) return nativeFetch.call(window, input, init);
+      if (!servesSelected() || !target || !current(target)) return nativeFetch.call(window, input, init);
       if (init?.signal?.aborted || (input instanceof Request && input.signal.aborted)) throw new DOMException('Aborted', 'AbortError');
-      const blob = target.selected?.tracks[target.tracks.indexOf(track)]?.blob;
+      const blob = selectedBlob(target, track);
       if (blob) return serveSelectedAudio(blob, input, init);
     }
     return nativeFetch.call(window, input, init);
@@ -241,7 +251,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     };
     patch.wrappedLoadBlob = (...args: Parameters<NativeWave['loadBlob']>) => {
       if (!current(target)) return patch.loadBlob.apply(wave, args);
-      if (args[0] !== target.selected?.tracks[target.tracks.indexOf(track)]?.blob) patch.strength = null;
+      if (args[0] !== selectedBlob(target, track)) patch.strength = null;
       return queueSwitch(target, true);
     };
     wave.load = patch.wrappedLoad;
@@ -293,11 +303,12 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     const entries = target.tracks.map(track => {
       const wave = snapshot.tracks.find(item => item.id === track.trackId)?.wave;
       if (!wave) throw new Error('A native audio player was replaced before source switching.');
-      const patch = patchWave(target, track, wave);
-      return { track, patch, wave };
+      return { track, patch: patchWave(target, track, wave), wave };
     });
     for (const { patch } of entries) patch.stream?.assertCurrent();
-    if (entries.every(entry => entry.patch.strength === strength && entry.patch.decoded === entry.wave.getDecodedData())) {
+    const loadedAt = (loaded: number) =>
+      entries.every(entry => entry.patch.strength === loaded && entry.patch.decoded === entry.wave.getDecodedData());
+    if (loadedAt(strength)) {
       if (target.variantKey && state.status === 'processing') publish({
         strength, variantKey: target.selected?.variantKey || '', status: 'ready', message: selectionNotice(target, strength)
       });
@@ -333,8 +344,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       throw error;
     }
     if (!preparedPair || !stillSameWaves()) { target.switching = false; return; }
-    if (preparedPair === priorPair && entries.every(entry =>
-      entry.patch.strength === priorPair.strength && entry.patch.decoded === entry.wave.getDecodedData())) {
+    if (preparedPair === priorPair && loadedAt(priorPair.strength)) {
       target.switching = false;
       publish({
         strength: priorPair.strength, variantKey: priorPair.variantKey,
@@ -605,12 +615,12 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
           await load(priorPair);
           await restoreTransport();
           publish({ strength: priorPair.strength, variantKey: priorPair.variantKey, status: 'error',
-            message: `Couldn't switch audio. Previous audio restored. ${error instanceof Error ? error.message : String(error)}` });
+            message: `Couldn't switch audio. Previous audio restored. ${errorMessage(error)}` });
         } catch (rollbackError) {
           // Playback stays paused; mismatched decoded buffers remain unavailable.
           pauseForSwitch();
           publish({ strength: priorPair.strength, variantKey: priorPair.variantKey, status: 'error',
-            message: `Couldn't restore audio. Reload the page. ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}` });
+            message: `Couldn't restore audio. Reload the page. ${errorMessage(rollbackError)}` });
         }
       }
     } finally {
@@ -631,7 +641,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       await replaceSources(target, retainCommitted ? state.strength : requestedStrength(target), originalUrl, !retainCommitted);
     });
     tail = operation.catch(error => {
-      if (current(target)) publish({ status: 'error', message: error instanceof Error ? error.message : String(error) });
+      if (current(target)) publish({ status: 'error', message: errorMessage(error) });
     });
     const queued = { nativeReplay, originalUrl, promise: tail };
     target.queuedSwitch = queued;
@@ -691,7 +701,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       });
       dispatchSources(target);
     } catch (error) {
-      if (enabled && current(target)) publish({ status: 'error', message: `Couldn't read this task's audio. ${error instanceof Error ? error.message : String(error)}` });
+      if (enabled && current(target)) publish({ status: 'error', message: `Couldn't read this task's audio. ${errorMessage(error)}` });
     } finally {
       target.capturing = false;
     }
@@ -763,7 +773,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
   }
 
   function failNativeObservation(error: unknown): void {
-    const message = `Denoising stopped. Turn it off and on again, or reload the page. (${error instanceof Error ? error.message : String(error)})`;
+    const message = `Denoising stopped. Turn it off and on again, or reload the page. (${errorMessage(error)})`;
     stopNativeObservation();
     console.error('[Babel Helper]', message);
     // Keep the existing serialized Original restoration and its truthful failure
@@ -1011,25 +1021,26 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       const tracks: unknown[] = data.tracks;
       if (!tracks.every(isEnhancementInstalledTrack)) throw new Error('Enhanced output metadata is invalid.');
       if (new Set(tracks.map(track => track.trackId)).size !== 2) throw new Error('Enhanced track IDs are duplicated.');
+      const outputs: ArrayBuffer[] = [];
       for (const source of target.tracks) {
         const output = tracks.find(track => track.trackId === source.trackId);
         if (!output || !(output.bytes instanceof ArrayBuffer) || output.sourceSha256 !== source.sourceSha256 ||
             output.sampleRate !== source.sampleRate || output.frameCount !== source.frameCount) throw new Error('Enhanced output does not match the native source tracks.');
         validateEnhancementWav(output.bytes, source.sampleRate, source.frameCount);
         if (await audioSha256(output.bytes) !== output.wavSha256) throw new Error('Enhanced output checksum mismatch.');
+        outputs.push(output.bytes);
       }
       if (!enabled || !current(target)) return;
-      for (const source of target.tracks) {
-        const output = tracks.find(track => track.trackId === source.trackId)!;
-        source.enhanced = output.bytes; source.enhancedBlob = new Blob([output.bytes], { type: 'audio/wav' });
-      }
+      target.tracks.forEach((source, index) => {
+        source.enhanced = outputs[index]; source.enhancedBlob = new Blob([outputs[index]], { type: 'audio/wav' });
+      });
       target.variantKey = data.variantKey;
       target.cache = { cacheStatus: data.cacheStatus, cacheMessage: data.cacheMessage };
       publish({ status: 'processing', model: String(data.model || 'ZipEnhancer'), message: state.desiredStrength > 0
         ? 'Switching audio…' : 'Denoised audio ready.' });
       await queueSwitch(target);
     } catch (error) {
-      if (enabled && current(target)) publish({ status: 'error', message: `Couldn't load denoised audio. ${error instanceof Error ? error.message : String(error)}` });
+      if (enabled && current(target)) publish({ status: 'error', message: `Couldn't load denoised audio. ${errorMessage(error)}` });
     }
   }
 
@@ -1073,7 +1084,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       } catch (error) {
         restorationFailed = true;
         publish({ status: 'error', desiredStrength: 0,
-          message: `Couldn't turn off denoising. Reload the page. ${error instanceof Error ? error.message : String(error)}` });
+          message: `Couldn't turn off denoising. Reload the page. ${errorMessage(error)}` });
       } finally {
         disposing = false;
         if (restorationFailed) disposal = null;
@@ -1084,7 +1095,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     return disposal;
   }
   const listener = (event: MessageEvent<unknown>) => { void handleCommand(event).catch(error => {
-    if (session) publish({ status: 'error', message: error instanceof Error ? error.message : String(error) });
+    if (session) publish({ status: 'error', message: errorMessage(error) });
   }); };
   const teardown = () => { if (!restorationFailed) void dispose(); };
   facade = { getState, getActiveAudio, generate, selectStrength, setEnabled, dispose, workerUrl };
