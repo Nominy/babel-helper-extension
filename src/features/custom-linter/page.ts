@@ -115,8 +115,8 @@ export function initLinterBridge() {
   const nativeLintDispatchPatches = new Map();
   const autoLintTriggeredRoutes = new Set();
   const clearedHighlightedWordKeys = new Set();
-  let highlightedWordClearancesLoaded = false;
-  let highlightedWordClearanceTaskKey = "";
+  // null until the first task's clearances are loaded.
+  let highlightedWordClearanceTaskKey = null;
   let highlightedWordClearanceClickObserved = false;
   const debugState = {
     totalLintCalls: 0,
@@ -133,7 +133,6 @@ export function initLinterBridge() {
   let highlightedWordsEnabled = true;
   let highlightedWords = normalizeHighlightedWords(DEFAULT_HIGHLIGHTED_WORDS);
   let disabledCustomLinterRuleIds = [];
-  let pageLinterService = null;
   let pageLinterServiceDisposer = null;
   let builtInLintRules = null;
   let cachedRuleDefinitions = [];
@@ -474,71 +473,34 @@ export function initLinterBridge() {
     return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
-  function getLetterCaseShape(text) {
-    if (typeof text !== "string" || !text) {
-      return "mixed";
-    }
-
-    const letters = Array.from(text).filter((char) => /[\p{L}]/u.test(char));
+  // Spells `canonical` in the letter case of `sample` (all upper, all lower or
+  // title case); a mixed-case sample keeps the canonical spelling.
+  function matchLetterCase(canonical, sample) {
+    const letters = Array.from(sample).filter((char) => /\p{L}/u.test(char));
+    const isUpper = (char) => char === char.toLocaleUpperCase();
+    const isLower = (char) => char === char.toLocaleLowerCase();
     if (!letters.length) {
-      return "mixed";
+      return canonical;
+    }
+    if (letters.every(isUpper)) {
+      return canonical.toLocaleUpperCase();
+    }
+    if (letters.every(isLower)) {
+      return canonical.toLocaleLowerCase();
+    }
+    if (!isUpper(letters[0]) || !letters.slice(1).every(isLower)) {
+      return canonical;
     }
 
-    const allUpper = letters.every((char) => char === char.toLocaleUpperCase());
-    if (allUpper) {
-      return "upper";
-    }
-
-    const allLower = letters.every((char) => char === char.toLocaleLowerCase());
-    if (allLower) {
-      return "lower";
-    }
-
-    const [first, ...rest] = letters;
-    if (
-      first === first.toLocaleUpperCase() &&
-      rest.every((char) => char === char.toLocaleLowerCase())
-    ) {
-      return "title";
-    }
-
-    return "mixed";
-  }
-
-  function applyLetterCaseShape(text, shape) {
-    if (typeof text !== "string" || !text) {
-      return text;
-    }
-
-    if (shape === "upper") {
-      return text.toLocaleUpperCase();
-    }
-
-    if (shape === "lower") {
-      return text.toLocaleLowerCase();
-    }
-
-    if (shape === "title") {
-      let applied = false;
-      let result = "";
-      for (const char of text) {
-        if (!/[\p{L}]/u.test(char)) {
-          result += char;
-          continue;
-        }
-
-        if (!applied) {
-          result += char.toLocaleUpperCase();
-          applied = true;
-        } else {
-          result += char.toLocaleLowerCase();
-        }
+    let seenLetter = false;
+    return Array.from(canonical, (char) => {
+      if (!/\p{L}/u.test(char)) {
+        return char;
       }
-
-      return result;
-    }
-
-    return text;
+      const next = seenLetter ? char.toLocaleLowerCase() : char.toLocaleUpperCase();
+      seenLetter = true;
+      return next;
+    }).join("");
   }
 
   const INTERJECTION_CORRECTIONS = INTERJECTION_CORRECTION_SPECS.flatMap(
@@ -571,20 +533,13 @@ export function initLinterBridge() {
       index !== -1;
       index = text.indexOf("--", index + 2)
     ) {
-      if (text[index - 1] === "-" || text[index + 2] === "-") {
-        continue;
-      }
-
-      if (
-        textContext.isRangeInsideGenericTag(index, index + 2) ||
-        isInsideOpenQuoteAt(text, index)
-      ) {
-        continue;
-      }
-
+      // A free double dash has blanks on both sides (so it is not part of a
+      // longer dash run) and sits outside tags and open quotes.
       if (
         !/[ \t]/.test(text[index - 1] || "") ||
-        !/[ \t]/.test(text[index + 2] || "")
+        !/[ \t]/.test(text[index + 2] || "") ||
+        textContext.isRangeInsideGenericTag(index, index + 2) ||
+        isInsideOpenQuoteAt(text, index)
       ) {
         continue;
       }
@@ -594,21 +549,12 @@ export function initLinterBridge() {
         start -= 1;
       }
 
-      let end = index + 3;
-      while (end < text.length && /[ \t]/.test(text[end])) {
-        end += 1;
-      }
-
+      const end = skipBlanks(text, index + 3);
       if (start === 0 || end >= text.length) {
         continue;
       }
 
-      parts.push({
-        start,
-        end,
-        dashStart: index,
-        dashEnd: index + 2,
-      });
+      parts.push({ start, end, dashStart: index, dashEnd: index + 2 });
     }
 
     return parts;
@@ -619,38 +565,11 @@ export function initLinterBridge() {
       return text;
     }
 
-    let result = text;
-    for (const correction of INTERJECTION_CORRECTIONS) {
-      correction.pattern.lastIndex = 0;
-      result = result.replace(
-        correction.pattern,
-        (_match, prefix, matchedVariant) => {
-          const caseShape = getLetterCaseShape(matchedVariant);
-          return prefix + applyLetterCaseShape(correction.canonical, caseShape);
-        },
-      );
-    }
-
-    return result;
-  }
-
-  function hasTerminalPunctuationViolation(text) {
-    if (typeof text !== "string") {
-      return false;
-    }
-
-    if (TERMINAL_INDECIPHERABLE_TAG_PATTERN.test(text)) {
-      return false;
-    }
-
-    const trimmed = normalizeUnicodeDoubleQuoteVariants(
-      stripTrailingTagTokens(text),
+    return INTERJECTION_CORRECTIONS.reduce(
+      (result, correction) => result.replace(correction.pattern, (_match, prefix, variant) =>
+        prefix + matchLetterCase(correction.canonical, variant)),
+      text,
     );
-    if (!trimmed) {
-      return false;
-    }
-
-    return !/(?:\.\.\.|--|[.,?!:;"-])$/.test(trimmed);
   }
 
   function isLowercaseLetter(char) {
@@ -1022,37 +941,6 @@ export function initLinterBridge() {
     return pointer < 0 || /[-.?!:]/.test(text[pointer]) ? token : (token || "").toLocaleLowerCase();
   }
 
-  function hasSegmentStartCapitalizationViolation(
-    entry,
-    annotationEntries,
-    index,
-  ) {
-    if (!entry || typeof entry.text !== "string") {
-      return false;
-    }
-
-    const trimmed = entry.text.trim();
-    if (!trimmed) {
-      return false;
-    }
-
-    const contentStartIndex = skipLeadingCapitalizationTokens(trimmed);
-    if (trimmed.startsWith("...", contentStartIndex)) {
-      return false;
-    }
-
-    const firstLetterIndex = findFirstLetterIndex(trimmed, contentStartIndex);
-    if (firstLetterIndex === -1) {
-      return false;
-    }
-
-    if (!isLowercaseLetter(trimmed[firstLetterIndex])) {
-      return false;
-    }
-
-    return !previousSameSpeakerAllowsLowercase(annotationEntries, index);
-  }
-
   function clampTextRange(text, start, end) {
     if (
       typeof text !== "string" ||
@@ -1203,14 +1091,10 @@ export function initLinterBridge() {
 
   function loadHighlightedWordClearances(entry) {
     const taskKey = (entry && entry.reviewActionId) || getRouteKey() || "";
-    if (
-      highlightedWordClearancesLoaded &&
-      highlightedWordClearanceTaskKey === taskKey
-    ) {
+    if (highlightedWordClearanceTaskKey === taskKey) {
       return;
     }
 
-    highlightedWordClearancesLoaded = true;
     highlightedWordClearanceTaskKey = taskKey;
     highlightedWordClearanceClickObserved = false;
     clearedHighlightedWordKeys.clear();
@@ -1497,48 +1381,43 @@ export function initLinterBridge() {
     return compactMatches(matches.filter(Boolean));
   }
 
+  // The last spoken character of a segment that ends without terminal punctuation.
   function getTerminalPunctuationMatches(text) {
-    if (typeof text !== "string") {
+    if (typeof text !== "string" || TERMINAL_INDECIPHERABLE_TAG_PATTERN.test(text)) {
       return [];
     }
 
     const trimmed = stripTrailingTagTokens(text);
-    if (!trimmed) {
+    if (!trimmed || /(?:\.\.\.|--|[.,?!:;"-])$/.test(normalizeUnicodeDoubleQuoteVariants(trimmed))) {
       return [];
     }
 
-    const end = trimmed.length;
-    const start = Math.max(0, end - 1);
-    return compactMatches([clampTextRange(text, start, end)].filter(Boolean));
+    return toMatches(text, [{ start: trimmed.length - 1, end: trimmed.length }]);
   }
 
-  function getSegmentStartCapitalizationMatches(entry) {
+  // A segment's first letter, when lowercase without an ellipsis start or a
+  // same-speaker continuation ("..." / "--") before it.
+  function getSegmentStartCapitalizationMatches(entry, annotationEntries, index) {
     if (!entry || typeof entry.text !== "string") {
       return [];
     }
 
     const text = entry.text;
-    const leadingWhitespace = text.match(/^\s*/)?.[0].length || 0;
     const trimmed = text.trim();
-    if (!trimmed) {
-      return [];
-    }
-
     const contentStartIndex = skipLeadingCapitalizationTokens(trimmed);
-    if (trimmed.startsWith("...", contentStartIndex)) {
+    const letterIndex = trimmed.startsWith("...", contentStartIndex)
+      ? -1
+      : findFirstLetterIndex(trimmed, contentStartIndex);
+    if (
+      letterIndex === -1 ||
+      !isLowercaseLetter(trimmed[letterIndex]) ||
+      previousSameSpeakerAllowsLowercase(annotationEntries, index)
+    ) {
       return [];
     }
 
-    const localIndex = findFirstLetterIndex(trimmed, contentStartIndex);
-    return compactMatches(
-      [
-        clampTextRange(
-          text,
-          leadingWhitespace + localIndex,
-          leadingWhitespace + localIndex + 1,
-        ),
-      ].filter(Boolean),
-    );
+    const start = text.match(/^\s*/)[0].length + letterIndex;
+    return toMatches(text, [{ start, end: start + 1 }]);
   }
 
   function createBuiltInLintRules() {
@@ -1607,7 +1486,7 @@ export function initLinterBridge() {
           collectRegexMatchesOutsideGenericTags(entry.text, /(?<!-)-[.,?!:;]+/gu, 0, context.textContext),
         fixSingleDashPunctuation),
       rule("terminal-punctuation", TERMINAL_PUNCTUATION_RULE_REASON, ["Segments must end with one of"],
-        (entry) => hasTerminalPunctuationViolation(entry.text) ? getTerminalPunctuationMatches(entry.text) : [],
+        (entry) => getTerminalPunctuationMatches(entry.text),
         fixTerminalPunctuation),
       rule("normalized-stutters", "Stutter fragments must match the beginning of the following word.",
         ["Stutter fragments", "must match the beginning of the following word"],
@@ -1634,10 +1513,7 @@ export function initLinterBridge() {
         (entry) => getPolitePronounCaseMatches(entry.text), fixPolitePronounCase),
       rule("segment-start-capitalization", SEGMENT_START_CAPITALIZATION_RULE_REASON,
         ["Segments must start with uppercase", "segments starting with ..."],
-        (entry, context) =>
-          hasSegmentStartCapitalizationViolation(entry, context.annotationEntries, context.index)
-            ? getSegmentStartCapitalizationMatches(entry)
-            : [],
+        (entry, context) => getSegmentStartCapitalizationMatches(entry, context.annotationEntries, context.index),
         (text, context) => fixSegmentStartCapitalization(text, context.previousSameSpeakerText || "")),
     ];
   }
@@ -3575,25 +3451,12 @@ export function initLinterBridge() {
       window.fetch = upstreamFetch;
       fetchPatchInstalled = false;
     }
-    window.removeEventListener(TOGGLE_EVENT, handleToggle, true);
-    window.removeEventListener(CONFIG_EVENT, handleConfig, true);
-    window.removeEventListener(
-      AUTOFIX_REQUEST_EVENT,
-      handleAutoFixRequest,
-      true,
-    );
-    window.removeEventListener("input", handleNativeLintTextareaInput, true);
-    window.removeEventListener("change", handleNativeLintTextareaInput, true);
-    window.removeEventListener("pointerover", handleHighlightPointerOver, true);
-    window.removeEventListener("pointerout", handleHighlightPointerOut, true);
-    window.removeEventListener("click", handleHighlightClick, true);
-    window.removeEventListener("popstate", handlePopState, true);
-    window.removeEventListener('babel-helper:native-editor-commit', handleNativeLinterCommit);
-    window.removeEventListener('babel-helper:native-session-change', handleNativeLinterSession);
-    window.removeEventListener(TEARDOWN_EVENT, dispose, true);
+    for (const [type, listener, capture] of windowListeners) {
+      window.removeEventListener(type, listener, capture);
+    }
+    window.removeEventListener(AUTOFIX_REQUEST_EVENT, handleAutoFixRequest, true);
     const serviceDisposer = pageLinterServiceDisposer;
     pageLinterServiceDisposer = null;
-    pageLinterService = null;
     if (typeof serviceDisposer === "function") {
       serviceDisposer();
     } else {
@@ -3602,20 +3465,25 @@ export function initLinterBridge() {
     delete window.__babelHelperLinterBridge;
   }
 
-  window.addEventListener(TOGGLE_EVENT, handleToggle, true);
-  window.addEventListener(CONFIG_EVENT, handleConfig, true);
-  window.addEventListener("input", handleNativeLintTextareaInput, true);
-  window.addEventListener("change", handleNativeLintTextareaInput, true);
-  window.addEventListener("pointerover", handleHighlightPointerOver, true);
-  window.addEventListener("pointerout", handleHighlightPointerOut, true);
-  window.addEventListener("click", handleHighlightClick, true);
-
+  // [type, listener, capture]; dispose removes the same set.
+  const windowListeners = [
+    [TOGGLE_EVENT, handleToggle, true],
+    [CONFIG_EVENT, handleConfig, true],
+    ["input", handleNativeLintTextareaInput, true],
+    ["change", handleNativeLintTextareaInput, true],
+    ["pointerover", handleHighlightPointerOver, true],
+    ["pointerout", handleHighlightPointerOut, true],
+    ["click", handleHighlightClick, true],
+    ["popstate", handlePopState, true],
+    ["babel-helper:native-editor-commit", handleNativeLinterCommit, false],
+    ["babel-helper:native-session-change", handleNativeLinterSession, false],
+    [TEARDOWN_EVENT, dispose, true],
+  ];
   patchHistoryMethod("pushState");
   patchHistoryMethod("replaceState");
-  window.addEventListener("popstate", handlePopState, true);
-  window.addEventListener('babel-helper:native-editor-commit', handleNativeLinterCommit);
-  window.addEventListener('babel-helper:native-session-change', handleNativeLinterSession);
-  window.addEventListener(TEARDOWN_EVENT, dispose, true);
+  for (const [type, listener, capture] of windowListeners) {
+    window.addEventListener(type, listener, capture);
+  }
 
   startNativeLintStateObserver();
   scheduleInitialNativeLintTrigger("boot");
@@ -3649,17 +3517,9 @@ export function initLinterBridge() {
       return text;
     }
 
-    let result = text;
-    // Remove whitespace before commas: "word ,next" -> "word,next"
-    result = result.replace(/\s+,/g, ",");
-    // Ensure exactly one space after comma (except when followed by digit,
-    // end of string, or already a single space). Handle digits specially:
-    // "1,000" should stay as-is but "word,next" -> "word, next".
-    result = result.replace(/,(?![\d ]|$)/g, ", ");
-    // Collapse multiple spaces after comma to single space: ",  x" -> ", x"
-    result = result.replace(/, {2,}/g, ", ");
-
-    return result;
+    // "word ,next" -> "word,next"; then exactly one space after each comma,
+    // except before a digit ("1,000") or at the end; then ",  x" -> ", x".
+    return text.replace(/\s+,/g, ",").replace(/,(?![\d ]|$)/g, ", ").replace(/, {2,}/g, ", ");
   }
 
   function fixPeriodSpacing(text) {
@@ -3678,10 +3538,7 @@ export function initLinterBridge() {
       result = result.replace(/[ \t]+$/u, "");
       result += ".";
 
-      let nextIndex = index + 1;
-      while (nextIndex < text.length && /[ \t]/.test(text[nextIndex])) {
-        nextIndex += 1;
-      }
+      const nextIndex = skipBlanks(text, index + 1);
 
       if (shouldPeriodHaveFollowingSpaceBefore(text[nextIndex])) {
         result += " ";
@@ -3800,16 +3657,9 @@ export function initLinterBridge() {
 
     // Keep the joined "--..." sequence used between two heard fragments of
     // one word. Other punctuation immediately after a double dash is invalid.
-    return text.replace(/--[.,?!:;]+/g, (match, offset) => {
-      if (
-        match === "--..." ||
-        isRangeInsideGenericTag(text, offset, offset + match.length)
-      ) {
-        return match;
-      }
-
-      return "--";
-    });
+    return text.replace(/--[.,?!:;]+/g, (match, offset) =>
+      match === "--..." || isRangeInsideGenericTag(text, offset, offset + match.length) ? match : "--",
+    );
   }
 
   function fixSingleDashPunctuation(text) {
@@ -3849,22 +3699,11 @@ export function initLinterBridge() {
       return text;
     }
 
-    const indices = findSentenceBoundaryLowercaseIndices(text);
-    if (!indices.length) {
-      return text;
-    }
-
-    let result = text;
-    for (let index = indices.length - 1; index >= 0; index -= 1) {
-      const letterIndex = indices[index];
-      result = replaceCharAt(
-        result,
-        letterIndex,
-        result[letterIndex].toLocaleUpperCase(),
-      );
-    }
-
-    return result;
+    // Right to left, so a letter that uppercases to several keeps later indices valid.
+    return findSentenceBoundaryLowercaseIndices(text).reduceRight(
+      (result, index) => result.slice(0, index) + result[index].toLocaleUpperCase() + result.slice(index + 1),
+      text,
+    );
   }
 
   function fixPolitePronounCase(text) {
@@ -3872,29 +3711,11 @@ export function initLinterBridge() {
       return text;
     }
 
-    POLITE_PRONOUN_PATTERN.lastIndex = 0;
     return text.replace(
       POLITE_PRONOUN_PATTERN,
       (match, prefix, token, offset) =>
-        `${prefix || ""}${getPolitePronounTargetToken(
-          text,
-          offset + (prefix || "").length,
-          token || "",
-        )}`,
+        `${prefix || ""}${getPolitePronounTargetToken(text, offset + (prefix || "").length, token || "")}`,
     );
-  }
-
-  function replaceCharAt(text, index, nextChar) {
-    if (
-      typeof text !== "string" ||
-      index < 0 ||
-      index >= text.length ||
-      typeof nextChar !== "string"
-    ) {
-      return text;
-    }
-
-    return text.slice(0, index) + nextChar + text.slice(index + 1);
   }
 
   function fixSegmentStartCapitalization(text, previousSameSpeakerText) {
@@ -3902,30 +3723,19 @@ export function initLinterBridge() {
       return text;
     }
 
-    const trimmed = text.trim();
-    if (!trimmed) {
-      return text;
-    }
-
     const contentStartIndex = skipLeadingCapitalizationTokens(text);
-    if (text.startsWith("...", contentStartIndex)) {
+    const letterIndex = text.startsWith("...", contentStartIndex)
+      ? -1
+      : findFirstLetterIndex(text, contentStartIndex);
+    if (
+      letterIndex === -1 ||
+      !isLowercaseLetter(text[letterIndex]) ||
+      endsWithLowercaseContinuationMarker(previousSameSpeakerText)
+    ) {
       return text;
     }
 
-    const letterIndex = findFirstLetterIndex(text, contentStartIndex);
-    if (letterIndex === -1 || !isLowercaseLetter(text[letterIndex])) {
-      return text;
-    }
-
-    if (endsWithLowercaseContinuationMarker(previousSameSpeakerText)) {
-      return text;
-    }
-
-    return replaceCharAt(
-      text,
-      letterIndex,
-      text[letterIndex].toLocaleUpperCase(),
-    );
+    return text.slice(0, letterIndex) + text[letterIndex].toLocaleUpperCase() + text.slice(letterIndex + 1);
   }
 
   function applyBuiltInFixes(text, context = {}) {
@@ -4040,7 +3850,7 @@ export function initLinterBridge() {
     );
   }
 
-  pageLinterService = {
+  const pageLinterService = {
     get enabled() {
       return enabled;
     },
@@ -4066,11 +3876,7 @@ export function initLinterBridge() {
     );
   }
 
-  window.addEventListener(
-    AUTOFIX_REQUEST_EVENT,
-    handleAutoFixRequest,
-    true,
-  );
+  window.addEventListener(AUTOFIX_REQUEST_EVENT, handleAutoFixRequest, true);
 
   window.__babelHelperLinterBridge = {
     version: 2,
