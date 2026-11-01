@@ -1181,6 +1181,20 @@ test('Escape teardown preserves valid same-task lane projections for focused Tab
   assert.equal(h.sourceListeners.size, 0);
 });
 
+test('same-row Escape restore reports its restore playback time to the Escape cycle', t => {
+  const h = createHarness(t);
+  const cycles = [];
+  h.helper.analytics = { record() {}, endEscCycle: data => cycles.push(data) };
+  h.helper.state.blurRestorePending = true;
+  h.helper.state.restorePlaybackTime = 8;
+  assert.equal(h.helper.toggleEditorFocus(), true);
+  assert.equal(h.helper.getActiveRowEditor(), h.rows[0].editor);
+  assert.equal(h.helper.state.restorePlaybackTime, null);
+  assert.equal(cycles.length, 1);
+  assert.equal(cycles[0].playbackTime, 8, 'the cycle keeps the playback time it restored from');
+  assert.equal(cycles[0].proportional, true);
+});
+
 for (const [label, text] of [['empty', ''], ['whitespace-only', ' \t\n ']]) {
   for (const timed of [false, true]) {
     test(`Tab selects the time-matched ${label} segment at caret zero${timed ? ' with word timing' : ''}`, async t => {

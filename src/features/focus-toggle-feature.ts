@@ -7,6 +7,8 @@ import type { EditorInputState } from './editor-input';
 export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' | 'time' | 'playback'>) {
   let escapePlaybackQueue = Promise.resolve();
 
+  const rowIdOf = (row) => (row ? (helper.getRowIdentity(row)?.annotationId ?? null) : null);
+
   function focusAtCursor(row, offset) {
     const focused = helper.focusRow(row, {
       activateRow: false,
@@ -17,6 +19,24 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
     });
     if (focused) api.cursor.scrollToCaret(row, offset);
     return focused;
+  }
+
+  function focusRowStart(row) {
+    return helper.focusRow(row, { activateRow: false, cursor: 'start' });
+  }
+
+  function clearRestoreState() {
+    helper.state.blurPlaybackTime = null;
+    helper.state.restorePlaybackTime = null;
+    helper.state.blurRestorePending = false;
+  }
+
+  // Records a focus restore and closes the analytics Escape cycle.
+  function recordRestore(row, details, cycle, eventType = 'focus:restore-fallback') {
+    if (!helper.analytics) return;
+    const rowId = rowIdOf(row);
+    helper.analytics.record(eventType, { rowId, ...details });
+    helper.analytics.endEscCycle({ ...cycle, rowId });
   }
 
 
@@ -50,15 +70,14 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
         helper.setCurrentRow(row);
       }
 
-      const selStart = active.selectionStart;
-      const selEnd = active.selectionEnd;
-      const textLen = (active.value || '').length;
-      const rowId = row ? (helper.getRowIdentity(row)?.annotationId ?? null) : null;
+      const { selectionStart, selectionEnd } = active;
+      const textLength = (active.value || '').length;
+      const rowId = rowIdOf(row);
 
       helper.state.lastBlur = {
         row: row || helper.getCurrentRow(),
-        selectionStart: selStart,
-        selectionEnd: selEnd,
+        selectionStart,
+        selectionEnd,
         direction: active.selectionDirection || 'none'
       };
       helper.state.blurRestorePending = true;
@@ -66,28 +85,26 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
       // The native selection at blur owns the next playback floor. Input
       // listeners can lag it (or never run for a native selection command),
       // so a remembered numeric baseline must not override this snapshot.
-      helper.state.cursorBaseline = selStart;
+      helper.state.cursorBaseline = selectionStart;
 
       const cleared = helper.clearActiveFocus();
 
-      if (helper.analytics) {
-        helper.analytics.record('focus:blur', {
-          rowId,
-          cursorPos: selStart,
-          selectionLength: selEnd - selStart,
-          textLength: textLen,
-          cursorBaseline: helper.state.cursorBaseline,
-          cursorRatio: textLen > 0 ? Math.round((selStart / textLen) * 100) / 100 : null
-        });
-      }
+      helper.analytics?.record('focus:blur', {
+        rowId,
+        cursorPos: selectionStart,
+        selectionLength: selectionEnd - selectionStart,
+        textLength,
+        cursorBaseline: helper.state.cursorBaseline,
+        cursorRatio: textLength > 0 ? Math.round((selectionStart / textLength) * 100) / 100 : null
+      });
 
       return cleared;
     }
 
-    const remembered = helper.state.lastBlur;
     if (!helper.state.blurRestorePending) {
       return false;
     }
+    const remembered = helper.state.lastBlur;
 
     // Snapshot the visible ghost target before teardown, including a lane
     // selected with Tab rather than the originally blurred row.
@@ -103,73 +120,63 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
         : helper.focusRow(currentRow, { cursor: 'start' });
       if (focused) {
         helper.state.blurRestorePending = false;
-        if (helper.analytics) {
-          helper.analytics.record('focus:restore-fallback', {
-            reason: preservedGhostTarget ? 'ghost-cursor-no-remembered-blur' : 'no-remembered-blur'
-          });
-        }
+        helper.analytics?.record('focus:restore-fallback', {
+          reason: preservedGhostTarget ? 'ghost-cursor-no-remembered-blur' : 'no-remembered-blur'
+        });
       }
       return focused;
     }
 
     const rememberedRow = remembered.row;
-    const rememberedRowStillCurrent =
-      rememberedRow &&
-      rememberedRow.isConnected &&
-      currentRow &&
-      currentRow === rememberedRow &&
-      (!preservedGhostTarget || preservedGhostTarget.row === rememberedRow);
+    const rowConnectivity = () => ({
+      rememberedRowConnected: rememberedRow?.isConnected ?? false,
+      currentRowConnected: currentRow?.isConnected ?? false
+    });
 
-    if (rememberedRowStillCurrent) {
-      let selectionStart = remembered.selectionStart;
-      let selectionEnd = remembered.selectionEnd;
-      let direction = remembered.direction;
+    if (
+      rememberedRow?.isConnected &&
+      currentRow === rememberedRow &&
+      (!preservedGhostTarget || preservedGhostTarget.row === rememberedRow)
+    ) {
+      const blurTime = helper.state.blurPlaybackTime;
+      const restoreTime = helper.state.restorePlaybackTime;
+      let { selectionStart, selectionEnd, direction } = remembered;
       let usedProportional = false;
 
-      if (preservedGhostTarget && preservedGhostTarget.row === rememberedRow) {
-        selectionStart = preservedGhostTarget.offset;
-        selectionEnd = preservedGhostTarget.offset;
+      if (preservedGhostTarget) {
+        selectionStart = selectionEnd = preservedGhostTarget.offset;
         direction = 'none';
         usedProportional = true;
-      } else if (helper.config.features.proportionalCursorRestore) {
-        const blurTime = helper.state.blurPlaybackTime;
-        const restoreTime = helper.state.restorePlaybackTime;
-        if (
-          typeof blurTime === 'number' && Number.isFinite(blurTime) &&
-          typeof restoreTime === 'number' && Number.isFinite(restoreTime) &&
-          Math.abs(restoreTime - blurTime) >= api.cursor.PROPORTIONAL_MIN_DELTA_SECONDS
-        ) {
-          const timeRange = api.time.getRowTimeRange(rememberedRow);
-          if (timeRange) {
-            const textarea = helper.getRowEditor(rememberedRow);
-            const text = textarea?.value || '';
-            if (text.length > 0) {
-              const baseline = typeof helper.state.cursorBaseline === 'number'
-                ? helper.state.cursorBaseline
-                : remembered.selectionStart;
-              const result = api.cursor.computeRestoreOffset(text, timeRange, restoreTime, blurTime, baseline);
-              if (result) {
-                selectionStart = result.offset;
-                selectionEnd = result.offset;
-                direction = 'none';
-                usedProportional = true;
+      } else if (
+        helper.config.features.proportionalCursorRestore &&
+        Number.isFinite(blurTime) &&
+        Number.isFinite(restoreTime) &&
+        Math.abs(restoreTime - blurTime) >= api.cursor.PROPORTIONAL_MIN_DELTA_SECONDS
+      ) {
+        const timeRange = api.time.getRowTimeRange(rememberedRow);
+        const text = helper.getRowEditor(rememberedRow)?.value || '';
+        const baseline = typeof helper.state.cursorBaseline === 'number'
+          ? helper.state.cursorBaseline
+          : remembered.selectionStart;
+        const result = timeRange && text
+          ? api.cursor.computeRestoreOffset(text, timeRange, restoreTime, blurTime, baseline)
+          : null;
+        if (result) {
+          selectionStart = selectionEnd = result.offset;
+          direction = 'none';
+          usedProportional = true;
 
-                if (helper.analytics) {
-                  helper.analytics.record('cursor:proportional-offset', {
-                    blurTime,
-                    restoreTime,
-                    playbackDelta: Math.round((restoreTime - blurTime) * 1000) / 1000,
-                    timeRange,
-                    textLength: text.length,
-                    baseline,
-                    rawOffset: result.offset,
-                    clamped: result.clamped,
-                    rememberedPos: remembered.selectionStart
-                  });
-                }
-              }
-            }
-          }
+          helper.analytics?.record('cursor:proportional-offset', {
+            blurTime,
+            restoreTime,
+            playbackDelta: Math.round((restoreTime - blurTime) * 1000) / 1000,
+            timeRange,
+            textLength: text.length,
+            baseline,
+            rawOffset: result.offset,
+            clamped: result.clamped,
+            rememberedPos: remembered.selectionStart
+          });
         }
       }
 
@@ -190,111 +197,68 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
         });
       if (focused) {
         helper.state.blurRestorePending = false;
-
-        if (helper.analytics) {
-          const rowId = helper.getRowIdentity(rememberedRow)?.annotationId ?? null;
-          const eventType = usedProportional ? 'focus:restore-proportional' : 'focus:restore';
-          helper.analytics.record(eventType, {
-            rowId,
+        recordRestore(
+          rememberedRow,
+          {
             cursorPos: selectionStart,
             proportional: usedProportional,
             sameRow: true,
             cursorBaseline: helper.state.cursorBaseline
-          });
-          helper.analytics.endEscCycle({
-            playbackTime: helper.state.restorePlaybackTime,
-            cursorPos: selectionStart,
-            proportional: usedProportional,
-            rowId
-          });
-        }
+          },
+          { playbackTime: restoreTime, cursorPos: selectionStart, proportional: usedProportional },
+          usedProportional ? 'focus:restore-proportional' : 'focus:restore'
+        );
       }
       return focused;
     }
 
     if (preservedGhostTarget) {
-      helper.state.blurPlaybackTime = null;
-      helper.state.restorePlaybackTime = null;
-      helper.state.blurRestorePending = false;
-      helper.state.cursorBaseline = preservedGhostTarget.offset;
+      const { row, offset } = preservedGhostTarget;
+      clearRestoreState();
+      helper.state.cursorBaseline = offset;
 
-      const focused = focusAtCursor(preservedGhostTarget.row, preservedGhostTarget.offset);
-      if (focused && helper.analytics) {
-        const rowId = helper.getRowIdentity(preservedGhostTarget.row)?.annotationId ?? null;
-        helper.analytics.record('focus:restore-fallback', {
-          rowId,
-          reason: 'ghost-cursor-target',
-          cursorPos: preservedGhostTarget.offset,
-          rememberedRowConnected: rememberedRow?.isConnected ?? false,
-          currentRowConnected: currentRow?.isConnected ?? false
-        });
-        helper.analytics.endEscCycle({
-          cursorPos: preservedGhostTarget.offset,
-          proportional: true,
-          rowId
-        });
+      const focused = focusAtCursor(row, offset);
+      if (focused) {
+        recordRestore(
+          row,
+          { reason: 'ghost-cursor-target', cursorPos: offset, ...rowConnectivity() },
+          { cursorPos: offset, proportional: true }
+        );
       }
       return focused;
     }
 
     const fallbackRow =
-      (currentRow && currentRow.isConnected && currentRow) ||
-      (rememberedRow && rememberedRow.isConnected && rememberedRow) ||
+      [currentRow, rememberedRow].find((row) => row?.isConnected) ||
       helper.getTranscriptRows()[0] ||
       null;
     if (!fallbackRow) {
-      if (helper.analytics) {
-        helper.analytics.record('focus:restore-failed', { reason: 'no-fallback-row' });
-      }
+      helper.analytics?.record('focus:restore-failed', { reason: 'no-fallback-row' });
       return false;
     }
 
-    const focused = helper.focusRow(fallbackRow, {
-      activateRow: false,
-      cursor: 'start'
-    });
+    const focused = focusRowStart(fallbackRow);
     if (focused) {
       helper.state.blurRestorePending = false;
-      if (helper.analytics) {
-        const rowId = helper.getRowIdentity(fallbackRow)?.annotationId ?? null;
-        helper.analytics.record('focus:restore-fallback', {
-          rowId,
-          reason: 'row-mismatch',
-          rememberedRowConnected: rememberedRow?.isConnected ?? false,
-          currentRowConnected: currentRow?.isConnected ?? false
-        });
-        helper.analytics.endEscCycle({
-          cursorPos: 0,
-          proportional: false,
-          rowId
-        });
-      }
+      recordRestore(
+        fallbackRow,
+        { reason: 'row-mismatch', ...rowConnectivity() },
+        { cursorPos: 0, proportional: false }
+      );
     }
     return focused;
   };
 
 
-  function queueEscapePlaybackTask(task) {
-    escapePlaybackQueue = escapePlaybackQueue.then(task, task);
-    return escapePlaybackQueue;
-  }
-
-
   helper.syncCurrentRowToPlayback = function syncCurrentRowToPlayback(playback) {
     if (document.hidden) return null;
-    if (
-      helper.runtime &&
-      typeof helper.runtime.isSessionInteractive === 'function' &&
-      !helper.runtime.isSessionInteractive()
-    ) {
+    if (typeof helper.runtime?.isSessionInteractive === 'function' && !helper.runtime.isSessionInteractive()) {
       api.time.rememberPlaybackRow(null);
       return null;
     }
     const isCurrentPlayback = api.cursor.capturePlaybackGuard();
     if (api.cursor.isSourceSwitching() || helper.state.speakerSwitchPending) return null;
-
-    if (document.hidden || !isCurrentPlayback()) return null;
-    if (!playback || !playback.ok) return null;
+    if (!isCurrentPlayback() || !playback?.ok) return null;
     // The active ghost already owns this native sample's one row collection,
     // lane-locked current row and lastPlaybackRow update.
     if (playback.paused === false && helper.state.ghostCursorElement) {
@@ -309,20 +273,17 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
       api.time.rememberPlaybackRow(playbackRow);
     }
 
-    if (playback.paused === false && preferredRow && !helper.state.ghostCursorElement) {
-      api.cursor.startGhostCursor(preferredRow);
-    } else if (playback.paused !== false && !api.cursor.isSourceSwitching()) {
+    if (playback.paused !== false) {
       api.cursor.stopGhostCursor();
+    } else if (preferredRow) {
+      api.cursor.startGhostCursor(preferredRow);
     }
 
     if (!helper.getActiveRowEditor() && preferredRow) {
       helper.setCurrentRow(preferredRow);
     }
 
-    return {
-      row: preferredRow,
-      playback
-    };
+    return { row: preferredRow, playback };
   };
 
 
@@ -334,26 +295,11 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
     api.cursor.stopGhostCursor();
 
     if (ghostTarget) {
-      helper.state.blurPlaybackTime = null;
-      helper.state.restorePlaybackTime = null;
-      helper.state.blurRestorePending = false;
-      helper.state.cursorBaseline = ghostTarget.offset;
-
-      if (helper.analytics) {
-        const rowId = helper.getRowIdentity(ghostTarget.row)?.annotationId ?? null;
-        helper.analytics.record('focus:restore-fallback', {
-          reason: 'ghost-cursor-escape',
-          rowId,
-          cursorPos: ghostTarget.offset
-        });
-        helper.analytics.endEscCycle({
-          cursorPos: ghostTarget.offset,
-          proportional: true,
-          rowId
-        });
-      }
-
-      return focusAtCursor(ghostTarget.row, ghostTarget.offset);
+      const { row, offset } = ghostTarget;
+      clearRestoreState();
+      helper.state.cursorBaseline = offset;
+      recordRestore(row, { reason: 'ghost-cursor-escape', cursorPos: offset }, { cursorPos: offset, proportional: true });
+      return focusAtCursor(row, offset);
     }
 
     // toggleEditorFocus may have failed because the remembered row reference
@@ -361,105 +307,47 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
     // Try to find the correct row by playback time and focus it with a
     // proportional cursor offset.
     const restoreTime = helper.state.restorePlaybackTime;
-    if (typeof restoreTime === 'number' && Number.isFinite(restoreTime)) {
-      const timeRow = api.time.findRowByPlaybackTime(restoreTime);
-      if (timeRow instanceof HTMLElement) {
-        const timeRange = api.time.getRowTimeRange(timeRow);
-        const textarea = helper.getRowEditor(timeRow);
-        if (timeRange && textarea) {
-          const text = textarea.value || '';
-          if (text.length > 0 && helper.config.features.proportionalCursorRestore) {
-            const blurTime = helper.state.blurPlaybackTime;
-            const baseline = typeof helper.state.cursorBaseline === 'number'
-              ? helper.state.cursorBaseline : 0;
-            const result = api.cursor.computeRestoreOffset(text, timeRange, restoreTime, blurTime, baseline);
+    const timeRow = Number.isFinite(restoreTime) ? api.time.findRowByPlaybackTime(restoreTime) : null;
+    if (timeRow instanceof HTMLElement) {
+      const timeRange = api.time.getRowTimeRange(timeRow);
+      const text = helper.getRowEditor(timeRow)?.value || '';
+      const baseline = typeof helper.state.cursorBaseline === 'number' ? helper.state.cursorBaseline : 0;
+      const result = timeRange && text && helper.config.features.proportionalCursorRestore
+        ? api.cursor.computeRestoreOffset(text, timeRange, restoreTime, helper.state.blurPlaybackTime, baseline)
+        : null;
+      clearRestoreState();
 
-            helper.state.blurPlaybackTime = null;
-            helper.state.restorePlaybackTime = null;
-            helper.state.blurRestorePending = false;
-
-            if (result) {
-              helper.state.cursorBaseline = result.offset;
-
-              if (helper.analytics) {
-                const rowId = helper.getRowIdentity(timeRow)?.annotationId ?? null;
-                helper.analytics.record('focus:restore-fallback', {
-                  reason: 'time-lookup-proportional',
-                  rowId,
-                  cursorPos: result.offset,
-                  playbackTime: restoreTime,
-                  clamped: result.clamped
-                });
-                helper.analytics.endEscCycle({
-                  playbackTime: restoreTime,
-                  cursorPos: result.offset,
-                  proportional: true,
-                  rowId
-                });
-              }
-
-              return focusAtCursor(timeRow, result.offset);
-            }
-          }
-        }
-
-        // Fall back to start of the time-matched row
-        helper.state.blurPlaybackTime = null;
-        helper.state.restorePlaybackTime = null;
-        helper.state.blurRestorePending = false;
-
-        if (helper.analytics) {
-          const rowId = helper.getRowIdentity(timeRow)?.annotationId ?? null;
-          helper.analytics.record('focus:restore-fallback', {
-            reason: 'time-lookup-start',
-            rowId,
-            playbackTime: restoreTime
-          });
-          helper.analytics.endEscCycle({
-            playbackTime: restoreTime,
-            cursorPos: 0,
-            proportional: false,
-            rowId
-          });
-        }
-
-        return helper.focusRow(timeRow, {
-          activateRow: false,
-          cursor: 'start'
-        });
+      if (result) {
+        helper.state.cursorBaseline = result.offset;
+        recordRestore(
+          timeRow,
+          { reason: 'time-lookup-proportional', cursorPos: result.offset, playbackTime: restoreTime, clamped: result.clamped },
+          { playbackTime: restoreTime, cursorPos: result.offset, proportional: true }
+        );
+        return focusAtCursor(timeRow, result.offset);
       }
+
+      // Fall back to start of the time-matched row
+      recordRestore(
+        timeRow,
+        { reason: 'time-lookup-start', playbackTime: restoreTime },
+        { playbackTime: restoreTime, cursorPos: 0, proportional: false }
+      );
+      return focusRowStart(timeRow);
     }
 
     const currentRow = helper.getCurrentRow();
     if (!(currentRow instanceof HTMLElement)) {
-      if (helper.analytics) {
-        helper.analytics.record('focus:restore-failed', { reason: 'no-current-row-for-escape' });
-      }
+      helper.analytics?.record('focus:restore-failed', { reason: 'no-current-row-for-escape' });
       return false;
     }
 
-    if (helper.analytics) {
-      const rowId = helper.getRowIdentity(currentRow)?.annotationId ?? null;
-      helper.analytics.record('focus:restore-fallback', {
-        reason: 'current-row-fallback',
-        rowId
-      });
-      helper.analytics.endEscCycle({
-        cursorPos: 0,
-        proportional: false,
-        rowId
-      });
-    }
-
-    return helper.focusRow(currentRow, {
-      activateRow: false,
-      cursor: 'start'
-    });
+    recordRestore(currentRow, { reason: 'current-row-fallback' }, { cursorPos: 0, proportional: false });
+    return focusRowStart(currentRow);
   }
 
 
   helper.handleEscapeWorkflow = function handleEscapeWorkflow() {
-    const focused = Boolean(helper.getActiveRowEditor());
     const href = window.location.href;
     const revision = helper.state.sessionLifecycleRevision;
     const reviewActionId = document.documentElement?.getAttribute('data-babel-review-action-id') || '';
@@ -469,16 +357,14 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
       window.location.href === href && helper.state.sessionLifecycleRevision === revision &&
       (!reviewActionId || document.documentElement?.getAttribute('data-babel-review-action-id') === reviewActionId);
 
-    if (helper.analytics) {
-      helper.analytics.record('hotkey:escape', {
-        focused,
-        blurRestorePending: helper.state.blurRestorePending,
-        hasLastBlur: Boolean(helper.state.lastBlur),
-        cursorBaseline: helper.state.cursorBaseline
-      });
-    }
+    helper.analytics?.record('hotkey:escape', {
+      focused: Boolean(helper.getActiveRowEditor()),
+      blurRestorePending: helper.state.blurRestorePending,
+      hasLastBlur: Boolean(helper.state.lastBlur),
+      cursorBaseline: helper.state.cursorBaseline
+    });
 
-    void queueEscapePlaybackTask(async () => {
+    const task = async () => {
       if (!isCurrentSession()) return;
       const isCurrentPlayback = api.cursor.capturePlaybackGuard();
       const playback = await helper.getPlaybackState();
@@ -487,37 +373,32 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
         helper.reportPlaybackFailure?.(playback);
         return;
       }
-      const focused = Boolean(helper.getActiveRowEditor());
-      const isPlaying = Boolean(playback && playback.ok && playback.paused === false);
-      const currentTime = playback && typeof playback.currentTime === 'number' ? playback.currentTime : null;
+      const activeEditor = helper.getActiveRowEditor();
+      const isPlaying = playback.paused === false;
+      const currentTime = typeof playback.currentTime === 'number' ? playback.currentTime : null;
+      // False once the native request fails or this Escape's session is gone.
+      const setPaused = async (paused) => Boolean((await helper.setPlaybackPaused(paused))?.ok) && isCurrentSession();
+      const recordPlayback = (event, state) =>
+        helper.analytics?.record(event, { via: `esc-state${state}`, playbackTime: currentTime });
 
-      if (helper.analytics) {
-        helper.analytics.record('esc:playback-query', {
-          ok: playback?.ok,
-          paused: playback?.paused,
-          currentTime,
-          source: playback?.source
-        });
-      }
+      helper.analytics?.record('esc:playback-query', {
+        ok: playback.ok,
+        paused: playback.paused,
+        currentTime,
+        source: playback.source
+      });
 
-      if (focused && isPlaying) {
+      if (activeEditor && isPlaying) {
         // State 1: focused + playing -> pause only
-        if (helper.analytics) {
-          helper.analytics.record('esc:state1:focused-playing', {
-            playbackTime: currentTime
-          });
-        }
-        if (!(await helper.setPlaybackPaused(true))?.ok) return;
-        if (!isCurrentSession()) return;
-        if (helper.analytics) {
-          helper.analytics.record('playback:pause', { via: 'esc-state1', playbackTime: currentTime });
-        }
+        helper.analytics?.record('esc:state1:focused-playing', { playbackTime: currentTime });
+        if (await setPaused(true)) recordPlayback('playback:pause', 1);
         return;
       }
 
-      if (!focused && isPlaying) {
-        // Preserve the displayed caret before pause notifications tear down the
-        // ghost. Restore only after playback has stopped and still owns this task.
+      if (isPlaying) {
+        // State 2: unfocused + playing. Preserve the displayed caret before pause
+        // notifications tear down the ghost. Restore only after playback has
+        // stopped and still owns this task.
         const ghostTarget = api.cursor.getGhostCursorTarget(playback);
         // No committed target yet: keep listening rather than restoring a
         // remembered/first row and forcing another Escape cycle to recover.
@@ -529,68 +410,52 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
         const isCurrentRestore = api.cursor.capturePlaybackGuard({ includeCursor: false });
 
         if (helper.analytics) {
-          const rowId = helper.state.lastBlur?.row
-            ? (helper.getRowIdentity(helper.state.lastBlur.row)?.annotationId ?? null)
-            : null;
+          const blurPlaybackTime = helper.state.blurPlaybackTime;
           helper.analytics.record('esc:state2:unfocused-playing', {
             playbackTime: currentTime,
-            blurPlaybackTime: helper.state.blurPlaybackTime,
-            playbackDelta: currentTime != null && helper.state.blurPlaybackTime != null
-              ? Math.round((currentTime - helper.state.blurPlaybackTime) * 1000) / 1000
+            blurPlaybackTime,
+            playbackDelta: currentTime != null && blurPlaybackTime != null
+              ? Math.round((currentTime - blurPlaybackTime) * 1000) / 1000
               : null,
-            rowId,
+            rowId: rowIdOf(helper.state.lastBlur?.row),
             blurRestorePending: helper.state.blurRestorePending
           });
         }
 
-        if (!(await helper.setPlaybackPaused(true))?.ok) return;
-        if (!isCurrentSession() || !isCurrentRestore() || document.activeElement !== activeElement) return;
+        if (!(await setPaused(true)) || !isCurrentRestore() || document.activeElement !== activeElement) return;
         if (ghostTarget && (!ghostTarget.row.isConnected ||
             helper.getRowTextValue(ghostTarget.row) !== targetText)) return;
         focusCurrentEditorForEscape(ghostTarget);
-        if (helper.analytics) {
-          helper.analytics.record('playback:pause', { via: 'esc-state2', playbackTime: currentTime });
-        }
+        recordPlayback('playback:pause', 2);
         return;
       }
 
-      if (focused && !isPlaying) {
+      if (activeEditor) {
         // State 3: focused + not playing -> blur + play
-        const activeTextarea = helper.getActiveRowEditor();
-        const cursorPos = activeTextarea ? activeTextarea.selectionStart : null;
-        const textLen = activeTextarea ? (activeTextarea.value || '').length : null;
-        const row = activeTextarea?.row || null;
-        const rowId = row ? (helper.getRowIdentity(row)?.annotationId ?? null) : null;
+        const cursorPos = activeEditor.selectionStart;
+        const textLength = (activeEditor.value || '').length;
+        const rowId = rowIdOf(activeEditor.row);
 
         helper.toggleEditorFocus();
-        helper.state.blurPlaybackTime =
-          playback && typeof playback.currentTime === 'number' ? playback.currentTime : null;
+        helper.state.blurPlaybackTime = currentTime;
 
         if (helper.analytics) {
           helper.analytics.record('esc:state3:focused-notplaying', {
             playbackTime: currentTime,
             cursorPos,
-            textLength: textLen,
+            textLength,
             rowId,
             cursorBaseline: helper.state.cursorBaseline
           });
-          helper.analytics.startEscCycle(3, {
-            playbackTime: currentTime,
-            rowId,
-            cursorPos,
-            textLength: textLen
-          });
+          helper.analytics.startEscCycle(3, { playbackTime: currentTime, rowId, cursorPos, textLength });
         }
 
-        if (!(await helper.setPlaybackPaused(false))?.ok) return;
-        if (!isCurrentSession()) return;
-        if (helper.analytics) {
-          helper.analytics.record('playback:resume', { via: 'esc-state3', playbackTime: currentTime });
-        }
+        if (!(await setPaused(false))) return;
+        recordPlayback('playback:resume', 3);
 
         // Start the ghost cursor on the just-blurred row so the user sees
         // a live preview of where the cursor would land.
-        const blurredRow = helper.state.lastBlur && helper.state.lastBlur.row;
+        const blurredRow = helper.state.lastBlur?.row;
         if (blurredRow) {
           api.cursor.startGhostCursor(blurredRow);
         }
@@ -603,14 +468,13 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
       // Find the row matching current playback position, falling back to
       // Babel-active row or the DOM/React-state active row.
       const bootstrapRow =
-        (typeof currentTime === 'number' && api.time.findRowByPlaybackTime(currentTime)) ||
+        (currentTime !== null && api.time.findRowByPlaybackTime(currentTime)) ||
         helper.findActiveRowByDomState() ||
         helper.findActiveRowByReactState() ||
         helper.getCurrentRow();
 
-      const bootstrapRowId = bootstrapRow ? (helper.getRowIdentity(bootstrapRow)?.annotationId ?? null) : null;
-
       if (helper.analytics) {
+        const bootstrapRowId = rowIdOf(bootstrapRow);
         helper.analytics.record('esc:state4:unfocused-notplaying', {
           playbackTime: currentTime,
           bootstrapRowId,
@@ -634,23 +498,20 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
         };
         helper.state.blurRestorePending = true;
         helper.state.cursorBaseline = 0;
-        helper.state.blurPlaybackTime =
-          typeof currentTime === 'number' ? currentTime : null;
+        helper.state.blurPlaybackTime = currentTime;
         helper.setCurrentRow(bootstrapRow);
       }
 
-      if (!(await helper.setPlaybackPaused(false))?.ok) return;
-      if (!isCurrentSession()) return;
-      if (helper.analytics) {
-        helper.analytics.record('playback:resume', { via: 'esc-state4', playbackTime: currentTime });
-      }
+      if (!(await setPaused(false))) return;
+      recordPlayback('playback:resume', 4);
 
       // Start the ghost cursor so the user sees a live preview of where
       // the cursor would land if they press Esc.
       if (bootstrapRow && helper.config.features.proportionalCursorRestore) {
         api.cursor.startGhostCursor(bootstrapRow);
       }
-    });
+    };
+    escapePlaybackQueue = escapePlaybackQueue.then(task, task);
     return true;
   };
 
@@ -662,7 +523,7 @@ export function registerFocusInput(helper: any, hooks: EditorHooks, input: Edito
 
   hooks.on('keydown', (event) => {
     if (isFeatureEnabled('focusToggle') && matchesShortcut(helper.config?.shortcuts, 'focus.toggle', event, helper.state?.rightShiftPressed)) {
-      if (typeof helper.handleEscapeWorkflow === 'function' && helper.handleEscapeWorkflow()) {
+      if (helper.handleEscapeWorkflow?.()) {
         event.preventDefault();
         event.stopPropagation();
       }

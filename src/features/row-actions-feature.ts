@@ -15,378 +15,63 @@ const WARNING_OUTCOME_NOTICES: Record<string, string> = {
   'read-only': 'This task is read-only.'
 };
 
+// Map, not a literal: action names come from callers and must not match prototype keys.
+const MERGE_ACTIONS = new Map([
+  ['mergePrevious', { step: -1, direction: 'above', event: 'text:merge-previous' }],
+  ['mergeNext', { step: 1, direction: 'below', event: 'text:merge-next' }]
+]);
+
+const MENU_ITEM_SELECTOR =
+  '[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[data-radix-collection-item]';
+
+function getActionRow(helper, allowFallback) {
+  const options = { allowFallback };
+  return typeof helper.getCurrentActionRow === 'function'
+    ? helper.getCurrentActionRow(options)
+    : helper.getCurrentRow(options);
+}
+
 export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
 
-  // Native menus appear asynchronously in portals outside the row; never scope lookup to the row.
-  helper.getMenuRoots = function getMenuRoots() {
+  function collectMenuCandidates() {
+    // Native menus appear asynchronously in portals outside the row; never scope lookup to the row.
     const portalRoots = Array.from(
       document.querySelectorAll('[data-radix-popper-content-wrapper], [data-radix-portal], [role="menu"]')
     );
-    return portalRoots.length ? portalRoots : [document.body];
-  };
-
-
-  helper.collectMenuCandidates = function collectMenuCandidates() {
-    const selectors = [
-      '[role="menuitem"]',
-      '[role="menuitemcheckbox"]',
-      '[role="menuitemradio"]',
-      '[data-radix-collection-item]'
-    ];
-    const matches = [];
+    const roots = portalRoots.length ? portalRoots : [document.body];
     const seen = new Set();
-
-    for (const root of helper.getMenuRoots()) {
-      const scoped = Array.from(root.querySelectorAll(selectors.join(',')));
-      for (const node of scoped) {
-        if (seen.has(node) || !helper.isVisible(node)) {
-          continue;
+    const collect = (selector, accept) => {
+      const found = [];
+      for (const root of roots) {
+        for (const node of root.querySelectorAll(selector)) {
+          if (!accept(node) || seen.has(node) || !helper.isVisible(node) || !helper.normalizeText(node)) {
+            continue;
+          }
+          seen.add(node);
+          found.push(node);
         }
-
-        const label = helper.normalizeText(node);
-        if (!label) {
-          continue;
-        }
-
-        seen.add(node);
-        matches.push(node);
       }
-    }
-
-    if (matches.length) {
-      return matches;
-    }
-
-    const fallback = [];
-    for (const root of helper.getMenuRoots()) {
-      const scoped = Array.from(root.querySelectorAll('button, [role], div, span'));
-      for (const node of scoped) {
-        if (!(node instanceof HTMLElement) || seen.has(node) || !helper.isVisible(node)) {
-          continue;
-        }
-
-        if (node.children.length > 1 && !node.matches('button, [role]')) {
-          continue;
-        }
-
-        const label = helper.normalizeText(node);
-        if (!label) {
-          continue;
-        }
-
-        seen.add(node);
-        fallback.push(node);
-      }
-    }
-
-    return fallback;
-  };
-
-
-  helper.findMenuAction = function findMenuAction(actionName, options) {
-    const settings = options || {};
-    const exclude = settings.exclude instanceof Set ? settings.exclude : null;
-    const candidates = helper
-      .collectMenuCandidates()
-      .filter((candidate) => !(exclude && exclude.has(candidate)));
-    const actionLabel = getBabelRowActionLabel(actionName);
-    return actionLabel
-      ? candidates.find((candidate) => helper.normalizeText(candidate) === actionLabel) || null
-      : null;
-  };
-
-
-  function getMergeActionPlan(actionName, row, rows, originalIndex) {
-    if (
-      (actionName !== 'mergePrevious' && actionName !== 'mergeNext') ||
-      !(row instanceof HTMLElement) ||
-      !Array.isArray(rows) ||
-      originalIndex < 0
-    ) {
-      return null;
-    }
-
-    const direction = actionName === 'mergePrevious' ? -1 : 1;
-    const adjacentRow = rows[originalIndex + direction];
-    if (!(adjacentRow instanceof HTMLElement)) {
-      return null;
-    }
-
-    const survivingRow = direction < 0 ? adjacentRow : row;
-    const survivingText = helper.getRowTextValue(survivingRow);
-    const mergedText =
-      direction < 0
-        ? helper.joinSegmentText(helper.getRowTextValue(adjacentRow), helper.getRowTextValue(row))
-        : helper.joinSegmentText(helper.getRowTextValue(row), helper.getRowTextValue(adjacentRow));
-    const appendedText = direction < 0 ? helper.getRowTextValue(row) : helper.getRowTextValue(adjacentRow);
-    const caretOffset =
-      appendedText && mergedText.endsWith(appendedText)
-        ? mergedText.length - appendedText.length
-        : survivingText.length;
-
-    return {
-      actionName,
-      adjacentRow,
-      adjacentText: helper.getRowTextValue(adjacentRow),
-      expectedRowCount: rows.length - 1,
-      mergedText,
-      originalIndex,
-      survivingRow,
-      survivingText,
-      targetIndex: direction < 0 ? Math.max(0, originalIndex - 1) : originalIndex,
-      caretOffset
+      return found;
     };
+
+    const items = collect(MENU_ITEM_SELECTOR, () => true);
+    return items.length
+      ? items
+      : collect('button, [role], div, span', (node) =>
+        node instanceof HTMLElement && (node.children.length <= 1 || node.matches('button, [role]')));
   }
 
 
-  function findMergedRow(plan, updatedRows) {
-    if (!plan || !Array.isArray(updatedRows) || !updatedRows.length) {
-      return null;
-    }
-
-    const candidates = [];
-    if (plan.survivingRow instanceof HTMLElement && plan.survivingRow.isConnected) {
-      candidates.push(plan.survivingRow);
-    }
-
-    const indexed = updatedRows[plan.targetIndex];
-    if (indexed instanceof HTMLElement && !candidates.includes(indexed)) {
-      candidates.push(indexed);
-    }
-
-    for (const row of updatedRows) {
-      if (row instanceof HTMLElement && !candidates.includes(row)) {
-        candidates.push(row);
-      }
-    }
-
-    for (const candidate of candidates) {
-      const text = helper.getRowTextValue(candidate);
-      if (!text) {
-        continue;
-      }
-
-      if (text === plan.mergedText) {
-        return candidate;
-      }
-
-      if (
-        text !== plan.survivingText &&
-        text.includes(plan.survivingText) &&
-        (!plan.adjacentText || text.includes(plan.adjacentText))
-      ) {
-        return candidate;
-      }
-    }
-
-    return candidates[0] || null;
-  }
-
-
-  function restoreMergeSelection(row, caretOffset) {
-    if (!(row instanceof HTMLElement)) {
-      return false;
-    }
-
-    const textarea = helper.getRowEditor(row);
-    if (!textarea || textarea.readOnly) {
-      return false;
-    }
-
-    const caret = Math.max(0, Math.min(textarea.value.length, Number(caretOffset) || 0));
-    helper.state.lastBlur = {
-      row,
-      selectionStart: caret,
-      selectionEnd: caret,
-      direction: 'none'
-    };
-    helper.state.blurRestorePending = true;
-    // The native merge has already committed. Restore once; deferred focus
-    // replays would steal a subsequent edit or Escape/Delete workflow.
-    return helper.focusRow(row, {
-      activateRow: false,
-      scroll: false,
-      selectionStart: caret,
-      selectionEnd: caret
-    });
-
-  }
-
-
-  function getNativeRowActionPayload(row) {
-    if (!(row instanceof HTMLElement)) {
-      return null;
-    }
-
-    const rowIdentity = helper.getRowIdentity(row) || {};
-    const timeRange = api.time.getRowTimeRange(row) || {};
-    const startText = rowIdentity.startText || '';
-    const endText = rowIdentity.endText || '';
-
-    return {
-      annotationId:
-        typeof rowIdentity.annotationId === 'string' && rowIdentity.annotationId
-          ? rowIdentity.annotationId
-          : '',
-      rowIdentity,
-      speakerKey:
-        typeof rowIdentity.speakerKey === 'string' && rowIdentity.speakerKey
-          ? rowIdentity.speakerKey
-          : api.time.getRowSpeakerKeySafe(row),
-      startText,
-      endText,
-      startSeconds:
-        typeof timeRange.startSeconds === 'number'
-          ? timeRange.startSeconds
-          : parseTimeValue(startText),
-      endSeconds:
-        typeof timeRange.endSeconds === 'number'
-          ? timeRange.endSeconds
-          : parseTimeValue(endText)
-    };
-  }
-
-  async function runNativeRowAction(actionName, row, settings) {
-    if (settings && settings.preferNative === false) {
-      return null;
-    }
-
-    const payload = getNativeRowActionPayload(row);
-    if (!payload) {
-      return null;
-    }
-
-    if (actionName === 'deleteSegment' && typeof helper.deleteSegmentWithNativeAction === 'function') {
-      return helper.deleteSegmentWithNativeAction(payload);
-    }
-
-    if (
-      (actionName === 'mergePrevious' || actionName === 'mergeNext') &&
-      typeof helper.mergeSegmentWithNativeAction === 'function'
-    ) {
-      return helper.mergeSegmentWithNativeAction({
-        ...payload,
-        direction: actionName === 'mergeNext' ? 'below' : 'above'
-      });
-    }
-
-    return null;
-  }
-
-
-  function recordRowActionAnalytics(actionName, originalIndex, mergePlan) {
-    if (!helper.analytics) {
-      return;
-    }
-
-    if (actionName === 'mergePrevious') {
-      helper.analytics.record('text:merge-previous', {
-        rowIndex: originalIndex,
-        hasMergePlan: Boolean(mergePlan)
-      });
-    } else if (actionName === 'mergeNext') {
-      helper.analytics.record('text:merge-next', {
-        rowIndex: originalIndex,
-        hasMergePlan: Boolean(mergePlan)
-      });
-    }
-  }
-
-
-  async function restoreAfterMergeAction(mergePlan) {
-    if (!mergePlan) {
-      return false;
-    }
-
-    const mergedRow = await helper.waitFor(() => {
-      const updatedRows = helper.getTranscriptRows();
-      const candidate = findMergedRow(mergePlan, updatedRows);
-      if (!(candidate instanceof HTMLElement)) {
-        return null;
-      }
-
-      const text = helper.getRowTextValue(candidate);
-      const rowCountSettled = updatedRows.length <= mergePlan.expectedRowCount;
-      const textSettled =
-        text === mergePlan.mergedText ||
-        (text !== mergePlan.survivingText &&
-          text.includes(mergePlan.survivingText) &&
-          (!mergePlan.adjacentText || text.includes(mergePlan.adjacentText)));
-      const adjacentRemoved =
-        !(mergePlan.adjacentRow instanceof HTMLElement) || !mergePlan.adjacentRow.isConnected;
-
-      return rowCountSettled || textSettled || adjacentRemoved ? candidate : null;
-    }, 1200, 40);
-
-    const resolvedRow =
-      (mergedRow instanceof HTMLElement && mergedRow) ||
-      findMergedRow(mergePlan, helper.getTranscriptRows());
-    if (resolvedRow) {
-      helper.setCurrentRow(resolvedRow);
-      restoreMergeSelection(resolvedRow, mergePlan.caretOffset);
-      return true;
-    }
-
-    return false;
-  }
-
-
-  function rememberRowAfterAction(originalIndex) {
-    window.setTimeout(() => {
-      const updatedRows = helper.getTranscriptRows();
-      if (!updatedRows.length) {
-        helper.setCurrentRow(null);
-        return;
-      }
-
-      const fallbackIndex = originalIndex >= 0 ? Math.min(originalIndex, updatedRows.length - 1) : 0;
-      helper.setCurrentRow(updatedRows[fallbackIndex]);
-    }, 180);
-  }
-
-
-  helper.runRowAction = async function runRowAction(actionName, options) {
-    const settings = options || {};
-    if (typeof helper.refreshEditorSnapshot === 'function') {
-      await helper.refreshEditorSnapshot('row-action').catch(() => null);
-    }
-
-    const row =
-      settings.row instanceof HTMLElement
-        ? settings.row
-        : typeof helper.getCurrentActionRow === 'function'
-          ? helper.getCurrentActionRow({
-            allowFallback: settings.allowFallback === true
-          })
-          : helper.getCurrentRow({
-            allowFallback: settings.allowFallback === true
-          });
-    if (!row) {
-      return false;
-    }
-
-    const rows = helper.getTranscriptRows();
-    const originalIndex = rows.indexOf(row);
-    const mergePlan = getMergeActionPlan(actionName, row, rows, originalIndex);
-    helper.setCurrentRow(row);
-
-    const nativeResult = await runNativeRowAction(actionName, row, settings);
-    if (nativeResult && nativeResult.ok) {
-      recordRowActionAnalytics(actionName, originalIndex, mergePlan);
-      if (mergePlan && await restoreAfterMergeAction(mergePlan)) {
-        return true;
-      }
-      rememberRowAfterAction(originalIndex);
-      return true;
-    }
-
+  // Clicks the row's DOM menu entry for the action; false when it never appears.
+  async function clickMenuAction(actionName, row) {
     // Only the DOM menu fallback needs the row's mounted menu button.
     const actionTrigger = row.querySelector(helper.config.actionTriggerSelector);
     if (!(actionTrigger instanceof HTMLElement)) {
       return false;
     }
 
-    const previousCandidates = new Set(helper.collectMenuCandidates());
+    const actionLabel = getBabelRowActionLabel(actionName);
+    const previousCandidates = new Set(collectMenuCandidates());
     helper.dispatchClick(actionTrigger);
 
     await helper.waitFor(
@@ -397,28 +82,185 @@ export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
       25
     );
 
-    const actionItem = await helper.waitFor(
-      () =>
-        helper.findMenuAction(actionName, {
-          exclude: previousCandidates
-        }) || helper.findMenuAction(actionName),
-      1000,
-      50
-    );
+    // Prefer an entry that appeared with this menu over one already open.
+    const actionItem = await helper.waitFor(() => {
+      const matches = collectMenuCandidates().filter((candidate) => helper.normalizeText(candidate) === actionLabel);
+      return matches.find((candidate) => !previousCandidates.has(candidate)) || matches[0] || null;
+    }, 1000, 50);
     if (!(actionItem instanceof HTMLElement)) {
       helper.dispatchClick(actionTrigger);
       return false;
     }
 
     helper.dispatchClick(actionItem);
+    return true;
+  }
 
-    recordRowActionAnalytics(actionName, originalIndex, mergePlan);
 
+  function getMergeActionPlan(step, row, rows, originalIndex) {
+    const adjacentRow = originalIndex < 0 ? null : rows[originalIndex + step];
+    if (!(adjacentRow instanceof HTMLElement)) {
+      return null;
+    }
+
+    const rowText = helper.getRowTextValue(row);
+    const adjacentText = helper.getRowTextValue(adjacentRow);
+    const [survivingRow, survivingText, appendedText] =
+      step < 0 ? [adjacentRow, adjacentText, rowText] : [row, rowText, adjacentText];
+    const mergedText = helper.joinSegmentText(survivingText, appendedText);
+
+    return {
+      adjacentRow,
+      adjacentText,
+      expectedRowCount: rows.length - 1,
+      mergedText,
+      survivingRow,
+      survivingText,
+      targetIndex: step < 0 ? originalIndex - 1 : originalIndex,
+      caretOffset:
+        appendedText && mergedText.endsWith(appendedText)
+          ? mergedText.length - appendedText.length
+          : survivingText.length
+    };
+  }
+
+
+  function isMergedText(plan, text) {
+    return text === plan.mergedText || (
+      text !== plan.survivingText &&
+      text.includes(plan.survivingText) &&
+      (!plan.adjacentText || text.includes(plan.adjacentText))
+    );
+  }
+
+
+  function findMergedRow(plan, updatedRows) {
+    if (!updatedRows.length) {
+      return null;
+    }
+
+    const candidates = [...new Set([
+      plan.survivingRow.isConnected ? plan.survivingRow : null,
+      updatedRows[plan.targetIndex],
+      ...updatedRows
+    ])].filter((row) => row instanceof HTMLElement);
+
+    return candidates.find((row) => {
+      const text = helper.getRowTextValue(row);
+      return text && isMergedText(plan, text);
+    }) || candidates[0] || null;
+  }
+
+
+  async function restoreAfterMergeAction(plan) {
+    const mergedRow = await helper.waitFor(() => {
+      const updatedRows = helper.getTranscriptRows();
+      const candidate = findMergedRow(plan, updatedRows);
+      const settled = candidate && (
+        updatedRows.length <= plan.expectedRowCount ||
+        isMergedText(plan, helper.getRowTextValue(candidate)) ||
+        !plan.adjacentRow.isConnected
+      );
+      return settled ? candidate : null;
+    }, 1200, 40);
+
+    const row = mergedRow || findMergedRow(plan, helper.getTranscriptRows());
+    if (!row) {
+      return false;
+    }
+
+    helper.setCurrentRow(row);
+    const textarea = helper.getRowEditor(row);
+    if (textarea && !textarea.readOnly) {
+      const caret = Math.min(textarea.value.length, plan.caretOffset);
+      helper.state.lastBlur = {
+        row,
+        selectionStart: caret,
+        selectionEnd: caret,
+        direction: 'none'
+      };
+      helper.state.blurRestorePending = true;
+      // The native merge has already committed. Restore once; deferred focus
+      // replays would steal a subsequent edit or Escape/Delete workflow.
+      helper.focusRow(row, {
+        activateRow: false,
+        scroll: false,
+        selectionStart: caret,
+        selectionEnd: caret
+      });
+    }
+    return true;
+  }
+
+
+  function getNativeRowActionPayload(row) {
+    const rowIdentity = helper.getRowIdentity(row) || {};
+    const timeRange = api.time.getRowTimeRange(row) || {};
+    const startText = rowIdentity.startText || '';
+    const endText = rowIdentity.endText || '';
+
+    return {
+      annotationId: typeof rowIdentity.annotationId === 'string' ? rowIdentity.annotationId : '',
+      rowIdentity,
+      speakerKey:
+        (typeof rowIdentity.speakerKey === 'string' && rowIdentity.speakerKey) ||
+        api.time.getRowSpeakerKeySafe(row),
+      startText,
+      endText,
+      startSeconds: typeof timeRange.startSeconds === 'number' ? timeRange.startSeconds : parseTimeValue(startText),
+      endSeconds: typeof timeRange.endSeconds === 'number' ? timeRange.endSeconds : parseTimeValue(endText)
+    };
+  }
+
+
+  function runNativeRowAction(actionName, row, merge) {
+    if (actionName === 'deleteSegment') {
+      return helper.deleteSegmentWithNativeAction?.(getNativeRowActionPayload(row));
+    }
+    if (merge) {
+      return helper.mergeSegmentWithNativeAction?.({ ...getNativeRowActionPayload(row), direction: merge.direction });
+    }
+    return null;
+  }
+
+
+  helper.runRowAction = async function runRowAction(actionName, options) {
+    const settings = options || {};
+    if (typeof helper.refreshEditorSnapshot === 'function') {
+      await helper.refreshEditorSnapshot('row-action').catch(() => null);
+    }
+
+    const row = settings.row instanceof HTMLElement
+      ? settings.row
+      : getActionRow(helper, settings.allowFallback === true);
+    if (!row) {
+      return false;
+    }
+
+    const rows = helper.getTranscriptRows();
+    const originalIndex = rows.indexOf(row);
+    const merge = MERGE_ACTIONS.get(actionName);
+    const mergePlan = merge ? getMergeActionPlan(merge.step, row, rows, originalIndex) : null;
+    helper.setCurrentRow(row);
+
+    const nativeResult = settings.preferNative === false ? null : await runNativeRowAction(actionName, row, merge);
+    if (!nativeResult?.ok && !(await clickMenuAction(actionName, row))) {
+      return false;
+    }
+
+    if (merge) {
+      helper.analytics?.record(merge.event, { rowIndex: originalIndex, hasMergePlan: Boolean(mergePlan) });
+    }
     if (mergePlan && await restoreAfterMergeAction(mergePlan)) {
       return true;
     }
 
-    rememberRowAfterAction(originalIndex);
+    window.setTimeout(() => {
+      const updatedRows = helper.getTranscriptRows();
+      helper.setCurrentRow(
+        updatedRows.length ? updatedRows[originalIndex >= 0 ? Math.min(originalIndex, updatedRows.length - 1) : 0] : null
+      );
+    }, 180);
     return true;
   };
 
@@ -438,12 +280,18 @@ export function createRowActionsFeature(): FeatureModule {
 
 export function registerRowActionInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled, isTypingInTextControl } = input;
+  const matches = (shortcutId, event) =>
+    matchesShortcut(helper.config?.shortcuts, shortcutId, event, helper.state?.rightShiftPressed);
+  const consume = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
   let acceptingWarnings = false;
 
   async function acceptAllWarnings() {
     const session = readNativeSessionState();
     if (!session) {
-      showHelperNotice('The task changed. Try again.');
+      showHelperNotice(WARNING_OUTCOME_NOTICES.changed);
       return;
     }
     if (session.readOnly) return;
@@ -478,95 +326,57 @@ export function registerRowActionInput(helper: any, hooks: EditorHooks, input: E
   hooks.on('keydown', (event) => {
     if (!isFeatureEnabled('rowActions') ||
         !helper.runtime.isSessionInteractive() ||
-        !matchesShortcut(helper.config?.shortcuts, 'warnings.acceptAll', event, helper.state?.rightShiftPressed)) {
+        !matches('warnings.acceptAll', event)) {
       return false;
     }
     if (event.isComposing || event.keyCode === 229) return false;
-    event.preventDefault();
-    event.stopPropagation();
+    consume(event);
     if (!event.repeat && !acceptingWarnings) {
       void acceptAllWarnings();
     }
     return true;
   }, 94);
 
-  function tryDeleteCurrentRow(event) {
-    const row =
-      typeof helper.getCurrentActionRow === 'function'
-        ? helper.getCurrentActionRow({ allowFallback: false })
-        : helper.getCurrentRow({ allowFallback: false });
+  hooks.on('keydown', (event) => {
+    if (!isFeatureEnabled('rowActions') || !matches('row.delete', event) || isTypingInTextControl(event)) {
+      return false;
+    }
+    const row = getActionRow(helper, false);
     if (!row) {
       return false;
     }
-
-    event.preventDefault();
-    event.stopPropagation();
-    void helper.runRowAction('deleteSegment', {
-      row,
-      allowFallback: false
-    });
+    consume(event);
+    void helper.runRowAction('deleteSegment', { row, allowFallback: false });
+    helper.analytics?.record('hotkey:delete', { key: 'D' });
     return true;
-  }
-  hooks.on('keydown', (event) => {
-    if (
-      isFeatureEnabled('rowActions') &&
-      matchesShortcut(helper.config?.shortcuts, 'row.delete', event, helper.state?.rightShiftPressed) &&
-      !isTypingInTextControl(event)
-    ) {
-      if (tryDeleteCurrentRow(event)) {
-        if (helper.analytics) {
-          helper.analytics.record('hotkey:delete', { key: 'D' });
-        }
-        return true;
-      }
-    }
   }, 60);
-  hooks.on('keydown', (event) => {
-    let handled = false;
-    if (isFeatureEnabled('rowActions') && matchesShortcut(helper.config?.shortcuts, 'row.mergePrevious', event, helper.state?.rightShiftPressed)) {
-      handled = true;
-      void helper.runRowAction('mergePrevious');
-      if (helper.analytics) {
-        helper.analytics.record('hotkey:merge', { direction: 'previous' });
+
+  for (const [order, actionName, direction] of [[95, 'mergePrevious', 'previous'], [96, 'mergeNext', 'next']]) {
+    hooks.on('keydown', (event) => {
+      if (!isFeatureEnabled('rowActions') || !matches(`row.${actionName}`, event)) {
+        return false;
       }
-    }
-    if (handled) { event.preventDefault(); event.stopPropagation(); }
-    return handled;
-  }, 95);
-  hooks.on('keydown', (event) => {
-    let handled = false;
-    if (isFeatureEnabled('rowActions') && matchesShortcut(helper.config?.shortcuts, 'row.mergeNext', event, helper.state?.rightShiftPressed)) {
-      handled = true;
-      void helper.runRowAction('mergeNext');
-      if (helper.analytics) {
-        helper.analytics.record('hotkey:merge', { direction: 'next' });
-      }
-    }
-    if (handled) { event.preventDefault(); event.stopPropagation(); }
-    return handled;
-  }, 96);
+      void helper.runRowAction(actionName);
+      helper.analytics?.record('hotkey:merge', { direction });
+      consume(event);
+      return true;
+    }, order);
+  }
+
   hooks.on('capture', (event) => {
     if (!isFeatureEnabled('rowActions')) return false;
-    const offset = matchesShortcut(helper.config?.shortcuts, 'row.next', event, helper.state?.rightShiftPressed)
-      ? 1
-      : matchesShortcut(helper.config?.shortcuts, 'row.previous', event, helper.state?.rightShiftPressed)
-        ? -1
-        : 0;
-    if (offset) {
-      const handled =
-        typeof helper.moveFocus === 'function' &&
-        helper.moveFocus(offset);
+    const offset = matches('row.next', event) ? 1 : matches('row.previous', event) ? -1 : 0;
+    if (!offset) return false;
 
-      event.preventDefault();
-      event.stopImmediatePropagation();
-
-      if (handled && helper.analytics) {
-        helper.analytics.record('hotkey:segment-nav', {
-          direction: offset > 0 ? 'next' : 'previous',
-          via: 'right-shift-arrow'
-        });
-      }
-      return true;
+    const handled = helper.moveFocus?.(offset);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (handled) {
+      helper.analytics?.record('hotkey:segment-nav', {
+        direction: offset > 0 ? 'next' : 'previous',
+        via: 'right-shift-arrow'
+      });
     }
+    return true;
   }, 30);
 }
