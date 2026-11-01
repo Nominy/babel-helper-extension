@@ -17,18 +17,17 @@ import {
 import { getUnnecessaryYoMatches, fixUnnecessaryYo } from "./linter/yo-orthography";
 import { acquireFeedbackDraftGate, findBabelEditorFiber, readBabelTranscriptBindings } from '@nominy/babel-babel-runtime';
 import { getNativeReviewHooks, isLintIssueLike, readStringProp, LINT_ANNOTATION_ID_KEYS, LINT_ANNOTATION_TEXT_KEYS } from './native-review-hooks';
-import { LINTER_BRIDGE_INIT_ERROR } from './bridge-status';
+import { LINTER_BRIDGE_EVENTS, LINTER_BRIDGE_INIT_ERROR } from './bridge-status';
 import { readNativeTurn, replaceNativeTurn, TRANSCRIPT_ROW_SELECTOR, TRANSCRIPT_EDITOR_SELECTOR } from '../../content/native-transcript';
 import { reportCompatibilityFailure } from '../../ui/native-automation-failure';
 import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
+import { errorMessage } from '../../core/error-message';
 
 export function initLinterBridge() {
   if (window.__babelHelperLinterBridge) {
     return;
   }
 
-  const TOGGLE_EVENT = "babel-helper-linter-bridge-toggle";
-  const CONFIG_EVENT = "babel-helper-linter-bridge-config";
   const LINT_PATH = "/api/trpc/transcriptions.lintAnnotations";
   const SAVE_ANNOTATIONS_PATH =
     "/api/trpc/transcriptions.saveAnnotationsByReviewActionId";
@@ -1832,7 +1831,7 @@ export function initLinterBridge() {
 
   function stopNativeLintAutomation(error) {
     setBuiltInEnabled(false);
-    reportCompatibilityFailure('Custom linter', error instanceof Error ? error.message : String(error));
+    reportCompatibilityFailure('Custom linter', errorMessage(error));
   }
 
   function syncNativeLintState(reason) {
@@ -3188,7 +3187,7 @@ export function initLinterBridge() {
     for (const [type, listener, capture] of windowListeners) {
       window.removeEventListener(type, listener, capture);
     }
-    window.removeEventListener(AUTOFIX_REQUEST_EVENT, handleAutoFixRequest, true);
+    window.removeEventListener(LINTER_BRIDGE_EVENTS.autofixRequest, handleAutoFixRequest, true);
     const serviceDisposer = pageLinterServiceDisposer;
     pageLinterServiceDisposer = null;
     if (typeof serviceDisposer === "function") {
@@ -3201,8 +3200,8 @@ export function initLinterBridge() {
 
   // [type, listener, capture]; dispose removes the same set.
   const windowListeners = [
-    [TOGGLE_EVENT, handleToggle, true],
-    [CONFIG_EVENT, handleConfig, true],
+    [LINTER_BRIDGE_EVENTS.toggle, handleToggle, true],
+    [LINTER_BRIDGE_EVENTS.config, handleConfig, true],
     ["input", handleNativeLintTextareaInput, true],
     ["change", handleNativeLintTextareaInput, true],
     ["pointerover", handleHighlightPointerOver, true],
@@ -3226,8 +3225,6 @@ export function initLinterBridge() {
   // Auto-fix functions
   // ---------------------------------------------------------------------------
 
-  const AUTOFIX_REQUEST_EVENT = "babel-helper-linter-autofix";
-  const AUTOFIX_RESPONSE_EVENT = "babel-helper-linter-autofix-response";
   function fixLeadingTrailingSpaces(text) {
     if (typeof text !== "string" || !text) {
       return text;
@@ -3537,7 +3534,7 @@ export function initLinterBridge() {
   }
 
   function handleAutoFixRequest(event) {
-    const respond = (detail) => window.dispatchEvent(new CustomEvent(AUTOFIX_RESPONSE_EVENT, { detail }));
+    const respond = (detail) => window.dispatchEvent(new CustomEvent(LINTER_BRIDGE_EVENTS.autofixResponse, { detail }));
     if (!isPageLinterEnabled()) {
       respond({ ok: false, reason: "disabled" });
       return;
@@ -3576,7 +3573,7 @@ export function initLinterBridge() {
     );
   }
 
-  window.addEventListener(AUTOFIX_REQUEST_EVENT, handleAutoFixRequest, true);
+  window.addEventListener(LINTER_BRIDGE_EVENTS.autofixRequest, handleAutoFixRequest, true);
 
   window.__babelHelperLinterBridge = {
     version: 2,

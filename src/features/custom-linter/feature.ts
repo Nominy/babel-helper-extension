@@ -4,13 +4,9 @@ import { normalizeHighlightedWords } from '../../core/highlighted-words';
 import { BABEL_MOD_CONTROLLER_EVENT, isControllerTransition } from '../../mod-platform/protocol';
 import type { EditorHooks } from '../../core/editor-hooks';
 import type { EditorInputState } from '../editor-input';
-import { LINTER_BRIDGE_LOAD_FAILURE_ATTRIBUTE, LINTER_BRIDGE_SCRIPT_ATTRIBUTE } from './bridge-status';
+import { LINTER_BRIDGE_EVENTS, LINTER_BRIDGE_LOAD_FAILURE_ATTRIBUTE, LINTER_BRIDGE_SCRIPT_ATTRIBUTE } from './bridge-status';
 
 const BRIDGE_SCRIPT_PATH = 'dist/content/linter-bridge.js';
-const TOGGLE_EVENT = 'babel-helper-linter-bridge-toggle';
-const CONFIG_EVENT = 'babel-helper-linter-bridge-config';
-const AUTOFIX_REQUEST_EVENT = 'babel-helper-linter-autofix';
-const AUTOFIX_RESPONSE_EVENT = 'babel-helper-linter-autofix-response';
 const AUTOFIX_TIMEOUT_MS = 2000;
 
 let bridgeLoadPromise: Promise<boolean> | null = null;
@@ -18,7 +14,7 @@ let bridgeLoaded = false;
 
 function setBridgeEnabled(enabled: boolean): void {
   window.dispatchEvent(
-    new CustomEvent(TOGGLE_EVENT, {
+    new CustomEvent(LINTER_BRIDGE_EVENTS.toggle, {
       detail: {
         enabled
       }
@@ -28,7 +24,7 @@ function setBridgeEnabled(enabled: boolean): void {
 
 function setBridgeConfig(ctx: Pick<FeatureContext, 'helper'>): void {
   window.dispatchEvent(
-    new CustomEvent(CONFIG_EVENT, {
+    new CustomEvent(LINTER_BRIDGE_EVENTS.config, {
       detail: {
         highlightedWordsEnabled: ctx.helper?.settings?.highlightedWordsEnabled !== false,
         highlightedWords: normalizeHighlightedWords(ctx.helper?.settings?.highlightedWords),
@@ -153,7 +149,7 @@ function requestAutoFix(scope: 'current' | 'all'): Promise<{ ok: boolean;[key: s
       }
 
       settled = true;
-      window.removeEventListener(AUTOFIX_RESPONSE_EVENT, handleResponse, true);
+      window.removeEventListener(LINTER_BRIDGE_EVENTS.autofixResponse, handleResponse, true);
       window.clearTimeout(timeoutId);
       const detail = (event as CustomEvent).detail || {};
       resolve(detail);
@@ -165,13 +161,13 @@ function requestAutoFix(scope: 'current' | 'all'): Promise<{ ok: boolean;[key: s
       }
 
       settled = true;
-      window.removeEventListener(AUTOFIX_RESPONSE_EVENT, handleResponse, true);
+      window.removeEventListener(LINTER_BRIDGE_EVENTS.autofixResponse, handleResponse, true);
       resolve({ ok: false, reason: 'timeout' });
     }, AUTOFIX_TIMEOUT_MS);
 
-    window.addEventListener(AUTOFIX_RESPONSE_EVENT, handleResponse, true);
+    window.addEventListener(LINTER_BRIDGE_EVENTS.autofixResponse, handleResponse, true);
     window.dispatchEvent(
-      new CustomEvent(AUTOFIX_REQUEST_EVENT, {
+      new CustomEvent(LINTER_BRIDGE_EVENTS.autofixRequest, {
         detail: { scope }
       })
     );

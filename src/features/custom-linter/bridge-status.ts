@@ -1,6 +1,7 @@
 /**
- * How the MAIN-world linter bridge (linter-bridge.js) started, readable by the startup
- * compatibility check. Dependency-free so both worlds import it.
+ * The MAIN-world linter bridge's (linter-bridge.js) contract with the isolated world: its
+ * window events, and how it started, readable by the startup compatibility check.
+ * Dependency-free so both worlds import it.
  * - The isolated world injects the script and records a load failure on <html>.
  * - The bridge records an exception thrown while it starts on `window`, and publishes
  *   `window.__babelHelperLinterBridge` last, once start-up finished.
@@ -8,6 +9,14 @@
 export const LINTER_BRIDGE_SCRIPT_ATTRIBUTE = 'data-babel-helper-linter-bridge';
 export const LINTER_BRIDGE_LOAD_FAILURE_ATTRIBUTE = 'data-babel-helper-linter-bridge-load-failure';
 export const LINTER_BRIDGE_INIT_ERROR = Symbol.for('babel-helper/linter-bridge-init-error');
+
+/** Isolated feature → bridge events; the bridge answers `autofixRequest` on `autofixResponse`. */
+export const LINTER_BRIDGE_EVENTS = {
+  toggle: 'babel-helper-linter-bridge-toggle',
+  config: 'babel-helper-linter-bridge-config',
+  autofixRequest: 'babel-helper-linter-autofix',
+  autofixResponse: 'babel-helper-linter-autofix-response'
+} as const;
 
 export type LinterBridgeStatus =
   | { state: 'ready'; bridge: unknown }
