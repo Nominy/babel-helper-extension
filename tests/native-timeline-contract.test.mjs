@@ -108,6 +108,39 @@ test('smart split preserves raw native text and estimates missing clocks without
   assert.equal(split.getSmartSplitTextParts(plan), null, 'a retired source plan still cannot mutate another task');
 });
 
+test('smart split repairs only Babel’s late duplicate write, never a user edit made after the split text landed', async t => {
+  for (const lateChange of ['babel-duplicate', 'user-edit']) {
+    const left = new Section('one', 'track-1', 0, 10);
+    const right = new Section('two', 'track-1', 5, 10);
+    const rows = [left];
+    const helper = harness(t, rows);
+    const texts = new Map([[left, 'alpha beta gamma delta']]);
+    helper.getRowTextValue = row => texts.get(row) || '';
+    helper.getRowEditor = row => ({ target: row, readOnly: false });
+    helper.setEditableValue = (editor, text) => { texts.set(editor.target, text); return true; };
+    helper.rowsShareSpeaker = () => true;
+    helper.waitFor = async predicate => predicate();
+    helper.sleep = async ms => {
+      if (ms !== 140) return;
+      if (lateChange === 'user-edit') texts.set(left, 'alpha beta typed');
+      else { texts.set(left, 'alpha beta gamma delta'); texts.set(right, 'alpha beta gamma delta'); }
+    };
+    createRowTimeApi(helper);
+    const split = registerSmartSplit(helper, {
+      site: { getRowTimeRange: helper.getRowTimeRange, clamp: (value, min, max) => Math.max(min, Math.min(max, value)) },
+      segmentation: { AUTO_SEGMENT_SPLIT_EDGE_GUARD_SECONDS: 0.01, getL0TimingLaneAliases: () => ({ stableId: 'track-1' }) },
+      edge: { isAltTimelineEdgeClickEvent: () => false }
+    });
+    helper.state.smartSplitClickDraft = split.buildSmartSplitPlanForRow(left, 5);
+    rows.push(right);
+    texts.set(right, 'alpha beta gamma delta');
+    split.handleSmartSplitClick({ button: 0, shiftKey: true, ctrlKey: true });
+    for (let tick = 0; tick < 10; tick++) await Promise.resolve();
+    assert.deepEqual([texts.get(left), texts.get(right)],
+      lateChange === 'user-edit' ? ['alpha beta typed', 'gamma delta'] : ['alpha beta', 'gamma delta'], lateChange);
+  }
+});
+
 test('transcription refuses readonly native EditorControls before requesting AI', async t => {
   const row = new Section('one', 'track-1', 0, 10);
   const helper = harness(t, [row]);

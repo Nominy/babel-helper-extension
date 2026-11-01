@@ -235,8 +235,13 @@ export function registerSmartSplit(helper: any, api: Pick<TimelineModules, 'site
     if (!applyOnce()) return;
     await helper.sleep(140);
     if (!isCurrentTask()) return;
-    if (helper.getRowTextValue(rows.leftRow).trim() !== parts.firstText ||
-        helper.getRowTextValue(rows.rightRow).trim() !== parts.secondText) {
+    // Repair only Babel's late duplicated-text write; any other text is a user edit.
+    const duplicate = sourceText.trim();
+    const leftText = helper.getRowTextValue(rows.leftRow).trim();
+    const rightText = helper.getRowTextValue(rows.rightRow).trim();
+    if ((leftText !== parts.firstText || rightText !== parts.secondText) &&
+        (leftText === parts.firstText || leftText === duplicate) &&
+        (rightText === parts.secondText || rightText === duplicate)) {
       applyOnce();
     }
   }
