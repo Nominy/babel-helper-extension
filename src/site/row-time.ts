@@ -11,15 +11,20 @@ export function getRowTimeLabels(helper: any, row) {
     : null;
 }
 
+/** Overlap dominates; candidates without overlap rank by summed edge distance. */
+export function scoreTimeRangeMatch(startSeconds, endSeconds, targetStart, targetEnd) {
+  const overlap = Math.max(0, Math.min(endSeconds, targetEnd) - Math.max(startSeconds, targetStart));
+  const distance = Math.abs(startSeconds - targetStart) + Math.abs(endSeconds - targetEnd);
+  return overlap > 0 ? overlap * 100 - distance : -distance;
+}
+
 /** Best-overlapping row for a time range, optionally limited to one speaker lane. */
 export function findRowByTimeRange(helper: any, startSeconds, endSeconds, options) {
   if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || endSeconds <= startSeconds) {
     return null;
   }
 
-  const settings = options || {};
-  const speakerKey =
-    typeof settings.speakerKey === 'string' && settings.speakerKey ? settings.speakerKey : '';
+  const speakerKey = typeof options?.speakerKey === 'string' ? options.speakerKey : '';
   let bestRow = null;
   let bestScore = -Infinity;
 
@@ -33,14 +38,7 @@ export function findRowByTimeRange(helper: any, startSeconds, endSeconds, option
       continue;
     }
 
-    const overlap = Math.max(
-      0,
-      Math.min(endSeconds, range.endSeconds) - Math.max(startSeconds, range.startSeconds)
-    );
-    const distance =
-      Math.abs(range.startSeconds - startSeconds) + Math.abs(range.endSeconds - endSeconds);
-    const score = overlap > 0 ? overlap * 100 - distance : -distance;
-
+    const score = scoreTimeRangeMatch(range.startSeconds, range.endSeconds, startSeconds, endSeconds);
     if (score > bestScore) {
       bestScore = score;
       bestRow = row;
@@ -55,10 +53,7 @@ export function findRowByTimeLabels(helper: any, startText, endText, options) {
   if (!startText || !endText) {
     return null;
   }
-
-  const settings = options || {};
-  const speakerKey =
-    typeof settings.speakerKey === 'string' && settings.speakerKey ? settings.speakerKey : '';
+  const speakerKey = typeof options?.speakerKey === 'string' ? options.speakerKey : '';
   const exactMatch = helper.getTranscriptRows().find((row) => {
     if (speakerKey && helper.getRowSpeakerKey(row) !== speakerKey) {
       return false;
@@ -80,25 +75,19 @@ export function findRowByTimeLabels(helper: any, startText, endText, options) {
   return findRowByTimeRange(helper, targetStart, targetEnd, { speakerKey });
 }
 
+function getIdentityTimeRange(identity) {
+  const startSeconds = Number.isFinite(identity.startSeconds) ? identity.startSeconds : parseTimeValue(identity.startText);
+  const endSeconds = Number.isFinite(identity.endSeconds) ? identity.endSeconds : parseTimeValue(identity.endText);
+  return startSeconds !== null && endSeconds !== null && endSeconds > startSeconds ? { startSeconds, endSeconds } : null;
+}
+
 export function createRowTimeApi(helper: any) {
   helper.getRowTimeRange = getRowTimeRange;
 
   function getRowTimeRange(row) {
-    if (!(row instanceof HTMLElement)) { return null; }
-    const identity = helper.getRowIdentity(row);
-    if (!identity) { return null; }
-    const startSeconds = Number.isFinite(identity.startSeconds)
-      ? identity.startSeconds
-      : parseTimeValue(identity.startText);
-    const endSeconds = Number.isFinite(identity.endSeconds)
-      ? identity.endSeconds
-      : parseTimeValue(identity.endText);
-    if (startSeconds === null || endSeconds === null || endSeconds <= startSeconds) {
-      return null;
-    }
-    return { startSeconds, endSeconds };
+    const identity = row instanceof HTMLElement ? helper.getRowIdentity(row) : null;
+    return identity ? getIdentityTimeRange(identity) : null;
   }
-
 
   let rowTimeCache = null;
   const indexes = new WeakMap();
@@ -143,11 +132,9 @@ export function createRowTimeApi(helper: any) {
     const entries = [];
     for (const row of helper.getTranscriptRows()) {
       const identity = helper.getRowIdentity(row);
-      if (!identity) continue;
-      const startSeconds = Number.isFinite(identity.startSeconds) ? identity.startSeconds : parseTimeValue(identity.startText);
-      const endSeconds = Number.isFinite(identity.endSeconds) ? identity.endSeconds : parseTimeValue(identity.endText);
-      if (startSeconds !== null && endSeconds !== null && endSeconds > startSeconds) {
-        entries.push({ row, identity, startSeconds, endSeconds });
+      const range = identity ? getIdentityTimeRange(identity) : null;
+      if (range) {
+        entries.push({ row, identity, ...range });
       }
     }
     entries.sort((left, right) => left.startSeconds - right.startSeconds);
@@ -192,35 +179,12 @@ export function createRowTimeApi(helper: any) {
 
 
   function resolveRowTimeEntry(entry) {
-    if (!entry) {
-      return null;
-    }
-
-    return getRowTimeEntry(entry.row, entry.identity);
+    return entry ? getRowTimeEntry(entry.row, entry.identity) : null;
   }
 
 
   function getRowSpeakerKeySafe(row) {
-    if (!(row instanceof HTMLElement)) {
-      return '';
-    }
-
-    if (typeof helper.getRowSpeakerKey === 'function') {
-      return helper.getRowSpeakerKey(row) || '';
-    }
-
-    const identity = helper.getRowIdentity(row);
-    return identity && typeof identity.speakerKey === 'string' ? identity.speakerKey : '';
-  }
-
-
-  function entryMatchesPlaybackOptions(entry, options) {
-    const settings = options || {};
-    if (!settings.speakerKey) {
-      return true;
-    }
-
-    return entry.identity?.speakerKey === settings.speakerKey;
+    return row instanceof HTMLElement ? helper.getRowSpeakerKey(row) || '' : '';
   }
 
 
@@ -232,7 +196,7 @@ export function createRowTimeApi(helper: any) {
     entries ??= getRowTimeEntries();
     const previous = getRowTimeEntry(helper.state.lastPlaybackRow, helper.state.lastPlaybackRowIdentity, entries);
     if (previous && playbackTime >= previous.startSeconds && playbackTime < previous.endSeconds &&
-        entryMatchesPlaybackOptions(previous, options)) {
+        (!options?.speakerKey || previous.identity?.speakerKey === options.speakerKey)) {
       helper.perf?.count?.('row-cache.previous-hit');
       return previous;
     }
@@ -250,8 +214,7 @@ export function createRowTimeApi(helper: any) {
    * Returns the first matching row, or null if none match.
    */
   function findRowByPlaybackTime(playbackTime) {
-    const entry = findRowEntryByPlaybackTime(playbackTime);
-    return entry ? entry.row : null;
+    return findRowEntryByPlaybackTime(playbackTime)?.row || null;
   }
 
 

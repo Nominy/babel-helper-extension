@@ -1,9 +1,73 @@
 // @ts-nocheck
 import { parseTimeValue } from '../hooks/parsing';
 import { queryWaveformLane } from './waveform-query';
-import { getRegionsContainer, getZoomSliderElement, isRegionBody, isRegionHandle, parsePixels } from './waveform-resolvers';
+import { getRegionsContainer, getVisibleWaveHosts, getZoomSliderElement, isRegionBody, isRegionHandle, isVisibleWaveHost, parsePixels } from './waveform-resolvers';
 import * as rowTime from './row-time';
 import { createMagnifierBridgeClient } from '../services/bridge-client-service';
+
+const NOTCH_SELECTOR = '[part~="timeline-notch-primary"], [part~="timeline-notch-secondary"]';
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function closestElement(element, predicate) {
+  for (let current = element instanceof HTMLElement ? element : null; current instanceof HTMLElement; current = current.parentElement) {
+    if (predicate(current)) {
+      return current;
+    }
+  }
+
+  return null;
+}
+
+const getRegionHandleElement = element => closestElement(element, isRegionHandle);
+const getOwningRegionBody = element => closestElement(element, isRegionBody);
+
+function getRegionElements(container) {
+  return container instanceof HTMLElement ? Array.from(container.children).filter(isRegionBody) : [];
+}
+
+/** The nearest ancestor holding the timeline notches, else the container's root node. */
+function getWaveformScope(container) {
+  const scope = closestElement(container, element => element.querySelectorAll(NOTCH_SELECTOR).length >= 2);
+  if (scope) {
+    return scope;
+  }
+
+  const root = typeof container?.getRootNode === 'function' ? container.getRootNode() : null;
+  return typeof root?.querySelector === 'function' ? root : null;
+}
+
+function getWaveformHostFromContainer(container) {
+  if (!(container instanceof HTMLElement) || typeof container.getRootNode !== 'function') {
+    return null;
+  }
+
+  const root = container.getRootNode();
+  return root instanceof ShadowRoot && root.host instanceof HTMLElement ? root.host : null;
+}
+
+function isVisibleWaveformContainer(container) {
+  return container instanceof HTMLElement && container.isConnected &&
+    isVisibleWaveHost(getWaveformHostFromContainer(container));
+}
+
+// React fibers and WaveSurfer instances are MAIN-world expandos this isolated script
+// cannot see; the MAIN magnifier bridge resolves the lane (see waveform-query.ts).
+function getWaveformLane(container) {
+  const host = getWaveformHostFromContainer(container);
+  return host ? queryWaveformLane(host) : null;
+}
+
+/** The lane's processed recording ID, the speaker key transcript rows carry. */
+function getSpeakerKeyForContainer(container) {
+  return getWaveformLane(container)?.trackId || '';
+}
+
+function getWaveformPixelsPerSecond(container) {
+  return getWaveformLane(container)?.pixelsPerSecond || 0;
+}
 
 export function createTimelineSiteApi(helper: any) {
   helper.state.currentTimelineTarget = null;
@@ -11,125 +75,32 @@ export function createTimelineSiteApi(helper: any) {
   const callSelectionBridge = createMagnifierBridgeClient('cut-loop-request-');
 
   function isFeatureEnabled(featureKey) {
-    if (typeof helper.isFeatureEnabled === 'function') {
-      return helper.isFeatureEnabled(featureKey);
-    }
-
-    return true;
+    return typeof helper.isFeatureEnabled === 'function' ? helper.isFeatureEnabled(featureKey) : true;
   }
-
-
-  function clamp(value, min, max) {
-    return Math.min(Math.max(value, min), max);
-  }
-
-
-  function parseSecondsLabel(value) {
-    const parsed = parseTimeValue(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-
-
-  function parseTranslateXPixels(value) {
-    if (typeof value !== 'string') {
-      return null;
-    }
-
-    const match = value.match(/translateX\((-?\d+(?:\.\d+)?)px\)/i);
-    if (!match) {
-      return null;
-    }
-
-    const numeric = Number(match[1]);
-    return Number.isFinite(numeric) ? numeric : null;
-  }
-
-
-  function getRegionHandleElement(element) {
-    let current = element instanceof HTMLElement ? element : null;
-    while (current instanceof HTMLElement) {
-      if (isRegionHandle(current)) {
-        return current;
-      }
-
-      current = current.parentElement;
-    }
-
-    return null;
-  }
-
-
-  function getOwningRegionBody(element) {
-    let current = element instanceof HTMLElement ? element : null;
-    while (current instanceof HTMLElement) {
-      if (isRegionBody(current)) {
-        return current;
-      }
-      current = current.parentElement;
-    }
-
-    return null;
-  }
-
 
   function getRegionTimeText(region, selector) {
-    if (!(region instanceof HTMLElement)) {
-      return '';
-    }
-
     const tooltip = region.querySelector(selector);
     if (!(tooltip instanceof HTMLElement)) {
       return '';
     }
 
-    const normalized = helper.normalizeText(tooltip);
-    if (normalized) {
-      return normalized;
-    }
-
-    return typeof tooltip.textContent === 'string' ? tooltip.textContent.replace(/\s+/g, ' ').trim() : '';
+    return helper.normalizeText(tooltip) ||
+      (typeof tooltip.textContent === 'string' ? tooltip.textContent.replace(/\s+/g, ' ').trim() : '');
   }
 
-
-  function getRowTimeLabels(row) {
-    return rowTime.getRowTimeLabels(helper, row);
+  function getRegionTimeTexts(region) {
+    return {
+      startText: getRegionTimeText(region, '.wavesurfer-region-tooltip-start'),
+      endText: getRegionTimeText(region, '.wavesurfer-region-tooltip-end')
+    };
   }
 
-
-  function getRowTimeRange(row) {
-    return helper.getRowTimeRange(row);
-  }
-
-
-  function findRowByTimeRange(startSeconds, endSeconds, options) {
-    return rowTime.findRowByTimeRange(helper, startSeconds, endSeconds, options);
-  }
-
-
-  function findRowByTimeLabels(startText, endText, options) {
-    return rowTime.findRowByTimeLabels(helper, startText, endText, options);
-  }
-
-
-  function getWaveformScope(container) {
-    const timelineSelector = '[part~="timeline-notch-primary"], [part~="timeline-notch-secondary"]';
-    let scope = container instanceof HTMLElement ? container : null;
-
-    while (scope instanceof HTMLElement) {
-      if (scope.querySelectorAll(timelineSelector).length >= 2) {
-        return scope;
-      }
-      scope = scope.parentElement;
-    }
-
-    const root = container && typeof container.getRootNode === 'function' ? container.getRootNode() : null;
-    if (root && typeof root.querySelectorAll === 'function' && root.querySelectorAll(timelineSelector).length >= 2) {
-      return root;
-    }
-
-    return root && typeof root.querySelector === 'function' ? root : null;
-  }
-
+  const getRowTimeLabels = row => rowTime.getRowTimeLabels(helper, row);
+  const getRowTimeRange = row => helper.getRowTimeRange(row);
+  const findRowByTimeRange = (startSeconds, endSeconds, options) =>
+    rowTime.findRowByTimeRange(helper, startSeconds, endSeconds, options);
+  const findRowByTimeLabels = (startText, endText, options) =>
+    rowTime.findRowByTimeLabels(helper, startText, endText, options);
 
   function getZoomSliderSignature() {
     const slider = getZoomSliderElement();
@@ -142,29 +113,12 @@ export function createTimelineSiteApi(helper: any) {
       return 'slider:' + numericValue;
     }
 
-    const tooltip = slider.querySelector('div');
-    const label = parseSecondsLabel(helper.normalizeText(tooltip));
-    if (Number.isFinite(label)) {
-      return 'slider-label:' + Math.round(label * 1000) / 1000;
-    }
-
-    return '';
+    const label = parseTimeValue(helper.normalizeText(slider.querySelector('div')));
+    return Number.isFinite(label) ? 'slider-label:' + Math.round(label * 1000) / 1000 : '';
   }
-
-
-  function getWaveformWrapperElement(container) {
-    const scope = getWaveformScope(container);
-    if (!scope || typeof scope.querySelector !== 'function') {
-      return null;
-    }
-
-    const wrapper = scope.querySelector('[part="wrapper"]');
-    return wrapper instanceof HTMLElement ? wrapper : null;
-  }
-
 
   function getWaveformWrapperWidth(container) {
-    const wrapper = getWaveformWrapperElement(container);
+    const wrapper = getWaveformScope(container)?.querySelector('[part="wrapper"]');
     if (!(wrapper instanceof HTMLElement)) {
       return null;
     }
@@ -178,36 +132,6 @@ export function createTimelineSiteApi(helper: any) {
     return rect.width > 0 ? rect.width : null;
   }
 
-
-  function getLaneTimelinePoints(container) {
-    const scope = getWaveformScope(container);
-    if (!scope || typeof scope.querySelectorAll !== 'function') {
-      return [];
-    }
-
-    const notchSelector = '[part~="timeline-notch-primary"], [part~="timeline-notch-secondary"]';
-    return Array.from(scope.querySelectorAll(notchSelector))
-      .map((notch) => {
-        if (!(notch instanceof HTMLElement)) {
-          return null;
-        }
-
-        const seconds = parseSecondsLabel(helper.normalizeText(notch));
-        const leftPx = parsePixels(notch.style.left || '');
-        if (!Number.isFinite(seconds) || !Number.isFinite(leftPx)) {
-          return null;
-        }
-
-        return {
-          seconds,
-          leftPx
-        };
-      })
-      .filter(Boolean)
-      .sort((left, right) => left.leftPx - right.leftPx);
-  }
-
-
   function getLaneZoomSignature(container) {
     const zoomSliderSignature = getZoomSliderSignature();
     if (zoomSliderSignature) {
@@ -215,31 +139,33 @@ export function createTimelineSiteApi(helper: any) {
     }
 
     const wrapperWidth = getWaveformWrapperWidth(container);
-    if (Number.isFinite(wrapperWidth) && wrapperWidth > 0) {
+    if (wrapperWidth > 0) {
       return 'wrapper:' + Math.round(wrapperWidth * 10) / 10;
     }
 
     const timeScale = getLaneTimeScale(container);
-    if (timeScale && Number.isFinite(timeScale.secondsPerPx) && timeScale.secondsPerPx > 0) {
+    if (timeScale?.secondsPerPx > 0) {
       return 'scale:' + Math.round(timeScale.secondsPerPx * 1000000) / 1000000;
     }
 
     const regionSecondsPerPx = getLaneSecondsPerPixelFromRegions(container);
-    if (Number.isFinite(regionSecondsPerPx) && regionSecondsPerPx > 0) {
-      return 'region-scale:' + Math.round(regionSecondsPerPx * 1000000) / 1000000;
-    }
-
-    return '';
+    return regionSecondsPerPx > 0 ? 'region-scale:' + Math.round(regionSecondsPerPx * 1000000) / 1000000 : '';
   }
-
 
   function getLaneTimeScale(container) {
     const scope = getWaveformScope(container);
-    if (!scope || typeof scope.querySelector !== 'function') {
+    if (!scope) {
       return null;
     }
 
-    const points = getLaneTimelinePoints(container);
+    const points = Array.from(scope.querySelectorAll(NOTCH_SELECTOR))
+      .map((notch) => {
+        const seconds = parseTimeValue(helper.normalizeText(notch));
+        const leftPx = notch instanceof HTMLElement ? parsePixels(notch.style.left || '') : null;
+        return Number.isFinite(seconds) && Number.isFinite(leftPx) ? { seconds, leftPx } : null;
+      })
+      .filter(Boolean)
+      .sort((left, right) => left.leftPx - right.leftPx);
 
     if (points.length >= 2) {
       const first = points[0];
@@ -255,21 +181,19 @@ export function createTimelineSiteApi(helper: any) {
       }
     }
 
-    const hover = typeof scope.querySelector === 'function' ? scope.querySelector('[part="hover"]') : null;
-    const hoverLabel =
-      hover instanceof HTMLElement ? hover.querySelector('[part="hover-label"]') : null;
-    const hoverSeconds = parseSecondsLabel(helper.normalizeText(hoverLabel));
-    const hoverPx =
-      hover instanceof HTMLElement
-        ? parseTranslateXPixels(hover.style.transform || '')
-        : null;
+    const hover = scope.querySelector('[part="hover"]');
+    if (!(hover instanceof HTMLElement)) {
+      return null;
+    }
 
+    const hoverSeconds = parseTimeValue(helper.normalizeText(hover.querySelector('[part="hover-label"]')));
+    const hoverPx = Number((hover.style.transform || '').match(/translateX\((-?\d+(?:\.\d+)?)px\)/i)?.[1]);
     if (Number.isFinite(hoverSeconds) && Number.isFinite(hoverPx)) {
-      const secondsPerPixel = getLaneSecondsPerPixelFromRegions(container);
-      if (Number.isFinite(secondsPerPixel) && secondsPerPixel > 0) {
+      const secondsPerPx = getLaneSecondsPerPixelFromRegions(container);
+      if (secondsPerPx > 0) {
         return {
-          secondsPerPx: secondsPerPixel,
-          offsetSeconds: hoverSeconds - hoverPx * secondsPerPixel
+          secondsPerPx,
+          offsetSeconds: hoverSeconds - hoverPx * secondsPerPx
         };
       }
     }
@@ -277,18 +201,16 @@ export function createTimelineSiteApi(helper: any) {
     return null;
   }
 
-
   function getLaneSecondsPerPixelFromRegions(container) {
     const ratios = getRegionElements(container)
       .map((region) => {
-        const start = parseTimeValue(getRegionTimeText(region, '.wavesurfer-region-tooltip-start'));
-        const end = parseTimeValue(getRegionTimeText(region, '.wavesurfer-region-tooltip-end'));
+        const { startText, endText } = getRegionTimeTexts(region);
+        const start = parseTimeValue(startText);
+        const end = parseTimeValue(endText);
         const width = region.getBoundingClientRect().width;
-        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || width <= 0) {
-          return null;
-        }
-
-        return (end - start) / width;
+        return Number.isFinite(start) && Number.isFinite(end) && end > start && width > 0
+          ? (end - start) / width
+          : null;
       })
       .filter((value) => Number.isFinite(value) && value > 0)
       .sort((left, right) => left - right);
@@ -298,123 +220,35 @@ export function createTimelineSiteApi(helper: any) {
     }
 
     const middle = Math.floor(ratios.length / 2);
-    if (ratios.length % 2 === 1) {
-      return ratios[middle];
-    }
-
-    return (ratios[middle - 1] + ratios[middle]) / 2;
+    return ratios.length % 2 === 1 ? ratios[middle] : (ratios[middle - 1] + ratios[middle]) / 2;
   }
-
-  function getWaveformHostFromContainer(container) {
-    if (!(container instanceof HTMLElement) || typeof container.getRootNode !== 'function') {
-      return null;
-    }
-
-    const root = container.getRootNode();
-    return root instanceof ShadowRoot && root.host instanceof HTMLElement ? root.host : null;
-  }
-
-
-  function isVisibleWaveformHost(host) {
-    if (
-      !(host instanceof HTMLElement) ||
-      !host.isConnected ||
-      !helper.isVisible(host) ||
-      !(host.shadowRoot instanceof ShadowRoot)
-    ) {
-      return false;
-    }
-
-    const wrapper = host.shadowRoot.querySelector('[part="wrapper"]');
-    const scroll = host.shadowRoot.querySelector('[part="scroll"]');
-    return Boolean(
-      wrapper instanceof HTMLElement &&
-      scroll instanceof HTMLElement &&
-      helper.isVisible(scroll)
-    );
-  }
-
-
-  function isVisibleWaveformContainer(container) {
-    if (!(container instanceof HTMLElement) || !container.isConnected) {
-      return false;
-    }
-
-    const host = getWaveformHostFromContainer(container);
-    return host instanceof HTMLElement && isVisibleWaveformHost(host);
-  }
-
-
 
   function discoverWaveformContainers() {
-    const containers = [];
-    const seen = new Set();
-
-    if (helper.state.cutLastContainer instanceof HTMLElement) {
-      if (isVisibleWaveformContainer(helper.state.cutLastContainer)) {
-        seen.add(helper.state.cutLastContainer);
-        containers.push(helper.state.cutLastContainer);
-      } else if (helper.state.cutLastContainer.isConnected) {
+    const containers = new Set();
+    const lastContainer = helper.state.cutLastContainer;
+    if (lastContainer instanceof HTMLElement) {
+      if (isVisibleWaveformContainer(lastContainer)) {
+        containers.add(lastContainer);
+      } else if (lastContainer.isConnected) {
         helper.state.cutLastContainer = null;
       }
     }
 
-    for (const node of Array.from(document.querySelectorAll('div'))) {
-      if (!(node instanceof HTMLDivElement) || !isVisibleWaveformHost(node)) {
-        continue;
+    for (const host of getVisibleWaveHosts()) {
+      const container = getRegionsContainer(host);
+      if (isVisibleWaveformContainer(container)) {
+        containers.add(container);
       }
-
-      const container = getRegionsContainer(node);
-      if (
-        !(container instanceof HTMLElement) ||
-        seen.has(container) ||
-        !isVisibleWaveformContainer(container)
-      ) {
-        continue;
-      }
-
-      seen.add(container);
-      containers.push(container);
     }
 
-    return containers;
+    return Array.from(containers);
   }
-
-
-  // React fibers and WaveSurfer instances are MAIN-world expandos this isolated script
-  // cannot see; the MAIN magnifier bridge resolves the lane (see waveform-query.ts).
-  function getWaveformLane(container) {
-    const host = getWaveformHostFromContainer(container);
-    return host instanceof HTMLElement ? queryWaveformLane(host) : null;
-  }
-
-
-  /** The lane's processed recording ID, the speaker key transcript rows carry. */
-  function getSpeakerKeyForContainer(container) {
-    return getWaveformLane(container)?.trackId || '';
-  }
-
-
-  function getWaveformPixelsPerSecond(container) {
-    return getWaveformLane(container)?.pixelsPerSecond || 0;
-  }
-
 
   function rememberCutContainer(container) {
     if (container instanceof HTMLElement && container.isConnected) {
       helper.state.cutLastContainer = container;
     }
   }
-
-
-  function getRegionElements(container) {
-    if (!(container instanceof HTMLElement)) {
-      return [];
-    }
-
-    return Array.from(container.children).filter((child) => isRegionBody(child));
-  }
-
 
   function findRegionEntryForRow(row, container) {
     if (!(row instanceof HTMLElement) || !(container instanceof HTMLElement)) {
@@ -428,39 +262,28 @@ export function createTimelineSiteApi(helper: any) {
       return null;
     }
 
-    const exactMatch =
-      snapshot.bounds.find(
-        (entry) => entry.startText === labels.startText && entry.endText === labels.endText
-      ) || null;
+    const exactMatch = snapshot.bounds.find(
+      (entry) => entry.startText === labels.startText && entry.endText === labels.endText
+    );
     if (exactMatch) {
       return exactMatch;
     }
 
     const rowRange = getRowTimeRange(row);
-    if (!rowRange) {
+    if (!rowRange || (speakerKey && getSpeakerKeyForContainer(container) !== speakerKey)) {
       return null;
     }
 
     let best = null;
     let bestScore = -Infinity;
     for (const entry of snapshot.bounds) {
-      if (speakerKey && getSpeakerKeyForContainer(container) !== speakerKey) {
-        break;
-      }
-
       const startSeconds = parseTimeValue(entry.startText);
       const endSeconds = parseTimeValue(entry.endText);
       if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || endSeconds <= startSeconds) {
         continue;
       }
 
-      const overlap = Math.max(
-        0,
-        Math.min(endSeconds, rowRange.endSeconds) - Math.max(startSeconds, rowRange.startSeconds)
-      );
-      const distance =
-        Math.abs(startSeconds - rowRange.startSeconds) + Math.abs(endSeconds - rowRange.endSeconds);
-      const score = overlap > 0 ? overlap * 100 - distance : -distance;
+      const score = rowTime.scoreTimeRangeMatch(startSeconds, endSeconds, rowRange.startSeconds, rowRange.endSeconds);
       if (score > bestScore) {
         best = entry;
         bestScore = score;
@@ -470,26 +293,21 @@ export function createTimelineSiteApi(helper: any) {
     return best;
   }
 
-
   function rememberTimelineSegmentTarget(row, container, entry, speakerKey) {
     if (!(row instanceof HTMLElement) || !entry) {
-      return null;
+      return;
     }
 
-    const target = {
+    helper.state.currentTimelineTarget = {
       row,
-      rowIdentity: typeof helper.getRowIdentity === 'function' ? helper.getRowIdentity(row) : null,
+      rowIdentity: helper.getRowIdentity(row),
       speakerKey: typeof speakerKey === 'string' ? speakerKey : helper.getRowSpeakerKey(row),
       startText: entry.startText || '',
       endText: entry.endText || '',
-      container: container instanceof HTMLElement ? container : null,
-      capturedAt: Date.now()
+      container: container instanceof HTMLElement ? container : null
     };
-    helper.state.currentTimelineTarget = target;
     helper.setCurrentRow(row);
-    return target;
   }
-
 
   helper.resolveTimelineSegmentTargetRow = function resolveTimelineSegmentTargetRow() {
     const target = helper.state.currentTimelineTarget;
@@ -500,14 +318,12 @@ export function createTimelineSiteApi(helper: any) {
     if (
       target.row instanceof HTMLElement &&
       target.row.isConnected &&
-      (!target.rowIdentity ||
-        typeof helper.rowMatchesIdentity !== 'function' ||
-        helper.rowMatchesIdentity(target.row, target.rowIdentity))
+      (!target.rowIdentity || helper.rowMatchesIdentity(target.row, target.rowIdentity))
     ) {
       return target.row;
     }
 
-    if (target.rowIdentity && typeof helper.findRowByIdentity === 'function') {
+    if (target.rowIdentity) {
       const byIdentity = helper.findRowByIdentity(target.rowIdentity);
       if (byIdentity instanceof HTMLElement) {
         target.row = byIdentity;
@@ -521,7 +337,7 @@ export function createTimelineSiteApi(helper: any) {
       });
       if (byLabels instanceof HTMLElement) {
         target.row = byLabels;
-        target.rowIdentity = typeof helper.getRowIdentity === 'function' ? helper.getRowIdentity(byLabels) : null;
+        target.rowIdentity = helper.getRowIdentity(byLabels);
         return byLabels;
       }
     }
@@ -529,30 +345,23 @@ export function createTimelineSiteApi(helper: any) {
     return null;
   };
 
-
   function captureTimelineSegmentTarget(event) {
     if (!event || event.button !== 0) {
-      return null;
+      return;
     }
 
-    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
     let sourceRegion = null;
     let container = null;
-
-    for (const node of path) {
+    for (const node of typeof event.composedPath === 'function' ? event.composedPath() : []) {
       if (!(node instanceof HTMLElement)) {
         continue;
       }
 
-      if (!sourceRegion && isRegionHandle(node)) {
-        sourceRegion = getOwningRegionBody(node);
+      if (!sourceRegion) {
+        sourceRegion = isRegionHandle(node) ? getOwningRegionBody(node) : isRegionBody(node) ? node : null;
       }
 
-      if (!sourceRegion && isRegionBody(node)) {
-        sourceRegion = node;
-      }
-
-      if (!container && sourceRegion instanceof HTMLElement && sourceRegion.parentElement instanceof HTMLElement) {
+      if (!container && sourceRegion?.parentElement instanceof HTMLElement) {
         container = sourceRegion.parentElement;
       }
 
@@ -561,165 +370,86 @@ export function createTimelineSiteApi(helper: any) {
       }
     }
 
-    if (!(sourceRegion instanceof HTMLElement) || !(container instanceof HTMLElement)) {
-      return null;
+    if (!sourceRegion || !container) {
+      return;
     }
 
-    const snapshot = collectRegionSnapshot(container);
-    if (!snapshot) {
-      return null;
-    }
-
-    const entry = snapshot.bounds.find((candidate) => candidate.region === sourceRegion) || null;
-    if (!entry || !entry.startText || !entry.endText) {
-      return null;
+    const entry = collectRegionSnapshot(container)?.bounds.find((candidate) => candidate.region === sourceRegion);
+    if (!entry?.startText || !entry.endText) {
+      return;
     }
 
     const speakerKey = getSpeakerKeyForContainer(container);
     const row = findRowByTimeLabels(entry.startText, entry.endText, { speakerKey });
-    if (!(row instanceof HTMLElement)) {
-      return null;
+    if (row instanceof HTMLElement) {
+      rememberTimelineSegmentTarget(row, container, entry, speakerKey);
     }
-
-    return rememberTimelineSegmentTarget(row, container, entry, speakerKey);
   }
-
 
   function findCurrentSegmentTarget() {
-    const timelineRow =
-      typeof helper.resolveTimelineSegmentTargetRow === 'function'
-        ? helper.resolveTimelineSegmentTargetRow()
-        : null;
     const row =
-      timelineRow ||
-      (typeof helper.getCurrentActionRow === 'function'
-        ? helper.getCurrentActionRow({ allowFallback: false })
-        : helper.getCurrentRow({ allowFallback: false }));
+      helper.resolveTimelineSegmentTargetRow() ||
+      helper.getCurrentActionRow({ allowFallback: false });
     if (!(row instanceof HTMLElement)) {
       return null;
     }
 
-    const rowSpeakerKey = helper.getRowSpeakerKey(row);
-    const rowLabels = getRowTimeLabels(row);
+    const speakerKey = helper.getRowSpeakerKey(row);
+    const labels = getRowTimeLabels(row);
     const rememberedTarget = helper.state.currentTimelineTarget;
     const containers = discoverWaveformContainers();
-    const orderedContainers = [
-      rememberedTarget &&
-        rememberedTarget.row === row &&
-        rememberedTarget.container instanceof HTMLElement &&
-        rememberedTarget.container.isConnected
-        ? rememberedTarget.container
-        : null,
-      ...containers
-    ].filter((container, index, all) => container instanceof HTMLElement && all.indexOf(container) === index);
-
-    for (const container of orderedContainers) {
-      if (rowSpeakerKey && getSpeakerKeyForContainer(container) !== rowSpeakerKey) {
-        continue;
-      }
-
-      const entry = findRegionEntryForRow(row, container);
-      if (entry) {
-        return {
-          row,
-          speakerKey: rowSpeakerKey,
-          container,
-          entry
-        };
-      }
-
-      if (rowLabels && rowLabels.startText && rowLabels.endText) {
-        return {
-          row,
-          speakerKey: rowSpeakerKey,
-          container,
-          entry: {
-            startText: rowLabels.startText,
-            endText: rowLabels.endText
-          }
-        };
-      }
+    // Without labels no region entry can match, so there is no target at all.
+    if (!labels) {
+      return null;
     }
 
-    if (rowLabels && rowLabels.startText && rowLabels.endText) {
-      return {
-        row,
-        speakerKey: rowSpeakerKey,
-        container: null,
-        entry: {
-          startText: rowLabels.startText,
-          endText: rowLabels.endText
-        }
-      };
+    if (
+      rememberedTarget?.row === row &&
+      rememberedTarget.container instanceof HTMLElement &&
+      rememberedTarget.container.isConnected
+    ) {
+      containers.unshift(rememberedTarget.container);
     }
 
-    return null;
+    const container =
+      containers.find((candidate) => !speakerKey || getSpeakerKeyForContainer(candidate) === speakerKey) || null;
+    return {
+      row,
+      speakerKey,
+      container,
+      entry: (container && findRegionEntryForRow(row, container)) || labels
+    };
   }
 
-
   function collectAllSegmentTargets() {
-    const targets = [];
     const containers = discoverWaveformContainers();
-    for (const row of helper.getTranscriptRows()) {
-      if (!(row instanceof HTMLElement)) {
-        continue;
+    const containerKeys = new Map();
+    const getContainerKey = (container) => {
+      if (!containerKeys.has(container)) {
+        containerKeys.set(container, getSpeakerKeyForContainer(container));
       }
-
+      return containerKeys.get(container);
+    };
+    const targets = [];
+    for (const row of helper.getTranscriptRows()) {
       const speakerKey = helper.getRowSpeakerKey(row);
       const labels = getRowTimeLabels(row);
-      if (!labels || !labels.startText || !labels.endText) {
-        continue;
-      }
-
-      const rowRange = getRowTimeRange(row);
-      if (!rowRange) {
+      if (!labels || !getRowTimeRange(row)) {
         continue;
       }
 
       const container =
-        containers.find((candidate) => {
-          const candidateSpeakerKey = getSpeakerKeyForContainer(candidate);
-          return !speakerKey || candidateSpeakerKey === speakerKey;
-        }) || null;
-
-      const entry =
-        container instanceof HTMLElement
-          ? findRegionEntryForRow(row, container) || {
-            startText: labels.startText,
-            endText: labels.endText
-          }
-          : {
-            startText: labels.startText,
-            endText: labels.endText
-          };
+        containers.find((candidate) => !speakerKey || getContainerKey(candidate) === speakerKey) || null;
       targets.push({
         row,
         speakerKey,
         container,
-        entry
+        entry: (container && findRegionEntryForRow(row, container)) || labels
       });
     }
 
     return targets;
   }
-
-
-  function getRegionBounds(region, containerRect) {
-    if (!(region instanceof HTMLElement)) {
-      return null;
-    }
-
-    const rect = region.getBoundingClientRect();
-    return {
-      region,
-      rect,
-      leftPx: rect.left - containerRect.left,
-      rightPx: rect.right - containerRect.left,
-      startText: getRegionTimeText(region, '.wavesurfer-region-tooltip-start'),
-      endText: getRegionTimeText(region, '.wavesurfer-region-tooltip-end')
-    };
-  }
-
 
   function collectRegionSnapshot(container) {
     const containerRect = container instanceof HTMLElement ? container.getBoundingClientRect() : null;
@@ -728,18 +458,19 @@ export function createTimelineSiteApi(helper: any) {
     }
 
     const bounds = getRegionElements(container)
-      .map((region) => getRegionBounds(region, containerRect))
-      .filter(Boolean)
+      .map((region) => {
+        const rect = region.getBoundingClientRect();
+        return {
+          region,
+          rect,
+          leftPx: rect.left - containerRect.left,
+          rightPx: rect.right - containerRect.left,
+          ...getRegionTimeTexts(region)
+        };
+      })
       .sort((left, right) => left.leftPx - right.leftPx);
 
-    if (!bounds.length) {
-      return null;
-    }
-
-    return {
-      containerRect,
-      bounds
-    };
+    return bounds.length ? { containerRect, bounds } : null;
   }
 
   // Load the MAIN bridge now: lane queries answer only once it is installed.
