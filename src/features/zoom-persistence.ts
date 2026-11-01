@@ -12,7 +12,6 @@ export function registerZoomPersistence(helper: any, api: Pick<TimelineModules, 
   let rootObserver = null;
   let persistTimer = 0;
   let applying = false;
-  let cachedDefaults = null;
   let saveChain = Promise.resolve();
 
   function clearPersistTimer() {
@@ -61,20 +60,14 @@ export function registerZoomPersistence(helper: any, api: Pick<TimelineModules, 
 
   const isNear = (value, target, tolerance) => value !== null && Math.abs(value - target) <= tolerance;
 
-  async function ensureDefaults() {
-    if (!cachedDefaults) {
-      cachedDefaults = await loadWorkflowDefaults();
-    }
-    return cachedDefaults;
-  }
-
   async function persistZoomValue(value) {
     const normalized = normalizeZoomValue(value);
-    if (!isEnabled() || !Number.isFinite(normalized) || (await ensureDefaults()).lastZoomValue === normalized) {
+    // Compared with the record as stored now: another tab may have saved a different zoom.
+    if (!isEnabled() || !Number.isFinite(normalized) || (await loadWorkflowDefaults()).lastZoomValue === normalized) {
       return;
     }
 
-    cachedDefaults = await updateWorkflowDefaults((currentDefaults) => ({
+    await updateWorkflowDefaults((currentDefaults) => ({
       ...currentDefaults,
       lastZoomValue: normalized
     }));
@@ -182,7 +175,7 @@ export function registerZoomPersistence(helper: any, api: Pick<TimelineModules, 
 
     helper.bindZoomPersistence();
 
-    const defaults = await ensureDefaults();
+    const defaults = await loadWorkflowDefaults();
     if (!isCurrentTask() || !slider.isConnected) return false;
     const targetValue = normalizeZoomValue(defaults.lastZoomValue);
     if (!Number.isFinite(targetValue)) {
