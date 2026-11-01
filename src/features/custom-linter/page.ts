@@ -14,7 +14,6 @@ import {
   getNormalizedStutterMatches,
   isRangeInsideGenericTag,
 } from "./linter/text-context";
-import { createCustomLinterRules } from "./linter/rules";
 import { getUnnecessaryYoMatches, fixUnnecessaryYo } from "./linter/yo-orthography";
 import { acquireFeedbackDraftGate, findBabelEditorFiber, readBabelTranscriptBindings } from '@nominy/babel-babel-runtime';
 import { getNativeReviewHooks, isLintIssueLike, readStringProp, LINT_ANNOTATION_ID_KEYS, LINT_ANNOTATION_TEXT_KEYS } from './native-review-hooks';
@@ -46,8 +45,6 @@ export function initLinterBridge() {
     'Angle tags must be formatted as standalone "TEXT <TAG> OTHER" tokens.';
   const SQUARE_BRACKET_TAG_SPACING_RULE_REASON =
     'Square bracket tags must be formatted as standalone "TEXT [TAG] OTHER" tokens.';
-  const CURLY_TAG_SPACING_RULE_REASON =
-    'Curly tags must be formatted as "TEXT {TAG: OTHER}".';
   const CURLY_TAG_TRAILING_PUNCTUATION_RULE_REASON =
     "Punctuation after curly tags must move before the tag.";
   const ANGLE_TAG_TRAILING_PUNCTUATION_RULE_REASON =
@@ -66,8 +63,6 @@ export function initLinterBridge() {
     "Incorrect interjection forms must use dictionary spelling.";
   const UNNECESSARY_YO_RULE_REASON =
     "ё written in a word without meaning changes. Use е instead.";
-  const NORMALIZED_STUTTERS_RULE_REASON =
-    "Stutter fragments must match the beginning of the following word.";
   const SENTENCE_BOUNDARY_CAPITALIZATION_RULE_REASON =
     "Words after clear sentence endings ., ?, ! must start uppercase.";
   const POLITE_PRONOUN_CASE_RULE_REASON =
@@ -79,8 +74,6 @@ export function initLinterBridge() {
     "Segments must start with uppercase unless they start with an ellipsis or continue the same speaker after a double dash or ellipsis.";
   const HIGHLIGHTED_WORD_RULE_REASON =
     "Highlighted word requires clearance before use.";
-  const RULE_SEVERITY = "error";
-  const HIGHLIGHTED_WORD_RULE_SEVERITY = "warning";
   const HIGHLIGHT_STYLE_ID = "babel-helper-linter-highlight-style";
   const HIGHLIGHT_MARK_ATTR = "data-babel-helper-linter-highlight";
   const HIGHLIGHT_OVERLAY_ATTR = "data-babel-helper-linter-overlay";
@@ -96,6 +89,8 @@ export function initLinterBridge() {
     /[\u00AB\u00BB\u201C\u201D\u201E\u201F\u2039\u203A\u275D\u275E\u300C\u300D\u300E\u300F\u301D\u301E\u301F\uFF02]/gu;
   const UNICODE_DASH_PATTERN =
     /[\u2010-\u2015\u2212\u2E3A\u2E3B\uFE58\uFE63\uFF0D]/gu;
+  const ANGLE_TAG_PATTERN = /<[^<>\r\n]*>/gu;
+  const SQUARE_BRACKET_TAG_PATTERN = /\[[^[\]\r\n]*\]/gu;
   const POLITE_PRONOUN_PATTERN =
     /(^|[^\p{L}\p{N}\p{M}])(вы|вас|вам|вами|ваш(?:а|е|и|его|ему|им|ем|у|ей|ею|их|ими)?)(?=$|[^\p{L}\p{N}\p{M}])/giu;
 
@@ -563,40 +558,8 @@ export function initLinterBridge() {
     return parts;
   }
 
-  function getQuoteIndices(text) {
-    const indices = [];
-    if (typeof text !== "string" || text.indexOf('"') === -1) {
-      return indices;
-    }
-
-    for (let index = 0; index < text.length; index += 1) {
-      if (text[index] === '"') {
-        indices.push(index);
-      }
-    }
-
-    return indices;
-  }
-
   function normalizeUnicodeDoubleQuoteVariants(text) {
-    if (typeof text !== "string") {
-      return text;
-    }
-
-    UNICODE_DOUBLE_QUOTE_PATTERN.lastIndex = 0;
-    if (!UNICODE_DOUBLE_QUOTE_PATTERN.test(text)) {
-      return text;
-    }
-
-    UNICODE_DOUBLE_QUOTE_PATTERN.lastIndex = 0;
-    return text.replace(UNICODE_DOUBLE_QUOTE_PATTERN, '"');
-  }
-
-  function hasUnbalancedDoubleQuotes(text) {
-    return (
-      getQuoteIndices(normalizeUnicodeDoubleQuoteVariants(text)).length % 2 ===
-      1
-    );
+    return typeof text === "string" ? text.replace(UNICODE_DOUBLE_QUOTE_PATTERN, '"') : text;
   }
 
   function escapeRegExp(text) {
@@ -900,39 +863,15 @@ export function initLinterBridge() {
     }
 
     let result = text.trimEnd();
+    const openers = { "]": "[", "}": "{", ">": "<" };
     while (result) {
-      const lastChar = result[result.length - 1];
-      if (lastChar === "]") {
-        const openIndex = result.lastIndexOf("[");
-        if (openIndex === -1) {
-          break;
-        }
-
-        result = result.slice(0, openIndex).trimEnd();
-        continue;
+      const opener = openers[result[result.length - 1]];
+      const openIndex = opener ? result.lastIndexOf(opener) : -1;
+      if (openIndex === -1) {
+        break;
       }
 
-      if (lastChar === "}") {
-        const openIndex = result.lastIndexOf("{");
-        if (openIndex === -1) {
-          break;
-        }
-
-        result = result.slice(0, openIndex).trimEnd();
-        continue;
-      }
-
-      if (lastChar === ">") {
-        const openIndex = result.lastIndexOf("<");
-        if (openIndex === -1) {
-          break;
-        }
-
-        result = result.slice(0, openIndex).trimEnd();
-        continue;
-      }
-
-      break;
+      result = result.slice(0, openIndex).trimEnd();
     }
 
     return result;
@@ -1343,46 +1282,9 @@ export function initLinterBridge() {
     );
   }
 
-  function getUnicodeQuoteMatches(text) {
-    return collectRegexMatches(text, UNICODE_DOUBLE_QUOTE_PATTERN);
-  }
-
-  function getUnicodeDashMatches(text) {
-    return collectRegexMatches(text, UNICODE_DASH_PATTERN);
-  }
-
-  function getDoubleDashPunctuationMatches(text, textContext) {
-    return collectRegexMatchesOutsideGenericTags(
-      text,
-      /--[.,?!:;]+/gu,
-      0,
-      textContext,
-    ).filter((match) => text.slice(match.start, match.end) !== "--...");
-  }
-
-  function getFreeMidSentenceDoubleDashMatches(text, textContext) {
+  function toMatches(text, ranges) {
     return compactMatches(
-      getFreeMidSentenceDoubleDashParts(text, textContext)
-        .map((part) => clampTextRange(text, part.dashStart, part.dashEnd))
-        .filter(Boolean),
-    );
-  }
-
-  function getSingleDashPunctuationMatches(text, textContext) {
-    return collectRegexMatchesOutsideGenericTags(
-      text,
-      /(?<!-)-[.,?!:;]+/gu,
-      0,
-      textContext,
-    );
-  }
-
-
-  function getIncorrectInterjectionFormMatches(text) {
-    return compactMatches(
-      INTERJECTION_CORRECTIONS.flatMap((correction) =>
-        collectRegexMatches(text, correction.pattern, 2),
-      ),
+      ranges.map((range) => clampTextRange(text, range.start, range.end)).filter(Boolean),
     );
   }
 
@@ -1609,54 +1511,24 @@ export function initLinterBridge() {
     return changed;
   }
 
-  function getCommaSpacingMatches(text) {
-    return collectRegexMatches(text, /\s+,|,(?![\d ]|$)|, {2,}/gu);
-  }
-
-  function getPeriodSpacingMatches(text) {
-    return compactMatches(
-      getPeriodSpacingParts(text)
-        .map((part) => clampTextRange(text, part.start, part.end))
-        .filter(Boolean),
-    );
-  }
-
   function getLeadingTrailingSpaceMatches(text) {
     if (typeof text !== "string" || !text) {
       return [];
     }
 
-    const matches = [];
-    const leadingMatch = text.match(/^[ \t]+/);
-    if (leadingMatch) {
-      matches.push(clampTextRange(text, 0, leadingMatch[0].length));
-    }
-
-    const trailingMatch = text.match(/[ \t]+$/);
-    if (trailingMatch) {
-      matches.push(
-        clampTextRange(
-          text,
-          text.length - trailingMatch[0].length,
-          text.length,
-        ),
-      );
-    }
-
-    return compactMatches(matches.filter(Boolean));
+    const leading = text.match(/^[ \t]+/)?.[0].length || 0;
+    const trailing = text.match(/[ \t]+$/)?.[0].length || 0;
+    return toMatches(text, [
+      { start: 0, end: leading },
+      { start: text.length - trailing, end: text.length },
+    ]);
   }
 
-  function getDoubleSpaceMatches(text) {
-    return collectRegexMatches(text, /(\S)( {2,})(?=\S)/gu, 2);
-  }
-
-  function getUnbalancedDoubleQuoteMatches(text) {
-    const indices = getQuoteIndices(normalizeUnicodeDoubleQuoteVariants(text));
-    return compactMatches(
-      indices
-        .map((index) => clampTextRange(text, index, index + 1))
-        .filter(Boolean),
-    );
+  function skipBlanks(text, index) {
+    while (index < text.length && /[ \t]/.test(text[index])) {
+      index += 1;
+    }
+    return index;
   }
 
 
@@ -1694,301 +1566,105 @@ export function initLinterBridge() {
     return compactMatches(matches.filter(Boolean));
   }
 
-  function getAngleTagSpacingMatches(text) {
-    return getDelimitedTagSpacingMatches(text, /<[^<>\r\n]*>/gu);
-  }
-
-  function getSquareBracketTagSpacingMatches(text) {
-    return getDelimitedTagSpacingMatches(text, /\[[^[\]\r\n]*\]/gu);
-  }
-
-  function getCurlyTagSpacingMatches(text) {
-    if (typeof text !== "string" || text.indexOf("{") === -1) {
-      return [];
-    }
-
-    return collectRegexMatches(
-      text,
-      /(?<=\S)\{[\p{L}\p{N}_-]+:[^{}\r\n]*\}/gu,
+  function hasVisibleText(fragment) {
+    return /[\p{L}\p{N}]/u.test(
+      fragment.replace(/\{[^{}\r\n]*\}|\[[^[\]\r\n]*\]|<[^<>\r\n]*>/gu, ""),
     );
   }
 
-  function isCurlyTagTrailingPunctuationChar(char) {
-    return typeof char === "string" && /[.,?!:;"]/.test(char);
-  }
-
-  function isSquareBracketTagTrailingPunctuationChar(char) {
-    return typeof char === "string" && /[.,?!:;-]/.test(char);
-  }
-
-  function isCurlyTagTrailingPunctuationOpeningQuote(text, index) {
-    if (typeof text !== "string" || text[index] !== '"') {
-      return false;
-    }
-    const nextChar = index + 1 < text.length ? text[index + 1] : "";
-    return /[\p{L}\p{N}{[<]/u.test(nextChar);
-  }
-
-  function hasNonTagTextBeforeCurlyTag(text, openIndex) {
-    if (typeof text !== "string" || openIndex <= 0) {
-      return false;
-    }
-
-    const visibleBefore = text
-      .slice(0, openIndex)
-      .replace(/\{[^{}\r\n]*\}|\[[^[\]\r\n]*\]|<[^<>\r\n]*>/gu, "");
-    return /[\p{L}\p{N}]/u.test(visibleBefore);
-  }
-
-  function hasNonTagTextAfterAngleTag(text, tagEnd) {
-    if (typeof text !== "string" || tagEnd >= text.length) {
-      return false;
-    }
-
-    const visibleAfter = text
-      .slice(tagEnd)
-      .replace(/\{[^{}\r\n]*\}|\[[^[\]\r\n]*\]|<[^<>\r\n]*>/gu, "");
-    return /[\p{L}\p{N}]/u.test(visibleAfter);
-  }
-
-  function getCurlyTagTrailingPunctuationParts(text) {
-    if (typeof text !== "string" || text.indexOf("}") === -1) {
-      return [];
-    }
-
-    const isEmotionProject = /emotion/i.test(window.location.href || "");
+  // Punctuation typed after a closing tag that follows visible text. An ellipsis
+  // joined to the next word starts that fragment and stays after the tag.
+  function getClosingTagPunctuationParts(text, tagPattern, punctuationPattern, stopAtOpeningQuote) {
     const parts = [];
-    const tagPattern = /\{[^{}\r\n]*\}/gu;
-    let match;
-    while ((match = tagPattern.exec(text))) {
-      const openIndex = match.index;
-      const tagEnd = tagPattern.lastIndex;
-      if (!hasNonTagTextBeforeCurlyTag(text, openIndex)) {
+    for (const match of text.matchAll(tagPattern)) {
+      const tagStart = match.index;
+      const tagEnd = tagStart + match[0].length;
+      if (!hasVisibleText(text.slice(0, tagStart))) {
         continue;
       }
 
-      let punctuationStart = tagEnd;
-      while (
-        punctuationStart < text.length &&
-        /[ \t]/.test(text[punctuationStart])
-      ) {
-        punctuationStart += 1;
-      }
-
-      if (/^\.\.\.\p{L}/u.test(text.slice(punctuationStart))) {
+      const start = skipBlanks(text, tagEnd);
+      if (/^\.\.\.\p{L}/u.test(text.slice(start))) {
         continue;
       }
 
-      let punctuationEnd = punctuationStart;
+      let end = start;
       while (
-        punctuationEnd < text.length &&
-        isCurlyTagTrailingPunctuationChar(text[punctuationEnd])
+        end < text.length &&
+        punctuationPattern.test(text[end]) &&
+        // A quote opening the next word stays with that word.
+        !(stopAtOpeningQuote && text[end] === '"' && /[\p{L}\p{N}{[<]/u.test(text[end + 1] || ""))
       ) {
-        if (isCurlyTagTrailingPunctuationOpeningQuote(text, punctuationEnd)) {
-          break;
-        }
-        punctuationEnd += 1;
+        end += 1;
       }
 
-      if (punctuationEnd > punctuationStart) {
-        // Emotion wraps the spoken source separately from its SKAZ annotation.
-        // Punctuation belongs after that first group, not before it.
-        if (
-          isEmotionProject &&
-          !match[0].includes(":") &&
-          /^[ \t]*\{(?:СКАЗ|SKAZ):[^{}\r\n]*\}/iu.test(
-            text.slice(punctuationEnd),
-          )
-        ) {
-          continue;
-        }
-        parts.push({
-          openIndex,
-          tagEnd,
-          punctuationStart,
-          punctuationEnd,
-        });
+      if (end > start) {
+        parts.push({ tagStart, tagEnd, start, end });
       }
     }
 
     return parts;
   }
 
-  function getCurlyTagTrailingPunctuationMatches(text) {
-    return compactMatches(
-      getCurlyTagTrailingPunctuationParts(text)
-        .map((part) =>
-          clampTextRange(text, part.punctuationStart, part.punctuationEnd),
-        )
-        .filter(Boolean),
+  function getCurlyTagTrailingPunctuationParts(text) {
+    if (typeof text !== "string") {
+      return [];
+    }
+
+    // Emotion wraps the spoken source separately from its SKAZ annotation.
+    // Punctuation belongs after that first group, not before it.
+    const isEmotionProject = /emotion/i.test(window.location.href || "");
+    return getClosingTagPunctuationParts(text, /\{[^{}\r\n]*\}/gu, /[.,?!:;"]/, true).filter(
+      (part) =>
+        !isEmotionProject ||
+        text.slice(part.tagStart, part.tagEnd).includes(":") ||
+        !/^[ \t]*\{(?:СКАЗ|SKAZ):[^{}\r\n]*\}/iu.test(text.slice(part.end)),
     );
   }
 
   function getSquareBracketTagTrailingPunctuationParts(text) {
-    if (typeof text !== "string" || text.indexOf("]") === -1) {
-      return [];
-    }
-
-    const parts = [];
-    const tagPattern = /\[[^[\]\r\n]*\]/gu;
-    let match;
-    while ((match = tagPattern.exec(text))) {
-      const openIndex = match.index;
-      const tagEnd = tagPattern.lastIndex;
-      if (!hasNonTagTextBeforeCurlyTag(text, openIndex)) {
-        continue;
-      }
-
-      let punctuationStart = tagEnd;
-      while (
-        punctuationStart < text.length &&
-        /[ \t]/.test(text[punctuationStart])
-      ) {
-        punctuationStart += 1;
-      }
-
-      if (/^\.\.\.\p{L}/u.test(text.slice(punctuationStart))) {
-        continue;
-      }
-
-      let punctuationEnd = punctuationStart;
-      while (
-        punctuationEnd < text.length &&
-        isSquareBracketTagTrailingPunctuationChar(text[punctuationEnd])
-      ) {
-        punctuationEnd += 1;
-      }
-
-      if (punctuationEnd > punctuationStart) {
-        parts.push({
-          openIndex,
-          tagEnd,
-          punctuationStart,
-          punctuationEnd,
-        });
-      }
-    }
-
-    return parts;
+    return typeof text === "string"
+      ? getClosingTagPunctuationParts(text, /\[[^[\]\r\n]*\]/gu, /[.,?!:;-]/, false)
+      : [];
   }
 
-  function getSquareBracketTagTrailingPunctuationMatches(text) {
-    return compactMatches(
-      getSquareBracketTagTrailingPunctuationParts(text)
-        .map((part) =>
-          clampTextRange(text, part.punctuationStart, part.punctuationEnd),
-        )
-        .filter(Boolean),
-    );
-  }
-
+  // Closing style tags take trailing punctuation inside; opening style tags
+  // take a standalone quote typed before them inside as well.
   function getAngleTagTrailingPunctuationParts(text) {
-    if (typeof text !== "string" || text.indexOf("<") === -1) {
+    if (typeof text !== "string") {
       return [];
     }
 
-    const parts = [];
-    const closingTagPattern = /<\/[^<>\r\n]*>/gu;
-    let match;
-    while ((match = closingTagPattern.exec(text))) {
+    const parts = getClosingTagPunctuationParts(text, /<\/[^<>\r\n]*>/gu, /[.,?!:;"]/, true);
+    for (const match of text.matchAll(/<(?!\/)[^<>\r\n]*>/gu)) {
       const tagStart = match.index;
-      const tagEnd = closingTagPattern.lastIndex;
-      if (!hasNonTagTextBeforeCurlyTag(text, tagStart)) {
+      const tagEnd = tagStart + match[0].length;
+      if (!hasVisibleText(text.slice(tagEnd))) {
         continue;
       }
 
-      let punctuationStart = tagEnd;
-      while (
-        punctuationStart < text.length &&
-        /[ \t]/.test(text[punctuationStart])
-      ) {
-        punctuationStart += 1;
+      let end = tagStart;
+      while (end > 0 && /[ \t]/.test(text[end - 1])) {
+        end -= 1;
       }
 
-      // An ellipsis joined to the next word starts that fragment; it does not
-      // belong to the styled text before the closing tag.
-      if (/^\.\.\.\p{L}/u.test(text.slice(punctuationStart))) {
+      if (text[end - 1] !== '"') {
         continue;
       }
 
-      let punctuationEnd = punctuationStart;
-      while (
-        punctuationEnd < text.length &&
-        isCurlyTagTrailingPunctuationChar(text[punctuationEnd])
-      ) {
-        if (isCurlyTagTrailingPunctuationOpeningQuote(text, punctuationEnd)) {
-          break;
-        }
-        punctuationEnd += 1;
+      let start = end - 1;
+      while (start > 0 && text[start - 1] === '"') {
+        start -= 1;
       }
 
-      if (punctuationEnd > punctuationStart) {
-        parts.push({
-          kind: "closing",
-          tagStart,
-          tagEnd,
-          punctuationStart,
-          punctuationEnd,
-        });
+      if (start > 0 && !/[ \t]/.test(text[start - 1])) {
+        continue;
       }
+
+      parts.push({ opening: true, tagStart, tagEnd, start, end });
     }
 
-    const openingTagPattern = /<(?!\/)[^<>\r\n]*>/gu;
-    while ((match = openingTagPattern.exec(text))) {
-      const tagStart = match.index;
-      const tagEnd = openingTagPattern.lastIndex;
-      if (!hasNonTagTextAfterAngleTag(text, tagEnd)) {
-        continue;
-      }
-
-      let punctuationEnd = tagStart;
-      while (punctuationEnd > 0 && /[ \t]/.test(text[punctuationEnd - 1])) {
-        punctuationEnd -= 1;
-      }
-
-      if (text[punctuationEnd - 1] !== '"') {
-        continue;
-      }
-
-      let punctuationStart = punctuationEnd - 1;
-      while (punctuationStart > 0 && text[punctuationStart - 1] === '"') {
-        punctuationStart -= 1;
-      }
-
-      if (punctuationStart > 0 && !/[ \t]/.test(text[punctuationStart - 1])) {
-        continue;
-      }
-
-      parts.push({
-        kind: "opening",
-        tagStart,
-        tagEnd,
-        punctuationStart,
-        punctuationEnd,
-      });
-    }
-
-    return parts.sort(
-      (left, right) => left.punctuationStart - right.punctuationStart,
-    );
-  }
-
-  function getAngleTagTrailingPunctuationMatches(text) {
-    return compactMatches(
-      getAngleTagTrailingPunctuationParts(text)
-        .map((part) =>
-          clampTextRange(text, part.punctuationStart, part.punctuationEnd),
-        )
-        .filter(Boolean),
-    );
-  }
-
-  function getSentenceBoundaryCapitalizationMatches(text) {
-    return compactMatches(
-      findSentenceBoundaryLowercaseIndices(text)
-        .map((index) => clampTextRange(text, index, index + 1))
-        .filter(Boolean),
-    );
+    return parts.sort((left, right) => left.start - right.start);
   }
 
   function getPolitePronounCaseMatches(text) {
@@ -2059,86 +1735,104 @@ export function initLinterBridge() {
   }
 
   function createBuiltInLintRules() {
-    return createCustomLinterRules({
-      reasons: {
-        nativeLeadingTrailingSpaces: NATIVE_LEADING_TRAILING_SPACES_REASON,
-        nativeDoubleSpaces: NATIVE_DOUBLE_SPACES_REASON,
-        comma: COMMA_RULE_REASON,
-        periodSpacing: PERIOD_SPACING_RULE_REASON,
-        quoteBalance: QUOTE_BALANCE_RULE_REASON,
-        unicodeQuote: UNICODE_QUOTE_RULE_REASON,
-        angleTagSpacing: ANGLE_TAG_SPACING_RULE_REASON,
-        squareBracketTagSpacing: SQUARE_BRACKET_TAG_SPACING_RULE_REASON,
-        curlyTagSpacing: CURLY_TAG_SPACING_RULE_REASON,
-        curlyTagTrailingPunctuation: CURLY_TAG_TRAILING_PUNCTUATION_RULE_REASON,
-        angleTagTrailingPunctuation: ANGLE_TAG_TRAILING_PUNCTUATION_RULE_REASON,
-        squareBracketTagTrailingPunctuation:
-          SQUARE_BRACKET_TAG_TRAILING_PUNCTUATION_RULE_REASON,
-        unicodeDash: UNICODE_DASH_RULE_REASON,
-        freeMidSentenceDoubleDash: FREE_MID_SENTENCE_DOUBLE_DASH_RULE_REASON,
-        doubleDashPunctuation: DOUBLE_DASH_PUNCTUATION_RULE_REASON,
-        singleDashPunctuation: SINGLE_DASH_PUNCTUATION_RULE_REASON,
-        incorrectInterjectionForms: INCORRECT_INTERJECTION_FORMS_RULE_REASON,
-        unnecessaryYo: UNNECESSARY_YO_RULE_REASON,
-        normalizedStutters: NORMALIZED_STUTTERS_RULE_REASON,
-        highlightedWord: HIGHLIGHTED_WORD_RULE_REASON,
-        sentenceBoundaryCapitalization:
-          SENTENCE_BOUNDARY_CAPITALIZATION_RULE_REASON,
-        politePronounCase: POLITE_PRONOUN_CASE_RULE_REASON,
-        terminalPunctuation: TERMINAL_PUNCTUATION_RULE_REASON,
-        segmentStartCapitalization: SEGMENT_START_CAPITALIZATION_RULE_REASON,
-      },
-      ruleSeverity: RULE_SEVERITY,
-      highlightedWordRuleSeverity: HIGHLIGHTED_WORD_RULE_SEVERITY,
-      getLeadingTrailingSpaceMatches,
-      fixLeadingTrailingSpaces,
-      getDoubleSpaceMatches,
-      fixDoubleSpaces,
-      getCommaSpacingMatches,
-      fixCommaSpacing,
-      getPeriodSpacingMatches,
-      fixPeriodSpacing,
-      hasUnbalancedDoubleQuotes,
-      getUnbalancedDoubleQuoteMatches,
-      getUnicodeQuoteMatches,
-      fixUnicodeQuotes,
-      getAngleTagSpacingMatches,
-      fixAngleTagSpacing,
-      getSquareBracketTagSpacingMatches,
-      fixSquareBracketTagSpacing,
-      getCurlyTagSpacingMatches,
-      fixCurlyTagSpacing,
-      getCurlyTagTrailingPunctuationMatches,
-      fixCurlyTagTrailingPunctuation,
-      getAngleTagTrailingPunctuationMatches,
-      fixAngleTagTrailingPunctuation,
-      getSquareBracketTagTrailingPunctuationMatches,
-      fixSquareBracketTagTrailingPunctuation,
-      getUnicodeDashMatches,
-      fixUnicodeDashes,
-      getFreeMidSentenceDoubleDashMatches,
-      fixFreeMidSentenceDoubleDash,
-      getDoubleDashPunctuationMatches,
-      fixDoubleDashPunctuation,
-      getSingleDashPunctuationMatches,
-      fixSingleDashPunctuation,
-      getIncorrectInterjectionFormMatches,
-      normalizeIncorrectInterjectionForms,
-      getUnnecessaryYoMatches,
-      fixUnnecessaryYo,
-      getNormalizedStutterMatches,
-      getHighlightedWordMatches,
-      getSentenceBoundaryCapitalizationMatches,
-      fixSentenceBoundaryCapitalization,
-      getPolitePronounCaseMatches,
-      fixPolitePronounCase,
-      hasTerminalPunctuationViolation,
-      getTerminalPunctuationMatches,
-      fixTerminalPunctuation,
-      hasSegmentStartCapitalizationViolation,
-      getSegmentStartCapitalizationMatches,
-      fixSegmentStartCapitalization,
+    const rule = (id, reason, markers, getMatches, fix) => ({
+      id, reason, severity: "error", markers: [reason, ...markers], getMatches, ...(fix && { fix }),
     });
+    return [
+      rule("leading-trailing-spaces", NATIVE_LEADING_TRAILING_SPACES_REASON,
+        ["Extra spaces at the end or beginning"],
+        (entry) => getLeadingTrailingSpaceMatches(entry.text), fixLeadingTrailingSpaces),
+      rule("double-spaces", NATIVE_DOUBLE_SPACES_REASON, ["Double spaces", "double spaces"],
+        (entry) => collectRegexMatches(entry.text, /(\S)( {2,})(?=\S)/gu, 2), fixDoubleSpaces),
+      rule("comma-spacing", COMMA_RULE_REASON, ["Commas must be formatted"],
+        (entry) => collectRegexMatches(entry.text, /\s+,|,(?![\d ]|$)|, {2,}/gu), fixCommaSpacing),
+      rule("period-spacing", PERIOD_SPACING_RULE_REASON, ["Periods must be spaced"],
+        (entry) => toMatches(entry.text, getPeriodSpacingParts(entry.text)), fixPeriodSpacing),
+      rule("angle-tag-spacing", ANGLE_TAG_SPACING_RULE_REASON, ["Angle tags must be spaced"],
+        (entry) => getDelimitedTagSpacingMatches(entry.text, ANGLE_TAG_PATTERN), fixAngleTagSpacing),
+      rule("square-bracket-tag-spacing", SQUARE_BRACKET_TAG_SPACING_RULE_REASON,
+        ["Square bracket tags must be spaced"],
+        (entry) => getDelimitedTagSpacingMatches(entry.text, SQUARE_BRACKET_TAG_PATTERN),
+        fixSquareBracketTagSpacing),
+      rule("curly-tag-spacing", 'Curly tags must be formatted as "TEXT {TAG: OTHER}".',
+        ["Curly tags must be formatted"],
+        (entry) => collectRegexMatches(entry.text, /(?<=\S)\{[\p{L}\p{N}_-]+:[^{}\r\n]*\}/gu),
+        (text) => typeof text === "string"
+          ? text.replace(/(\S)(\{[\p{L}\p{N}_-]+:[^{}\r\n]*\})/gu, "$1 $2")
+          : text),
+      rule("quote-balance", QUOTE_BALANCE_RULE_REASON, ["Double quotes must be balanced"], (entry) => {
+        const text = normalizeUnicodeDoubleQuoteVariants(entry.text);
+        const quotes = typeof text === "string"
+          ? Array.from(text.matchAll(/"/g), (match) => ({ start: match.index, end: match.index + 1 }))
+          : [];
+        return quotes.length % 2 === 1 ? toMatches(entry.text, quotes) : [];
+      }),
+      rule("unicode-quotes", UNICODE_QUOTE_RULE_REASON, ["typographic or Unicode quote"],
+        (entry) => collectRegexMatches(entry.text, UNICODE_DOUBLE_QUOTE_PATTERN), fixUnicodeQuotes),
+      rule("unicode-dashes", UNICODE_DASH_RULE_REASON, ["typographic or Unicode dash"],
+        (entry) => collectRegexMatches(entry.text, UNICODE_DASH_PATTERN), fixUnicodeDashes),
+      rule("curly-tag-trailing-punctuation", CURLY_TAG_TRAILING_PUNCTUATION_RULE_REASON,
+        ["Punctuation after curly tags"],
+        (entry) => toMatches(entry.text, getCurlyTagTrailingPunctuationParts(entry.text)),
+        (text) => moveTagPunctuation(text, getCurlyTagTrailingPunctuationParts(text))),
+      rule("angle-tag-trailing-punctuation", ANGLE_TAG_TRAILING_PUNCTUATION_RULE_REASON,
+        ["Punctuation should be inside style tags"],
+        (entry) => toMatches(entry.text, getAngleTagTrailingPunctuationParts(entry.text)),
+        fixAngleTagTrailingPunctuation),
+      rule("square-bracket-tag-trailing-punctuation", SQUARE_BRACKET_TAG_TRAILING_PUNCTUATION_RULE_REASON,
+        ["Punctuation after square bracket tags"],
+        (entry) => toMatches(entry.text, getSquareBracketTagTrailingPunctuationParts(entry.text)),
+        fixSquareBracketTagTrailingPunctuation),
+      rule("free-mid-sentence-double-dash", FREE_MID_SENTENCE_DOUBLE_DASH_RULE_REASON,
+        ["Free-floating double dash"],
+        (entry, context) => toMatches(entry.text,
+          getFreeMidSentenceDoubleDashParts(entry.text, context.textContext).map((part) =>
+            ({ start: part.dashStart, end: part.dashEnd }))),
+        fixFreeMidSentenceDoubleDash),
+      rule("double-dash-punctuation", DOUBLE_DASH_PUNCTUATION_RULE_REASON,
+        ["Punctuation immediately after double dash"],
+        (entry, context) => collectRegexMatchesOutsideGenericTags(entry.text, /--[.,?!:;]+/gu, 0, context.textContext)
+          .filter((match) => entry.text.slice(match.start, match.end) !== "--..."),
+        fixDoubleDashPunctuation),
+      rule("single-dash-punctuation", SINGLE_DASH_PUNCTUATION_RULE_REASON,
+        ["Punctuation immediately after single dash"],
+        (entry, context) =>
+          collectRegexMatchesOutsideGenericTags(entry.text, /(?<!-)-[.,?!:;]+/gu, 0, context.textContext),
+        fixSingleDashPunctuation),
+      rule("terminal-punctuation", TERMINAL_PUNCTUATION_RULE_REASON, ["Segments must end with one of"],
+        (entry) => hasTerminalPunctuationViolation(entry.text) ? getTerminalPunctuationMatches(entry.text) : [],
+        fixTerminalPunctuation),
+      rule("normalized-stutters", "Stutter fragments must match the beginning of the following word.",
+        ["Stutter fragments", "must match the beginning of the following word"],
+        (entry) => getNormalizedStutterMatches(entry.text)),
+      rule("incorrect-interjection-forms", INCORRECT_INTERJECTION_FORMS_RULE_REASON,
+        ["Incorrect interjection forms", "dictionary spelling"],
+        (entry) => compactMatches(INTERJECTION_CORRECTIONS.flatMap((correction) =>
+          collectRegexMatches(entry.text, correction.pattern, 2))),
+        normalizeIncorrectInterjectionForms),
+      rule("unnecessary-yo", UNNECESSARY_YO_RULE_REASON, [],
+        (entry, context) => getUnnecessaryYoMatches(entry.text, context.textContext), fixUnnecessaryYo),
+      {
+        ...rule("highlighted-words", HIGHLIGHTED_WORD_RULE_REASON, ["Highlighted word requires clearance"],
+          (entry, context) => getHighlightedWordMatches(entry.text, context.textContext)),
+        severity: "warning",
+      },
+      rule("sentence-boundary-capitalization", SENTENCE_BOUNDARY_CAPITALIZATION_RULE_REASON,
+        ["Words after clear sentence endings", "must start uppercase"],
+        (entry) => toMatches(entry.text, findSentenceBoundaryLowercaseIndices(entry.text).map((index) =>
+          ({ start: index, end: index + 1 }))),
+        fixSentenceBoundaryCapitalization),
+      rule("polite-pronoun-case", POLITE_PRONOUN_CASE_RULE_REASON,
+        ["Russian polite pronouns", "must be lowercase mid-sentence"],
+        (entry) => getPolitePronounCaseMatches(entry.text), fixPolitePronounCase),
+      rule("segment-start-capitalization", SEGMENT_START_CAPITALIZATION_RULE_REASON,
+        ["Segments must start with uppercase", "segments starting with ..."],
+        (entry, context) =>
+          hasSegmentStartCapitalizationViolation(entry, context.annotationEntries, context.index)
+            ? getSegmentStartCapitalizationMatches(entry)
+            : [],
+        (text, context) => fixSegmentStartCapitalization(text, context.previousSameSpeakerText || "")),
+    ];
   }
 
   function getExternalLintRules() {
@@ -4563,7 +4257,6 @@ export function initLinterBridge() {
     return normalizeUnicodeDoubleQuoteVariants(text);
   }
 
-
   function fixDelimitedTagSpacing(text, tagPattern) {
     if (typeof text !== "string") {
       return text;
@@ -4572,21 +4265,13 @@ export function initLinterBridge() {
     let result = "";
     let cursor = 0;
     for (const match of text.matchAll(tagPattern)) {
-      result += text.slice(cursor, match.index);
-
-      const hasContentBefore = result.trimEnd().length > 0;
-      result = result.replace(/[ \t]+$/u, "");
-      if (hasContentBefore) {
+      result = (result + text.slice(cursor, match.index)).replace(/[ \t]+$/u, "");
+      if (result.trimEnd()) {
         result += " ";
       }
 
       result += normalizeDelimitedTagText(match[0]);
-
-      cursor = match.index + match[0].length;
-      while (cursor < text.length && /[ \t]/.test(text[cursor])) {
-        cursor += 1;
-      }
-
+      cursor = skipBlanks(text, match.index + match[0].length);
       if (cursor < text.length) {
         result += " ";
       }
@@ -4596,40 +4281,20 @@ export function initLinterBridge() {
   }
 
   function fixAngleTagSpacing(text) {
-    return fixDelimitedTagSpacing(text, /<[^<>\r\n]*>/gu);
+    return fixDelimitedTagSpacing(text, ANGLE_TAG_PATTERN);
   }
 
   function fixSquareBracketTagSpacing(text) {
-    return fixDelimitedTagSpacing(text, /\[[^[\]\r\n]*\]/gu);
-  }
-
-  function fixCurlyTagSpacing(text) {
-    if (typeof text !== "string" || text.indexOf("{") === -1) {
-      return text;
-    }
-
-    return text.replace(
-      /(\S)(\{[\p{L}\p{N}_-]+:[^{}\r\n]*\})/gu,
-      "$1 $2",
-    );
+    return fixDelimitedTagSpacing(text, SQUARE_BRACKET_TAG_PATTERN);
   }
 
   function fixUnicodeDashes(text) {
-    if (typeof text !== "string") {
-      return text;
-    }
-
-    UNICODE_DASH_PATTERN.lastIndex = 0;
-    if (!UNICODE_DASH_PATTERN.test(text)) {
-      return text;
-    }
-
-    UNICODE_DASH_PATTERN.lastIndex = 0;
-    return text.replace(UNICODE_DASH_PATTERN, "-");
+    return typeof text === "string" ? text.replace(UNICODE_DASH_PATTERN, "-") : text;
   }
 
-  function fixCurlyTagTrailingPunctuation(text) {
-    const parts = getCurlyTagTrailingPunctuationParts(text);
+  // Moves each part's punctuation to the other side of its tag; with
+  // `spaceAfter`, text following a moved closing part is re-spaced.
+  function moveTagPunctuation(text, parts, spaceAfter = false) {
     if (!parts.length) {
       return text;
     }
@@ -4637,94 +4302,35 @@ export function initLinterBridge() {
     let result = "";
     let cursor = 0;
     for (const part of parts) {
-      if (part.openIndex < cursor) {
+      const partStart = part.opening ? part.start : part.tagStart;
+      if (partStart < cursor) {
         continue;
       }
 
-      result += text.slice(cursor, part.openIndex);
-      result = result.replace(/[ \t]+$/u, "");
-      result +=
-        text.slice(part.punctuationStart, part.punctuationEnd) +
-        " " +
-        text.slice(part.openIndex, part.tagEnd);
-      cursor = part.punctuationEnd;
+      const tag = text.slice(part.tagStart, part.tagEnd);
+      const punctuation = text.slice(part.start, part.end);
+      result = (result + text.slice(cursor, partStart)).replace(/[ \t]+$/u, "");
+      if (part.opening) {
+        result += `${result.trimEnd() ? " " : ""}${tag} ${punctuation}`;
+        cursor = skipBlanks(text, part.tagEnd);
+      } else {
+        result += `${punctuation} ${tag}`;
+        cursor = spaceAfter ? skipBlanks(text, part.end) : part.end;
+        if (spaceAfter && cursor < text.length) {
+          result += " ";
+        }
+      }
     }
 
     return result + text.slice(cursor);
   }
 
   function fixSquareBracketTagTrailingPunctuation(text) {
-    const parts = getSquareBracketTagTrailingPunctuationParts(text);
-    if (!parts.length) {
-      return text;
-    }
-
-    let result = "";
-    let cursor = 0;
-    for (const part of parts) {
-      if (part.openIndex < cursor) {
-        continue;
-      }
-
-      result += text.slice(cursor, part.openIndex);
-      result = result.replace(/[ \t]+$/u, "");
-      result +=
-        text.slice(part.punctuationStart, part.punctuationEnd) +
-        " " +
-        text.slice(part.openIndex, part.tagEnd);
-      cursor = part.punctuationEnd;
-      while (cursor < text.length && /[ \t]/.test(text[cursor])) {
-        cursor += 1;
-      }
-      if (cursor < text.length) {
-        result += " ";
-      }
-    }
-
-    return result + text.slice(cursor);
+    return moveTagPunctuation(text, getSquareBracketTagTrailingPunctuationParts(text), true);
   }
 
   function fixAngleTagTrailingPunctuation(text) {
-    const parts = getAngleTagTrailingPunctuationParts(text);
-    if (!parts.length) {
-      return text;
-    }
-
-    let result = "";
-    let cursor = 0;
-    for (const part of parts) {
-      const partStart =
-        part.kind === "opening" ? part.punctuationStart : part.tagStart;
-      if (partStart < cursor) {
-        continue;
-      }
-
-      if (part.kind === "opening") {
-        result += text.slice(cursor, part.punctuationStart);
-        result = result.replace(/[ \t]+$/u, "");
-        if (result.trimEnd().length > 0) {
-          result += " ";
-        }
-        result +=
-          text.slice(part.tagStart, part.tagEnd) +
-          " " +
-          text.slice(part.punctuationStart, part.punctuationEnd);
-        cursor = part.tagEnd;
-        while (cursor < text.length && /[ \t]/.test(text[cursor])) {
-          cursor += 1;
-        }
-      } else {
-        result += text.slice(cursor, part.tagStart);
-        result = result.replace(/[ \t]+$/u, "");
-        result +=
-          text.slice(part.punctuationStart, part.punctuationEnd) +
-          " " +
-          text.slice(part.tagStart, part.tagEnd);
-        cursor = part.punctuationEnd;
-      }
-    }
-
-    return result + text.slice(cursor);
+    return moveTagPunctuation(text, getAngleTagTrailingPunctuationParts(text));
   }
 
 
