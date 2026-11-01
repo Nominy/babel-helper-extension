@@ -1489,6 +1489,32 @@ test('timestamp missing responses and bridge teardown fail explicitly without re
   assert.equal(requests, 2, 'only the two explicit caller commands were dispatched');
 });
 
+for (const [method, options] of [
+  ['deleteSegment', {}], ['mergeSegment', { direction: 'below' }],
+  ['setBoundaryTime', { side: 'right', targetSeconds: 1.8 }], ['splitSegmentAtTime', { splitSeconds: 1.5 }]
+]) {
+  test(`${method} refuses an unrelated pending draft before invoking its native command`, async t => {
+    const pageWindow = await loadTimestampBridge(t);
+    const source = { id: 'command-source', type: 'transcription', processedRecordingId: 'recording-a',
+      startTimeInSeconds: 1, endTimeInSeconds: 2, content: 'Source text' };
+    const adjacent = { ...source, id: 'command-next', startTimeInSeconds: 2.5, endTimeInSeconds: 3, content: 'Next text' };
+    const drafted = { ...source, id: 'drafted', processedRecordingId: 'recording-b', startTimeInSeconds: 5,
+      endTimeInSeconds: 6, content: 'Saved other lane' };
+    const model = installNativeTranscriptModel(pageWindow, [source, adjacent, drafted]);
+    // The user's Slate draft in another row has not reached native history yet.
+    const editor = { children: [{ children: [{ text: 'Typing in another row' }] }], apply() {}, insertData() {} };
+    model.transcript.child = { memoizedProps: { turn: drafted, handlers: {} }, child: { memoizedProps: { editor } } };
+    const result = await pageWindow.__babelHelperTimestampBridge[method]({ annotationId: source.id, ...options });
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'history-conflict');
+    assert.equal(result.commandInvoked, false, 'a command that cannot be verified is never issued');
+    assert.deepEqual(model.state.mutations, []);
+    assert.equal(model.history.undoStack.length, 0);
+    assert.deepEqual(model.state.annotations, [source, adjacent, drafted]);
+    assert.equal(editor.children[0].children[0].text, 'Typing in another row');
+  });
+}
+
 async function nativeCutHarness(t) {
   const pageWindow = await loadTimestampBridge(t);
   const original = { id: 'cut-source', type: 'transcription', processedRecordingId: 'recording-a',

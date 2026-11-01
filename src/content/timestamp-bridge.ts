@@ -113,9 +113,9 @@ export function initTimestampBridge() {
     if (context.createAnnotationId !== undefined && binding.annotations.some(turn => turn.id === context.createAnnotationId)) {
       return { error: failure(context.backend, 'duplicate-annotation') };
     }
-    if ((context.guarded && !matchesExpectedHistory(binding, context.payload)) ||
-        ((context.guarded || context.payload?.selectionTarget !== undefined) &&
-          hasPendingText(binding))) {
+    // Commit verification rejects any local-only draft, so a command issued
+    // beside an unrelated row's draft could only mutate and then fail.
+    if ((context.guarded && !matchesExpectedHistory(binding, context.payload)) || hasPendingText(binding)) {
       return { error: failure(context.backend, 'history-conflict') };
     }
     return { binding };
