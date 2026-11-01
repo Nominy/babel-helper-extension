@@ -272,6 +272,33 @@ test('isolated bridge failure is shown on the preview and never selects a local 
   assert.match(label.textContent, /Loop unavailable: play denied/);
 });
 
+test('a stop while the loop range is still resolving cancels that start', async () => {
+  class Element {
+    constructor() { this.style = {}; this.isConnected = true; }
+    setAttribute() {}
+    getAttribute() { return 'host'; }
+  }
+  const host = new Element();
+  const preview = { hostMarker: 'host', container: host, element: { querySelector: () => null } };
+  const helper = { state: { cutPreview: preview } };
+  const calls = [];
+  let resolveRange;
+  const register = new Function('window', 'document', 'HTMLElement', 'captureL0TaskGuard',
+    `${isolatedImplementation}\nreturn registerSelectionLoop;`
+  )(new EventTarget(), { documentElement: {} }, Element, () => () => true);
+  register(helper, {
+    site: { getWaveformHostFromContainer: () => host,
+      callSelectionBridge: async (operation) => { calls.push(operation); return { ok: true }; } },
+    selection: { ensurePreviewTimeRange: () => new Promise(resolve => { resolveRange = resolve; }) }
+  });
+  const starting = helper.startSelectionLoop();
+  helper.stopSelectionLoop();
+  resolveRange({ startSeconds: 1, endSeconds: 2 });
+  assert.equal(await starting, false);
+  assert.equal(helper.state.selectionLoop, null);
+  assert.deepEqual(calls, []);
+});
+
 test('native rate changes preserve source position and loop boundaries without owning external seeks', async () => {
   class SpeedWave extends Wave {
     setPlaybackRate(rate) {

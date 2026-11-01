@@ -6,6 +6,8 @@ export function registerSelectionLoop(helper: any, api: Pick<TimelineModules, 's
   const SELECTION_LOOP_HOST_ATTR = 'data-babel-helper-selection-loop-host';
 
   helper.state.selectionLoop = null;
+  // Bumped by every explicit stop, so a start still resolving its range is cancelled.
+  let loopStops = 0;
 
   function setSelectionLoopDebug(stage, details) {
     const root = document.documentElement;
@@ -44,6 +46,7 @@ export function registerSelectionLoop(helper: any, api: Pick<TimelineModules, 's
   }
 
   helper.stopSelectionLoop = function stopSelectionLoop(notifyNative = true) {
+    if (notifyNative) loopStops += 1;
     const loop = helper.state.selectionLoop;
     if (!loop) return;
     helper.state.selectionLoop = null;
@@ -73,8 +76,9 @@ export function registerSelectionLoop(helper: any, api: Pick<TimelineModules, 's
     }
 
     const isCurrentTask = captureL0TaskGuard({ includeAudioVariant: true });
+    const stopsAtStart = loopStops;
     const timeRange = await api.selection.ensurePreviewTimeRange(preview);
-    if (!timeRange || !isCurrentTask() || helper.state.cutPreview !== preview) {
+    if (!timeRange || !isCurrentTask() || helper.state.cutPreview !== preview || loopStops !== stopsAtStart) {
       setSelectionLoopDebug('no-time-range');
       return false;
     }
