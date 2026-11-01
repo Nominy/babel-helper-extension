@@ -2348,76 +2348,38 @@ export function initLinterBridge() {
     );
   }
 
-  function normalizeIssueHighlightRange(value) {
-    if (!value || typeof value !== "object") {
-      return null;
-    }
-
-    const start = Number(value.start);
-    const end = Number(value.end);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-      return null;
-    }
-
-    const range = {
-      start,
-      end,
-    };
-    if (typeof value.text === "string" && value.text) {
-      range.text = value.text;
-    }
-
-    return range;
-  }
-
-  function compactHighlightRanges(ranges) {
-    if (!Array.isArray(ranges) || !ranges.length) {
-      return [];
-    }
-
-    const seen = new Set();
-    const compacted = [];
-    for (const range of ranges) {
-      const normalized = normalizeIssueHighlightRange(range);
-      if (!normalized) {
-        continue;
-      }
-
-      const key = `${normalized.start}\u0000${normalized.end}\u0000${normalized.text || ""}`;
-      if (seen.has(key)) {
-        continue;
-      }
-
-      seen.add(key);
-      compacted.push(normalized);
-    }
-
-    return compacted.slice(0, 8);
-  }
-
-  function getIssueRangeCandidates(issue) {
+  // An issue's highlight ranges: helper matches/ranges, native matches/ranges,
+  // then the issue's own start/end; valid, deduplicated, at most 8.
+  function getIssueHighlightRanges(issue) {
     if (!issue || typeof issue !== "object") {
       return [];
     }
 
-    const helper =
-      issue.babelHelper && typeof issue.babelHelper === "object"
-        ? issue.babelHelper
-        : {};
-    const candidates = [];
-    for (const source of [
-      helper.matches,
-      helper.ranges,
-      issue.matches,
-      issue.ranges,
-    ]) {
-      if (Array.isArray(source)) {
-        candidates.push(...source);
+    const helper = issue.babelHelper && typeof issue.babelHelper === "object" ? issue.babelHelper : {};
+    const candidates = [helper.matches, helper.ranges, issue.matches, issue.ranges]
+      .flatMap((source) => (Array.isArray(source) ? source : []))
+      .concat(issue);
+    const seen = new Set();
+    const ranges = [];
+    for (const value of candidates) {
+      if (!value || typeof value !== "object") {
+        continue;
+      }
+
+      const start = Number(value.start);
+      const end = Number(value.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+        continue;
+      }
+
+      const range = typeof value.text === "string" && value.text ? { start, end, text: value.text } : { start, end };
+      const key = `${start}\u0000${end}\u0000${range.text || ""}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        ranges.push(range);
       }
     }
-
-    candidates.push(issue);
-    return candidates;
+    return ranges.slice(0, 8);
   }
 
   function getIssueSourceText(issue) {
@@ -2437,7 +2399,7 @@ export function initLinterBridge() {
           return null;
         }
 
-        const ranges = compactHighlightRanges(getIssueRangeCandidates(issue));
+        const ranges = getIssueHighlightRanges(issue);
         return {
           reason: issue && typeof issue.reason === "string" ? issue.reason : "",
           matches: ranges.map((range) => range.text || "").filter(Boolean),
@@ -2494,27 +2456,14 @@ export function initLinterBridge() {
         target.aliases.push(entry.reason);
       }
 
-      if (Array.isArray(entry.matches)) {
-        for (const match of entry.matches) {
-          if (
-            typeof match === "string" &&
-            match &&
-            !target.matches.includes(match)
-          ) {
-            target.matches.push(match);
-          }
+      for (const match of Array.isArray(entry.matches) ? entry.matches : []) {
+        if (typeof match === "string" && match && !target.matches.includes(match)) {
+          target.matches.push(match);
         }
       }
-
-      if (Array.isArray(entry.ranges)) {
-        for (const range of entry.ranges) {
-          if (
-            range &&
-            Number.isFinite(range.start) &&
-            Number.isFinite(range.end)
-          ) {
-            target.ranges.push(range);
-          }
+      for (const range of Array.isArray(entry.ranges) ? entry.ranges : []) {
+        if (range && Number.isFinite(range.start) && Number.isFinite(range.end)) {
+          target.ranges.push(range);
         }
       }
     }
@@ -2697,23 +2646,14 @@ export function initLinterBridge() {
       "dictionary spelling",
       "Highlighted word requires clearance",
     ];
-    const candidates = document.querySelectorAll(
-      '[role="tooltip"], [data-radix-popper-content-wrapper]',
-    );
-    for (const candidate of candidates) {
-      if (!(candidate instanceof HTMLElement)) {
+    for (const candidate of document.querySelectorAll(HIGHLIGHT_TOOLTIP_SELECTOR)) {
+      if (!(candidate instanceof HTMLElement) || candidate.querySelector("main, table, textarea, input")) {
         continue;
       }
-      if (candidate.querySelector("main, table, textarea, input")) {
-        continue;
-      }
-
       const text = candidate.innerText || "";
-      if (!tooltipTextParts.some((part) => text.includes(part))) {
-        continue;
+      if (tooltipTextParts.some((part) => text.includes(part))) {
+        candidate.style.display = "none";
       }
-
-      candidate.style.display = "none";
     }
   }
 
@@ -3826,28 +3766,17 @@ export function initLinterBridge() {
   }
 
   function handleAutoFixRequest(event) {
-    const serviceEnabled = isPageLinterEnabled();
-    if (!serviceEnabled) {
-      window.dispatchEvent(
-        new CustomEvent(AUTOFIX_RESPONSE_EVENT, {
-          detail: { ok: false, reason: "disabled" },
-        }),
-      );
+    const respond = (detail) => window.dispatchEvent(new CustomEvent(AUTOFIX_RESPONSE_EVENT, { detail }));
+    if (!isPageLinterEnabled()) {
+      respond({ ok: false, reason: "disabled" });
       return;
     }
 
-    const detail = event && event.detail ? event.detail : {};
-    const scope = detail.scope || "current";
+    const scope = (event && event.detail ? event.detail : {}).scope || "current";
     const result = scope === "all" ? autoFixAll() : autoFixCurrent();
-
     scheduleInitialNativeLintTrigger("autofix");
     scheduleNativeLintStateSync("autofix");
-
-    window.dispatchEvent(
-      new CustomEvent(AUTOFIX_RESPONSE_EVENT, {
-        detail: { ok: true, scope, ...result },
-      }),
-    );
+    respond({ ok: true, scope, ...result });
   }
 
   const pageLinterService = {
