@@ -18,6 +18,7 @@ import { createStartupGateDialog } from '../ui/startup-gate-dialog';
 import { requestL0TimingReplay, type TimingState } from './l0-timing-listener';
 import { BABEL_MOD_CONTROLLER_EVENT } from '../mod-platform/protocol';
 import { SELF_TEST_EVENTS } from '../core/window-bridge';
+import { createBridgeScriptLoader } from '../services/bridge-script-loader';
 import {
   NATIVE_AUTOMATION_FAILURE_EVENT,
   parseNativeAutomationFailure,
@@ -765,24 +766,10 @@ function parseUpdateResponse(response: unknown): UpdateCheckResult {
 
 /** preparePlayback reads playback through Helper's own site service, which injects its bridge. */
 function createSelfTestPort(runtime: ChromeRuntime | null, preparePlayback: () => Promise<unknown>): SelfTestPort {
-  let injection: Promise<void> | null = null;
-  function inject(): Promise<void> {
-    if (injection) return injection;
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
-    injection = promise;
-    promise.catch(() => { injection = null; });
-    if (!runtime) {
-      reject(new Error('Helper cannot load its self-test script.'));
-      return promise;
-    }
-    const script = document.createElement('script');
-    script.src = runtime.getURL(SELF_TEST_BRIDGE_PATH);
-    script.setAttribute('data-babel-helper-self-test-bridge', 'true');
-    script.async = false;
-    script.onload = () => { script.remove(); resolve(); };
-    script.onerror = () => { script.remove(); reject(new Error('Helper\'s self-test script failed to load.')); };
-    (document.documentElement || document.head).appendChild(script);
-    return promise;
+  const loader = createBridgeScriptLoader(SELF_TEST_BRIDGE_PATH, () => false);
+  async function inject(): Promise<void> {
+    if (!runtime) throw new Error('Helper cannot load its self-test script.');
+    if (!await loader.load()) throw new Error('Helper\'s self-test script failed to load.');
   }
   return {
     start(request, onResult, onError) {
