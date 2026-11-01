@@ -149,6 +149,8 @@ Environment:
   CWS_PUBLISH_TYPE
   CWS_SKIP_REVIEW
   CWS_CANCEL_PENDING      Cancel the current pending review before uploading
+  CWS_POLL_INTERVAL_MS
+  CWS_POLL_TIMEOUT_MS
   CWS_REQUEST_RETRIES
   CWS_REQUEST_RETRY_DELAY_MS
 `);
