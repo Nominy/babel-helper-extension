@@ -25,25 +25,23 @@ export function registerTimestampEditService(helper: any) {
 
   let bridgeRequestId = 0;
 
-  function findRowNearBoundary(side, targetSeconds, options) {
-    if (!Number.isFinite(targetSeconds)) {
-      return null;
-    }
+  const nonEmptyString = (value) => (typeof value === 'string' && value ? value : '');
+  const historyGuard = (settings) => ({
+    expectedReviewActionId: settings.expectedReviewActionId,
+    expectedHistoryRevision: settings.expectedHistoryRevision,
+    expectedHistoryToken: settings.expectedHistoryToken
+  });
 
-    const settings = options || {};
-    const speakerKey =
-      typeof settings.speakerKey === 'string' && settings.speakerKey ? settings.speakerKey : '';
-    const boundarySide = side === 'left' ? 'left' : 'right';
-    const rows = helper.getTranscriptRows();
+  function findRowNearBoundary(side, targetSeconds, speakerKey) {
     let bestRow = null;
     let bestScore = Infinity;
 
-    for (const row of rows) {
+    for (const row of helper.getTranscriptRows()) {
       if (!(row instanceof HTMLElement)) {
         continue;
       }
 
-      if (speakerKey && helper.getRowSpeakerKey(row) !== speakerKey) {
+      if (nonEmptyString(speakerKey) && helper.getRowSpeakerKey(row) !== speakerKey) {
         continue;
       }
 
@@ -52,15 +50,14 @@ export function registerTimestampEditService(helper: any) {
         continue;
       }
 
-      const boundarySeconds =
-        boundarySide === 'left' ? range.startSeconds : range.endSeconds;
+      const boundarySeconds = side === 'left' ? range.startSeconds : range.endSeconds;
       let score = Math.abs(boundarySeconds - targetSeconds);
 
       if (range.startSeconds <= targetSeconds && range.endSeconds >= targetSeconds) {
         score -= 2;
       }
 
-      if (boundarySide === 'right') {
+      if (side === 'right') {
         if (range.startSeconds >= targetSeconds + 0.01) {
           score += 1000;
         } else if (range.endSeconds < targetSeconds - 5) {
@@ -122,7 +119,7 @@ export function registerTimestampEditService(helper: any) {
     return {
       ...result,
       ...(!isCurrentTask() ? { ok: false, reason: 'stale-task' } : {}),
-      backend: typeof result.backend === 'string' && result.backend ? result.backend : backend,
+      backend: nonEmptyString(result.backend) || backend,
       verification: result
     };
   }
@@ -131,13 +128,16 @@ export function registerTimestampEditService(helper: any) {
   // absent task, ID, recording or range. A payload carrying all of them needs
   // no DOM row or time-label lookup.
   function isIdBound(settings) {
-    return typeof settings.annotationId === 'string' && Boolean(settings.annotationId) &&
-      typeof settings.expectedReviewActionId === 'string' && Boolean(settings.expectedReviewActionId) &&
-      typeof settings.processedRecordingId === 'string' && Boolean(settings.processedRecordingId) &&
+    return Boolean(nonEmptyString(settings.annotationId) && nonEmptyString(settings.expectedReviewActionId) &&
+      nonEmptyString(settings.processedRecordingId)) &&
       Number.isFinite(settings.startSeconds) && Number.isFinite(settings.endSeconds);
   }
 
-  function resolveRowMutationPayload(settings) {
+  // A captured selection or a fully ID-bound payload skips the DOM row lookup;
+  // otherwise the row is found by identity, then time labels, then `findNearbyRow`.
+  function resolveRowMutationPayload(settings, findNearbyRow = () => findRowByTimeRange(
+    helper, Number(settings.startSeconds), Number(settings.endSeconds), { speakerKey: settings.speakerKey }
+  )) {
     const row = settings.selectionTarget || isIdBound(settings) ? null :
       (typeof helper.findRowByIdentity === 'function' && settings.rowIdentity
         ? helper.findRowByIdentity(settings.rowIdentity)
@@ -145,14 +145,10 @@ export function registerTimestampEditService(helper: any) {
       findRowByTimeLabels(helper, settings.startText, settings.endText, {
         speakerKey: settings.speakerKey
       }) ||
-      findRowByTimeRange(helper, Number(settings.startSeconds), Number(settings.endSeconds), {
-        speakerKey: settings.speakerKey
-      });
+      findNearbyRow();
     const rowIdentity = row ? helper.getRowIdentity(row) : settings.rowIdentity || null;
     return {
-      expectedReviewActionId: settings.expectedReviewActionId,
-      expectedHistoryRevision: settings.expectedHistoryRevision,
-      expectedHistoryToken: settings.expectedHistoryToken,
+      ...historyGuard(settings),
       processedRecordingId: settings.processedRecordingId,
       selectionTarget: settings.selectionTarget,
       startText: settings.startText,
@@ -160,9 +156,7 @@ export function registerTimestampEditService(helper: any) {
       startSeconds: settings.startSeconds,
       endSeconds: settings.endSeconds,
       speakerKey: settings.speakerKey,
-      annotationId:
-        (typeof settings.annotationId === 'string' && settings.annotationId) ||
-        (rowIdentity && typeof rowIdentity.annotationId === 'string' ? rowIdentity.annotationId : ''),
+      annotationId: nonEmptyString(settings.annotationId) || nonEmptyString(rowIdentity?.annotationId),
       rowIdentity
     };
   }
@@ -178,67 +172,35 @@ export function registerTimestampEditService(helper: any) {
     const settings = options || {};
     const side = settings.side === 'left' ? 'left' : 'right';
     const targetSeconds = Number(settings.targetSeconds);
+    const backend = 'page-react-row-time-change';
     if (!Number.isFinite(targetSeconds)) {
-      return {
-        ok: false,
-        backend: 'page-react-row-time-change',
-        reason: 'invalid-target'
-      };
+      return { ok: false, backend, reason: 'invalid-target' };
     }
 
-    return invokeTimestampMutation('set-boundary-time', 'page-react-row-time-change', () => {
-      if (settings.selectionTarget) {
-        return { ...resolveRowMutationPayload(settings), side, targetSeconds };
-      }
-      const row = isIdBound(settings) ? null :
-        (typeof helper.findRowByIdentity === 'function' && settings.rowIdentity
-          ? helper.findRowByIdentity(settings.rowIdentity)
-          : null) ||
-        findRowByTimeLabels(helper, settings.startText, settings.endText, {
-          speakerKey: settings.speakerKey
-        }) ||
-        findRowNearBoundary(side, targetSeconds, {
-          speakerKey: settings.speakerKey
-        });
-      const rowIdentity = row ? helper.getRowIdentity(row) : settings.rowIdentity || null;
-      return {
-        expectedReviewActionId: settings.expectedReviewActionId,
-        expectedHistoryRevision: settings.expectedHistoryRevision,
-        expectedHistoryToken: settings.expectedHistoryToken,
-        processedRecordingId: settings.processedRecordingId,
+    return invokeTimestampMutation('set-boundary-time', backend, () => {
+      const payload = {
+        ...resolveRowMutationPayload(settings, () => findRowNearBoundary(side, targetSeconds, settings.speakerKey)),
         side,
-        startText: settings.startText,
-        endText: settings.endText,
-        startSeconds: settings.startSeconds,
-        endSeconds: settings.endSeconds,
-        speakerKey: settings.speakerKey,
-        targetSeconds,
-        annotationId:
-          (typeof settings.annotationId === 'string' && settings.annotationId) ||
-          (rowIdentity && typeof rowIdentity.annotationId === 'string' ? rowIdentity.annotationId : ''),
-        rowIdentity
+        targetSeconds
       };
+      // MAIN treats any present selectionTarget, even null, as a captured selection.
+      if (!settings.selectionTarget) delete payload.selectionTarget;
+      return payload;
     });
   };
 
   helper.splitSegmentAtTime = async function splitSegmentAtTime(options) {
     const settings = options || {};
     const splitSeconds = Number(settings.splitSeconds);
+    const backend = 'page-react-split-annotation';
     if (!Number.isFinite(splitSeconds)) {
-      return {
-        ok: false,
-        backend: 'page-react-split-annotation',
-        reason: 'invalid-split'
-      };
+      return { ok: false, backend, reason: 'invalid-split' };
     }
 
-    return invokeTimestampMutation('split-segment-at-time', 'page-react-split-annotation', () => {
-      const payload = resolveRowMutationPayload(settings);
-      payload.splitSeconds = splitSeconds;
+    return invokeTimestampMutation('split-segment-at-time', backend, () => {
+      const payload = { ...resolveRowMutationPayload(settings), splitSeconds };
       if (settings.sourceText !== undefined) payload.sourceText = settings.sourceText;
-      if (settings.texts !== undefined) {
-        payload.texts = settings.texts;
-      }
+      if (settings.texts !== undefined) payload.texts = settings.texts;
       return payload;
     });
   };
@@ -246,35 +208,25 @@ export function registerTimestampEditService(helper: any) {
   helper.mergeSegmentWithNativeAction = async function mergeSegmentWithNativeAction(options) {
     const settings = options || {};
     const direction = settings.direction === 'below' ? 'below' : 'above';
-    return invokeTimestampMutation('merge-segment', 'page-react-row-action', () => {
-      const payload = resolveRowMutationPayload(settings);
-      payload.direction = direction;
-      return payload;
-    });
+    return invokeTimestampMutation('merge-segment', 'page-react-row-action', () => ({
+      ...resolveRowMutationPayload(settings),
+      direction
+    }));
   };
 
   helper.createSegmentWithNativeAction = async function createSegmentWithNativeAction(options) {
     const settings = options || {};
     const startSeconds = Number(settings.startSeconds);
     const endSeconds = Number(settings.endSeconds);
-    const processedRecordingId =
-      typeof settings.processedRecordingId === 'string' ? settings.processedRecordingId : '';
-    if (!processedRecordingId || !Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || endSeconds <= startSeconds) {
-      return {
-        ok: false,
-        backend: 'page-react-create-annotation',
-        reason: 'invalid-segment'
-      };
+    const backend = 'page-react-create-annotation';
+    if (!nonEmptyString(settings.processedRecordingId) || !Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) ||
+        endSeconds <= startSeconds) {
+      return { ok: false, backend, reason: 'invalid-segment' };
     }
 
-    return invokeTimestampMutation('create-segment', 'page-react-create-annotation', () => ({
-      expectedReviewActionId: settings.expectedReviewActionId,
-      expectedHistoryRevision: settings.expectedHistoryRevision,
-      expectedHistoryToken: settings.expectedHistoryToken,
-      annotationId:
-        typeof settings.annotationId === 'string' && settings.annotationId
-          ? settings.annotationId
-          : '',
+    return invokeTimestampMutation('create-segment', backend, () => ({
+      ...historyGuard(settings),
+      annotationId: nonEmptyString(settings.annotationId),
       processedRecordingId: settings.processedRecordingId,
       speakerKey: settings.speakerKey,
       text: typeof settings.text === 'string' ? settings.text : '',
@@ -284,18 +236,15 @@ export function registerTimestampEditService(helper: any) {
   };
 
   helper.deleteSegmentWithNativeAction = async function deleteSegmentWithNativeAction(options) {
-    const settings = options || {};
     return invokeTimestampMutation('delete-segment', 'page-react-row-action', () =>
-      resolveRowMutationPayload(settings)
+      resolveRowMutationPayload(options || {})
     );
   };
 
   helper.replaceTranscriptWithNativeBridge = async function replaceTranscriptWithNativeBridge(options) {
     const settings = options || {};
     return invokeTimestampMutation('replace-transcript', 'page-react-replace-transcript', () => ({
-      expectedReviewActionId: settings.expectedReviewActionId,
-      expectedHistoryRevision: settings.expectedHistoryRevision,
-      expectedHistoryToken: settings.expectedHistoryToken,
+      ...historyGuard(settings),
       deleteAnnotationIds: settings.deleteAnnotationIds,
       creates: settings.creates
     }), REPLACE_BRIDGE_TIMEOUT_MS);

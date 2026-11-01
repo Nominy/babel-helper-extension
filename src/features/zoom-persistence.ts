@@ -5,64 +5,44 @@ import { captureL0TaskGuard } from '../services/l0-timing-identity';
 
 export function registerZoomPersistence(helper: any, api: Pick<TimelineModules, 'site'>) {
   const ZOOM_PERSIST_DEBOUNCE_MS = 240;
+  const isEnabled = () => api.site.isFeatureEnabled('timelineZoomDefaults');
 
-  let zoomPersistenceSlider = null;
+  let boundSlider = null;
+  let sliderObserver = null;
+  let rootObserver = null;
+  let persistTimer = 0;
+  let applying = false;
+  let cachedDefaults = null;
+  let saveChain = Promise.resolve();
 
-  let zoomPersistenceObserver = null;
-
-  let zoomPersistenceRootObserver = null;
-
-  let zoomPersistenceTimer = 0;
-
-  let zoomPersistenceApplying = false;
-
-  let zoomPersistenceLoaded = false;
-
-  let zoomPersistenceDefaults = null;
-
-  let zoomPersistenceSaveChain = Promise.resolve();
-
-
-  function clearZoomPersistenceTimer() {
-    if (zoomPersistenceTimer) {
-      window.clearTimeout(zoomPersistenceTimer);
-      zoomPersistenceTimer = 0;
+  function clearPersistTimer() {
+    if (persistTimer) {
+      window.clearTimeout(persistTimer);
+      persistTimer = 0;
     }
   }
 
-
-  function clearZoomPersistenceRootObserver() {
-    if (zoomPersistenceRootObserver && typeof zoomPersistenceRootObserver.disconnect === 'function') {
-      zoomPersistenceRootObserver.disconnect();
-    }
-    zoomPersistenceRootObserver = null;
+  function clearRootObserver() {
+    rootObserver?.disconnect();
+    rootObserver = null;
   }
 
-
-  function scheduleZoomPersistenceRootObserver() {
-    if (zoomPersistenceRootObserver || typeof MutationObserver !== 'function') {
-      return;
-    }
-
+  function watchForSlider() {
     const root = document.body || document.documentElement;
-    if (!(root instanceof HTMLElement)) {
+    if (rootObserver || typeof MutationObserver !== 'function' || !(root instanceof HTMLElement)) {
       return;
     }
 
-    zoomPersistenceRootObserver = new MutationObserver(() => {
-      const slider = api.site.getZoomSliderElement();
-      if (!(slider instanceof HTMLElement)) {
+    rootObserver = new MutationObserver(() => {
+      if (!(api.site.getZoomSliderElement() instanceof HTMLElement)) {
         return;
       }
 
-      clearZoomPersistenceRootObserver();
+      clearRootObserver();
       helper.bindZoomPersistence();
-      if (typeof helper.applySavedZoomDefault === 'function') {
-        void helper.applySavedZoomDefault().catch(() => { });
-      }
+      void helper.applySavedZoomDefault().catch(() => { });
     });
-
-    zoomPersistenceRootObserver.observe(root, {
+    rootObserver.observe(root, {
       childList: true,
       subtree: true,
       attributes: true,
@@ -70,8 +50,7 @@ export function registerZoomPersistence(helper: any, api: Pick<TimelineModules, 
     });
   }
 
-
-  function getNumericZoomValueFromSlider(slider) {
+  function readSliderValue(slider) {
     if (!(slider instanceof HTMLElement)) {
       return null;
     }
@@ -80,74 +59,41 @@ export function registerZoomPersistence(helper: any, api: Pick<TimelineModules, 
     return Number.isFinite(numeric) ? numeric : null;
   }
 
+  const isNear = (value, target, tolerance) => value !== null && Math.abs(value - target) <= tolerance;
 
-  async function ensureZoomPersistenceDefaults() {
-    if (zoomPersistenceLoaded && zoomPersistenceDefaults) {
-      return zoomPersistenceDefaults;
+  async function ensureDefaults() {
+    if (!cachedDefaults) {
+      cachedDefaults = await loadWorkflowDefaults();
     }
-
-    const loaded = await loadWorkflowDefaults();
-    zoomPersistenceDefaults = loaded;
-    zoomPersistenceLoaded = true;
-    return loaded;
+    return cachedDefaults;
   }
 
-
   async function persistZoomValue(value) {
-    if (!api.site.isFeatureEnabled('timelineZoomDefaults')) {
-      return;
-    }
-
     const normalized = normalizeZoomValue(value);
-    if (!Number.isFinite(normalized)) {
+    if (!isEnabled() || !Number.isFinite(normalized) || (await ensureDefaults()).lastZoomValue === normalized) {
       return;
     }
 
-    const defaults = await ensureZoomPersistenceDefaults();
-    if (defaults.lastZoomValue === normalized) {
-      return;
-    }
-
-    const saved = await updateWorkflowDefaults((currentDefaults) => ({
+    cachedDefaults = await updateWorkflowDefaults((currentDefaults) => ({
       ...currentDefaults,
       lastZoomValue: normalized
     }));
-    zoomPersistenceDefaults = saved;
-    zoomPersistenceLoaded = true;
   }
 
-
-  function queuePersistZoomValue(value) {
-    zoomPersistenceSaveChain = zoomPersistenceSaveChain
-      .then(() => persistZoomValue(value))
-      .catch(() => { });
-  }
-
-
-  function scheduleZoomPersistenceFromSlider(slider) {
-    if (!api.site.isFeatureEnabled('timelineZoomDefaults')) {
+  function schedulePersistFromSlider(slider) {
+    const value = readSliderValue(slider);
+    if (!isEnabled() || applying || value === null) {
       return;
     }
 
-    if (zoomPersistenceApplying) {
-      return;
-    }
-
-    const value = getNumericZoomValueFromSlider(slider);
-    if (!Number.isFinite(value)) {
-      return;
-    }
-
-    clearZoomPersistenceTimer();
-    zoomPersistenceTimer = window.setTimeout(() => {
-      zoomPersistenceTimer = 0;
-      queuePersistZoomValue(value);
+    clearPersistTimer();
+    persistTimer = window.setTimeout(() => {
+      persistTimer = 0;
+      saveChain = saveChain.then(() => persistZoomValue(value)).catch(() => { });
     }, ZOOM_PERSIST_DEBOUNCE_MS);
   }
 
-
-
-
+  /** Moves the live slider to an already-normalized zoom value, clamped to its current range. */
   async function applyZoomValueToSlider(value) {
     const isCurrentTask = captureL0TaskGuard();
     const slider = api.site.getZoomSliderElement();
@@ -161,34 +107,19 @@ export function registerZoomPersistence(helper: any, api: Pick<TimelineModules, 
       return false;
     }
 
-    const normalized = normalizeZoomValue(value);
-    if (!Number.isFinite(normalized)) {
-      return false;
-    }
-
-    const target = Math.min(sliderMax, Math.max(sliderMin, normalized));
-    const current = getNumericZoomValueFromSlider(slider);
-    if (Number.isFinite(current) && Math.abs(current - target) <= 0.5) {
+    const target = Math.min(sliderMax, Math.max(sliderMin, value));
+    if (isNear(readSliderValue(slider), target, 0.5)) {
       return true;
     }
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
       if (!isCurrentTask() || !slider.isConnected) return false;
-      const bridgeResult = await api.site.callSelectionBridge('zoom-set', {
-        value: target
-      });
-      if (!isCurrentTask() || !slider.isConnected) return false;
-
-      if (!bridgeResult?.ok) {
-        return false;
-      }
+      const bridgeResult = await api.site.callSelectionBridge('zoom-set', { value: target });
+      if (!isCurrentTask() || !slider.isConnected || !bridgeResult?.ok) return false;
 
       const settled = await helper.waitFor(() => {
         const refreshedSlider = api.site.getZoomSliderElement();
-        const refreshedValue = getNumericZoomValueFromSlider(refreshedSlider);
-        return Number.isFinite(refreshedValue) && Math.abs(refreshedValue - target) <= 1
-          ? refreshedSlider
-          : null;
+        return isNear(readSliderValue(refreshedSlider), target, 1) ? refreshedSlider : null;
       }, 240, 20);
       if (settled) {
         return true;
@@ -200,65 +131,45 @@ export function registerZoomPersistence(helper: any, api: Pick<TimelineModules, 
     return false;
   }
 
-
   helper.bindZoomPersistence = function bindZoomPersistence() {
-    if (!api.site.isFeatureEnabled('timelineZoomDefaults')) {
+    if (!isEnabled()) {
       helper.unbindZoomPersistence();
       return false;
     }
 
     const slider = api.site.getZoomSliderElement();
     if (!(slider instanceof HTMLElement) || typeof MutationObserver !== 'function') {
-      scheduleZoomPersistenceRootObserver();
+      watchForSlider();
       return false;
     }
 
-    clearZoomPersistenceRootObserver();
-
-    if (zoomPersistenceSlider === slider && zoomPersistenceObserver) {
+    clearRootObserver();
+    if (boundSlider === slider && sliderObserver) {
       return true;
     }
 
-    if (zoomPersistenceObserver && typeof zoomPersistenceObserver.disconnect === 'function') {
-      zoomPersistenceObserver.disconnect();
-    }
-
-    zoomPersistenceSlider = slider;
-    const observer = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        if (mutation.type === 'attributes' && mutation.attributeName === 'aria-valuenow') {
-          scheduleZoomPersistenceFromSlider(slider);
-          return;
-        }
+    sliderObserver?.disconnect();
+    boundSlider = slider;
+    sliderObserver = new MutationObserver((mutations) => {
+      if (mutations.some((mutation) => mutation.type === 'attributes' && mutation.attributeName === 'aria-valuenow')) {
+        schedulePersistFromSlider(slider);
       }
     });
-
-    observer.observe(slider, {
-      attributes: true,
-      attributeFilter: ['aria-valuenow']
-    });
-
-    zoomPersistenceObserver = observer;
+    sliderObserver.observe(slider, { attributes: true, attributeFilter: ['aria-valuenow'] });
     return true;
   };
 
-
   helper.unbindZoomPersistence = function unbindZoomPersistence() {
-    clearZoomPersistenceTimer();
-    clearZoomPersistenceRootObserver();
-
-    if (zoomPersistenceObserver && typeof zoomPersistenceObserver.disconnect === 'function') {
-      zoomPersistenceObserver.disconnect();
-    }
-
-    zoomPersistenceObserver = null;
-    zoomPersistenceSlider = null;
+    clearPersistTimer();
+    clearRootObserver();
+    sliderObserver?.disconnect();
+    sliderObserver = null;
+    boundSlider = null;
   };
-
 
   helper.applySavedZoomDefault = async function applySavedZoomDefault() {
     const isCurrentTask = captureL0TaskGuard();
-    if (!api.site.isFeatureEnabled('timelineZoomDefaults')) {
+    if (!isEnabled()) {
       return false;
     }
 
@@ -271,20 +182,19 @@ export function registerZoomPersistence(helper: any, api: Pick<TimelineModules, 
 
     helper.bindZoomPersistence();
 
-    const defaults = await ensureZoomPersistenceDefaults();
+    const defaults = await ensureDefaults();
     if (!isCurrentTask() || !slider.isConnected) return false;
     const targetValue = normalizeZoomValue(defaults.lastZoomValue);
     if (!Number.isFinite(targetValue)) {
       return false;
     }
 
-    const currentValue = getNumericZoomValueFromSlider(slider);
-    if (Number.isFinite(currentValue) && Math.abs(currentValue - targetValue) <= 0.5) {
+    if (isNear(readSliderValue(slider), targetValue, 0.5)) {
       return true;
     }
 
-    zoomPersistenceApplying = true;
-    clearZoomPersistenceTimer();
+    applying = true;
+    clearPersistTimer();
     try {
       // The decoded-waveform wait only defers the apply; when the bridge is
       // unavailable or the wait times out, fall back to the proven immediate
@@ -294,7 +204,7 @@ export function registerZoomPersistence(helper: any, api: Pick<TimelineModules, 
         !isCurrentTask() ||
         ready?.reason === 'missing-slider' ||
         !slider.isConnected ||
-        !api.site.isFeatureEnabled('timelineZoomDefaults')
+        !isEnabled()
       ) {
         return false;
       }
@@ -302,7 +212,7 @@ export function registerZoomPersistence(helper: any, api: Pick<TimelineModules, 
       return await applyZoomValueToSlider(targetValue);
     } finally {
       window.setTimeout(() => {
-        zoomPersistenceApplying = false;
+        applying = false;
       }, 120);
     }
   };

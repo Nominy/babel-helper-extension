@@ -18,9 +18,6 @@ import { createWavesurferTooltipEllipsisFeature } from './wavesurfer-tooltip-ell
 
 export type HotkeysHelpRow = [shortcut: string, description: string];
 export type FeatureSettingsLike = Record<string, boolean | undefined>;
-export type HotkeysHelpProvider =
-  | HotkeysHelpRow[]
-  | ((featureSettings: FeatureSettingsLike, shortcuts?: ShortcutSettings) => HotkeysHelpRow[]);
 
 export type FeatureRegistration = {
   id: string;
@@ -37,10 +34,9 @@ export type FeatureRegistration = {
   };
   createModule?: () => FeatureModule;
   moduleOrder?: number;
-  hotkeysHelp?: HotkeysHelpProvider;
+  hotkeysHelp?: (featureSettings: FeatureSettingsLike, shortcuts?: ShortcutSettings) => HotkeysHelpRow[];
   hotkeysHelpOrder?: number;
 };
-
 
 function defineFeature<TRegistration extends FeatureRegistration>(registration: TRegistration): TRegistration {
   return registration;
@@ -426,42 +422,22 @@ export const FEATURE_REGISTRATIONS = [
   })
 ] as const;
 
-export function getRegisteredFeatureModules(
-  featureSettings: FeatureSettingsLike
-): FeatureModule[] {
-  return (FEATURE_REGISTRATIONS as readonly FeatureRegistration[])
-    .filter((registration) => registration.createModule)
-    .filter((registration) => Boolean(featureSettings[registration.setting.key]))
-    .slice()
+const REGISTRATIONS: readonly FeatureRegistration[] = FEATURE_REGISTRATIONS;
+
+export function getRegisteredFeatureModules(featureSettings: FeatureSettingsLike): FeatureModule[] {
+  return REGISTRATIONS.filter((entry) => entry.createModule && featureSettings[entry.setting.key])
     .sort((left, right) => (left.moduleOrder || 0) - (right.moduleOrder || 0))
-    .map((registration) => registration.createModule?.())
-    .filter((module): module is FeatureModule => Boolean(module));
+    .flatMap((entry) => (entry.createModule ? [entry.createModule()] : []));
 }
 
 export function getRegisteredHotkeysHelpRows(
   featureSettings: FeatureSettingsLike,
   shortcuts?: ShortcutSettings
 ): HotkeysHelpRow[] {
-  const rows: HotkeysHelpRow[] = [
-    [formatShortcut(shortcuts, 'appearance.toggle'), 'Toggle Website Appearance editor']
+  return [
+    [formatShortcut(shortcuts, 'appearance.toggle'), 'Toggle Website Appearance editor'],
+    ...REGISTRATIONS.filter((entry) => entry.hotkeysHelp && featureSettings[entry.setting.key])
+      .sort((left, right) => (left.hotkeysHelpOrder || 0) - (right.hotkeysHelpOrder || 0))
+      .flatMap((entry) => entry.hotkeysHelp?.(featureSettings, shortcuts) ?? [])
   ];
-  for (const registration of (FEATURE_REGISTRATIONS as readonly FeatureRegistration[])
-    .filter((entry) => entry.hotkeysHelp)
-    .slice()
-    .sort((left, right) => (left.hotkeysHelpOrder || 0) - (right.hotkeysHelpOrder || 0))) {
-    const key = registration.setting.key;
-    if (!featureSettings[key]) {
-      continue;
-    }
-
-    const provider = registration.hotkeysHelp;
-    if (!provider) {
-      continue;
-    }
-
-    const nextRows = typeof provider === 'function' ? provider(featureSettings, shortcuts) : provider;
-    rows.push(...nextRows);
-  }
-
-  return rows;
 }

@@ -24,7 +24,6 @@ export function registerWaveformScaleService(helper: any) {
   const callBridge = createMagnifierBridgeClient('waveform-scale-');
   let rowObserver = null;
   let persistTimer = 0;
-  let defaultsLoaded = false;
   let cachedDefaults = null;
   let applyingSavedScales = false;
   let controlsBound = false;
@@ -33,17 +32,9 @@ export function registerWaveformScaleService(helper: any) {
   let bindingPending = false;
   let bindingRevision = 0;
 
-  function isFeatureEnabled(featureKey) {
-    if (typeof helper.isFeatureEnabled === 'function') {
-      return helper.isFeatureEnabled(featureKey);
-    }
-
-    return true;
-  }
-
-  function getTargetMax() {
-    return EXTENDED_MAX;
-  }
+  const isEnabled = () =>
+    typeof helper.isFeatureEnabled !== 'function' || helper.isFeatureEnabled('waveformScaleUnlock');
+  const canPersist = () => controlsBound && scalesRestored && !applyingSavedScales;
 
   function clearPersistTimer() {
     if (persistTimer) {
@@ -53,31 +44,21 @@ export function registerWaveformScaleService(helper: any) {
   }
 
   async function ensureDefaults() {
-    if (defaultsLoaded && cachedDefaults) {
-      return cachedDefaults;
+    if (!cachedDefaults) {
+      cachedDefaults = await loadWorkflowDefaults();
     }
-
-    const loaded = await loadWorkflowDefaults();
-    cachedDefaults = loaded;
-    defaultsLoaded = true;
-    return loaded;
+    return cachedDefaults;
   }
 
   function getWaveformScaleRows() {
     const snapshot = helper.getEditorSnapshot();
-    const sliders = Array.from(
-      document.querySelectorAll<HTMLElement>(WAVEFORM_SCALE_SELECTOR)
-    );
-
-    return sliders
+    return Array.from(document.querySelectorAll<HTMLElement>(WAVEFORM_SCALE_SELECTOR))
       .map((slider, index) => {
         const { lane, heading } = getWaveformScaleLane(slider);
         const label = heading ? helper.normalizeText(heading) : '';
-        const key = label || 'lane-' + index;
         const tracks = (snapshot?.tracks || []).filter(track => track.label === label);
         return {
-          index,
-          key,
+          key: label || 'lane-' + index,
           trackId: tracks.length === 1 ? tracks[0].id : '',
           reviewActionId: snapshot?.reviewActionId || '',
           label: label || 'Lane ' + (index + 1),
@@ -94,20 +75,17 @@ export function registerWaveformScaleService(helper: any) {
       return '';
     }
 
-    if (Math.abs(numeric - Math.round(numeric)) < 0.001) {
-      return String(Math.round(numeric));
-    }
-
-    return String(Math.round(numeric * 1000) / 1000);
+    const rounded = Math.abs(numeric - Math.round(numeric)) < 0.001 ? Math.round(numeric) : Math.round(numeric * 1000) / 1000;
+    return String(rounded);
   }
 
   async function persistCurrentScales() {
-    if (!controlsBound || !scalesRestored || applyingSavedScales) {
+    if (!canPersist()) {
       return;
     }
 
     const defaults = await ensureDefaults();
-    if (!controlsBound || !scalesRestored || applyingSavedScales) return;
+    if (!canPersist()) return;
     const nextScales = {
       ...(defaults.waveformScales || {})
     };
@@ -116,15 +94,13 @@ export function registerWaveformScaleService(helper: any) {
       nextScales[row.key] = normalizeWaveformScaleValue(row.slider.getAttribute('aria-valuenow'));
     }
 
-    const saved = await updateWorkflowDefaults((currentDefaults) => ({
+    cachedDefaults = await updateWorkflowDefaults((currentDefaults) => ({
       ...currentDefaults,
       waveformScales: {
         ...(currentDefaults.waveformScales || {}),
         ...nextScales
       }
     }));
-    cachedDefaults = saved;
-    defaultsLoaded = true;
   }
 
   function queuePersistCurrentScales() {
@@ -137,7 +113,7 @@ export function registerWaveformScaleService(helper: any) {
 
   async function setScaleForRow(row, value) {
     const isCurrentTask = captureL0TaskGuard();
-    if (!isFeatureEnabled('waveformScaleUnlock') || !row.slider.isConnected || !row.trackId || !row.reviewActionId) return false;
+    if (!isEnabled() || !row.slider.isConnected || !row.trackId || !row.reviewActionId) return false;
     const normalized = normalizeWaveformScaleValue(value);
     if (!Number.isFinite(normalized)) {
       return false;
@@ -147,10 +123,10 @@ export function registerWaveformScaleService(helper: any) {
       trackId: row.trackId,
       reviewActionId: row.reviewActionId,
       value: normalized,
-      max: getTargetMax()
+      max: EXTENDED_MAX
     });
 
-    if (!result || !result.ok || !isCurrentTask() || !isFeatureEnabled('waveformScaleUnlock') || !row.slider.isConnected) {
+    if (!result?.ok || !isCurrentTask() || !isEnabled() || !row.slider.isConnected) {
       return false;
     }
 
@@ -160,10 +136,10 @@ export function registerWaveformScaleService(helper: any) {
   }
 
   function closeScaleEditor() {
-    if (activeEditor && activeEditor.root instanceof HTMLElement && activeEditor.root.isConnected) {
-      activeEditor.root.remove();
-    }
+    // Detach first: removing the focused input may blur it, and that blur must not commit.
+    const editor = activeEditor;
     activeEditor = null;
+    editor?.root.remove();
   }
 
   async function commitScaleEditor() {
@@ -171,9 +147,7 @@ export function registerWaveformScaleService(helper: any) {
       return false;
     }
 
-    const { row, input } = activeEditor;
-    const nextValue = input instanceof HTMLInputElement ? input.value : '';
-    const applied = await setScaleForRow(row, nextValue);
+    const applied = await setScaleForRow(activeEditor.row, activeEditor.input.value);
     closeScaleEditor();
     return applied;
   }
@@ -190,42 +164,50 @@ export function registerWaveformScaleService(helper: any) {
     applyComponent(root, 'row');
     themeRoot(root, 'white');
     root.setAttribute(EDITOR_ATTR, row.key);
-    root.style.position = 'absolute';
-    root.style.left = '50%';
-    root.style.top = '-10px';
-    root.style.transform = 'translate(-50%, -100%)';
-    root.style.display = 'flex';
-    root.style.alignItems = 'center';
-    root.style.justifyContent = 'center';
-    root.style.width = '72px';
-    root.style.height = '28px';
-    root.style.zIndex = '6';
+    Object.assign(root.style, {
+      position: 'absolute',
+      left: '50%',
+      top: '-10px',
+      transform: 'translate(-50%, -100%)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      width: '72px',
+      height: '28px',
+      zIndex: '6'
+    });
 
     const input = document.createElement('input');
     applyComponent(input, 'input');
-    input.type = 'number';
-    input.min = '0.3';
-    input.max = String(getTargetMax());
-    input.step = '0.1';
-    input.inputMode = 'decimal';
+    Object.assign(input, {
+      type: 'number',
+      min: '0.3',
+      max: String(EXTENDED_MAX),
+      step: '0.1',
+      inputMode: 'decimal',
+      value: formatInputValue(row.slider.getAttribute('aria-valuenow'))
+    });
     input.setAttribute('aria-label', row.label + ' waveform scale');
-    input.value = formatInputValue(row.slider.getAttribute('aria-valuenow'));
-    input.style.width = '100%';
-    input.style.height = '100%';
-    input.style.outline = 'none';
-    input.style.padding = '0 18px 0 10px';
-    input.style.textAlign = 'center';
-    input.style.appearance = 'textfield';
-    input.style.MozAppearance = 'textfield';
+    Object.assign(input.style, {
+      width: '100%',
+      height: '100%',
+      outline: 'none',
+      padding: '0 18px 0 10px',
+      textAlign: 'center',
+      appearance: 'textfield',
+      MozAppearance: 'textfield'
+    });
 
     const suffix = document.createElement('span');
     applyComponent(suffix, 'meta');
     suffix.textContent = 'x';
-    suffix.style.position = 'absolute';
-    suffix.style.right = '9px';
-    suffix.style.top = '50%';
-    suffix.style.transform = 'translateY(-50%)';
-    suffix.style.pointerEvents = 'none';
+    Object.assign(suffix.style, {
+      position: 'absolute',
+      right: '9px',
+      top: '50%',
+      transform: 'translateY(-50%)',
+      pointerEvents: 'none'
+    });
 
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
@@ -240,8 +222,7 @@ export function registerWaveformScaleService(helper: any) {
       void commitScaleEditor();
     });
 
-    root.appendChild(input);
-    root.appendChild(suffix);
+    root.append(input, suffix);
     wrapper.appendChild(root);
     activeEditor = { row, root, input };
 
@@ -251,7 +232,7 @@ export function registerWaveformScaleService(helper: any) {
 
   async function applySavedScales(revision) {
     const isCurrentTask = captureL0TaskGuard();
-    const isCurrentBinding = () => revision === bindingRevision && isCurrentTask() && isFeatureEnabled('waveformScaleUnlock');
+    const isCurrentBinding = () => revision === bindingRevision && isCurrentTask() && isEnabled();
     applyingSavedScales = true;
     clearPersistTimer();
     try {
@@ -278,40 +259,14 @@ export function registerWaveformScaleService(helper: any) {
   }
 
   function handleDocumentInput(event) {
-    const target = event.target;
-    if (!(target instanceof HTMLElement)) {
-      return;
-    }
-
-    if (target.matches('[role="slider"][data-orientation="vertical"]')) {
-      syncInputsFromSliders();
-      queuePersistCurrentScales();
-    }
-  }
-
-  function handleDocumentChange(event) {
-    const target = event.target;
-    if (!(target instanceof HTMLElement)) {
-      return;
-    }
-
-    if (target.matches('[role="slider"][data-orientation="vertical"]')) {
+    if (event.target instanceof HTMLElement && event.target.matches(WAVEFORM_SCALE_SELECTOR)) {
       queuePersistCurrentScales();
     }
   }
 
   function handleDocumentDoubleClick(event) {
-    const target = event.target;
-    if (!(target instanceof HTMLElement)) {
-      return;
-    }
-
-    const slider = target.closest('[role="slider"][data-orientation="vertical"]');
-    if (!(slider instanceof HTMLElement)) {
-      return;
-    }
-
-    const row = getWaveformScaleRows().find((entry) => entry.slider === slider) || null;
+    const slider = event.target instanceof HTMLElement ? event.target.closest(WAVEFORM_SCALE_SELECTOR) : null;
+    const row = slider && getWaveformScaleRows().find((entry) => entry.slider === slider);
     if (!row) {
       return;
     }
@@ -328,22 +283,17 @@ export function registerWaveformScaleService(helper: any) {
 
     controlsBound = true;
     document.addEventListener('input', handleDocumentInput, true);
-    document.addEventListener('change', handleDocumentChange, true);
+    document.addEventListener('change', handleDocumentInput, true);
     document.addEventListener('dblclick', handleDocumentDoubleClick, true);
 
     if (typeof MutationObserver !== 'function') {
       return;
     }
 
-    rowObserver = new MutationObserver(() => {
-      queuePersistCurrentScales();
-    });
+    rowObserver = new MutationObserver(queuePersistCurrentScales);
 
-    const firstRow = getWaveformScaleRows()[0];
-    const observerRoot =
-      firstRow?.lane?.closest('main') ||
-      firstRow?.lane?.parentElement ||
-      document.querySelector('main');
+    const firstLane = getWaveformScaleRows()[0]?.lane;
+    const observerRoot = firstLane?.closest('main') || firstLane?.parentElement || document.querySelector('main');
     if (!(observerRoot instanceof HTMLElement)) {
       return;
     }
@@ -359,16 +309,12 @@ export function registerWaveformScaleService(helper: any) {
 
   function unbindUiObservers() {
     clearPersistTimer();
-
-    if (rowObserver && typeof rowObserver.disconnect === 'function') {
-      rowObserver.disconnect();
-    }
-
+    rowObserver?.disconnect();
     rowObserver = null;
 
     if (controlsBound) {
       document.removeEventListener('input', handleDocumentInput, true);
-      document.removeEventListener('change', handleDocumentChange, true);
+      document.removeEventListener('change', handleDocumentInput, true);
       document.removeEventListener('dblclick', handleDocumentDoubleClick, true);
     }
 
@@ -378,7 +324,7 @@ export function registerWaveformScaleService(helper: any) {
 
   helper.bindWaveformScaleUnlock = function bindWaveformScaleUnlock() {
     const isCurrentTask = captureL0TaskGuard();
-    if (!isFeatureEnabled('waveformScaleUnlock')) {
+    if (!isEnabled()) {
       helper.unbindWaveformScaleUnlock();
       return false;
     }
@@ -387,10 +333,9 @@ export function registerWaveformScaleService(helper: any) {
     bindingPending = true;
 
     void callBridge('waveform-scale-unlock-enable', {
-      max: getTargetMax()
+      max: EXTENDED_MAX
     }).then(async result => {
-      if (revision !== bindingRevision || !isCurrentTask() ||
-          !isFeatureEnabled('waveformScaleUnlock') || !result?.ok) return;
+      if (revision !== bindingRevision || !isCurrentTask() || !isEnabled() || !result?.ok) return;
       bindUiObservers();
       await applySavedScales(revision);
     }).finally(() => {
