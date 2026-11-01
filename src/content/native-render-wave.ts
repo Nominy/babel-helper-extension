@@ -45,6 +45,14 @@ function ownMethod(owner, key, replacement) {
     return true;
   };
 }
+/** Run `call` while `array.filter` is a one-shot replacement that receives its own restore. */
+function withOwnFilter(array, replacement, call, unwritable = () => {}) {
+  if (!Array.isArray(array) || array.filter !== Array.prototype.filter) return call();
+  const restore = ownMethod(array, 'filter', function(predicate, thisArg) { return replacement.call(this, predicate, thisArg, restore); });
+  if (!restore) { unwritable(); return call(); }
+  try { return call(); }
+  finally { restore(); }
+}
 
 function timelineContract(callback) {
   const text = source(callback);
@@ -171,17 +179,13 @@ export function createNativeWaveAdapters(report) {
         if (name === 'timeupdate') {
           if (eventContract(callback)) {
             const native = callback;
-            callback = function(time, ...rest) {
-              if (released || !state.live || !state.indexSupported) return Reflect.apply(native, this, [time, ...rest]);
-              const array = plugin.regions;
-              if (!Array.isArray(array) || array.filter !== Array.prototype.filter) return Reflect.apply(native, this, [time, ...rest]);
-              const restoreFilter = ownMethod(array, 'filter', function(predicate, thisArg) {
-                restoreFilter();
+            callback = function(time) {
+              const call = () => Reflect.apply(native, this, arguments);
+              if (released || !state.live || !state.indexSupported) return call();
+              return withOwnFilter(plugin.regions, function(predicate, thisArg, restore) {
+                restore();
                 return readNativeRegionState(plugin).eventIndex.query(time, time, true).filter(predicate, thisArg);
-              });
-              if (!restoreFilter) return Reflect.apply(native, this, [time, ...rest]);
-              try { return Reflect.apply(native, this, [time, ...rest]); }
-              finally { restoreFilter(); }
+              }, call);
             };
             notify('wave-regions-events', 'installed');
           } else unsupported('wave-regions-events', 'Native timeupdate interval callback changed');
@@ -320,35 +324,33 @@ export function createNativeWaveAdapters(report) {
     const text = source(callback);
     let adapted = callback;
     if (text.includes('onTimeUpdate') && text.includes('onReady') && text.includes('wavesurfer:') && text.includes('plugins:') && text.includes('regions:')) {
-      adapted = function(track, container, handlers, ...rest) {
+      adapted = function(track, container, handlers) {
         if (released) return Reflect.apply(callback, this, arguments);
-        let plugin;
-        let createdWave;
-        const restoreTransport = [];
+        let plugin, createdWave;
+        const original = handlers?.onTimeUpdate, restores = [];
         for (const [name, kind] of [['onPlay', 'play'], ['onPause', 'pause']]) {
-          const original = handlers?.[name];
-          if (typeof original !== 'function') continue;
+          const handler = handlers?.[name];
+          if (typeof handler !== 'function') continue;
           const restore = ownMethod(handlers, name, function(...args) {
             const state = instances.get(createdWave);
             if (!released && state?.live && state.pitchMedia?.isGroupedTransport(kind)) return;
-            return Reflect.apply(original, this, args);
+            return Reflect.apply(handler, this, args);
           });
-          if (restore) restoreTransport.push(restore);
+          if (restore) restores.push(restore);
         }
-        const original = handlers?.onTimeUpdate;
         let restoreTime;
         const query = readNativeActiveQuery(original);
         if (query) {
-          restoreTime = ownMethod(handlers, 'onTimeUpdate', function(time, ...args) {
-            if (released || !plugin || !instances.get(plugin)?.indexSupported) return Reflect.apply(original, this, [time, ...args]);
+          restoreTime = ownMethod(handlers, 'onTimeUpdate', function(time) {
+            const call = () => Reflect.apply(original, this, arguments);
+            if (released || !plugin || !instances.get(plugin)?.indexSupported) return call();
             const array = plugin.regions;
-            if (!Array.isArray(array) || array.filter !== Array.prototype.filter) return Reflect.apply(original, this, [time, ...args]);
-            const restoreFilter = ownMethod(array, 'filter', function(predicate, thisArg) {
+            return withOwnFilter(array, function(predicate, thisArg, restore) {
               if (this !== array || typeof predicate !== 'function' ||
                   Function.prototype.toString.call(predicate) !== query.predicateSource) {
                 return Array.prototype.filter.call(this, predicate, thisArg);
               }
-              restoreFilter();
+              restore();
               const candidates = readNativeRegionState(plugin).index.query(time, time, true);
               // Evaluate Babel's actual exclusion predicate, including its closure,
               // against the current tail. The inclusive end rule belongs only to it.
@@ -358,30 +360,24 @@ export function createNativeWaveAdapters(report) {
               }
               if (last && !candidates.includes(last)) candidates.push(last);
               return candidates.filter(predicate, thisArg);
-            });
-            if (!restoreFilter) {
-              unsupported('wave-active-query', 'Native regions filter is not locally writable');
-              return Reflect.apply(original, this, [time, ...args]);
-            }
-            try { return Reflect.apply(original, this, [time, ...args]); }
-            finally { restoreFilter(); }
+            }, call, () => unsupported('wave-active-query', 'Native regions filter is not locally writable'));
           });
-          if (!restoreTime) unsupported('wave-active-query', 'Native onTimeUpdate is not locally writable');
+          if (restoreTime) restores.push(restoreTime);
+          else unsupported('wave-active-query', 'Native onTimeUpdate is not locally writable');
         } else if (typeof original === 'function') unsupported('wave-active-query', 'Native active-region query changed');
+        const restoreAll = () => { for (const restore of restores) restore(); };
         let result;
-        try { result = Reflect.apply(callback, this, [track, container, handlers, ...rest]); }
-        catch (error) { restoreTime?.(); for (const restore of restoreTransport) restore(); throw error; }
+        try { result = Reflect.apply(callback, this, arguments); }
+        catch (error) { restoreAll(); throw error; }
         plugin = result?.plugins?.regions;
         createdWave = result?.wavesurfer;
         if (result?.wavesurfer && plugin && methods(plugin, ['getRegions', 'on']) && Array.isArray(plugin.regions)) {
           bindWave(result.wavesurfer); bindRegions(plugin);
           if (result.plugins.timeline) bindTimeline(result.plugins.timeline);
-          const state = record(result.wavesurfer);
-          if (restoreTime) { state.releases.push(restoreTime); notify('wave-active-query', 'installed'); }
-          state.releases.push(...restoreTransport);
+          record(result.wavesurfer).releases.push(...restores);
+          if (restoreTime) notify('wave-active-query', 'installed');
         } else {
-          restoreTime?.();
-          for (const restore of restoreTransport) restore();
+          restoreAll();
           if (result != null) unsupported('wave-active-query', 'Native create callback did not return an owned track');
         }
         return result;
