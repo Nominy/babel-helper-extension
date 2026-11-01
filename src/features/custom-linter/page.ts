@@ -204,42 +204,9 @@ export function initLinterBridge() {
     return "";
   }
 
-  function getRequestMethod(input, init) {
-    if (init && typeof init.method === "string" && init.method) {
-      return init.method.toUpperCase();
-    }
-
-    if (input && typeof input.method === "string" && input.method) {
-      return input.method.toUpperCase();
-    }
-
-    return "GET";
-  }
-
   function isPostRequestPath(input, init, path) {
-    const method = getRequestMethod(input, init);
-    if (method !== "POST") {
-      return false;
-    }
-
-    const rawUrl = getRequestUrl(input);
-    return typeof rawUrl === "string" && rawUrl.indexOf(path) !== -1;
-  }
-
-  function isLintRequest(input, init) {
-    return isPostRequestPath(input, init, LINT_PATH);
-  }
-
-  function isSaveAnnotationsRequest(input, init) {
-    return isPostRequestPath(input, init, SAVE_ANNOTATIONS_PATH);
-  }
-
-  function isTranscriptionsRequest(input) {
-    const rawUrl = getRequestUrl(input);
-    return (
-      typeof rawUrl === "string" &&
-      rawUrl.indexOf("/api/trpc/transcriptions.") !== -1
-    );
+    const method = [init?.method, input?.method].find((value) => typeof value === "string" && value);
+    return (method || "GET").toUpperCase() === "POST" && getRequestUrl(input).includes(path);
   }
 
   async function readRequestBodyText(input, init) {
@@ -259,82 +226,38 @@ export function initLinterBridge() {
   }
 
   function withRequestBodyText(input, init, bodyText) {
-    if (typeof bodyText !== "string") {
-      return { input, init };
-    }
-
-    if (input instanceof Request && (!init || init.body === undefined)) {
+    if (input instanceof Request && init?.body === undefined) {
       try {
-        return {
-          input: new Request(input, { body: bodyText }),
-          init: undefined,
-        };
-      } catch (_error) {
-        return {
-          input,
-          init: { ...(init || {}), body: bodyText },
-        };
+        return { input: new Request(input, { body: bodyText }), init: undefined };
+      } catch {
+        // Fall back to an init body below.
       }
     }
 
-    return {
-      input,
-      init: { ...(init || {}), body: bodyText },
-    };
+    return { input, init: { ...init, body: bodyText } };
   }
 
-  function readQueryInputPayload(urlString) {
-    if (typeof urlString !== "string" || !urlString) {
-      return null;
-    }
-
+  function readQueryInputPayload(url) {
     try {
-      const url = new URL(urlString, window.location.origin);
-      const encodedInput = url.searchParams.get("input");
-      if (!encodedInput) {
-        return null;
-      }
-
-      return safeJsonParse(encodedInput);
-    } catch (_error) {
+      return safeJsonParse(new URL(url, window.location.origin).searchParams.get("input"));
+    } catch {
       return null;
     }
-  }
-
-  function readStringArrayProp(source, keys) {
-    for (const key of keys) {
-      const value = source && typeof source === "object" ? source[key] : null;
-      if (Array.isArray(value)) {
-        return value.filter((item) => typeof item === "string");
-      }
-    }
-
-    return [];
   }
 
   function readAnnotationMetadata(source) {
-    const direct =
-      source && typeof source.metadata === "object" && source.metadata
-        ? source.metadata
-        : null;
-    if (direct) {
+    const direct = source?.metadata;
+    if (direct && typeof direct === "object") {
       return direct;
     }
 
-    const annotation =
-      source && source.annotation && typeof source.annotation === "object"
-        ? source.annotation
-        : null;
-    return annotation &&
-      typeof annotation.metadata === "object" &&
-      annotation.metadata
-      ? annotation.metadata
-      : null;
+    const nested = source?.annotation?.metadata;
+    return nested && typeof nested === "object" ? nested : null;
   }
 
   function readAssertedWarnings(source) {
-    const metadata = readAnnotationMetadata(source);
-    return readStringArrayProp(metadata, ["assertedWarnings"]);
+    const warnings = readAnnotationMetadata(source)?.assertedWarnings;
+    return Array.isArray(warnings) ? warnings.filter((item) => typeof item === "string") : [];
   }
 
   function isHelperWarningReason(reason) {
@@ -373,74 +296,59 @@ export function initLinterBridge() {
     return (readStringProp(source, keys) || readStringProp(source?.annotation, keys) || "").trim();
   }
 
-  function extractAnnotationEntries(root) {
-    if (!root || typeof root !== "object") {
-      return [];
-    }
-
-
+  // Visits each non-array object of a payload once, depth first, with the
+  // review action ID it carries or inherits from an enclosing object.
+  function forEachPayloadObject(root, callback) {
     const seen = new Set();
-    const orderedEntries = [];
-    const entryById = new Map();
-
-    function visit(current, inheritedReviewActionId = "") {
-      if (!current || typeof current !== "object" || seen.has(current)) {
+    const visit = (value, inheritedReviewActionId) => {
+      if (!value || typeof value !== "object" || seen.has(value)) {
         return;
       }
 
-      seen.add(current);
-
-      if (Array.isArray(current)) {
-        for (const item of current) {
+      seen.add(value);
+      if (Array.isArray(value)) {
+        for (const item of value) {
           visit(item, inheritedReviewActionId);
         }
         return;
       }
 
       const reviewActionId =
-        readStringProp(current, ["reviewActionId", "actionId"]) ||
-        inheritedReviewActionId;
-      const annotationEntry = getAnnotationEntryFromObject(
-        current,
-        reviewActionId,
-      );
-      if (annotationEntry) {
-        const speakerKey = readSpeakerKey(current);
-        const existing = entryById.get(annotationEntry.annotationId);
-        if (existing) {
-          existing.text = annotationEntry.text;
-          if (!existing.reviewActionId && annotationEntry.reviewActionId) {
-            existing.reviewActionId = annotationEntry.reviewActionId;
-          }
-          if (annotationEntry.assertedWarnings.length) {
-            existing.assertedWarnings = annotationEntry.assertedWarnings;
-          }
-          if (!existing.speakerKey && speakerKey) {
-            existing.speakerKey = speakerKey;
-          }
-        } else {
-          const entry = {
-            annotationId: annotationEntry.annotationId,
-            reviewActionId: annotationEntry.reviewActionId,
-            text: annotationEntry.text,
-            speakerKey,
-            assertedWarnings: annotationEntry.assertedWarnings,
-          };
-          entryById.set(annotationEntry.annotationId, entry);
-          orderedEntries.push(entry);
-        }
+        readStringProp(value, ["reviewActionId", "actionId"]) || inheritedReviewActionId;
+      callback(value, reviewActionId);
+      for (const nested of Object.values(value)) {
+        visit(nested, reviewActionId);
       }
-
-      for (const value of Object.values(current)) {
-        if (value && typeof value === "object") {
-          visit(value, reviewActionId);
-        }
-      }
-    }
-
-    visit(root);
-    return orderedEntries;
+    };
+    visit(root, "");
   }
+
+  function extractAnnotationEntries(root) {
+    const entries = new Map();
+    forEachPayloadObject(root, (value, reviewActionId) => {
+      const found = getAnnotationEntryFromObject(value, reviewActionId);
+      if (!found) {
+        return;
+      }
+
+      const speakerKey = readSpeakerKey(value);
+      const existing = entries.get(found.annotationId);
+      if (!existing) {
+        const { annotationId, text, assertedWarnings } = found;
+        entries.set(annotationId, { annotationId, reviewActionId: found.reviewActionId, text, speakerKey, assertedWarnings });
+        return;
+      }
+
+      existing.text = found.text;
+      existing.reviewActionId ||= found.reviewActionId;
+      if (found.assertedWarnings.length) {
+        existing.assertedWarnings = found.assertedWarnings;
+      }
+      existing.speakerKey ||= speakerKey;
+    });
+    return [...entries.values()];
+  }
+
   function clearCachedLintState() {
     cachedRowIssues.clear();
     cachedRuleDefinitions = [];
@@ -724,10 +632,6 @@ export function initLinterBridge() {
     }
 
     return result;
-  }
-
-  function hasHighlightedWordViolation(text) {
-    return getHighlightedWordMatches(text).length > 0;
   }
 
   function hasTerminalPunctuationViolation(text) {
@@ -1047,10 +951,6 @@ export function initLinterBridge() {
     return false;
   }
 
-  function isInsideInlineTag(text, index) {
-    return getEnclosingGenericTagRange(text, index) !== null;
-  }
-
   function isInsidePairedInlineTagContent(text, index) {
     if (typeof text !== "string" || index < 0 || index >= text.length) {
       return false;
@@ -1105,60 +1005,21 @@ export function initLinterBridge() {
     return current;
   }
 
-  function getPolitePronounCaseExpectation(text, tokenIndex) {
-    if (typeof text !== "string" || tokenIndex < 0) {
-      return "neutral";
-    }
-
-    if (
-      isInsideInlineTag(text, tokenIndex) ||
-      isInsidePairedInlineTagContent(text, tokenIndex)
-    ) {
-      return "neutral";
-    }
-
-    const firstLetterIndex = findFirstLetterIndex(
-      text,
-      skipLeadingCapitalizationTokens(text),
-    );
-    if (firstLetterIndex !== -1 && tokenIndex === firstLetterIndex) {
-      return "neutral";
-    }
-
-    let pointer = skipBackwardIgnorableTokens(text, tokenIndex - 1);
-
-    if (pointer < 0) {
-      return "neutral";
-    }
-
-    if (text.slice(0, pointer + 1).endsWith("...")) {
-      return "neutral";
-    }
-
-    if (pointer >= 1 && text[pointer] === "-" && text[pointer - 1] === "-") {
-      return "neutral";
-    }
-
-    if (text[pointer] === "-") {
-      return "neutral";
-    }
-
-    if (/[.?!:]/.test(text[pointer])) {
-      return "neutral";
-    }
-
-    return "lower";
-  }
-
+  // A polite pronoun must be lowercase unless it starts the segment or follows
+  // a sentence boundary, dash or colon; tag contents are never judged.
   function getPolitePronounTargetToken(text, tokenIndex, token) {
-    const normalizedToken = (token || "").toLocaleLowerCase();
-    const expectation = getPolitePronounCaseExpectation(text, tokenIndex);
-
-    if (expectation === "lower") {
-      return normalizedToken;
+    if (
+      typeof text !== "string" ||
+      tokenIndex < 0 ||
+      getEnclosingGenericTagRange(text, tokenIndex) !== null ||
+      isInsidePairedInlineTagContent(text, tokenIndex) ||
+      tokenIndex === findFirstLetterIndex(text, skipLeadingCapitalizationTokens(text))
+    ) {
+      return token;
     }
 
-    return token;
+    const pointer = skipBackwardIgnorableTokens(text, tokenIndex - 1);
+    return pointer < 0 || /[-.?!:]/.test(text[pointer]) ? token : (token || "").toLocaleLowerCase();
   }
 
   function hasSegmentStartCapitalizationViolation(
@@ -1340,12 +1201,8 @@ export function initLinterBridge() {
     ].join("\u0000");
   }
 
-  function getHighlightedWordClearanceTaskKey(entry) {
-    return (entry && entry.reviewActionId) || getRouteKey() || "";
-  }
-
   function loadHighlightedWordClearances(entry) {
-    const taskKey = getHighlightedWordClearanceTaskKey(entry);
+    const taskKey = (entry && entry.reviewActionId) || getRouteKey() || "";
     if (
       highlightedWordClearancesLoaded &&
       highlightedWordClearanceTaskKey === taskKey
@@ -1403,28 +1260,19 @@ export function initLinterBridge() {
     return Boolean(key && clearedHighlightedWordKeys.has(key));
   }
 
-  function markHighlightedWordCleared(entry) {
+  function setHighlightedWordCleared(entry, cleared = true) {
     loadHighlightedWordClearances(entry);
     const key = getHighlightedWordClearanceKey(entry);
-    if (!key || clearedHighlightedWordKeys.has(key)) {
-      return false;
+    if (!key || clearedHighlightedWordKeys.has(key) === cleared) {
+      return;
     }
 
-    clearedHighlightedWordKeys.add(key);
-    persistHighlightedWordClearances();
-    return true;
-  }
-
-  function unmarkHighlightedWordCleared(entry) {
-    loadHighlightedWordClearances(entry);
-    const key = getHighlightedWordClearanceKey(entry);
-    if (!key || !clearedHighlightedWordKeys.has(key)) {
-      return false;
+    if (cleared) {
+      clearedHighlightedWordKeys.add(key);
+    } else {
+      clearedHighlightedWordKeys.delete(key);
     }
-
-    clearedHighlightedWordKeys.delete(key);
     persistHighlightedWordClearances();
-    return true;
   }
 
   // Proof that the native status-toggle selector works on this page: the click
@@ -1445,69 +1293,28 @@ export function initLinterBridge() {
     persistHighlightedWordClearances();
   }
 
-  function ensureHelperAssertedWarning(entry, target) {
-    if (
-      !entry ||
-      !target ||
-      typeof target !== "object" ||
-      !hasHighlightedWordViolation(entry.text) ||
-      !isHighlightedWordCleared(entry)
-    ) {
-      return false;
-    }
-
-    const metadata =
-      target.metadata && typeof target.metadata === "object"
-        ? target.metadata
-        : {};
-    const assertedWarnings = Array.isArray(metadata.assertedWarnings)
-      ? metadata.assertedWarnings
-      : [];
-    if (assertedWarnings.includes(HIGHLIGHTED_WORD_RULE_REASON)) {
-      return false;
-    }
-
-    if (metadata !== target.metadata) {
-      target.metadata = metadata;
-    }
-    metadata.assertedWarnings = assertedWarnings.concat(
-      HIGHLIGHTED_WORD_RULE_REASON,
-    );
-    return true;
-  }
-
+  // Re-asserts the helper's warning on each annotation whose highlighted words
+  // the user already cleared.
   function applyHighlightedWordClearancesToPayload(root) {
-    if (!root || typeof root !== "object") {
-      return false;
-    }
-
-    const seen = new Set();
     let changed = false;
-
-    function visit(value, inheritedReviewActionId = "") {
-      if (!value || typeof value !== "object" || seen.has(value)) {
-        return;
-      }
-
-      seen.add(value);
-
-      if (Array.isArray(value)) {
-        value.forEach((item) => visit(item, inheritedReviewActionId));
-        return;
-      }
-
-      const reviewActionId =
-        readStringProp(value, ["reviewActionId", "actionId"]) ||
-        inheritedReviewActionId;
+    forEachPayloadObject(root, (value, reviewActionId) => {
       const entry = getAnnotationEntryFromObject(value, reviewActionId);
-      if (entry && ensureHelperAssertedWarning(entry, value)) {
-        changed = true;
+      if (!entry || !getHighlightedWordMatches(entry.text).length || !isHighlightedWordCleared(entry)) {
+        return;
       }
 
-      Object.values(value).forEach((nested) => visit(nested, reviewActionId));
-    }
+      const metadata = value.metadata && typeof value.metadata === "object" ? value.metadata : {};
+      const assertedWarnings = Array.isArray(metadata.assertedWarnings) ? metadata.assertedWarnings : [];
+      if (assertedWarnings.includes(HIGHLIGHTED_WORD_RULE_REASON)) {
+        return;
+      }
 
-    visit(root);
+      if (metadata !== value.metadata) {
+        value.metadata = metadata;
+      }
+      metadata.assertedWarnings = assertedWarnings.concat(HIGHLIGHTED_WORD_RULE_REASON);
+      changed = true;
+    });
     return changed;
   }
 
@@ -2144,12 +1951,12 @@ export function initLinterBridge() {
     }
 
     const annotationEntries = getNativeLintAnnotationEntries(hooks);
-
     const helperIssues = buildCustomIssues(annotationEntries);
     const mergedIssues = mergeNativeAndHelperIssues(value, helperIssues);
+    const changed = !areLintIssueArraysEqual(value, mergedIssues);
     setCurrentNativeHelperIssues(annotationEntries, helperIssues, reason);
     debugState.nativeLintDispatch = {
-      changed: !areLintIssueArraysEqual(value, mergedIssues),
+      changed,
       reason,
       route: getRouteKey(),
       nativeIssueCount: value.length,
@@ -2157,23 +1964,7 @@ export function initLinterBridge() {
       mergedIssueCount: mergedIssues.length,
       syncedAt: Date.now(),
     };
-    return areLintIssueArraysEqual(value, mergedIssues) ? value : mergedIssues;
-  }
-
-  function recordNativeLintDispatchError(error, reason) {
-    debugState.nativeLintDispatch = {
-      changed: false,
-      reason,
-      route: getRouteKey(),
-      error: String(error && error.message ? error.message : error),
-      syncedAt: Date.now(),
-    };
-    if (typeof console !== "undefined" && typeof console.error === "function") {
-      console.error("[Babel Helper] Native lint dispatch augmentation failed", {
-        reason,
-        error,
-      });
-    }
+    return changed ? mergedIssues : value;
   }
 
   function releaseNativeLintDispatchPatches() {
@@ -2196,45 +1987,23 @@ export function initLinterBridge() {
     const originalDispatch =
       queue.dispatch.__babelHelperNativeLintDispatchOriginal || queue.dispatch;
     const patchedDispatch = function babelHelperNativeLintDispatch(action) {
-      const resolveHooks = () => {
-        const latest = getNativeReviewHooks(findNativeReviewFiber());
-        return latest?.reviewActionId === hooks.reviewActionId &&
-          latest.lintHook.hook.queue === queue ? latest : null;
+      const augment = (value, source) => {
+        try {
+          const latest = getNativeReviewHooks(findNativeReviewFiber());
+          return augmentNativeLintDispatchValue(value, latest?.reviewActionId === hooks.reviewActionId &&
+            latest.lintHook.hook.queue === queue ? latest : null, source);
+        } catch (error) {
+          debugState.nativeLintDispatch = { changed: false, reason: source, route: getRouteKey(),
+            error: String(error && error.message ? error.message : error), syncedAt: Date.now() };
+          console.error("[Babel Helper] Native lint dispatch augmentation failed", { reason: source, error });
+          return value;
+        }
       };
-
-      if (typeof action === "function") {
-        return originalDispatch.call(
-          this,
-          function babelHelperNativeLintDispatchUpdater(previousValue) {
-            const nextValue = action(previousValue);
-            try {
-              return augmentNativeLintDispatchValue(
-                nextValue,
-                resolveHooks(),
-                "native-lint-dispatch-updater",
-              );
-            } catch (error) {
-              recordNativeLintDispatchError(
-                error,
-                "native-lint-dispatch-updater",
-              );
-              return nextValue;
-            }
-          },
-        );
-      }
-
-      let nextAction = action;
-      try {
-        nextAction = augmentNativeLintDispatchValue(
-          action,
-          resolveHooks(),
-          "native-lint-dispatch",
-        );
-      } catch (error) {
-        recordNativeLintDispatchError(error, "native-lint-dispatch");
-      }
-      return originalDispatch.call(this, nextAction);
+      return originalDispatch.call(this, typeof action === "function"
+        ? function babelHelperNativeLintDispatchUpdater(previousValue) {
+          return augment(action(previousValue), "native-lint-dispatch-updater");
+        }
+        : augment(action, "native-lint-dispatch"));
     };
     patchedDispatch.__babelHelperNativeLintDispatchPatched = true;
     patchedDispatch.__babelHelperNativeLintDispatchOriginal = originalDispatch;
@@ -2301,13 +2070,8 @@ export function initLinterBridge() {
     }
     const hooks = getNativeReviewHooks(fiber);
     if (!hooks) {
-      debugState.nativeLint = {
-        changed: false,
-        reason: "native-react-hooks-not-found",
-        source: reason,
-        route: getRouteKey(),
-        syncedAt: Date.now(),
-      };
+      debugState.nativeLint = { changed: false, reason: "native-react-hooks-not-found", source: reason,
+        route: getRouteKey(), syncedAt: Date.now() };
       if (document.querySelector('[data-transcript-scroll]')) {
         stopNativeLintAutomation(new Error('The committed native lint state could not be bound'));
       }
@@ -2317,9 +2081,7 @@ export function initLinterBridge() {
     const dispatchPatched = patchNativeLintDispatch(hooks, reason);
     const annotations = hooks.annotationHook.hook.memoizedState;
     reconcileNativeHighlightedWordAcknowledgements(hooks, annotations);
-    const nativeIssues = Array.isArray(
-      hooks.lintHook.hook.queue.lastRenderedState,
-    )
+    const nativeIssues = Array.isArray(hooks.lintHook.hook.queue.lastRenderedState)
       ? hooks.lintHook.hook.queue.lastRenderedState
       : hooks.lintHook.hook.memoizedState;
     const annotationEntries = getNativeLintAnnotationEntries(hooks);
@@ -2327,32 +2089,23 @@ export function initLinterBridge() {
     const mergedIssues = mergeNativeAndHelperIssues(nativeIssues, helperIssues);
     setCurrentNativeHelperIssues(annotationEntries, helperIssues, reason);
 
-    if (!areLintIssueArraysEqual(nativeIssues, mergedIssues)) {
+    const dispatched = !areLintIssueArraysEqual(nativeIssues, mergedIssues);
+    if (dispatched) {
       const queue = hooks.lintHook.hook.queue;
       const patch = nativeLintDispatchPatches.get(queue);
       // This pass already evaluated and merged every rule. Only bypass our own
       // augmentation wrapper; preserve another owner's current dispatch.
       const dispatch = queue.dispatch === patch?.patchedDispatch ? patch.originalDispatch : queue.dispatch;
       dispatch.call(queue, mergedIssues);
-      debugState.nativeLint.dispatched = true;
-      debugState.nativeLint.nativeIssueCount = Array.isArray(nativeIssues)
-        ? nativeIssues.length
-        : 0;
-      debugState.nativeLint.mergedIssueCount = mergedIssues.length;
-      debugState.nativeLint.annotationHookIndex = hooks.annotationHook.index;
-      debugState.nativeLint.lintHookIndex = hooks.lintHook.index;
-      debugState.nativeLint.dispatchPatched = dispatchPatched;
-      return true;
     }
-
-    debugState.nativeLint.dispatched = false;
-    debugState.nativeLint.nativeIssueCount = Array.isArray(nativeIssues)
-      ? nativeIssues.length
-      : 0;
-    debugState.nativeLint.mergedIssueCount = mergedIssues.length;
-    debugState.nativeLint.annotationHookIndex = hooks.annotationHook.index;
-    debugState.nativeLint.lintHookIndex = hooks.lintHook.index;
-    debugState.nativeLint.dispatchPatched = dispatchPatched;
+    Object.assign(debugState.nativeLint, {
+      dispatched,
+      nativeIssueCount: Array.isArray(nativeIssues) ? nativeIssues.length : 0,
+      mergedIssueCount: mergedIssues.length,
+      annotationHookIndex: hooks.annotationHook.index,
+      lintHookIndex: hooks.lintHook.index,
+      dispatchPatched,
+    });
     return true;
   }
 
@@ -2699,49 +2452,24 @@ export function initLinterBridge() {
   }
 
   function removeHighlightStyle() {
-    const style = document.getElementById(HIGHLIGHT_STYLE_ID);
-    if (style) {
-      style.remove();
-    }
+    document.getElementById(HIGHLIGHT_STYLE_ID)?.remove();
   }
 
-  function unwrapHighlightMarks(root = document) {
-    const overlays = root.querySelectorAll
-      ? root.querySelectorAll(`[${HIGHLIGHT_OVERLAY_ATTR}]`)
-      : [];
-    for (const overlay of overlays) {
-      overlay.remove();
-    }
-
-    const swatches = root.querySelectorAll
-      ? root.querySelectorAll(`[${HIGHLIGHT_SWATCH_ATTR}]`)
-      : [];
-    for (const swatch of swatches) {
-      swatch.remove();
+  function unwrapHighlightMarks(root) {
+    for (const node of root.querySelectorAll?.(`[${HIGHLIGHT_OVERLAY_ATTR}], [${HIGHLIGHT_SWATCH_ATTR}]`) || []) {
+      node.remove();
     }
   }
 
   function isHighlightableTextNode(node) {
-    if (!node || node.nodeType !== Node.TEXT_NODE || !node.nodeValue) {
-      return false;
-    }
-
-    const parent = node.parentElement;
-    if (!parent) {
-      return false;
-    }
-
-    if (
-      parent.closest(
-        "script, style, textarea, input, select, option, mark, [" +
-          HIGHLIGHT_MARK_ATTR +
-          "]",
-      )
-    ) {
-      return false;
-    }
-
-    return true;
+    return Boolean(
+      node?.nodeType === Node.TEXT_NODE &&
+      node.nodeValue &&
+      node.parentElement &&
+      !node.parentElement.closest(
+        `script, style, textarea, input, select, option, mark, [${HIGHLIGHT_MARK_ATTR}]`,
+      ),
+    );
   }
 
   function normalizeIssueHighlightRange(value) {
@@ -2817,13 +2545,8 @@ export function initLinterBridge() {
   }
 
   function getIssueSourceText(issue) {
-    const helper =
-      issue && issue.babelHelper && typeof issue.babelHelper === "object"
-        ? issue.babelHelper
-        : null;
-    return helper && typeof helper.sourceText === "string"
-      ? helper.sourceText
-      : "";
+    const sourceText = issue?.babelHelper?.sourceText;
+    return typeof sourceText === "string" ? sourceText : "";
   }
 
   function getIssueHighlightEntries(issues, rowText = "") {
@@ -2845,62 +2568,27 @@ export function initLinterBridge() {
           ranges,
         };
       })
-      .filter(
-        (entry) =>
-          entry &&
-          entry.reason &&
-          (entry.matches.length || entry.ranges.length),
-      );
+      .filter((entry) => entry && entry.reason && entry.ranges.length);
   }
 
   function getHoveredRowText() {
     return getRowTextValue(highlightedRow);
   }
 
+  // Native and helper reasons for the same rule share one highlight color.
   function getHighlightRuleKey(reason) {
     if (typeof reason !== "string") {
       return "";
     }
 
-    if (
-      reason === NATIVE_LEADING_TRAILING_SPACES_REASON ||
-      reason.includes("Extra spaces at the end or beginning")
-    ) {
-      return "native-leading-trailing-spaces";
-    }
-
-    if (
-      reason === NATIVE_DOUBLE_SPACES_REASON ||
-      reason.includes("Double spaces") ||
-      reason.includes("double spaces")
-    ) {
-      return "native-double-spaces";
-    }
-
-    if (
-      reason === POLITE_PRONOUN_CASE_RULE_REASON ||
-      reason.includes("Russian polite pronouns") ||
-      reason.includes("must be lowercase mid-sentence")
-    ) {
-      return "polite-pronoun-case";
-    }
-
-    if (
-      reason === COMMA_RULE_REASON ||
-      reason.includes("Commas must be formatted")
-    ) {
-      return "comma-spacing";
-    }
-
-    if (
-      reason === SENTENCE_BOUNDARY_CAPITALIZATION_RULE_REASON ||
-      reason.includes("Words after clear sentence endings") ||
-      reason.includes("must start uppercase")
-    ) {
-      return "sentence-boundary-capitalization";
-    }
-
-    return reason;
+    const rule = [
+      ["native-leading-trailing-spaces", "Extra spaces at the end or beginning"],
+      ["native-double-spaces", "Double spaces", "double spaces"],
+      ["polite-pronoun-case", "Russian polite pronouns", "must be lowercase mid-sentence"],
+      ["comma-spacing", "Commas must be formatted"],
+      ["sentence-boundary-capitalization", "Words after clear sentence endings", "must start uppercase"],
+    ].find(([, ...markers]) => markers.some((marker) => reason.includes(marker)));
+    return rule ? rule[0] : reason;
   }
 
   function mergeHighlightEntries(entries) {
@@ -3028,34 +2716,9 @@ export function initLinterBridge() {
     return color.replace(/\/\s*0?\.\d+\)/, "/ 1)");
   }
 
-  function applyEditorOverlayEntries(element, entries) {
-    const row = element?.closest(TRANSCRIPT_ROW_SELECTOR);
-    const state = row && readNativeTurn(row.getAttribute('data-annotation-id'));
-    if (!state || !Array.isArray(entries)) return false;
-    if (state.classic) {
-      const host = element.parentElement;
-      if (!host) return false;
-      if (window.getComputedStyle(host).position === 'static') host.style.position = 'relative';
-      const parentRect = host.getBoundingClientRect();
-      const overlay = document.createElement('div');
-      overlay.setAttribute(HIGHLIGHT_OVERLAY_ATTR, 'true');
-      Object.assign(overlay.style, { left: '0', top: '0', width: '100%', height: '100%', overflow: 'hidden', pointerEvents: 'none' });
-      for (const entry of entries) for (const span of entry.ranges || []) {
-        for (const rect of state.classic.rects(span.start, span.end)) {
-          const mark = document.createElement('mark');
-          mark.setAttribute(HIGHLIGHT_MARK_ATTR, 'true');
-          mark.setAttribute('aria-hidden', 'true');
-          Object.assign(mark.style, { position: 'absolute', backgroundColor: entry.color,
-            left: `${rect.left - parentRect.left + host.scrollLeft}px`,
-            top: `${rect.top - parentRect.top + host.scrollTop}px`, width: `${rect.width}px`,
-            height: `${rect.height}px`, padding: '0' });
-          overlay.appendChild(mark);
-        }
-      }
-      if (!overlay.childNodes.length) return false;
-      host.appendChild(overlay);
-      return true;
-    }
+  // Client rects of a span across the editor's rendered text segments; chips
+  // (non-text inline nodes) are covered whole.
+  function createSegmentRectReader(element, state) {
     const segments = [];
     if (state.editor) {
       let start = 0;
@@ -3072,43 +2735,58 @@ export function initLinterBridge() {
         segments.push({ element: node, start, end: start + (chip || node.textContent.length), chip: Boolean(chip) });
       }
     }
-    if (window.getComputedStyle(row).position === 'static') row.style.position = 'relative';
-    const parentRect = row.getBoundingClientRect();
-    const overlay = document.createElement('div');
-    overlay.setAttribute(HIGHLIGHT_OVERLAY_ATTR, 'true');
-    Object.assign(overlay.style, { left: '0', top: '0', width: '100%', height: '100%', overflow: 'hidden' });
-    for (const entry of entries) for (const span of entry.ranges || []) {
+    return (span) => {
+      const rects = [];
       for (const segment of segments) {
         const start = Math.max(span.start, segment.start), end = Math.min(span.end, segment.end);
         if (!segment.element || end <= start) continue;
-        const rects = [];
-        if (segment.chip) rects.push(segment.element.getBoundingClientRect());
-        else {
-          const walker = document.createTreeWalker(segment.element, NodeFilter.SHOW_TEXT);
-          let textNode, offset = segment.start;
-          while ((textNode = walker.nextNode())) {
-            const left = Math.max(start - offset, 0), right = Math.min(end - offset, textNode.length);
-            if (right > left) {
-              const range = document.createRange();
-              range.setStart(textNode, left); range.setEnd(textNode, right);
-              rects.push(...range.getClientRects());
-            }
-            offset += textNode.length;
-          }
+        if (segment.chip) {
+          rects.push(segment.element.getBoundingClientRect());
+          continue;
         }
-        for (const rect of rects) {
-          const mark = document.createElement('mark');
-          mark.setAttribute(HIGHLIGHT_MARK_ATTR, 'true');
-          mark.setAttribute('aria-hidden', 'true');
-          Object.assign(mark.style, { position: 'absolute', backgroundColor: entry.color,
-            left: `${rect.left - parentRect.left + row.scrollLeft}px`, top: `${rect.top - parentRect.top + row.scrollTop}px`,
-            width: `${rect.width}px`, height: `${rect.height}px`, padding: '0' });
-          overlay.appendChild(mark);
+        const walker = document.createTreeWalker(segment.element, NodeFilter.SHOW_TEXT);
+        let textNode, offset = segment.start;
+        while ((textNode = walker.nextNode())) {
+          const left = Math.max(start - offset, 0), right = Math.min(end - offset, textNode.length);
+          if (right > left) {
+            const range = document.createRange();
+            range.setStart(textNode, left); range.setEnd(textNode, right);
+            rects.push(...range.getClientRects());
+          }
+          offset += textNode.length;
         }
       }
+      return rects;
+    };
+  }
+
+  function applyEditorOverlayEntries(element, entries) {
+    const row = element?.closest(TRANSCRIPT_ROW_SELECTOR);
+    const state = row && readNativeTurn(row.getAttribute('data-annotation-id'));
+    if (!state || !Array.isArray(entries)) return false;
+    // The classic editor positions marks over its own textarea host.
+    const host = state.classic ? element.parentElement : row;
+    if (!host) return false;
+    const readRects = state.classic
+      ? (span) => state.classic.rects(span.start, span.end)
+      : createSegmentRectReader(element, state);
+    if (window.getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    const parentRect = host.getBoundingClientRect();
+    const overlay = document.createElement('div');
+    overlay.setAttribute(HIGHLIGHT_OVERLAY_ATTR, 'true');
+    Object.assign(overlay.style, { left: '0', top: '0', width: '100%', height: '100%', overflow: 'hidden' },
+      state.classic ? { pointerEvents: 'none' } : {});
+    for (const entry of entries) for (const span of entry.ranges || []) for (const rect of readRects(span)) {
+      const mark = document.createElement('mark');
+      mark.setAttribute(HIGHLIGHT_MARK_ATTR, 'true');
+      mark.setAttribute('aria-hidden', 'true');
+      Object.assign(mark.style, { position: 'absolute', backgroundColor: entry.color,
+        left: `${rect.left - parentRect.left + host.scrollLeft}px`, top: `${rect.top - parentRect.top + host.scrollTop}px`,
+        width: `${rect.width}px`, height: `${rect.height}px`, padding: '0' });
+      overlay.appendChild(mark);
     }
     if (!overlay.childNodes.length) return false;
-    row.appendChild(overlay);
+    host.appendChild(overlay);
     return true;
   }
 
@@ -3333,10 +3011,10 @@ export function initLinterBridge() {
     if (!current || current.content !== annotation.content) return false;
     const entry = getAnnotationEntryFromObject(annotation, reviewActionId);
     if (!entry) return false;
-    markHighlightedWordCleared(entry);
+    setHighlightedWordCleared(entry);
     const pending = binding.pendingTextById[annotation.id];
     if (typeof pending === 'string' && pending !== entry.text) {
-      markHighlightedWordCleared({ ...entry, text: pending });
+      setHighlightedWordCleared({ ...entry, text: pending });
     }
     recordObservedHighlightedWordClearanceClick(entry);
     scheduleNativeLintStateSync('native-warning-acknowledgement');
@@ -3355,8 +3033,7 @@ export function initLinterBridge() {
     if (!card?.textContent.includes(HIGHLIGHTED_WORD_RULE_REASON)) return false;
     const entry = { annotationId: issue.annotationId || '', reviewActionId: issue.reviewActionId || '',
       text: getIssueSourceText(issue) };
-    if (label === 'Undo') unmarkHighlightedWordCleared(entry);
-    else markHighlightedWordCleared(entry);
+    setHighlightedWordCleared(entry, label !== 'Undo');
     recordObservedHighlightedWordClearanceClick(entry);
     scheduleNativeLintStateSync('highlighted-word-clearance');
     scheduleLinterHighlights();
@@ -3414,37 +3091,15 @@ export function initLinterBridge() {
   }
 
   function parseJsonlLine(line) {
-    if (typeof line !== "string") {
-      return null;
-    }
-
     const trimmed = line.trim();
-    if (!trimmed) {
-      return null;
+    const plain = trimmed ? safeJsonParse(trimmed) : null;
+    if (plain != null) {
+      return { prefix: "", payload: plain };
     }
 
-    const plainParsed = safeJsonParse(trimmed);
-    if (plainParsed != null) {
-      return {
-        prefix: "",
-        payload: plainParsed,
-      };
-    }
-
-    const prefixedMatch = trimmed.match(/^(\d+):(.*)$/);
-    if (!prefixedMatch) {
-      return null;
-    }
-
-    const prefixedParsed = safeJsonParse(prefixedMatch[2]);
-    if (prefixedParsed == null) {
-      return null;
-    }
-
-    return {
-      prefix: prefixedMatch[1] + ":",
-      payload: prefixedParsed,
-    };
+    const prefixed = trimmed.match(/^(\d+):(.*)$/);
+    const payload = prefixed && safeJsonParse(prefixed[2]);
+    return payload != null ? { prefix: `${prefixed[1]}:`, payload } : null;
   }
 
   function cloneResponseWithBody(response, bodyText) {
@@ -3458,102 +3113,35 @@ export function initLinterBridge() {
     });
   }
 
-  function tryRewriteJsonText(rawText, additionalIssues, shouldSuppressIssue) {
+  // Mutates a JSON body, or else each line of a JSON-lines body, through
+  // `rewrite(payload, compactFrames)`. Returns the re-serialized body and its
+  // format, or null when nothing changed.
+  function rewriteJsonBody(rawText, rewrite) {
     const parsed = safeJsonParse(rawText);
-    if (parsed == null) {
-      return null;
+    if (parsed != null && rewrite(parsed, false)) {
+      return { format: "json", text: JSON.stringify(parsed) };
     }
 
-    if (!rewriteJsonPayload(parsed, additionalIssues, shouldSuppressIssue)) {
-      return null;
-    }
-
-    return JSON.stringify(parsed);
-  }
-
-  function tryRewriteJsonLines(rawText, additionalIssues, shouldSuppressIssue) {
     const lines = rawText.split(/\r?\n/);
     if (lines.length < 2) {
       return null;
     }
 
     const parsedLines = lines.map(parseJsonlLine);
-    const hasCompactFrames = parsedLines.some(
+    const compactFrames = parsedLines.some(
       (entry) => entry && isCompactJsonlFramePayload(entry.payload),
     );
-
     let changed = false;
     const mapped = lines.map((line, index) => {
-      const parsed = parsedLines[index];
-      if (!parsed) {
-        return line;
-      }
-
-      const lineChanged = hasCompactFrames
-        ? rewriteIssuesInCompactJsonlFrame(
-            parsed.payload,
-            additionalIssues,
-            shouldSuppressIssue,
-          )
-        : rewriteJsonPayload(
-            parsed.payload,
-            additionalIssues,
-            shouldSuppressIssue,
-          );
-      if (!lineChanged) {
+      const entry = parsedLines[index];
+      if (!entry || !rewrite(entry.payload, compactFrames)) {
         return line;
       }
 
       changed = true;
-      return parsed.prefix + JSON.stringify(parsed.payload);
+      return entry.prefix + JSON.stringify(entry.payload);
     });
-
-    if (!changed) {
-      return null;
-    }
-
-    return mapped.join("\n");
-  }
-
-  function tryApplyHighlightedWordClearancesJsonText(rawText) {
-    const parsed = safeJsonParse(rawText);
-    if (parsed == null) {
-      return null;
-    }
-
-    if (!applyHighlightedWordClearancesToPayload(parsed)) {
-      return null;
-    }
-
-    return JSON.stringify(parsed);
-  }
-
-  function tryApplyHighlightedWordClearancesJsonLines(rawText) {
-    const lines = rawText.split(/\r?\n/);
-    if (lines.length < 2) {
-      return null;
-    }
-
-    let changed = false;
-    const mapped = lines.map((line) => {
-      const parsed = parseJsonlLine(line);
-      if (!parsed) {
-        return line;
-      }
-
-      if (!applyHighlightedWordClearancesToPayload(parsed.payload)) {
-        return line;
-      }
-
-      changed = true;
-      return parsed.prefix + JSON.stringify(parsed.payload);
-    });
-
-    if (!changed) {
-      return null;
-    }
-
-    return mapped.join("\n");
+    return changed ? { format: "jsonl", text: mapped.join("\n") } : null;
   }
 
   function getRouteKey() {
@@ -3730,19 +3318,11 @@ export function initLinterBridge() {
     }
   }
 
-  async function maybeAugmentLintResponse(
-    response,
-    annotationEntries,
-    routeKey,
-  ) {
+  async function maybeAugmentLintResponse(response, annotationEntries, routeKey) {
     if (!isPageLinterEnabled() || routeKey !== getRouteKey()) return response;
     debugState.totalLintCalls += 1;
     if (!(response instanceof Response)) {
-      debugState.last = {
-        changed: false,
-        reason: "non-response",
-        issueCount: 0,
-      };
+      debugState.last = { changed: false, reason: "non-response", issueCount: 0 };
       return response;
     }
 
@@ -3756,95 +3336,54 @@ export function initLinterBridge() {
     }
 
     const additionalIssues = buildCustomIssues(annotationEntries);
-    const suppressionIds =
-      getDoubleDashOutsideQuoteOrTagSuppressionIds(annotationEntries);
-    const shouldSuppressIssue = (issue) =>
-      suppressionIds.has(issue.annotationId) &&
-      isDoubleDashOutsideQuoteOrTagReason(issue.reason);
+    const suppressionIds = getDoubleDashOutsideQuoteOrTagSuppressionIds(annotationEntries);
     if (!additionalIssues.length && suppressionIds.size === 0) {
-      setCurrentNativeHelperIssues(
-        annotationEntries,
-        [],
-        "legacy-lint-response-no-custom-issues",
-      );
+      setCurrentNativeHelperIssues(annotationEntries, [], "legacy-lint-response-no-custom-issues");
       scheduleLinterHighlights();
-      debugState.last = {
-        changed: false,
-        reason: "no-custom-issues",
-        issueCount: 0,
-      };
+      debugState.last = { changed: false, reason: "no-custom-issues", issueCount: 0 };
       return response;
     }
 
-    setCurrentNativeHelperIssues(
-      annotationEntries,
-      additionalIssues,
-      "legacy-lint-response",
-    );
-
+    setCurrentNativeHelperIssues(annotationEntries, additionalIssues, "legacy-lint-response");
+    const counts = { issueCount: additionalIssues.length, suppressedCandidateCount: suppressionIds.size };
     let responseText = "";
     try {
       responseText = await response.clone().text();
-    } catch (_error) {
-      debugState.last = {
-        changed: false,
-        reason: "response-read-failed",
-        issueCount: additionalIssues.length,
-        suppressedCandidateCount: suppressionIds.size,
-      };
+    } catch {
+      debugState.last = { changed: false, reason: "response-read-failed", ...counts };
       return response;
     }
     if (!isPageLinterEnabled() || routeKey !== getRouteKey()) return response;
 
     if (!responseText) {
+      debugState.last = { changed: false, reason: "empty-response-text", ...counts };
+      return response;
+    }
+
+    const shouldSuppressIssue = (issue) =>
+      suppressionIds.has(issue.annotationId) && isDoubleDashOutsideQuoteOrTagReason(issue.reason);
+    const rewritten = rewriteJsonBody(responseText, (payload, compactFrames) =>
+      compactFrames
+        ? rewriteIssuesInCompactJsonlFrame(payload, additionalIssues, shouldSuppressIssue)
+        : rewriteJsonPayload(payload, additionalIssues, shouldSuppressIssue),
+    );
+    if (!rewritten) {
       debugState.last = {
         changed: false,
-        reason: "empty-response-text",
-        issueCount: additionalIssues.length,
-        suppressedCandidateCount: suppressionIds.size,
+        reason: "no-target-found",
+        ...counts,
+        responsePreview: responseText.slice(0, 240),
       };
       return response;
     }
 
-    const asJsonText = tryRewriteJsonText(
-      responseText,
-      additionalIssues,
-      shouldSuppressIssue,
-    );
-    if (typeof asJsonText === "string") {
-      debugState.last = {
-        changed: true,
-        reason: "json",
-        issueCount: additionalIssues.length,
-        suppressedCandidateCount: suppressionIds.size,
-      };
-      return cloneResponseWithBody(response, asJsonText);
-    }
-
-    const asJsonLinesText = tryRewriteJsonLines(
-      responseText,
-      additionalIssues,
-      shouldSuppressIssue,
-    );
-    if (typeof asJsonLinesText === "string") {
-      debugState.last = {
-        changed: true,
-        reason: "jsonl",
-        issueCount: additionalIssues.length,
-        suppressedCandidateCount: suppressionIds.size,
-        responsePreview: asJsonLinesText.slice(0, 240),
-      };
-      return cloneResponseWithBody(response, asJsonLinesText);
-    }
-
     debugState.last = {
-      changed: false,
-      reason: "no-target-found",
-      issueCount: additionalIssues.length,
-      suppressedCandidateCount: suppressionIds.size,
-      responsePreview: responseText.slice(0, 240),
+      changed: true,
+      reason: rewritten.format,
+      ...counts,
+      ...(rewritten.format === "jsonl" && { responsePreview: rewritten.text.slice(0, 240) }),
     };
-    return response;
+    return cloneResponseWithBody(response, rewritten.text);
   }
 
   async function maybeAugmentHighlightedWordClearanceResponse(response) {
@@ -3855,134 +3394,47 @@ export function initLinterBridge() {
     let responseText = "";
     try {
       responseText = await response.clone().text();
-    } catch (_error) {
+    } catch {
       return response;
     }
 
-    if (!responseText) {
-      return response;
-    }
-
-    const asJsonText = tryApplyHighlightedWordClearancesJsonText(responseText);
-    if (typeof asJsonText === "string") {
-      return cloneResponseWithBody(response, asJsonText);
-    }
-
-    const asJsonLinesText =
-      tryApplyHighlightedWordClearancesJsonLines(responseText);
-    if (typeof asJsonLinesText === "string") {
-      return cloneResponseWithBody(response, asJsonLinesText);
-    }
-
-    return response;
+    const rewritten = responseText && rewriteJsonBody(responseText, applyHighlightedWordClearancesToPayload);
+    return rewritten ? cloneResponseWithBody(response, rewritten.text) : response;
   }
 
   async function getAnnotationEntriesFromRequest(input, init) {
-    const bodyText = await readRequestBodyText(input, init);
-    const bodyPayload = safeJsonParse(bodyText);
-    if (bodyPayload && typeof bodyPayload === "object") {
-      const entries = extractAnnotationEntries(bodyPayload);
-      if (entries.length) {
-        return entries;
-      }
-    }
-
-    const urlPayload = readQueryInputPayload(getRequestUrl(input));
-    if (urlPayload && typeof urlPayload === "object") {
-      return extractAnnotationEntries(urlPayload);
-    }
-
-    return [];
+    const entries = extractAnnotationEntries(safeJsonParse(await readRequestBodyText(input, init)));
+    return entries.length ? entries : extractAnnotationEntries(readQueryInputPayload(getRequestUrl(input)));
   }
 
   // Removes helper-owned warning reasons before a payload reaches Babel's
   // server, and records each removed reason as a user clearance.
-  function stripHelperAssertedWarningsFromPayload(payload) {
+  async function sanitizeHelperAssertedWarningsRequest(input, init) {
+    const payload = safeJsonParse(await readRequestBodyText(input, init));
     let changed = false;
-    const strippedReviewActionIds = new Set();
-    const seen = new Set();
-
-    function visit(value, inheritedReviewActionId = "") {
-      if (!value || typeof value !== "object" || seen.has(value)) {
+    forEachPayloadObject(payload, (value, reviewActionId) => {
+      const metadata = value.metadata && typeof value.metadata === "object" ? value.metadata : null;
+      const assertedWarnings = Array.isArray(metadata?.assertedWarnings) ? metadata.assertedWarnings : null;
+      const nextWarnings = assertedWarnings?.filter((reason) => !isHelperWarningReason(reason));
+      if (!assertedWarnings || nextWarnings.length === assertedWarnings.length) {
         return;
       }
 
-      seen.add(value);
-
-      if (Array.isArray(value)) {
-        value.forEach((item) => visit(item, inheritedReviewActionId));
-        return;
+      changed = true;
+      // A helper reason leaving in a save/lint payload is a native
+      // acknowledgement the user made; learn it here as well, so the
+      // clearance survives even when the DOM click observer missed it.
+      const entry = getAnnotationEntryFromObject(value, reviewActionId);
+      if (entry) {
+        setHighlightedWordCleared(entry);
       }
-
-      const reviewActionId =
-        readStringProp(value, ["reviewActionId", "actionId"]) ||
-        inheritedReviewActionId;
-      const metadata =
-        value.metadata && typeof value.metadata === "object"
-          ? value.metadata
-          : null;
-      const assertedWarnings =
-        metadata && Array.isArray(metadata.assertedWarnings)
-          ? metadata.assertedWarnings
-          : null;
-      if (assertedWarnings) {
-        const nextWarnings = assertedWarnings.filter(
-          (reason) => !isHelperWarningReason(reason),
-        );
-        if (nextWarnings.length !== assertedWarnings.length) {
-          changed = true;
-          const entry = getAnnotationEntryFromObject(value, reviewActionId);
-          const strippedReviewActionId =
-            (entry && entry.reviewActionId) ||
-            readStringProp(value, ["reviewActionId", "actionId"]);
-          if (strippedReviewActionId) {
-            strippedReviewActionIds.add(strippedReviewActionId);
-          }
-          // A helper reason leaving in a save/lint payload is a native
-          // acknowledgement the user made; learn it here as well, so the
-          // clearance survives even when the DOM click observer missed it.
-          if (entry) {
-            markHighlightedWordCleared(entry);
-          }
-          if (nextWarnings.length) {
-            metadata.assertedWarnings = nextWarnings;
-          } else {
-            delete metadata.assertedWarnings;
-          }
-        }
+      if (nextWarnings.length) {
+        metadata.assertedWarnings = nextWarnings;
+      } else {
+        delete metadata.assertedWarnings;
       }
-
-      Object.values(value).forEach((nested) => visit(nested, reviewActionId));
-    }
-
-    visit(payload);
-
-    return {
-      changed,
-      strippedReviewActionIds,
-    };
-  }
-
-  async function sanitizeHelperAssertedWarningsRequest(
-    input,
-    init,
-  ) {
-    const bodyText = await readRequestBodyText(input, init);
-    const bodyPayload = safeJsonParse(bodyText);
-    if (!bodyPayload || typeof bodyPayload !== "object") {
-      return { input, init, changed: false, payload: null };
-    }
-
-    const result = stripHelperAssertedWarningsFromPayload(bodyPayload);
-    if (!result.changed) {
-      return { input, init, changed: false, payload: bodyPayload };
-    }
-
-    return {
-      ...withRequestBodyText(input, init, JSON.stringify(bodyPayload)),
-      changed: true,
-      payload: bodyPayload,
-    };
+    });
+    return changed ? withRequestBodyText(input, init, JSON.stringify(payload)) : { input, init };
   }
 
   function callUpstreamFetch(input, init) {
@@ -3994,44 +3446,31 @@ export function initLinterBridge() {
     }
   }
 
-
   async function babelHelperLinterPatchedFetch(input, init) {
     if (forwardingFetch > 0) {
       return fallbackFetch(input, init);
     }
 
-
-    return runLinterFetchPipeline(input, init);
-  }
-
-  async function runLinterFetchPipeline(input, init) {
     if (!isPageLinterEnabled()) {
       return callUpstreamFetch(input, init);
     }
 
-    if (isSaveAnnotationsRequest(input, init)) {
-      const sanitized = await sanitizeHelperAssertedWarningsRequest(
-        input,
-        init,
+    if (isPostRequestPath(input, init, SAVE_ANNOTATIONS_PATH)) {
+      const sanitized = await sanitizeHelperAssertedWarningsRequest(input, init);
+      return maybeAugmentHighlightedWordClearanceResponse(
+        await callUpstreamFetch(sanitized.input, sanitized.init),
       );
-      const response = await callUpstreamFetch(sanitized.input, sanitized.init);
-      return maybeAugmentHighlightedWordClearanceResponse(response);
     }
 
-    if (!isLintRequest(input, init)) {
+    if (!isPostRequestPath(input, init, LINT_PATH)) {
       const response = await callUpstreamFetch(input, init);
-      if (isTranscriptionsRequest(input)) {
-        return maybeAugmentHighlightedWordClearanceResponse(response);
-      }
-
-      return response;
+      return getRequestUrl(input).includes("/api/trpc/transcriptions.")
+        ? maybeAugmentHighlightedWordClearanceResponse(response)
+        : response;
     }
 
     const routeKey = getRouteKey();
-    const requestAnnotationEntries = await getAnnotationEntriesFromRequest(
-      input,
-      init,
-    );
+    const requestAnnotationEntries = await getAnnotationEntriesFromRequest(input, init);
     const annotationEntries = requestAnnotationEntries.length
       ? requestAnnotationEntries
       : getNativeAnnotationEntriesFromState();
