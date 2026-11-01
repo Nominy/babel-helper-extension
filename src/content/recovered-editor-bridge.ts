@@ -9,7 +9,7 @@ import { formatTimeLabel } from '../hooks/parsing';
 import {
   getRootFiber, getTranscriptionDiffToolbarProps, matchesCurrentTranscriptionDiffResult, findCurrentTranscriptionDiffObserver
 } from './native-transcription-diff';
-import { SEGMENT_CLICK_SEEK_ATTRIBUTE, SEGMENT_CLICK_SEEK_HANDLER_KEYS } from '../features/native-segment-click-seek-feature';
+import { SEGMENT_CLICK_SEEK_ATTRIBUTE, SEGMENT_CLICK_SEEK_HANDLER_KEYS } from '../features/page-switch-features';
 import { handleNativeTagDropdownKeydown } from './native-tag-dropdown-keyboard';
 import { acceptAllNativeWarnings } from './native-warning-actions';
 import { installNativeMergePolicy } from './native-merge-policy';
@@ -19,9 +19,9 @@ import {
   invalidateNativeReplacementSession, installNativeReplacementTracking
 } from './native-find-replace';
 import {
-  NATIVE_COMPATIBILITY_CHANGE_EVENT, NATIVE_MERGE_GAPS_ATTRIBUTE, NATIVE_FIND_REPLACE_ATTRIBUTE,
-  RECOVERED_EDITOR_REQUEST_EVENT, RECOVERED_EDITOR_RESPONSE_EVENT
+  NATIVE_COMPATIBILITY_CHANGE_EVENT, NATIVE_MERGE_GAPS_ATTRIBUTE, NATIVE_FIND_REPLACE_ATTRIBUTE
 } from '../core/native-compatibility';
+import { BRIDGE_TEARDOWN_EVENT, RECOVERED_EDITOR_BRIDGE_EVENTS, respondWindowBridge } from '../core/window-bridge';
 import { reportCompatibilityFailure } from '../ui/native-automation-failure';
 import { showHelperNotice } from '../ui/helper-notice';
 import {
@@ -70,7 +70,6 @@ function matchesRequestIdentity(request, identity) {
 }
 
 export function initRecoveredEditorBridge() {
-  const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
   const SERVICE_ID = 'page.recoveredEditor';
   let serviceRegistry = null;
   let serviceProviderHandle = null;
@@ -410,16 +409,7 @@ export function initRecoveredEditorBridge() {
     }
   }
 
-  function respond(id, result) {
-    window.dispatchEvent(
-      new CustomEvent(RECOVERED_EDITOR_RESPONSE_EVENT, {
-        detail: {
-          id,
-          result
-        }
-      })
-    );
-  }
+  const respond = (id, result) => respondWindowBridge(RECOVERED_EDITOR_BRIDGE_EVENTS, id, result);
 
   function readExtendedDiffEditorGeneration() {
     const editor = findBabelEditorFiber();
@@ -1507,8 +1497,8 @@ export function initRecoveredEditorBridge() {
   }
 
   const windowListeners = [
-    [RECOVERED_EDITOR_REQUEST_EVENT, handleRequest, true],
-    [TEARDOWN_EVENT, dispose, true],
+    [RECOVERED_EDITOR_BRIDGE_EVENTS.request, handleRequest, true],
+    [BRIDGE_TEARDOWN_EVENT, dispose, true],
     ['babel-helper:editor-control', handleEditorControl, true],
     ['mousedown', handleNativeActivationCapture, true],
     ['focusin', handleNativeActivationCapture, true],

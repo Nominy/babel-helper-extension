@@ -5,16 +5,15 @@ import { createAudioEnhancementFeature } from './audio-enhancement-feature';
 import { createBaselineResetFeature } from './baseline-reset-feature';
 import { createCustomLinterFeature } from './custom-linter/feature';
 import { createHotkeysHelpFeature } from './hotkeys-help-feature';
-import { createHideInlineIssuesFeature } from './hide-inline-issues-feature';
+import {
+  createHideInlineIssuesFeature, createNativeMergeGapsFeature, createNativeSegmentClickSeekFeature,
+  createNativeTagDropdownKeyboardFeature, createWavesurferTooltipEllipsisFeature
+} from './page-switch-features';
 import { createMagnifierFeature } from './magnifier-feature';
 import { createMinimapFeature } from './minimap-feature';
-import { createNativeSegmentClickSeekFeature } from './native-segment-click-seek-feature';
-import { createNativeTagDropdownKeyboardFeature } from './native-tag-dropdown-keyboard-feature';
-import { createNativeMergeGapsFeature } from './native-merge-gaps-feature';
 import { createNativeFindReplaceFeature } from './native-find-replace-feature';
 import { createQuickRegionAutocompleteFeature } from './quick-region-autocomplete-feature';
 import { createRowActionsFeature } from './row-actions-feature';
-import { createWavesurferTooltipEllipsisFeature } from './wavesurfer-tooltip-ellipsis-feature';
 
 export type HotkeysHelpRow = [shortcut: string, description: string];
 export type FeatureSettingsLike = Record<string, boolean | undefined>;

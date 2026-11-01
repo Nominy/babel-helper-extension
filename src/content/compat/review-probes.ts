@@ -6,7 +6,7 @@ import type { REVIEW_COMPAT_CHECKS } from '../../core/compat/review';
 import {
   getNativeReviewHooks, isLintIssueLike, readStringProp, LINT_ANNOTATION_ID_KEYS, LINT_ANNOTATION_TEXT_KEYS
 } from '../../features/custom-linter/native-review-hooks';
-import { NATIVE_INLINE_ISSUES_SELECTOR, NATIVE_TURN_SELECTOR } from '../../features/hide-inline-issues-feature';
+import { NATIVE_INLINE_ISSUES_SELECTOR, NATIVE_TURN_SELECTOR } from '../../features/page-switch-features';
 import { LINTER_BRIDGE_SCRIPT_ATTRIBUTE, readLinterBridgeStatus, type LinterBridgeStatus } from '../../features/custom-linter/bridge-status';
 import {
   TRANSCRIPTION_DIFF_PROCEDURE, findCurrentTranscriptionDiffObserver, findEditorQueryObserver,

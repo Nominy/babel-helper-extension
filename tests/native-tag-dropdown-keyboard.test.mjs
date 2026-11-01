@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 const bundled = await build({
   stdin: { contents: `
     export * from './src/content/native-tag-dropdown-keyboard';
-    export * from './src/features/native-tag-dropdown-keyboard-feature';
+    export * from './src/features/page-switch-features';
   `, resolveDir: process.cwd(), loader: 'ts' },
   bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent'
 });

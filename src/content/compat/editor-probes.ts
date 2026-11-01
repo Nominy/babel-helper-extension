@@ -5,11 +5,10 @@ import {
 import type { EDITOR_COMPAT_CHECKS } from '../../core/compat/editor';
 import { BABEL_PLAY_ALL_SELECTOR, BABEL_ROW_ACTION_LABELS, BABEL_TRANSCRIPT_ROW_SELECTOR, CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
 import { getActiveEditorMode } from '../../core/editor-mode';
-import {
-  NATIVE_FIND_REPLACE_ATTRIBUTE, RECOVERED_EDITOR_REQUEST_EVENT, RECOVERED_EDITOR_RESPONSE_EVENT
-} from '../../core/native-compatibility';
+import { NATIVE_FIND_REPLACE_ATTRIBUTE } from '../../core/native-compatibility';
+import { RECOVERED_EDITOR_BRIDGE_EVENTS } from '../../core/window-bridge';
 import { hasNativeArrowSeekContract } from '../../features/native-arrow-navigation';
-import { SEGMENT_CLICK_SEEK_HANDLER_KEYS } from '../../features/native-segment-click-seek-feature';
+import { SEGMENT_CLICK_SEEK_HANDLER_KEYS } from '../../features/page-switch-features';
 import { readQuickRegionVocabulary } from '../../features/quick-region-autocomplete/vocabulary';
 import { readNativeRowIdentityIndex, readNativeSessionState, readTurnIdentity, readTurnState } from '../../site/editor-control';
 import { resolveNativeAnnotationTransaction } from '../native-annotation-transaction';
@@ -83,11 +82,11 @@ function callEditorBridge(windowRef, operation, payload) {
   const id = `compat-${operation}-${Date.now().toString(36)}`;
   let result = null;
   const listen = event => { if (event.detail?.id === id) result = event.detail.result ?? null; };
-  windowRef.addEventListener(RECOVERED_EDITOR_RESPONSE_EVENT, listen, true);
+  windowRef.addEventListener(RECOVERED_EDITOR_BRIDGE_EVENTS.response, listen, true);
   try {
-    windowRef.dispatchEvent(new CustomEvent(RECOVERED_EDITOR_REQUEST_EVENT, { detail: { id, operation, payload } }));
+    windowRef.dispatchEvent(new CustomEvent(RECOVERED_EDITOR_BRIDGE_EVENTS.request, { detail: { id, operation, payload } }));
   } finally {
-    windowRef.removeEventListener(RECOVERED_EDITOR_RESPONSE_EVENT, listen, true);
+    windowRef.removeEventListener(RECOVERED_EDITOR_BRIDGE_EVENTS.response, listen, true);
   }
   return result;
 }

@@ -1,5 +1,5 @@
 import { readBabelTurnIdentity, readBabelClassicInput } from '@nominy/babel-babel-runtime';
-import { TAG_DROPDOWN_KEYBOARD_ATTRIBUTE } from '../features/native-tag-dropdown-keyboard-feature';
+import { TAG_DROPDOWN_KEYBOARD_ATTRIBUTE } from '../features/page-switch-features';
 import {
   findNativeDescendant, findNativeTurnFiber, readNativeSlateSelection, TRANSCRIPT_ROW_SELECTOR, TRANSCRIPT_EDITOR_SELECTOR
 } from './native-transcript';
