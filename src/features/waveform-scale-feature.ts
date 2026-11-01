@@ -24,7 +24,6 @@ export function registerWaveformScaleService(helper: any) {
   const callBridge = createMagnifierBridgeClient('waveform-scale-');
   let rowObserver = null;
   let persistTimer = 0;
-  let cachedDefaults = null;
   let applyingSavedScales = false;
   let controlsBound = false;
   let activeEditor = null;
@@ -41,13 +40,6 @@ export function registerWaveformScaleService(helper: any) {
       window.clearTimeout(persistTimer);
       persistTimer = 0;
     }
-  }
-
-  async function ensureDefaults() {
-    if (!cachedDefaults) {
-      cachedDefaults = await loadWorkflowDefaults();
-    }
-    return cachedDefaults;
   }
 
   function getWaveformScaleRows() {
@@ -84,17 +76,13 @@ export function registerWaveformScaleService(helper: any) {
       return;
     }
 
-    const defaults = await ensureDefaults();
-    if (!canPersist()) return;
-    const nextScales = {
-      ...(defaults.waveformScales || {})
-    };
-
+    // Only the visible lanes: every other lane keeps whatever is stored now, possibly by another tab.
+    const nextScales = {};
     for (const row of getWaveformScaleRows()) {
       nextScales[row.key] = normalizeWaveformScaleValue(row.slider.getAttribute('aria-valuenow'));
     }
 
-    cachedDefaults = await updateWorkflowDefaults((currentDefaults) => ({
+    await updateWorkflowDefaults((currentDefaults) => ({
       ...currentDefaults,
       waveformScales: {
         ...(currentDefaults.waveformScales || {}),
@@ -236,7 +224,8 @@ export function registerWaveformScaleService(helper: any) {
     applyingSavedScales = true;
     clearPersistTimer();
     try {
-      const defaults = await ensureDefaults();
+      // Read at every binding: another tab may have saved scales since this one last did.
+      const defaults = await loadWorkflowDefaults();
       // getEditorSnapshot starts its first refresh asynchronously. Await the
       // committed recording IDs before issuing any saved-scale mutation.
       const snapshot = await helper.refreshEditorSnapshot('waveform-scale-restore');

@@ -10,9 +10,11 @@ const stubs = new Map([
   ['../site/waveform-resolvers',
     `export const WAVEFORM_SCALE_SELECTOR = '${SELECTOR}'; export const getWaveformScaleLane = slider => slider.laneInfo;`],
   ['../services/l0-timing-identity', 'export const captureL0TaskGuard = () => () => true;'],
+  // One shared record, as chrome.storage.local is shared by every Babel tab.
   ['../core/workflow-defaults', `
-    export const loadWorkflowDefaults = async () => ({ waveformScales: {} });
-    export const updateWorkflowDefaults = async update => update({ waveformScales: {} });
+    const read = () => structuredClone(globalThis.__workflowDefaults ?? { waveformScales: {} });
+    export const loadWorkflowDefaults = async () => read();
+    export const updateWorkflowDefaults = async update => { const saved = await update(read()); globalThis.__workflowDefaults = structuredClone(saved); return saved; };
     export const normalizeWaveformScaleValue = value => value == null || !Number.isFinite(Number(value)) ? null : Number(value);`]
 ]);
 
@@ -37,7 +39,7 @@ function globals(t, values) {
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-test('the scale editor commits once on Enter and Escape cancels even when removal blurs the input', async t => {
+function scaleFixture(t, { stored, windowRef = { setTimeout, clearTimeout } } = {}) {
   const documentListeners = new Map();
   const pageDocument = {
     activeElement: null,
@@ -91,16 +93,14 @@ test('the scale editor commits once on Enter and Escape cancels even when remova
   // After-hooks run in registration order: unbind while the fake globals still exist.
   t.after(() => helper.unbindWaveformScaleUnlock?.());
   globals(t, {
-    window: { setTimeout, clearTimeout },
+    window: windowRef,
     document: pageDocument,
     HTMLElement: FakeElement,
     HTMLInputElement: FakeInput,
+    __workflowDefaults: stored,
     __waveformScaleBridge: async (operation, payload) => { calls.push({ operation, payload }); return { ok: true }; }
   });
   registerWaveformScaleService(helper);
-  assert.equal(helper.bindWaveformScaleUnlock(), true);
-  await settle();
-  const setCalls = () => calls.filter(call => call.operation === 'waveform-scale-set');
   const openEditor = value => {
     documentListeners.get('dblclick')({ target: slider, preventDefault() {}, stopPropagation() {} });
     const input = wrapper.children[1].children[0];
@@ -108,6 +108,14 @@ test('the scale editor commits once on Enter and Escape cancels even when remova
     input.value = value;
     return input;
   };
+  const setCalls = () => calls.filter(call => call.operation === 'waveform-scale-set');
+  return { helper, wrapper, openEditor, setCalls };
+}
+
+test('the scale editor commits once on Enter and Escape cancels even when removal blurs the input', async t => {
+  const { helper, wrapper, openEditor, setCalls } = scaleFixture(t);
+  assert.equal(helper.bindWaveformScaleUnlock(), true);
+  await settle();
 
   openEditor('55').listeners.get('keydown')({ key: 'Escape', preventDefault() {} });
   await settle();
@@ -119,4 +127,39 @@ test('the scale editor commits once on Enter and Escape cancels even when remova
   assert.equal(wrapper.children.length, 1, 'Enter removes the editor');
   assert.deepEqual(setCalls().map(call => call.payload),
     [{ trackId: 'track-1', reviewActionId: 'task', value: 55, max: 1000 }]);
+});
+
+test('scales saved by another tab are restored and never overwritten with this tab’s older copy', async t => {
+  const timers = new Map();
+  let timerId = 0;
+  const windowRef = {
+    setTimeout(callback) { timers.set(++timerId, callback); return timerId; },
+    clearTimeout(id) { timers.delete(id); }
+  };
+  const flushTimers = async () => {
+    for (const [id, callback] of [...timers]) { timers.delete(id); callback(); }
+    await settle();
+  };
+  const { helper, openEditor, setCalls } = scaleFixture(t, {
+    stored: { waveformScales: { 'Speaker 1': 2, 'Speaker 2': 3 } },
+    windowRef
+  });
+  helper.bindWaveformScaleUnlock();
+  await settle();
+  await flushTimers();
+  assert.equal(setCalls().at(-1).payload.value, 2);
+
+  // Another tab saves the lane this task does not show, then this tab saves its own lane.
+  globalThis.__workflowDefaults.waveformScales['Speaker 2'] = 7;
+  openEditor('4').listeners.get('keydown')({ key: 'Enter', preventDefault() {} });
+  await settle();
+  await flushTimers();
+  assert.equal(globalThis.__workflowDefaults.waveformScales['Speaker 2'], 7);
+
+  // The next binding restores what is saved now, not the copy read when this tab first bound.
+  globalThis.__workflowDefaults.waveformScales['Speaker 1'] = 9;
+  helper.unbindWaveformScaleUnlock();
+  helper.bindWaveformScaleUnlock();
+  await settle();
+  assert.equal(setCalls().at(-1).payload.value, 9);
 });
