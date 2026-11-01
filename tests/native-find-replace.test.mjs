@@ -372,6 +372,18 @@ test('status permanently retires a receipt after affected content changes, inclu
   assertNoMutation(f, () => recover(id));
 });
 
+test('a status read during a temporary Classic composition keeps the receipt for after composition ends', t => {
+  const f = fixture(t), id = sessionId();
+  run(id);
+  let composing = true;
+  f.classic = { two: { readOnly: false, input: { read: () => ({ text: 'done', composing }) } } };
+  assert.equal(api.getNativeReplacementStatus().canRecover, false);
+  composing = false;
+  assert.equal(api.getNativeReplacementStatus().canRecover, true);
+  recover(id);
+  assert.equal(f.binding.annotations[1].content, 'AB');
+});
+
 test('session ID survives React root alternation but changes on task/root/route replacement or explicit teardown', t => {
   const f = fixture(t), id = sessionId();
   run(id);

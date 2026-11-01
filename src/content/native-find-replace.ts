@@ -188,10 +188,19 @@ function requireRecoverable(context: ReplacementContext, receipt: RecoveryReceip
   }
 }
 
+/** Only drift of the affected text or structure retires a receipt; temporary states keep it. */
+function isReceiptDrift(error: unknown): boolean {
+  return error instanceof Error && (error.message === 'native-find-replace-source-changed' ||
+    error.message === 'native-find-replace-structure-changed');
+}
+
 function refreshRecovery(context: ReplacementContext, owned: ReplacementSession): boolean {
   if (!owned.recovery) return false;
   try { requireRecoverable(context, owned.recovery, false); return true; }
-  catch { owned.recovery = null; return false; }
+  catch (error) {
+    if (isReceiptDrift(error)) owned.recovery = null;
+    return false;
+  }
 }
 
 /** Startup check: every Babel read a replacement run makes (task, rows, Slate text, Undo command), without writing. */
@@ -285,8 +294,7 @@ export function recoverNativeReplacementRules(request: { sessionId: string }): R
   if (!receipt) throw new Error('native-find-replace-recovery-unavailable');
   try { requireRecoverable(context, receipt, true); }
   catch (error) {
-    if (error instanceof Error && (error.message === 'native-find-replace-source-changed' ||
-        error.message === 'native-find-replace-structure-changed')) owned.recovery = null;
+    if (isReceiptDrift(error)) owned.recovery = null;
     throw error;
   }
   const changes = receipt.changes.map(change => ({ id: change.id, before: change.after, after: change.before }));
