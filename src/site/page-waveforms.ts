@@ -104,27 +104,16 @@ export function initMagnifierBridge() {
     return host instanceof HTMLElement ? host : null;
   }
 
+  // A lens mount lives in the document, the host's own shadow root, or the
+  // shadow root that contains the host.
   function findMountElement(host, mountMarker) {
-    let mount = queryMarker(document, MOUNT_ATTR, mountMarker);
-    if (mount instanceof HTMLElement) {
-      return mount;
-    }
-
-    if (host instanceof HTMLElement && host.shadowRoot) {
-      mount = queryMarker(host.shadowRoot, MOUNT_ATTR, mountMarker);
-      if (mount instanceof HTMLElement) {
-        return mount;
-      }
-    }
-
     const root = host && typeof host.getRootNode === 'function' ? host.getRootNode() : null;
-    if (root instanceof ShadowRoot) {
-      mount = queryMarker(root, MOUNT_ATTR, mountMarker);
+    for (const scope of [document, host instanceof HTMLElement ? host.shadowRoot : null, root instanceof ShadowRoot ? root : null]) {
+      const mount = queryMarker(scope, MOUNT_ATTR, mountMarker);
       if (mount instanceof HTMLElement) {
         return mount;
       }
     }
-
     return null;
   }
 
@@ -169,21 +158,12 @@ export function initMagnifierBridge() {
   }
 
   function measureSelectionTimeRange(hostMarker, leftPx, rightPx, options) {
-    const host = findLoopHostElement(hostMarker) || findHostElement(hostMarker);
-    if (!(host instanceof HTMLElement)) {
-      return {
-        ok: false,
-        reason: 'missing-host'
-      };
+    const { host, wave } = resolveWaveForHost(hostMarker);
+    if (!host) {
+      return { ok: false, reason: 'missing-host' };
     }
-
-    const candidate = findExactWaveCandidate(host);
-    const wave = candidate && candidate.value ? candidate.value : null;
     if (!wave || !isUsableWaveCandidate(wave, host)) {
-      return {
-        ok: false,
-        reason: 'missing-wave'
-      };
+      return { ok: false, reason: 'missing-wave' };
     }
 
     let selectionTarget = null;
@@ -208,32 +188,19 @@ export function initMagnifierBridge() {
     const startPx = Number(leftPx);
     const endPx = Number(rightPx);
     if (!Number.isFinite(startPx) || !Number.isFinite(endPx) || endPx <= startPx) {
-      return {
-        ok: false,
-        reason: 'invalid-range'
-      };
+      return { ok: false, reason: 'invalid-range' };
     }
 
     const pixelsPerSecond = getSourcePixelsPerSecond(wave);
     if (!(pixelsPerSecond > 0)) {
-      return {
-        ok: false,
-        reason: 'missing-scale'
-      };
+      return { ok: false, reason: 'missing-scale' };
     }
 
     const duration = getDuration(wave);
     const startSeconds = startPx / pixelsPerSecond;
     const endSeconds = endPx / pixelsPerSecond;
-    if (
-      !Number.isFinite(startSeconds) ||
-      !Number.isFinite(endSeconds) ||
-      !(endSeconds > startSeconds)
-    ) {
-      return {
-        ok: false,
-        reason: 'invalid-time'
-      };
+    if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || !(endSeconds > startSeconds)) {
+      return { ok: false, reason: 'invalid-time' };
     }
 
     return {
@@ -256,40 +223,26 @@ export function initMagnifierBridge() {
     return match ? 'Speaker ' + match[1] : '';
   }
 
+  // 'hidden' / 'visible' from the speaker lane header's show/hide button, '' when unknown.
   function getSpeakerLaneVisibilityForLabel(label) {
-    const normalizedTarget = normalizeSpeakerLaneLabel(label);
-    if (!normalizedTarget) {
+    const target = normalizeSpeakerLaneLabel(label).toLowerCase();
+    if (!target) {
       return '';
     }
 
-    const targetLower = normalizedTarget.toLowerCase();
+    const normalizedText = (node) =>
+      typeof node.textContent === 'string' ? node.textContent.replace(/\s+/g, ' ').trim().toLowerCase() : '';
     for (const heading of Array.from(document.querySelectorAll('h3'))) {
-      if (!(heading instanceof HTMLElement)) {
+      const header = heading instanceof HTMLElement && normalizedText(heading) === target ? heading.parentElement : null;
+      const button = header instanceof HTMLElement
+        ? header.querySelector('button[aria-label="Show track"], button[aria-label="Hide track"]')
+        : null;
+      if (!(button instanceof HTMLElement)) {
         continue;
       }
 
-      const text = typeof heading.textContent === 'string' ? heading.textContent.replace(/\s+/g, ' ').trim() : '';
-      if (text.toLowerCase() !== targetLower) {
-        continue;
-      }
-
-      const header = heading.parentElement;
-      if (!(header instanceof HTMLElement)) {
-        continue;
-      }
-
-      const visibilityButton = header.querySelector(
-        'button[aria-label="Show track"], button[aria-label="Hide track"]'
-      );
-      if (!(visibilityButton instanceof HTMLElement)) {
-        continue;
-      }
-
-      const semantic = (visibilityButton.getAttribute('aria-label') || '').trim().toLowerCase();
-      const buttonText =
-        typeof visibilityButton.textContent === 'string'
-          ? visibilityButton.textContent.replace(/\s+/g, ' ').trim().toLowerCase()
-          : '';
+      const semantic = (button.getAttribute('aria-label') || '').trim().toLowerCase();
+      const buttonText = normalizedText(button);
       if (semantic === 'show track' || buttonText === 'show track') {
         return 'hidden';
       }
@@ -297,7 +250,6 @@ export function initMagnifierBridge() {
         return 'visible';
       }
     }
-
     return '';
   }
 
@@ -1606,7 +1558,6 @@ export function initMagnifierBridge() {
       const region = regionsById.get(annotation.id);
       const start = annotation.startTimeInSeconds;
       const end = annotation.endTimeInSeconds;
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
       const element = region?.element;
       const styles = element instanceof HTMLElement ? window.getComputedStyle(element) : null;
       entries.push({
@@ -1623,33 +1574,24 @@ export function initMagnifierBridge() {
     return entries;
   }
 
+  // The node holding WaveSurfer's scroll part: the element's shadow root or the
+  // element itself, else the same on one of its direct children.
   function getRenderRoot(element) {
     if (!(element instanceof HTMLElement)) {
       return null;
     }
 
-    if (element.shadowRoot && element.shadowRoot.querySelector('[part="scroll"]')) {
-      return element.shadowRoot;
-    }
-
-    if (element.querySelector('[part="scroll"]')) {
-      return element;
-    }
-
-    for (const child of Array.from(element.children)) {
-      if (!(child instanceof HTMLElement)) {
+    for (const candidate of [element, ...Array.from(element.children)]) {
+      if (!(candidate instanceof HTMLElement)) {
         continue;
       }
-
-      if (child.shadowRoot && child.shadowRoot.querySelector('[part="scroll"]')) {
-        return child.shadowRoot;
+      if (candidate.shadowRoot && candidate.shadowRoot.querySelector('[part="scroll"]')) {
+        return candidate.shadowRoot;
       }
-
-      if (child.querySelector('[part="scroll"]')) {
-        return child;
+      if (candidate.querySelector('[part="scroll"]')) {
+        return candidate;
       }
     }
-
     return null;
   }
 
@@ -1887,14 +1829,12 @@ export function initMagnifierBridge() {
     if (!source) return { ok: false, reason: 'missing-source-ownership' };
 
     let createError = null;
-    const wave = safe(() => {
-      try {
-        return factory(buildLensOptions(sourceWave, mount, scale, { ...sourceMetrics, renderHeight: height }));
-      } catch (error) {
-        createError = error instanceof Error ? error.message : String(error);
-        return null;
-      }
-    }, null);
+    let wave = null;
+    try {
+      wave = factory(buildLensOptions(sourceWave, mount, scale, { ...sourceMetrics, renderHeight: height }));
+    } catch (error) {
+      createError = error instanceof Error ? error.message : String(error);
+    }
     if (!wave) {
       releaseVisualSourceIfUnused(source);
       return { ok: false, reason: 'create-failed', error: createError || null };
@@ -1971,14 +1911,11 @@ export function initMagnifierBridge() {
       return { ok: false, reason: 'missing-scroll' };
     }
 
-    const renderHeight = height;
-    const verticalOffset = 0;
-
     record.mount.style.inset = 'auto';
     record.mount.style.left = '0';
-    record.mount.style.top = verticalOffset + 'px';
+    record.mount.style.top = '0px';
     record.mount.style.width = width + 'px';
-    record.mount.style.height = renderHeight + 'px';
+    record.mount.style.height = height + 'px';
 
     const wrapperWidth = getWaveRenderWidth(record.wave, wrapper, targetPixelsPerSecond);
     if (wrapperWidth > 0) {
@@ -2144,19 +2081,13 @@ export function initMagnifierBridge() {
   }
 
   function getWaveformScaleVisualParts(slider) {
-    const wrapper = slider instanceof HTMLElement ? slider.parentElement : null;
+    const wrapper = slider.parentElement;
     const root = wrapper instanceof HTMLElement ? wrapper.parentElement : null;
-    const track =
-      root instanceof HTMLElement ? root.querySelector(':scope > span:first-child') : null;
-    const range =
-      track instanceof HTMLElement ? track.querySelector(':scope > span') : null;
-    const tooltip =
-      slider instanceof HTMLElement ? slider.querySelector('div') : null;
-
+    const track = root instanceof HTMLElement ? root.querySelector(':scope > span:first-child') : null;
+    const range = track instanceof HTMLElement ? track.querySelector(':scope > span') : null;
+    const tooltip = slider.querySelector('div');
     return {
       wrapper: wrapper instanceof HTMLElement ? wrapper : null,
-      root: root instanceof HTMLElement ? root : null,
-      track: track instanceof HTMLElement ? track : null,
       range: range instanceof HTMLElement ? range : null,
       tooltip: tooltip instanceof HTMLElement ? tooltip : null
     };
@@ -2340,27 +2271,12 @@ export function initMagnifierBridge() {
     return control.min + ratio * (control.max - control.min);
   }
 
-  function handleWaveformScalePointerDown(event) {
-    if (!waveformScaleState.enabled || !event || event.button !== 0) {
-      return;
-    }
+  function getPointerId(event) {
+    return typeof event.pointerId === 'number' ? event.pointerId : 1;
+  }
 
-    const control = getWaveformScaleControl(event.target);
-    if (!control) {
-      return;
-    }
-
-    const nextValue = getWaveformScaleValueFromPointer(control, event.clientY);
-    if (!Number.isFinite(nextValue)) {
-      return;
-    }
-
-    waveformScaleState.drag = {
-      pointerId: typeof event.pointerId === 'number' ? event.pointerId : 1,
-      slider: control.slider
-    };
-
-    setWaveformScaleValue(control, nextValue);
+  // The unlocked scale owns the gesture: native slider handlers never see it.
+  function consumeEvent(event) {
     event.preventDefault();
     event.stopPropagation();
     if (typeof event.stopImmediatePropagation === 'function') {
@@ -2368,14 +2284,25 @@ export function initMagnifierBridge() {
     }
   }
 
-  function handleWaveformScalePointerMove(event) {
-    const drag = waveformScaleState.drag;
-    if (!waveformScaleState.enabled || !drag) {
+  function handleWaveformScalePointerDown(event) {
+    if (!waveformScaleState.enabled || !event || event.button !== 0) {
       return;
     }
 
-    const pointerId = typeof event.pointerId === 'number' ? event.pointerId : 1;
-    if (pointerId !== drag.pointerId) {
+    const control = getWaveformScaleControl(event.target);
+    const nextValue = control ? getWaveformScaleValueFromPointer(control, event.clientY) : null;
+    if (!Number.isFinite(nextValue)) {
+      return;
+    }
+
+    waveformScaleState.drag = { pointerId: getPointerId(event), slider: control.slider };
+    setWaveformScaleValue(control, nextValue);
+    consumeEvent(event);
+  }
+
+  function handleWaveformScalePointerMove(event) {
+    const drag = waveformScaleState.drag;
+    if (!waveformScaleState.enabled || !drag || getPointerId(event) !== drag.pointerId) {
       return;
     }
 
@@ -2391,47 +2318,29 @@ export function initMagnifierBridge() {
     }
 
     setWaveformScaleValue(control, nextValue);
-    event.preventDefault();
-    event.stopPropagation();
-    if (typeof event.stopImmediatePropagation === 'function') {
-      event.stopImmediatePropagation();
-    }
+    consumeEvent(event);
   }
 
   function handleWaveformScalePointerEnd(event) {
     const drag = waveformScaleState.drag;
-    if (!drag) {
-      return;
-    }
-
-    const pointerId = typeof event.pointerId === 'number' ? event.pointerId : 1;
-    if (pointerId !== drag.pointerId) {
+    if (!drag || getPointerId(event) !== drag.pointerId) {
       return;
     }
 
     waveformScaleState.drag = null;
-    event.preventDefault();
-    event.stopPropagation();
-    if (typeof event.stopImmediatePropagation === 'function') {
-      event.stopImmediatePropagation();
-    }
+    consumeEvent(event);
   }
 
   function handleWaveformScaleKeyDown(event) {
-    if (!waveformScaleState.enabled) {
-      return;
-    }
-
-    const control = getWaveformScaleControl(event.target);
+    const control = waveformScaleState.enabled ? getWaveformScaleControl(event.target) : null;
     if (!control) {
       return;
     }
 
-    let nextValue = null;
     const step = Number.isFinite(control.step) && control.step > 0 ? control.step : WAVEFORM_SCALE_DEFAULT_STEP;
     const largeStep = step * 10;
     const current = Number.isFinite(control.value) ? control.value : control.min;
-
+    let nextValue = null;
     if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
       nextValue = current + (event.shiftKey ? largeStep : step);
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
@@ -2445,18 +2354,22 @@ export function initMagnifierBridge() {
     } else if (event.key === 'End') {
       nextValue = control.max;
     }
-
     if (!Number.isFinite(nextValue)) {
       return;
     }
 
     setWaveformScaleValue(control, nextValue);
-    event.preventDefault();
-    event.stopPropagation();
-    if (typeof event.stopImmediatePropagation === 'function') {
-      event.stopImmediatePropagation();
-    }
+    consumeEvent(event);
   }
+
+  // Capturing document listeners while the scale is unlocked: [type, listener].
+  const WAVEFORM_SCALE_LISTENERS = [
+    ['pointerdown', handleWaveformScalePointerDown],
+    ['pointermove', handleWaveformScalePointerMove],
+    ['pointerup', handleWaveformScalePointerEnd],
+    ['pointercancel', handleWaveformScalePointerEnd],
+    ['keydown', handleWaveformScaleKeyDown]
+  ];
 
   function bindWaveformScaleUnlock() {
     if (waveformScaleState.enabled) {
@@ -2479,11 +2392,7 @@ export function initMagnifierBridge() {
           }
 
           for (const node of mutation.addedNodes) {
-            if (!(node instanceof HTMLElement)) {
-              continue;
-            }
-
-            if (isWaveformScaleSlider(node) || node.querySelector(WAVEFORM_SCALE_SELECTOR)) {
+            if (node instanceof HTMLElement && (isWaveformScaleSlider(node) || node.querySelector(WAVEFORM_SCALE_SELECTOR))) {
               patchWaveformScaleSliders();
               return;
             }
@@ -2499,28 +2408,21 @@ export function initMagnifierBridge() {
       });
     }
 
-    document.addEventListener('pointerdown', handleWaveformScalePointerDown, true);
-    document.addEventListener('pointermove', handleWaveformScalePointerMove, true);
-    document.addEventListener('pointerup', handleWaveformScalePointerEnd, true);
-    document.addEventListener('pointercancel', handleWaveformScalePointerEnd, true);
-    document.addEventListener('keydown', handleWaveformScaleKeyDown, true);
+    for (const [type, listener] of WAVEFORM_SCALE_LISTENERS) {
+      document.addEventListener(type, listener, true);
+    }
     return true;
   }
 
   function unbindWaveformScaleUnlock() {
     waveformScaleState.enabled = false;
     waveformScaleState.drag = null;
-
-    document.removeEventListener('pointerdown', handleWaveformScalePointerDown, true);
-    document.removeEventListener('pointermove', handleWaveformScalePointerMove, true);
-    document.removeEventListener('pointerup', handleWaveformScalePointerEnd, true);
-    document.removeEventListener('pointercancel', handleWaveformScalePointerEnd, true);
-    document.removeEventListener('keydown', handleWaveformScaleKeyDown, true);
-
+    for (const [type, listener] of WAVEFORM_SCALE_LISTENERS) {
+      document.removeEventListener(type, listener, true);
+    }
     if (waveformScaleState.observer && typeof waveformScaleState.observer.disconnect === 'function') {
       waveformScaleState.observer.disconnect();
     }
-
     waveformScaleState.observer = null;
     return { ok: true };
   }
