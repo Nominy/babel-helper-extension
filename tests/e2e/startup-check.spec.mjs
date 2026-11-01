@@ -18,7 +18,10 @@ test(featureScenarios.startupCheck[0], async ({ page, babel }, testInfo) => {
   const host = page.locator('[data-babel-helper-startup-gate]');
   const gate = host.getByRole('dialog');
   await expect(gate).toBeVisible();
-  await expect(gate.getByRole('button', { name: 'Continue now', exact: true })).toBeVisible();
+  // With Gold genuinely absent, the timestamp and denoising steps fail as soon as the page has
+  // loaded, which usually precedes the gate's first render: "Continue now" (still waiting) is
+  // transient or skipped, so only require that the user can continue from the first render.
+  await expect(gate.getByRole('button', { name: /^Continue (now|anyway)$/ })).toBeVisible();
   // The native editor keeps loading under the modal instead of being withheld.
   await expect(editors(page)).toHaveCount(4);
 
@@ -36,8 +39,11 @@ test(featureScenarios.startupCheck[0], async ({ page, babel }, testInfo) => {
   await expect(gate).toBeHidden();
   await ready(page);
 
-  // The decision is remembered for this task in this tab.
+  // Each entry to the editor is checked again (8ab1c66): reloading holds the task once more,
+  // and continuing releases it.
   await page.reload();
-  await ready(page);
+  await expect(proceed).toBeVisible({ timeout: 120_000 });
+  await proceed.click();
   await expect(gate).toBeHidden();
+  await ready(page);
 });
