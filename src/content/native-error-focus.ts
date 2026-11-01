@@ -22,6 +22,9 @@ const styles = `
 [data-babel-error-track="hidden"] { height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
 `;
 
+/** The aligned diff context as Babel's segment/loop interval. */
+const alignedSpan = alignment => ({ start: alignment.contextStartSeconds, end: alignment.contextEndSeconds });
+
 /** Resolve only Babel's explicit real-audio diff target, never a DOM highlight or playhead. */
 export function resolveErrorCategorizationFocus(props) {
   const diff = props.playerBar?.props?.diff;
@@ -104,7 +107,7 @@ export function createNativeErrorFocus(report) {
       ? alignment ? cropAlignedErrorDiffContext(nativeProps.diff, alignment) : cropErrorDiffContext(nativeProps.diff, 10)
       : nativeProps.diff, [focus, nativeProps.diff, alignment]);
     return render(nativeType, diff === nativeProps.diff ? nativeProps : { ...nativeProps, diff,
-      ...(nativeProps.segment && alignment ? { segment: { start: alignment.contextStartSeconds, end: alignment.contextEndSeconds } } : {}) });
+      ...(nativeProps.segment && alignment ? { segment: alignedSpan(alignment) } : {}) });
   }
 
   function FocusLoop({ nativeType, nativeProps, render }) {
@@ -116,7 +119,7 @@ export function createNativeErrorFocus(report) {
       return () => { if (focus.setLoop === change) delete focus.setLoop; };
     }, [focus, nativeProps.onLoopChange]);
     React.useEffect(() => {
-      if (alignment) nativeProps.onLoopChange({ start: alignment.contextStartSeconds, end: alignment.contextEndSeconds });
+      if (alignment) nativeProps.onLoopChange(alignedSpan(alignment));
     }, [focus, alignment?.contextStartSeconds, alignment?.contextEndSeconds, nativeProps.onLoopChange]);
     return render(nativeType, nativeProps);
   }
@@ -127,7 +130,7 @@ export function createNativeErrorFocus(report) {
       const binding = readBabelPlaybackBindings();
       if (!alignment || !binding || !binding.isCurrent() || binding.reviewActionId !== focus.reviewActionId ||
           !binding.seekToTime || !binding.togglePlayPause || !focus.setLoop) throw new Error('The aligned native playback owner is unavailable.');
-      focus.setLoop({ start: alignment.contextStartSeconds, end: alignment.contextEndSeconds });
+      focus.setLoop(alignedSpan(alignment));
       binding.seekToTime(alignment.contextStartSeconds);
       if (!binding.waves.some(wave => wave.isPlaying())) binding.togglePlayPause();
     }, [focus, alignment?.contextStartSeconds, alignment?.contextEndSeconds]);

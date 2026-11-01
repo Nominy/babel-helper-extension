@@ -31,11 +31,9 @@ function resolveBaselineQueryClient(root) {
     const client = own(value, 'client'), queryClient = own(value, 'queryClient');
     if (!client || !queryClient || typeof client !== 'object') continue;
     const prototype = Object.getPrototypeOf(client);
-    const query = Object.getOwnPropertyDescriptor(prototype, 'query')?.value;
-    const mutation = Object.getOwnPropertyDescriptor(prototype, 'mutation')?.value;
-    const request = Object.getOwnPropertyDescriptor(prototype, 'requestAsPromise')?.value;
-    if (typeof query === 'function' && typeof mutation === 'function' && typeof request === 'function') {
+    if (['query', 'mutation', 'requestAsPromise'].every(key => typeof own(prototype, key) === 'function')) {
       // Calling the genuine untyped client preserves its links and transformer.
+      const query = own(prototype, 'query');
       return (path, input, signal) => query.call(client, path, input, { signal });
     }
   }
@@ -185,13 +183,10 @@ export function installBaselineResetTracking() {
     if (target) { composing.add(target); reconcileBaselineReset(); }
   };
   const end = event => { if (event.target instanceof Element) composing.delete(event.target.closest(TRANSCRIPT_EDITOR_SELECTOR)); };
-  window.addEventListener('compositionstart', start, true);
-  window.addEventListener('compositionend', end, true);
-  window.addEventListener('input', reconcileBaselineReset, true);
+  const listeners = [['compositionstart', start], ['compositionend', end], ['input', reconcileBaselineReset]];
+  for (const [type, listener] of listeners) window.addEventListener(type, listener, true);
   return () => {
-    window.removeEventListener('compositionstart', start, true);
-    window.removeEventListener('compositionend', end, true);
-    window.removeEventListener('input', reconcileBaselineReset, true);
+    for (const [type, listener] of listeners) window.removeEventListener(type, listener, true);
     composing.clear();
     invalidateBaselineReset();
   };

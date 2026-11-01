@@ -71,12 +71,14 @@ export function findNativeStartEdit(annotationId) {
     fiber => typeof fiber.memoizedProps?.onStartEdit === 'function')?.memoizedProps.onStartEdit;
 }
 
+function isNativeSlateHost(fiber) {
+  const editor = fiber.memoizedProps?.editor;
+  return editor && Array.isArray(editor.children) && typeof editor.apply === 'function' &&
+    typeof editor.insertData === 'function';
+}
+
 export function getNativeSlateEditor(annotationId) {
-  return findNativeDescendant(findNativeTurnFiber(annotationId), fiber => {
-    const editor = fiber.memoizedProps?.editor;
-    return editor && Array.isArray(editor.children) && typeof editor.apply === 'function' &&
-      typeof editor.insertData === 'function';
-  })?.memoizedProps.editor || null;
+  return findNativeDescendant(findNativeTurnFiber(annotationId), isNativeSlateHost)?.memoizedProps.editor || null;
 }
 
 export function serializeNativeSlate(editor) {
@@ -177,11 +179,8 @@ export function readNativeTurn(annotationId, bindings = readBabelTranscriptBindi
       isEditing: bindings.transcript.editingId === annotationId, readOnly: classic.readOnly };
   }
   const turnFiber = findNativeTurnFiber(annotationId);
-  const host = findNativeDescendant(turnFiber, fiber => {
-    if (fiber.memoizedProps?.['data-babel-classic-row'] === 'true') return true;
-    const editor = fiber.memoizedProps?.editor;
-    return editor && Array.isArray(editor.children) && typeof editor.apply === 'function' && typeof editor.insertData === 'function';
-  });
+  const host = findNativeDescendant(turnFiber, fiber =>
+    fiber.memoizedProps?.['data-babel-classic-row'] === 'true' || isNativeSlateHost(fiber));
   if (host?.memoizedProps?.['data-babel-classic-row'] === 'true') return null;
   const editor = host?.memoizedProps?.editor || null;
   const text = editor ? serializeNativeSlate(editor) : annotation.content || '';
