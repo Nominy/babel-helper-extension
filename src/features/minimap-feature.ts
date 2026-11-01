@@ -13,8 +13,9 @@ export function registerMinimapService(helper: any) {
 
   const MINIMAP_ATTR = 'data-babel-helper-minimap';
   const HOST_ATTR = 'data-babel-helper-minimap-host';
-  const MINIMAP_HEIGHT = 44;
+  const MINIMAP_HEIGHT = '44px';
   const MUTATION_DEBOUNCE_MS = 220;
+  const OVERLAY = { position: 'absolute', inset: '0', pointerEvents: 'none' };
 
   const callBridge = createMagnifierBridgeClient('minimap-request-');
   let markerId = 0;
@@ -25,9 +26,10 @@ export function registerMinimapService(helper: any) {
     return Math.min(Math.max(value, min), max);
   }
 
-  function nextMarker(prefix) {
-    markerId += 1;
-    return prefix + '-' + Date.now() + '-' + markerId;
+  function createStyled(tag, style) {
+    const element = document.createElement(tag);
+    Object.assign(element.style, style);
+    return element;
   }
 
   function resolveWaveformHosts(minimap) {
@@ -40,18 +42,9 @@ export function registerMinimapService(helper: any) {
       helper.isVisible(node) && helper.isVisible(node.shadowRoot.querySelector('[part="scroll"]')));
   }
 
-  function getScrollElement(host) {
-    if (!(host instanceof HTMLElement) || !(host.shadowRoot instanceof ShadowRoot)) {
-      return null;
-    }
-
-    const scroll = host.shadowRoot.querySelector('[part="scroll"]');
-    return scroll instanceof HTMLElement ? scroll : null;
-  }
-
   function findPlaceholder() {
     const toolbar = getZoomToolbarElement();
-    if (!(toolbar instanceof HTMLElement)) {
+    if (!toolbar) {
       return null;
     }
 
@@ -60,62 +53,34 @@ export function registerMinimapService(helper: any) {
       return existing;
     }
 
-    const minimap = document.createElement('div');
+    const minimap = createStyled('div', {
+      position: 'relative', flex: '1 1 0', minWidth: '180px', height: MINIMAP_HEIGHT, minHeight: MINIMAP_HEIGHT,
+      boxSizing: 'border-box', overflow: 'hidden', cursor: 'pointer', userSelect: 'none', touchAction: 'none',
+      alignSelf: 'stretch'
+    });
     minimap.setAttribute(MINIMAP_ATTR, 'true');
-    minimap.style.position = 'relative';
-    minimap.style.flex = '1 1 0';
-    minimap.style.minWidth = '180px';
-    minimap.style.height = MINIMAP_HEIGHT + 'px';
-    minimap.style.boxSizing = 'border-box';
     applyComponent(minimap, 'surface', { accent: 'white' });
-    minimap.style.overflow = 'hidden';
-    minimap.style.cursor = 'pointer';
-    minimap.style.userSelect = 'none';
-    minimap.style.touchAction = 'none';
-    minimap.style.minHeight = MINIMAP_HEIGHT + 'px';
-    minimap.style.alignSelf = 'stretch';
     toolbar.appendChild(minimap);
-
     return minimap;
   }
 
   function createTrackLane() {
-    const lane = document.createElement('div');
-    lane.style.position = 'absolute';
-    lane.style.left = '0';
-    lane.style.width = '100%';
-    lane.style.boxSizing = 'border-box';
-    lane.style.overflow = 'hidden';
-    lane.style.pointerEvents = 'none';
-
-    const tint = document.createElement('div');
-    tint.style.position = 'absolute';
-    tint.style.inset = '0';
-    tint.style.background = 'rgba(148, 163, 184, 0.08)';
-    lane.appendChild(tint);
-
-    const waveform = document.createElement('canvas');
-    waveform.style.position = 'absolute';
-    waveform.style.inset = '0';
-    waveform.style.width = '100%';
-    waveform.style.height = '100%';
-    waveform.style.pointerEvents = 'none';
-    waveform.style.zIndex = '1';
-    waveform.style.display = 'block';
-    lane.appendChild(waveform);
-
-    const regions = document.createElement('div');
-    regions.style.position = 'absolute';
-    regions.style.inset = '0';
-    regions.style.pointerEvents = 'none';
-    regions.style.zIndex = '2';
-    lane.appendChild(regions);
-
-    return {
-      lane,
+    const lane = createStyled('div', {
+      position: 'absolute', left: '0', width: '100%', boxSizing: 'border-box', overflow: 'hidden', pointerEvents: 'none'
+    });
+    const waveform = createStyled('canvas', { ...OVERLAY, width: '100%', height: '100%', zIndex: '1', display: 'block' });
+    const regions = createStyled('div', { ...OVERLAY, zIndex: '2' });
+    lane.append(
+      createStyled('div', { position: 'absolute', inset: '0', background: 'rgba(148, 163, 184, 0.08)' }),
       waveform,
       regions
-    };
+    );
+    return { lane, waveform, regions };
+  }
+
+  function clearLane(lane) {
+    lane.regions.replaceChildren();
+    lane.waveform.getContext('2d')?.clearRect(0, 0, lane.waveform.width, lane.waveform.height);
   }
 
   function layoutTrackLanes(minimap, count) {
@@ -124,72 +89,51 @@ export function registerMinimapService(helper: any) {
       minimap.surface.insertBefore(lane.lane, minimap.viewport);
       minimap.lanes.push(lane);
     }
-    const lanes = minimap.lanes;
-    const visibleCount = Math.max(1, Math.min(count || 1, lanes.length));
-    const laneHeight = 100 / visibleCount;
-
-    for (let index = 0; index < lanes.length; index += 1) {
-      const lane = lanes[index];
-      if (index >= visibleCount) {
+    const laneHeight = 100 / count;
+    minimap.lanes.forEach((lane, index) => {
+      if (index >= count) {
         lane.lane.style.display = 'none';
-        lane.regions.replaceChildren();
-        if (lane.waveform instanceof HTMLCanvasElement) {
-          const ctx = lane.waveform.getContext('2d');
-          if (ctx) {
-            ctx.clearRect(0, 0, lane.waveform.width, lane.waveform.height);
-          }
-        }
-        continue;
+        clearLane(lane);
+        return;
       }
-
-      lane.lane.style.display = 'block';
-      lane.lane.style.top = index * laneHeight + '%';
-      lane.lane.style.height = laneHeight + '%';
-      lane.lane.style.borderTop = index === 0 ? '0' : '1px solid rgba(148, 163, 184, 0.28)';
-    }
+      Object.assign(lane.lane.style, {
+        display: 'block',
+        top: index * laneHeight + '%',
+        height: laneHeight + '%',
+        borderTop: index === 0 ? '0' : '1px solid rgba(148, 163, 184, 0.28)'
+      });
+    });
   }
 
   function renderRegions(regionRoot, entries, duration) {
-    regionRoot.replaceChildren();
-    if (!(duration > 0) || !Array.isArray(entries) || !entries.length) {
-      return;
-    }
-
-    const fragment = document.createDocumentFragment();
-    for (const entry of entries) {
-      const start = Number(entry && entry.start);
-      const end = Number(entry && entry.end);
+    const nodes = [];
+    for (const entry of duration > 0 && Array.isArray(entries) ? entries : []) {
+      const start = Number(entry?.start);
+      const end = Number(entry?.end);
       if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
         continue;
       }
 
-      const left = clamp((start / duration) * 100, 0, 100);
-      const width = clamp(((end - start) / duration) * 100, 0.35, 100);
-      const region = document.createElement('div');
-      region.style.position = 'absolute';
-      region.style.left = left + '%';
-      region.style.top = '3px';
-      region.style.bottom = '3px';
-      region.style.width = width + '%';
-      region.style.minWidth = '1px';
-      region.style.boxSizing = 'border-box';
-      region.style.borderRadius = entry.borderRadius || '2px';
-      region.style.backgroundColor = entry.backgroundColor || 'rgba(176, 131, 255, 0.25)';
-      region.style.opacity = '0.7';
-      region.style.borderLeft = entry.borderLeft || '';
-      region.style.borderRight = entry.borderRight || '';
-      region.style.filter = entry.filter || '';
-      fragment.appendChild(region);
+      nodes.push(createStyled('div', {
+        position: 'absolute',
+        left: clamp((start / duration) * 100, 0, 100) + '%',
+        top: '3px',
+        bottom: '3px',
+        width: clamp(((end - start) / duration) * 100, 0.35, 100) + '%',
+        minWidth: '1px',
+        boxSizing: 'border-box',
+        borderRadius: entry.borderRadius || '2px',
+        backgroundColor: entry.backgroundColor || 'rgba(176, 131, 255, 0.25)',
+        opacity: '0.7',
+        borderLeft: entry.borderLeft || '',
+        borderRight: entry.borderRight || '',
+        filter: entry.filter || ''
+      }));
     }
-
-    regionRoot.appendChild(fragment);
+    regionRoot.replaceChildren(...nodes);
   }
 
   function drawMinimapWaveform(canvas, peaks) {
-    if (!(canvas instanceof HTMLCanvasElement)) {
-      return;
-    }
-
     const rect = canvas.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
     const w = Math.max(1, Math.floor(rect.width * dpr));
@@ -208,73 +152,59 @@ export function registerMinimapService(helper: any) {
     }
 
     ctx.clearRect(0, 0, w, h);
-
     if (!Array.isArray(peaks) || !peaks.length) {
       return;
     }
 
-    let maxP = 0;
-    for (let i = 0; i < peaks.length; i += 1) {
-      const v = Math.abs(Number(peaks[i]) || 0);
-      if (v > maxP) {
-        maxP = v;
-      }
-    }
-
+    const amplitude = peak => Math.abs(Number(peak) || 0);
+    const maxP = peaks.reduce((max, peak) => Math.max(max, amplitude(peak)), 0);
     const scale = maxP > 0 ? 1 / maxP : 1;
     const mid = h / 2;
-    const n = peaks.length;
-    const barW = w / n;
+    const barW = w / peaks.length;
     ctx.fillStyle = 'rgba(71, 85, 105, 0.55)';
-
-    for (let i = 0; i < n; i += 1) {
-      const amp = Math.min(1, Math.abs(Number(peaks[i]) || 0) * scale) * mid * 0.9;
-      const x = i * barW;
-      ctx.fillRect(x, mid - amp, Math.max(1, barW + 0.5), amp * 2);
-    }
+    peaks.forEach((peak, i) => {
+      const amp = Math.min(1, amplitude(peak) * scale) * mid * 0.9;
+      ctx.fillRect(i * barW, mid - amp, Math.max(1, barW + 0.5), amp * 2);
+    });
   }
 
-  function setViewport(minimap, leftRatio, widthRatio) {
-    if (!(widthRatio > 0)) {
-      minimap.viewport.style.display = 'none';
+  function renderViewport(minimap, track) {
+    const totalWidth = Number(track.totalWidth) || 0;
+    const visibleWidth = Number(track.visibleWidth) || 0;
+    const style = minimap.viewport.style;
+    if (!(totalWidth > 0 && visibleWidth > 0)) {
+      style.display = 'none';
       return;
     }
 
-    minimap.viewport.style.display = 'block';
-    minimap.viewport.style.left = clamp(leftRatio * 100, 0, 100) + '%';
-    minimap.viewport.style.width = clamp(widthRatio * 100, 0, 100) + '%';
+    style.display = 'block';
+    style.left = clamp(((Number(track.scrollLeft) || 0) / totalWidth) * 100, 0, 100) + '%';
+    style.width = clamp((visibleWidth / totalWidth) * 100, 0, 100) + '%';
   }
 
   function clearRender(minimap) {
     minimap.duration = 0;
     minimap.fullSyncOk = false;
     layoutTrackLanes(minimap, 1);
+    clearLane(minimap.lanes[0]);
     minimap.viewport.style.display = 'none';
-    for (const lane of minimap.lanes) {
-      lane.regions.replaceChildren();
-      if (lane.waveform instanceof HTMLCanvasElement) {
-        const ctx = lane.waveform.getContext('2d');
-        if (ctx) {
-          ctx.clearRect(0, 0, lane.waveform.width, lane.waveform.height);
-        }
-      }
-    }
+  }
+
+  function observeContainerOnly(minimap) {
+    minimap.resizeObserver.disconnect();
+    minimap.resizeObserver.observe(minimap.container);
   }
 
   function ensureContainer(minimap) {
     const container = findPlaceholder();
-    if (!(container instanceof HTMLElement)) {
+    if (!container) {
       return false;
     }
 
     if (minimap.container !== container) {
       minimap.container = container;
-      container.replaceChildren();
-      container.appendChild(minimap.surface);
-      if (minimap.resizeObserver) {
-        minimap.resizeObserver.disconnect();
-        minimap.resizeObserver.observe(container);
-      }
+      container.replaceChildren(minimap.surface);
+      observeContainerOnly(minimap);
       minimap.hostSignature = '';
       minimap.hostsDirty = true;
     }
@@ -282,28 +212,26 @@ export function registerMinimapService(helper: any) {
     return true;
   }
 
-  function requestDebouncedFullSync(minimap = helper.state.minimap) {
-    if (!minimap || minimap.destroyed) {
+  function requestDebouncedFullSync(minimap) {
+    if (minimap.destroyed) {
       return;
     }
 
     minimap.contentRevision += 1;
-    if (minimap.mutationDebounceTimer) {
-      window.clearTimeout(minimap.mutationDebounceTimer);
-    }
+    window.clearTimeout(minimap.mutationDebounceTimer);
     minimap.mutationDebounceTimer = window.setTimeout(() => {
       minimap.mutationDebounceTimer = 0;
-      minimap.fullSyncOk = false;
-      scheduleSync(minimap);
+      resync(minimap);
     }, MUTATION_DEBOUNCE_MS);
   }
 
-  function scheduleSync(minimap = helper.state.minimap) {
-    if (!minimap || minimap.destroyed) {
-      return;
-    }
+  function resync(minimap) {
+    minimap.fullSyncOk = false;
+    scheduleSync(minimap);
+  }
 
-    if (minimap.rafId) {
+  function scheduleSync(minimap) {
+    if (minimap.destroyed || minimap.rafId) {
       return;
     }
 
@@ -313,8 +241,8 @@ export function registerMinimapService(helper: any) {
     });
   }
 
-  function scheduleViewportUpdate(minimap = helper.state.minimap) {
-    if (!minimap || minimap.destroyed) {
+  function scheduleViewportUpdate(minimap) {
+    if (minimap.destroyed) {
       return;
     }
     if (!minimap.fullSyncOk) {
@@ -330,25 +258,20 @@ export function registerMinimapService(helper: any) {
     });
   }
 
-  async function updateMinimapViewportOnly(minimap) {
-    if (!minimap || minimap.destroyed || !minimap.fullSyncOk) {
-      return;
-    }
-    if (minimap.syncPending) {
-      return;
-    }
-
-    if (!ensureContainer(minimap)) {
-      return;
-    }
-
-    if (!minimap.hostMarkers[0]) {
+  function finishSync(minimap) {
+    minimap.syncPending = false;
+    if (minimap.syncQueued) {
+      minimap.syncQueued = false;
       scheduleSync(minimap);
+    }
+  }
+
+  async function updateMinimapViewportOnly(minimap) {
+    if (minimap.destroyed || !minimap.fullSyncOk || minimap.syncPending || !ensureContainer(minimap)) {
       return;
     }
     if (!primaryHostStillCurrent(minimap)) {
-      minimap.fullSyncOk = false;
-      scheduleSync(minimap);
+      resync(minimap);
       return;
     }
 
@@ -356,48 +279,25 @@ export function registerMinimapService(helper: any) {
     const route = location.href;
     const revision = minimap.contentRevision;
     try {
-      const hostMarker = minimap.hostMarkers[0];
       const result = await callBridge('minimap-data', {
-        hostMarker,
+        hostMarker: minimap.hostMarkers[0],
         viewportOnly: true
       });
       if (minimap.destroyed || helper.state.minimap !== minimap ||
           location.href !== route || revision !== minimap.contentRevision ||
           !primaryHostStillCurrent(minimap)) return;
-      if (!result || !result.ok) {
-        minimap.fullSyncOk = false;
-        scheduleSync(minimap);
+
+      const duration = Number(result?.duration) || 0;
+      if (!result?.ok || (minimap.duration > 0 && duration > 0 && Math.abs(duration - minimap.duration) > 1)) {
+        resync(minimap);
         return;
       }
 
-      const duration = Number(result.duration) || 0;
-      if (minimap.duration > 0 && duration > 0 && Math.abs(duration - minimap.duration) > 1) {
-        minimap.fullSyncOk = false;
-        scheduleSync(minimap);
-        return;
-      }
-
-
-      const totalWidth = Number(result.totalWidth) || 0;
-      const visibleWidth = Number(result.visibleWidth) || 0;
-      const scrollLeft = Number(result.scrollLeft) || 0;
-
-      if (totalWidth > 0 && visibleWidth > 0) {
-        const leftRatio = scrollLeft / totalWidth;
-        const widthRatio = visibleWidth / totalWidth;
-        setViewport(minimap, leftRatio, widthRatio);
-      } else {
-        minimap.viewport.style.display = 'none';
-      }
-    } catch (_error) {
-      minimap.fullSyncOk = false;
-      scheduleSync(minimap);
+      renderViewport(minimap, result);
+    } catch {
+      resync(minimap);
     } finally {
-      minimap.syncPending = false;
-      if (minimap.syncQueued) {
-        minimap.syncQueued = false;
-        scheduleSync(minimap);
-      }
+      finishSync(minimap);
     }
   }
 
@@ -409,91 +309,59 @@ export function registerMinimapService(helper: any) {
       dispose();
     }
     minimap.scrollDisposers = [];
-
-    if (minimap.resizeObserver) {
-      minimap.resizeObserver.disconnect();
-      minimap.resizeObserver.observe(minimap.container);
-    }
+    observeContainerOnly(minimap);
   }
 
   function primaryHostStillCurrent(minimap) {
-    const primary = minimap?.hosts[0];
+    const primary = minimap.hosts[0];
     return Boolean(primary?.isConnected && !minimap.hostsDirty &&
       minimap.route === location.href && helper.isVisible(primary) &&
       primary.getAttribute(HOST_ATTR) === minimap.hostMarkers[0]);
   }
 
   function bindHostObservers(minimap, hosts) {
-    const signature = hosts
-      .map((host, index) => {
-        const marker = host.getAttribute(HOST_ATTR) || nextMarker('minimap-host-' + index);
-        host.setAttribute(HOST_ATTR, marker);
-        return marker;
-      })
-      .join('|');
-
+    const markers = hosts.map((host, index) => {
+      const marker = host.getAttribute(HOST_ATTR) || 'minimap-host-' + index + '-' + Date.now() + '-' + ++markerId;
+      host.setAttribute(HOST_ATTR, marker);
+      return marker;
+    });
+    const signature = markers.join('|');
     if (signature === minimap.hostSignature) {
       return;
     }
 
     disconnectHostObservers(minimap);
     minimap.hostSignature = signature;
-    minimap.hostMarkers = hosts.map((host) => host.getAttribute(HOST_ATTR) || '');
+    minimap.hostMarkers = markers;
     minimap.hosts = hosts;
 
-
+    const onScroll = () => scheduleViewportUpdate(minimap);
     for (const host of hosts) {
-      const scroll = getScrollElement(host);
+      const scroll = host.shadowRoot?.querySelector('[part="scroll"]');
       if (scroll instanceof HTMLElement) {
-        const onScroll = () => scheduleViewportUpdate(minimap);
         scroll.addEventListener('scroll', onScroll, { passive: true });
-        minimap.scrollDisposers.push(() => {
-          scroll.removeEventListener('scroll', onScroll);
-        });
-        if (minimap.resizeObserver) {
-          minimap.resizeObserver.observe(scroll);
-        }
+        minimap.scrollDisposers.push(() => scroll.removeEventListener('scroll', onScroll));
+        minimap.resizeObserver.observe(scroll);
       }
-
-      if (minimap.resizeObserver) {
-        minimap.resizeObserver.observe(host);
-      }
-
+      minimap.resizeObserver.observe(host);
     }
   }
 
   function createMinimap() {
     const container = findPlaceholder();
-    if (!(container instanceof HTMLElement)) {
+    if (!container) {
       return null;
     }
 
-    const surface = document.createElement('div');
-    surface.style.position = 'absolute';
-    surface.style.inset = '0';
-    surface.style.pointerEvents = 'auto';
-    surface.style.overflow = 'hidden';
-
-    const lanes = [];
-    for (let index = 0; index < 1; index += 1) {
-      const lane = createTrackLane();
-      surface.appendChild(lane.lane);
-      lanes.push(lane);
-    }
-
-    const viewport = document.createElement('div');
-    viewport.style.position = 'absolute';
-    viewport.style.top = '0';
-    viewport.style.bottom = '0';
-    viewport.style.left = '0';
-    viewport.style.width = '0';
-    viewport.style.display = 'none';
-    viewport.style.pointerEvents = 'none';
-    viewport.style.background = 'rgba(14, 165, 233, 0.12)';
-    viewport.style.border = '1px solid rgba(2, 132, 199, 0.9)';
-    viewport.style.boxSizing = 'border-box';
-    viewport.style.zIndex = '5';
-    surface.appendChild(viewport);
+    const surface = createStyled('div', { position: 'absolute', inset: '0', pointerEvents: 'auto', overflow: 'hidden' });
+    const lanes = [createTrackLane()];
+    const viewport = createStyled('div', {
+      position: 'absolute', top: '0', bottom: '0', left: '0', width: '0', display: 'none', pointerEvents: 'none',
+      background: 'rgba(14, 165, 233, 0.12)', border: '1px solid rgba(2, 132, 199, 0.9)', boxSizing: 'border-box',
+      zIndex: '5'
+    });
+    surface.append(lanes[0].lane, viewport);
+    container.replaceChildren(surface);
 
     const state = {
       container,
@@ -516,16 +384,14 @@ export function registerMinimapService(helper: any) {
       duration: 0,
       navigatePendingTime: null,
       navigateInFlight: false,
-      resizeObserver: null,
+      resizeObserver: new ResizeObserver(() => scheduleSync(state)),
       mutationObserver: null,
-      onWindowResize: null,
+      onContentChanged: () => requestDebouncedFullSync(state),
       viewportRafId: 0,
       fullSyncOk: false,
       mutationDebounceTimer: 0
     };
-
-    container.replaceChildren();
-    container.appendChild(surface);
+    state.resizeObserver.observe(container);
 
     const updateFromPointer = (event) => {
       const rect = state.container.getBoundingClientRect();
@@ -533,8 +399,7 @@ export function registerMinimapService(helper: any) {
         return;
       }
 
-      const ratio = clamp((event.clientX - rect.left) / rect.width, 0, 1);
-      queueNavigate(state, ratio * state.duration);
+      queueNavigate(state, clamp((event.clientX - rect.left) / rect.width, 0, 1) * state.duration);
     };
 
     surface.addEventListener('pointerdown', (event) => {
@@ -543,12 +408,10 @@ export function registerMinimapService(helper: any) {
       }
 
       state.pointerActive = true;
-      if (typeof surface.setPointerCapture === 'function') {
-        try {
-          surface.setPointerCapture(event.pointerId);
-        } catch (_error) {
-          // Ignore pointer capture failures on detached nodes.
-        }
+      try {
+        surface.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore pointer capture failures on detached nodes.
       }
       updateFromPointer(event);
       event.preventDefault();
@@ -567,70 +430,52 @@ export function registerMinimapService(helper: any) {
         return;
       }
       state.pointerActive = false;
-      if (typeof surface.releasePointerCapture === 'function') {
-        try {
-          surface.releasePointerCapture(event.pointerId);
-        } catch (_error) {
-          // Ignore pointer capture failures on detached nodes.
-        }
+      try {
+        surface.releasePointerCapture(event.pointerId);
+      } catch {
+        // Ignore pointer capture failures on detached nodes.
       }
     };
 
     surface.addEventListener('pointerup', releasePointer);
     surface.addEventListener('pointercancel', releasePointer);
 
-    if (typeof ResizeObserver === 'function') {
-      state.resizeObserver = new ResizeObserver(() => {
-        scheduleSync(state);
+    // The placeholder always lives inside the zoom toolbar, so parentElement is the last-resort root.
+    const observerRoot = container.closest('main') || document.querySelector('main') || container.parentElement;
+    state.mutationObserver = new MutationObserver((mutations) => {
+      const changed = mutations.some(mutation => {
+        if (state.container.contains(mutation.target)) return false;
+        if (mutation.type === 'attributes') {
+          return state.knownHosts.some(host => host.isConnected &&
+            (mutation.target === host || mutation.target.contains(host)));
+        }
+        if (!state.container.isConnected || state.hosts.some(host => !host.isConnected)) return true;
+        return Array.from(mutation.addedNodes).some(node =>
+          node instanceof HTMLElement && (node.shadowRoot ||
+            Array.from(node.querySelectorAll('div')).some(child => child.shadowRoot)));
       });
-      state.resizeObserver.observe(container);
-    } else {
-      state.onWindowResize = () => scheduleSync(state);
-      window.addEventListener('resize', state.onWindowResize, true);
-    }
-
-    const observerRoot =
-      container.closest('main') ||
-      document.querySelector('main') ||
-      container.parentElement;
-    if (observerRoot instanceof HTMLElement && typeof MutationObserver === 'function') {
-      state.mutationObserver = new MutationObserver((mutations) => {
-        const changed = mutations.some(mutation => {
-          if (state.container.contains(mutation.target)) return false;
-          if (mutation.type === 'attributes') {
-            return state.knownHosts.some(host => host.isConnected &&
-              (mutation.target === host || mutation.target.contains(host)));
-          }
-          if (!state.container.isConnected || state.hosts.some(host => !host.isConnected)) return true;
-          return Array.from(mutation.addedNodes).some(node =>
-            node instanceof HTMLElement && (node.shadowRoot ||
-              Array.from(node.querySelectorAll('div')).some(child => child.shadowRoot)));
-        });
-        if (!changed) return;
-        state.hostsDirty = true;
-        requestDebouncedFullSync(state);
-      });
-      state.mutationObserver.observe(observerRoot, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['style', 'class', 'hidden']
-      });
-      helper.perf?.count?.('observer.start', { name: 'minimap', root: observerRoot.tagName });
-    }
-    state.onContentChanged = () => requestDebouncedFullSync(state);
+      if (!changed) return;
+      state.hostsDirty = true;
+      requestDebouncedFullSync(state);
+    });
+    state.mutationObserver.observe(observerRoot, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'class', 'hidden']
+    });
+    helper.perf?.count?.('observer.start', { name: 'minimap', root: observerRoot.tagName });
     window.addEventListener('babel-helper-waveform-content-changed', state.onContentChanged);
 
     return state;
   }
 
   function queueNavigate(minimap, time) {
-    if (!minimap || minimap.destroyed || !(time >= 0) || !minimap.hostMarkers[0]) {
+    if (minimap.destroyed) {
       return;
     }
     if (!primaryHostStillCurrent(minimap)) {
-      minimap.fullSyncOk = false;
-      scheduleSync(minimap);
+      resync(minimap);
       return;
     }
 
@@ -660,7 +505,7 @@ export function registerMinimapService(helper: any) {
   }
 
   async function syncMinimap(minimap) {
-    if (!minimap || minimap.destroyed) {
+    if (minimap.destroyed) {
       return;
     }
 
@@ -695,21 +540,14 @@ export function registerMinimapService(helper: any) {
 
       bindHostObservers(minimap, hosts);
 
-      const containerRect = minimap.container.getBoundingClientRect();
-      const peakBins = clamp(
-        Math.ceil((Number(containerRect.width) || 180) * Math.min(2, window.devicePixelRatio || 1)),
-        128,
-        1200
-      );
+      const containerWidth = Number(minimap.container.getBoundingClientRect().width) || 180;
+      const peakBins = clamp(Math.ceil(containerWidth * Math.min(2, window.devicePixelRatio || 1)), 128, 1200);
 
       const tracks = [];
-      for (let index = 0; index < hosts.length; index += 1) {
-        const host = hosts[index];
-        const hostMarker = host.getAttribute(HOST_ATTR) || nextMarker('minimap-host-' + index);
-        host.setAttribute(HOST_ATTR, hostMarker);
-
+      for (const [index, host] of hosts.entries()) {
+        // bindHostObservers stamped every host, so hostMarkers mirrors their HOST_ATTR values.
         const result = await callBridge('minimap-data', {
-          hostMarker,
+          hostMarker: minimap.hostMarkers[index],
           peakBins
         });
         if (minimap.destroyed || location.href !== route || !host.isConnected ||
@@ -729,34 +567,17 @@ export function registerMinimapService(helper: any) {
       minimap.duration = duration;
 
       layoutTrackLanes(minimap, tracks.length);
-      for (let index = 0; index < minimap.lanes.length; index += 1) {
+      tracks.forEach((track, index) => {
         const lane = minimap.lanes[index];
-        const track = tracks[index];
-        drawMinimapWaveform(lane.waveform, track && track.peaks ? track.peaks : []);
-        renderRegions(lane.regions, track ? track.regions : [], duration);
-      }
-
-      const primary = tracks[0];
-      const totalWidth = Number(primary.totalWidth) || 0;
-      const visibleWidth = Number(primary.visibleWidth) || 0;
-      const scrollLeft = Number(primary.scrollLeft) || 0;
-
-      if (totalWidth > 0 && visibleWidth > 0) {
-        const leftRatio = scrollLeft / totalWidth;
-        const widthRatio = visibleWidth / totalWidth;
-        setViewport(minimap, leftRatio, widthRatio);
-      } else {
-        minimap.viewport.style.display = 'none';
-      }
+        drawMinimapWaveform(lane.waveform, track?.peaks);
+        renderRegions(lane.regions, track?.regions, duration);
+      });
+      renderViewport(minimap, tracks[0]);
       minimap.fullSyncOk = true;
-    } catch (_error) {
+    } catch {
       clearRender(minimap);
     } finally {
-      minimap.syncPending = false;
-      if (minimap.syncQueued) {
-        minimap.syncQueued = false;
-        scheduleSync(minimap);
-      }
+      finishSync(minimap);
     }
   }
 
@@ -767,51 +588,22 @@ export function registerMinimapService(helper: any) {
     }
 
     minimap.destroyed = true;
-    if (minimap.rafId) {
-      window.cancelAnimationFrame(minimap.rafId);
-      minimap.rafId = 0;
-    }
-    if (minimap.viewportRafId) {
-      window.cancelAnimationFrame(minimap.viewportRafId);
-      minimap.viewportRafId = 0;
-    }
-    if (minimap.mutationDebounceTimer) {
-      window.clearTimeout(minimap.mutationDebounceTimer);
-      minimap.mutationDebounceTimer = 0;
-    }
+    window.cancelAnimationFrame(minimap.rafId);
+    window.cancelAnimationFrame(minimap.viewportRafId);
+    window.clearTimeout(minimap.mutationDebounceTimer);
     disconnectHostObservers(minimap);
-
-    if (minimap.resizeObserver) {
-      minimap.resizeObserver.disconnect();
-    }
-    if (minimap.mutationObserver) {
-      minimap.mutationObserver.disconnect();
-    }
+    minimap.resizeObserver.disconnect();
+    minimap.mutationObserver.disconnect();
     window.removeEventListener('babel-helper-waveform-content-changed', minimap.onContentChanged);
-    if (typeof minimap.onWindowResize === 'function') {
-      window.removeEventListener('resize', minimap.onWindowResize, true);
-    }
-
-    if (minimap.container instanceof HTMLElement) {
-      minimap.container.remove();
-    }
-
+    minimap.container.remove();
     helper.state.minimap = null;
   };
 
   helper.bindMinimap = function bindMinimap() {
-    if (helper.state.minimap) {
-      scheduleSync(helper.state.minimap);
-      return;
+    const minimap = helper.state.minimap || (helper.state.minimap = createMinimap());
+    if (minimap) {
+      scheduleSync(minimap);
     }
-
-    const minimap = createMinimap();
-    if (!minimap) {
-      return;
-    }
-
-    helper.state.minimap = minimap;
-    scheduleSync(minimap);
   };
 
   helper.unbindMinimap = function unbindMinimap() {
@@ -820,20 +612,18 @@ export function registerMinimapService(helper: any) {
 }
 
 export function createMinimapFeature(): FeatureModule {
+  const bind = async (context) => {
+    context.services.minimap.bindMinimap();
+  };
   return {
     id: 'minimap',
-    activate: async (context) => {
-      context.services.minimap.bindMinimap();
-    },
-    onLoaded: async (context) => {
-      context.services.minimap.bindMinimap();
-    },
+    activate: bind,
+    onLoaded: bind,
     deactivate: async (context) => {
       context.services.minimap.clearMinimap();
     },
     stop: async (context) => {
       context.services.minimap.unbindMinimap();
-      context.services.minimap.clearMinimap();
     }
   };
 }

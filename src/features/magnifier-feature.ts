@@ -19,6 +19,8 @@ export function registerMagnifierService(helper: any) {
   const WIDTH = 180;
   const MAX_HEIGHT = 150;
   const INSET = 6;
+  const OVERLAY = { position: "absolute", inset: "0", pointerEvents: "none" };
+  const REGION_STYLE_KEYS = ["borderRadius", "backgroundColor", "borderLeft", "borderRight", "filter"];
 
   const callBridge = createMagnifierBridgeClient('request-');
   let markerId = 0;
@@ -39,6 +41,16 @@ export function registerMagnifierService(helper: any) {
     return prefix + "-" + Date.now() + "-" + markerId;
   }
 
+  function createStyled(tag, style) {
+    const element = document.createElement(tag);
+    Object.assign(element.style, style);
+    return element;
+  }
+
+  function pointerIdOf(event) {
+    return typeof event.pointerId === "number" ? event.pointerId : 1;
+  }
+
   function getPartTokens(element) {
     const part = element instanceof Element ? element.getAttribute("part") : "";
     return part ? part.split(/\s+/).filter(Boolean) : [];
@@ -50,78 +62,39 @@ export function registerMagnifierService(helper: any) {
     }
 
     const tokens = getPartTokens(element);
-    if (
-      tokens.includes("region-handle-left") ||
-      (tokens.includes("region-handle") && tokens.includes("region-handle-left"))
-    ) {
-      return "left";
-    }
-
-    if (
-      tokens.includes("region-handle-right") ||
-      (tokens.includes("region-handle") && tokens.includes("region-handle-right"))
-    ) {
-      return "right";
-    }
-
-    return null;
+    return tokens.includes("region-handle-left") ? "left"
+      : tokens.includes("region-handle-right") ? "right"
+      : null;
   }
 
   function getOwningRegion(element) {
-    let current = element instanceof HTMLElement ? element : null;
-    while (current instanceof HTMLElement) {
-      const tokens = getPartTokens(current);
-      if (tokens.includes("region")) {
+    for (let current = element; current instanceof HTMLElement; current = current.parentElement) {
+      if (getPartTokens(current).includes("region")) {
         return current;
       }
-      current = current.parentElement;
     }
 
     return null;
   }
 
-  function getWaveformScopeFromNode(node) {
-    let current = node instanceof HTMLElement ? node : null;
-    while (current instanceof HTMLElement) {
+  // Only shadow-root scopes have a host to mount on; later composed-path nodes cover outer trees.
+  function getWaveformScope(node) {
+    for (let current = node instanceof HTMLElement ? node : null; current instanceof HTMLElement; current = current.parentElement) {
       if (current.shadowRoot && isMagnifierScope(current.shadowRoot)) {
         return current.shadowRoot;
       }
-
-      if (isMagnifierScope(current)) {
-        return current;
-      }
-
-      current = current.parentElement;
     }
 
-    const root =
-      node && typeof node.getRootNode === "function"
-        ? node.getRootNode()
-        : null;
-    if (root instanceof ShadowRoot && isMagnifierScope(root)) {
-      return root;
-    }
-
-    return null;
+    const root = typeof node?.getRootNode === "function" ? node.getRootNode() : null;
+    return root instanceof ShadowRoot && isMagnifierScope(root) ? root : null;
   }
 
-  function getWaveformContextFromEvent(event) {
-    const path =
-      typeof event.composedPath === "function" ? event.composedPath() : [];
+  function getWaveformContext(path) {
     for (const node of path) {
-      const scope = getWaveformScopeFromNode(node);
-      if (!scope) {
-        continue;
-      }
-
-      const container = scope.querySelector('[part="regions-container"]');
-      const host = scope instanceof ShadowRoot ? scope.host : null;
-      if (container instanceof HTMLElement && host instanceof HTMLElement) {
-        return {
-          scope,
-          container,
-          host,
-        };
+      const scope = getWaveformScope(node);
+      const container = scope?.querySelector('[part="regions-container"]');
+      if (container instanceof HTMLElement && scope.host instanceof HTMLElement) {
+        return { container, host: scope.host };
       }
     }
 
@@ -129,81 +102,34 @@ export function registerMagnifierService(helper: any) {
   }
 
   function getDragContextFromEvent(event) {
-    if (!event || event.button !== 0) {
+    if (event.button !== 0) {
       return null;
     }
 
-    const path =
-      typeof event.composedPath === "function" ? event.composedPath() : [];
-    for (const node of path) {
-      const side = getHandleSide(node);
+    const path = event.composedPath();
+    for (const handle of path) {
+      const side = getHandleSide(handle);
       if (!side) {
         continue;
       }
 
-      const handle = node instanceof HTMLElement ? node : null;
       const region = getOwningRegion(handle);
-      const waveform = getWaveformContextFromEvent(event);
       const regionId = getPartTokens(region).find((token) => token !== "region");
-      if (
-        handle instanceof HTMLElement &&
-        region instanceof HTMLElement && regionId &&
-        waveform
-      ) {
-        return {
-          pointerId: typeof event.pointerId === "number" ? event.pointerId : 1,
-          handle,
-          region,
-          regionId,
-          side,
-          scope: waveform.scope,
-          container: waveform.container,
-          host: waveform.host,
-        };
+      const waveform = regionId && getWaveformContext(path);
+      if (waveform) {
+        return { pointerId: pointerIdOf(event), handle, region, regionId, side, ...waveform };
       }
     }
 
     return null;
   }
 
-  function getDragPosition(drag, containerRect) {
-    if (
-      !drag ||
-      !(drag.handle instanceof HTMLElement) ||
-      !(drag.region instanceof HTMLElement) ||
-      !(drag.container instanceof HTMLElement) ||
-      !drag.handle.isConnected ||
-      !drag.region.isConnected
-    ) {
-      return null;
-    }
-
-    const rect = drag.region.getBoundingClientRect();
-    const boundary = drag.side === "left" ? rect.left : rect.right;
-    return clamp(boundary - containerRect.left, 0, containerRect.width);
-  }
-
-  function setStatus(magnifier, text) {
-    if (magnifier && magnifier.badge instanceof HTMLElement) {
-      magnifier.badge.textContent = text;
-    }
-  }
-
-  function renderRegions(
-    magnifier,
-    entries,
-    windowStart,
-    windowEnd,
-    width,
-    height,
-  ) {
-    if (!(magnifier.regionsLayer instanceof HTMLElement)) {
-      return;
-    }
-
+  function renderRegions(magnifier, result, width, height) {
+    const windowStart = Number(result.windowStart) || 0;
+    const windowEnd = Number(result.windowEnd) || 0;
     const span = windowEnd - windowStart;
+    const entries = span > 0 && Array.isArray(result.regions) ? result.regions : [];
     const visible = new Set();
-    if (!(span > 0)) entries = [];
 
     for (const entry of entries) {
       const visibleStart = Math.max(windowStart, entry.start);
@@ -215,26 +141,21 @@ export function registerMagnifierService(helper: any) {
       visible.add(entry.id);
       let overlay = magnifier.regionNodes.get(entry.id);
       if (!overlay) {
-        const node = document.createElement("div");
+        const node = createStyled("div", { position: "absolute", top: "0", boxSizing: "border-box", pointerEvents: "none" });
         node.setAttribute("data-babel-helper-magnifier-region", entry.id);
-        node.style.position = "absolute";
-        node.style.top = "0";
-        node.style.boxSizing = "border-box";
-        node.style.pointerEvents = "none";
         overlay = { node, entry: {} };
         magnifier.regionNodes.set(entry.id, overlay);
         magnifier.regionsLayer.appendChild(node);
       }
-      const region = overlay.node;
-      region.style.left = ((visibleStart - windowStart) / span) * width + "px";
-      region.style.width =
-        Math.max(2, ((visibleEnd - visibleStart) / span) * width) + "px";
+      const style = overlay.node.style;
+      style.left = ((visibleStart - windowStart) / span) * width + "px";
+      style.width = Math.max(2, ((visibleEnd - visibleStart) / span) * width) + "px";
       if (overlay.height !== height) {
-        region.style.height = height + "px";
+        style.height = height + "px";
         overlay.height = height;
       }
-      for (const key of ["borderRadius", "backgroundColor", "borderLeft", "borderRight", "filter"]) {
-        if (overlay.entry[key] !== entry[key]) region.style[key] = entry[key];
+      for (const key of REGION_STYLE_KEYS) {
+        if (overlay.entry[key] !== entry[key]) style[key] = entry[key];
       }
       overlay.entry = entry;
     }
@@ -246,52 +167,30 @@ export function registerMagnifierService(helper: any) {
   }
 
   function createMagnifier(context) {
-    const element = document.createElement("div");
-    themeRoot(element, "white");
+    const element = createStyled("div", {
+      position: "absolute", top: INSET + "px", left: INSET + "px", width: WIDTH + "px", height: "80px",
+      zIndex: "9", pointerEvents: "none", overflow: "hidden",
+    });
     applyComponent(element, "surface");
     element.setAttribute(MAGNIFIER_ATTR, "true");
-    element.style.position = "absolute";
-    element.style.top = INSET + "px";
-    element.style.left = INSET + "px";
-    element.style.width = WIDTH + "px";
-    element.style.height = "80px";
-    element.style.zIndex = "9";
-    element.style.pointerEvents = "none";
-    element.style.overflow = "hidden";
 
-    const viewport = document.createElement("div");
-    viewport.style.position = "absolute";
-    viewport.style.inset = "0";
-    viewport.style.pointerEvents = "none";
-    viewport.style.overflow = "hidden";
+    const viewport = createStyled("div", { ...OVERLAY, overflow: "hidden" });
+    const mount = createStyled("div", OVERLAY);
+    const regionsLayer = createStyled("div", { ...OVERLAY, zIndex: "3" });
+    viewport.appendChild(mount);
+    viewport.appendChild(regionsLayer);
     element.appendChild(viewport);
 
-    const mount = document.createElement("div");
-    mount.style.position = "absolute";
-    mount.style.inset = "0";
-    mount.style.pointerEvents = "none";
-    viewport.appendChild(mount);
-
-    const regionsLayer = document.createElement("div");
-    regionsLayer.style.position = "absolute";
-    regionsLayer.style.inset = "0";
-    regionsLayer.style.pointerEvents = "none";
-    regionsLayer.style.zIndex = "3";
-    viewport.appendChild(regionsLayer);
-
-    const badge = document.createElement("div");
+    const badge = createStyled("div", {
+      position: "absolute", left: "6px", top: "5px", padding: "2px 6px",
+      fontFamily: "ui-monospace, SFMono-Regular, Consolas, monospace", zIndex: "5",
+    });
     applyComponent(badge, "badge");
-    badge.style.position = "absolute";
-    badge.style.left = "6px";
-    badge.style.top = "5px";
-    badge.style.padding = "2px 6px";
-    badge.style.fontFamily =
-      "ui-monospace, SFMono-Regular, Consolas, monospace";
-    badge.style.zIndex = "5";
     badge.textContent = `${SCALE}x`;
     element.appendChild(badge);
 
     context.container.appendChild(element);
+    // Theme after mounting so the UI styles land in the waveform's shadow root.
     themeRoot(element, "white");
 
     const hostMarker = nextMarker("host");
@@ -300,7 +199,6 @@ export function registerMagnifierService(helper: any) {
     mount.setAttribute(MOUNT_MARKER_ATTR, mountMarker);
 
     return {
-      scope: context.scope,
       container: context.container,
       host: context.host,
       element,
@@ -317,67 +215,24 @@ export function registerMagnifierService(helper: any) {
     };
   }
 
-  async function disposeMagnifier(magnifier) {
-    if (!magnifier) {
-      return;
-    }
-
-    if (magnifier.bridgeInstanceId) {
-      await callBridge("destroy", {
-        instanceId: magnifier.bridgeInstanceId,
-      });
-    }
-  }
-
   helper.clearMagnifier = function clearMagnifier() {
     const magnifier = helper.state.magnifier;
     if (!magnifier) {
       return;
     }
-    if (magnifier.syncFrame !== null) {
-      window.cancelAnimationFrame(magnifier.syncFrame);
-      magnifier.syncFrame = null;
-    }
 
-    void disposeMagnifier(magnifier);
-
-    if (magnifier.host instanceof HTMLElement) {
-      magnifier.host.removeAttribute(HOST_MARKER_ATTR);
+    window.cancelAnimationFrame(magnifier.syncFrame);
+    if (magnifier.bridgeInstanceId) {
+      void callBridge("destroy", { instanceId: magnifier.bridgeInstanceId });
     }
-    if (magnifier.mount instanceof HTMLElement) {
-      magnifier.mount.removeAttribute(MOUNT_MARKER_ATTR);
-    }
-    if (
-      magnifier.element instanceof HTMLElement &&
-      magnifier.element.isConnected
-    ) {
-      magnifier.element.remove();
-    }
-
+    magnifier.host.removeAttribute(HOST_MARKER_ATTR);
+    magnifier.mount.removeAttribute(MOUNT_MARKER_ATTR);
+    magnifier.element.remove();
     helper.state.magnifier = null;
   };
 
-  function ensureMagnifier(context) {
-    const current = helper.state.magnifier;
-    if (
-      current &&
-      current.scope === context.scope &&
-      current.container === context.container &&
-      current.host === context.host &&
-      current.element instanceof HTMLElement &&
-      current.element.isConnected
-    ) {
-      return current;
-    }
-
-    helper.clearMagnifier();
-    const next = createMagnifier(context);
-    helper.state.magnifier = next;
-    return next;
-  }
-
   async function syncMagnifier(magnifier) {
-    if (!magnifier || helper.state.magnifier !== magnifier) {
+    if (helper.state.magnifier !== magnifier) {
       return;
     }
 
@@ -389,27 +244,28 @@ export function registerMagnifierService(helper: any) {
     magnifier.syncPending = true;
     const route = location.href;
     const drag = helper.state.magnifierDrag;
+    const isStale = () => helper.state.magnifier !== magnifier || !magnifier.host.isConnected ||
+      location.href !== route || helper.state.magnifierDrag !== drag;
 
     try {
       if (
-        !(magnifier.container instanceof HTMLElement) ||
-        !(magnifier.host instanceof HTMLElement) ||
-        !(magnifier.mount instanceof HTMLElement) ||
         !magnifier.container.isConnected ||
         !magnifier.host.isConnected ||
-        !magnifier.mount.isConnected
+        !magnifier.mount.isConnected ||
+        !drag || drag.host !== magnifier.host
       ) {
         return;
       }
 
       const containerRect = magnifier.container.getBoundingClientRect();
-      if (!drag || drag.host !== magnifier.host) return;
-      const x = getDragPosition(drag, containerRect);
-      if (x === null || containerRect.width <= 0 || containerRect.height <= 0) {
-        setStatus(magnifier, `${SCALE} waiting`);
+      if (!drag.handle.isConnected || !drag.region.isConnected || containerRect.width <= 0 || containerRect.height <= 0) {
+        magnifier.badge.textContent = `${SCALE} waiting`;
         return;
       }
 
+      const regionRect = drag.region.getBoundingClientRect();
+      const boundary = drag.side === "left" ? regionRect.left : regionRect.right;
+      const x = clamp(boundary - containerRect.left, 0, containerRect.width);
       const width = Math.min(
         WIDTH,
         Math.max(80, Math.round(containerRect.width - INSET * 2)),
@@ -424,10 +280,12 @@ export function registerMagnifierService(helper: any) {
         Math.max(INSET, containerRect.width - width - INSET),
       );
 
-      magnifier.element.style.left = left + "px";
-      magnifier.element.style.top = INSET + "px";
-      magnifier.element.style.width = width + "px";
-      magnifier.element.style.height = height + "px";
+      Object.assign(magnifier.element.style, {
+        left: left + "px",
+        top: INSET + "px",
+        width: width + "px",
+        height: height + "px",
+      });
 
       if (!magnifier.bridgeInstanceId) {
         const ensureResult = await callBridge("ensure", {
@@ -436,14 +294,13 @@ export function registerMagnifierService(helper: any) {
           height,
           scale: SCALE,
         });
-        if (helper.state.magnifier !== magnifier || !magnifier.host.isConnected ||
-            location.href !== route || helper.state.magnifierDrag !== drag) {
+        if (isStale()) {
           if (ensureResult?.id) void callBridge("destroy", { instanceId: ensureResult.id });
           return;
         }
 
-        if (!ensureResult || !ensureResult.ok || !ensureResult.id) {
-          setStatus(magnifier, `${SCALE} unavailable`);
+        if (!ensureResult?.ok || !ensureResult.id) {
+          magnifier.badge.textContent = `${SCALE} unavailable`;
           return;
         }
 
@@ -458,40 +315,29 @@ export function registerMagnifierService(helper: any) {
         height,
         scale: SCALE,
       });
-      if (helper.state.magnifier !== magnifier || !magnifier.host.isConnected ||
-          location.href !== route || helper.state.magnifierDrag !== drag) return;
+      if (isStale()) return;
 
-      if (!updateResult || !updateResult.ok) {
+      if (!updateResult?.ok) {
         if (updateResult?.reason === "stale-source") {
           const retiredId = magnifier.bridgeInstanceId;
           magnifier.bridgeInstanceId = null;
           await callBridge("destroy", { instanceId: retiredId });
-          if (helper.state.magnifier !== magnifier || location.href !== route ||
-              helper.state.magnifierDrag !== drag) return;
+          if (isStale()) return;
           // The next drag event acquires current ownership; other failures are not retried.
         }
-        setStatus(magnifier, `${SCALE} unavailable`);
+        magnifier.badge.textContent = `${SCALE} unavailable`;
         return;
       }
 
-      setStatus(magnifier, `${SCALE}x @ ${updateResult.time.toFixed(3)}s`);
-      renderRegions(
-        magnifier,
-        Array.isArray(updateResult.regions) ? updateResult.regions : [],
-        Number(updateResult.windowStart) || 0,
-        Number(updateResult.windowEnd) || 0,
-        width,
-        height,
-      );
+      magnifier.badge.textContent = `${SCALE}x @ ${updateResult.time.toFixed(3)}s`;
+      renderRegions(magnifier, updateResult, width, height);
     } finally {
-      if (!magnifier || helper.state.magnifier !== magnifier) {
-        return;
-      }
-
-      magnifier.syncPending = false;
-      if (magnifier.syncQueued) {
-        magnifier.syncQueued = false;
-        scheduleMagnifierSync(magnifier);
+      if (helper.state.magnifier === magnifier) {
+        magnifier.syncPending = false;
+        if (magnifier.syncQueued) {
+          magnifier.syncQueued = false;
+          scheduleMagnifierSync(magnifier);
+        }
       }
     }
   }
@@ -506,16 +352,32 @@ export function registerMagnifierService(helper: any) {
     });
   }
 
-  function showMagnifier(context) {
-    const magnifier = ensureMagnifier(context);
+  function showMagnifier(drag) {
+    let magnifier = helper.state.magnifier;
+    if (
+      !magnifier ||
+      magnifier.container !== drag.container ||
+      magnifier.host !== drag.host ||
+      !magnifier.element.isConnected
+    ) {
+      helper.clearMagnifier();
+      magnifier = helper.state.magnifier = createMagnifier(drag);
+    }
     scheduleMagnifierSync(magnifier);
   }
 
+  function isSessionBlocked() {
+    return typeof helper.runtime?.isSessionInteractive === "function" && !helper.runtime.isSessionInteractive();
+  }
+
+  function endDrag() {
+    helper.state.magnifierDrag = null;
+    helper.clearMagnifier();
+  }
+
   function handlePointerDown(event) {
-    if (helper.runtime && typeof helper.runtime.isSessionInteractive === "function") {
-      if (!helper.runtime.isSessionInteractive()) {
-        return;
-      }
+    if (isSessionBlocked()) {
+      return;
     }
 
     const drag = getDragContextFromEvent(event);
@@ -526,39 +388,34 @@ export function registerMagnifierService(helper: any) {
   }
 
   function handlePointerMove(event) {
-    if (helper.runtime && typeof helper.runtime.isSessionInteractive === "function") {
-      if (!helper.runtime.isSessionInteractive()) {
-        return;
-      }
+    if (isSessionBlocked()) {
+      return;
     }
 
     const drag = helper.state.magnifierDrag;
-    if (!drag) {
+    if (!drag || drag.pointerId !== pointerIdOf(event)) {
       return;
     }
 
-    const pointerId = typeof event.pointerId === "number" ? event.pointerId : 1;
-    if (drag.pointerId !== pointerId) {
-      return;
+    if (event.buttons) {
+      showMagnifier(drag);
+    } else {
+      endDrag();
     }
-
-    if (!event.buttons) {
-      helper.state.magnifierDrag = null;
-      helper.clearMagnifier();
-      return;
-    }
-
-    showMagnifier(drag);
   }
 
   function handlePointerEnd(event) {
-    const drag = helper.state.magnifierDrag;
-    const pointerId = typeof event.pointerId === "number" ? event.pointerId : 1;
-    if (drag && drag.pointerId === pointerId) {
-      helper.state.magnifierDrag = null;
-      helper.clearMagnifier();
+    if (helper.state.magnifierDrag?.pointerId === pointerIdOf(event)) {
+      endDrag();
     }
   }
+
+  const POINTER_LISTENERS = [
+    ["pointerdown", handlePointerDown],
+    ["pointermove", handlePointerMove],
+    ["pointerup", handlePointerEnd],
+    ["pointercancel", handlePointerEnd],
+  ];
 
   helper.bindMagnifier = function bindMagnifier() {
     if (helper.state.magnifierListenersBound) {
@@ -566,43 +423,37 @@ export function registerMagnifierService(helper: any) {
     }
 
     void callBridge.inject();
-
-    document.addEventListener("pointerdown", handlePointerDown, true);
-    document.addEventListener("pointermove", handlePointerMove, true);
-    document.addEventListener("pointerup", handlePointerEnd, true);
-    document.addEventListener("pointercancel", handlePointerEnd, true);
+    for (const [type, listener] of POINTER_LISTENERS) {
+      document.addEventListener(type, listener, true);
+    }
     helper.state.magnifierListenersBound = true;
   };
 
   helper.unbindMagnifier = function unbindMagnifier() {
-    helper.state.magnifierDrag = null;
-    helper.clearMagnifier();
+    endDrag();
     if (!helper.state.magnifierListenersBound) {
       return;
     }
 
-    document.removeEventListener("pointerdown", handlePointerDown, true);
-    document.removeEventListener("pointermove", handlePointerMove, true);
-    document.removeEventListener("pointerup", handlePointerEnd, true);
-    document.removeEventListener("pointercancel", handlePointerEnd, true);
+    for (const [type, listener] of POINTER_LISTENERS) {
+      document.removeEventListener(type, listener, true);
+    }
     helper.state.magnifierListenersBound = false;
   };
 }
 
 export function createMagnifierFeature(): FeatureModule {
+  const bind = (context) => {
+    context.helper.bindMagnifier();
+  };
+  const unbind = (context) => {
+    context.helper.unbindMagnifier();
+  };
   return {
     id: 'magnifier',
-    activate(context) {
-      context.helper.bindMagnifier();
-    },
-    onLoaded(context) {
-      context.helper.bindMagnifier();
-    },
-    deactivate(context) {
-      context.helper.unbindMagnifier();
-    },
-    stop(context) {
-      context.helper.unbindMagnifier();
-    }
+    activate: bind,
+    onLoaded: bind,
+    deactivate: unbind,
+    stop: unbind,
   };
 }
