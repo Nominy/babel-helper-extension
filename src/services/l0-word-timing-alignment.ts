@@ -1,4 +1,4 @@
-import { tokenizeTranscriptText } from '../features/custom-linter/linter/text-context';
+import { tokenizeTranscriptText, type TranscriptToken } from '../features/custom-linter/linter/text-context';
 
 export type L0WordTimingToken = {
   id: string;
@@ -59,9 +59,12 @@ export function freezePublishedL0TimingIndex(index: L0TimingIndex): L0TimingInde
   return Object.freeze(index);
 }
 
+function hasPublishedMark(value: object): boolean {
+  return Object.isFrozen(value) && (value as Record<symbol, unknown>)[PUBLISHED_TOKENS] === true;
+}
+
 export function isPublishedL0TimingIndex(index: L0TimingIndex): boolean {
-  return Object.isFrozen(index) && Object.isFrozen(index.tracks) &&
-    (index.tracks as unknown as Record<symbol, unknown>)[PUBLISHED_TOKENS] === true;
+  return Object.isFrozen(index) && hasPublishedMark(index.tracks);
 }
 
 type PreparedLane = {
@@ -89,11 +92,28 @@ function lowerBound(length: number, before: (index: number) => boolean, start = 
   return start;
 }
 
-function prepareLane(tokens: readonly L0WordTimingToken[]): PreparedLane {
-  const words = tokens
+function isValidRange(range: TimedOffsetRange): boolean {
+  return Number.isFinite(range.startSeconds) && Number.isFinite(range.endSeconds) &&
+    range.endSeconds > range.startSeconds;
+}
+
+function overlapsRange(token: L0WordTimingToken, range: TimedOffsetRange): boolean {
+  return token.startSeconds < range.endSeconds && token.endSeconds > range.startSeconds;
+}
+
+/** Normalizes and orders clocks by time; unrecognized tokens keep an empty normalized word. */
+function toTimedWords(tokens: readonly L0WordTimingToken[]): TimedWord[] {
+  return tokens
     .map((token) => ({ ...token, normalized: normalizeL0TimingWord(token.text) }))
-    .filter((token) => token.normalized !== '')
     .sort((left, right) => left.startSeconds - right.startSeconds || left.endSeconds - right.endSeconds);
+}
+
+function getTimedWords(tokens: readonly L0WordTimingToken[], range: TimedOffsetRange): TimedWord[] {
+  return toTimedWords(tokens.filter((token) => overlapsRange(token, range))).filter((word) => word.normalized !== '');
+}
+
+function prepareLane(tokens: readonly L0WordTimingToken[]): PreparedLane {
+  const words = toTimedWords(tokens).filter((word) => word.normalized !== '');
   let maxEnd = -Infinity;
   const maxEnds = words.map((word) => (maxEnd = Math.max(maxEnd, word.endSeconds)));
   return { words, maxEnds };
@@ -115,9 +135,7 @@ function prepareAlignment(
   timedWords: readonly TimedWord[],
   range: TimedOffsetRange
 ): PreparedL0TimingAlignment | null {
-  if (typeof text !== 'string' || !text ||
-      !Number.isFinite(range.startSeconds) || !Number.isFinite(range.endSeconds) ||
-      range.endSeconds <= range.startSeconds) return null;
+  if (typeof text !== 'string' || !text || !isValidRange(range)) return null;
   const textWords = tokenizeL0TimingText(text);
   const anchors = findL0TimingAnchors(textWords, timedWords);
   if (!anchors.length) return null;
@@ -190,8 +208,7 @@ export function createL0TimingAlignmentCache() {
         return entry.alignment;
       }
       const published = entry !== undefined || (isPublishedL0TimingIndex(index) && Object.isFrozen(track) &&
-        Object.isFrozen(track.tokens) &&
-        (track.tokens as unknown as Record<symbol, unknown>)[PUBLISHED_TOKENS] === true);
+        hasPublishedMark(track.tokens));
       // Unpublished arrays remain live inputs, including in-place edits. They
       // must never acquire an identity-based cache merely by being observed.
       if (!published) {
@@ -249,13 +266,7 @@ export function computePreparedL0TimedCharacterOffset(
   if (!alignment || !Number.isFinite(playbackTime)) return null;
   const { textLength, playbackPoints: points, startSeconds, endSeconds } = alignment;
   const time = Math.max(startSeconds, Math.min(endSeconds, playbackTime));
-  let index = 1;
-  let end = points.length;
-  while (index < end) {
-    const middle = (index + end) >>> 1;
-    if (points[middle].time < time) index = middle + 1;
-    else end = middle;
-  }
+  const index = lowerBound(points.length, (index) => points[index].time < time, 1);
   if (index === points.length) return textLength;
   const right = points[index];
   const left = points[index - 1];
@@ -265,37 +276,36 @@ export function computePreparedL0TimedCharacterOffset(
   return Math.max(0, Math.min(textLength, offset));
 }
 
+function foldWord(text: string): string {
+  return text.toLocaleLowerCase().replace(/ё/g, 'е');
+}
+
+function toTextWords(tokens: readonly TranscriptToken[]): TextWord[] {
+  return tokens
+    .filter((token) => token.kind === 'word')
+    .map((token) => ({ normalized: foldWord(token.text), start: token.start, end: token.end }));
+}
+
 export function normalizeL0TimingWord(value: string): string {
   if (typeof value !== 'string' || !value) return '';
   const words = tokenizeTranscriptText(value).filter((token) => token.kind === 'word');
-  if (words.length !== 1) return '';
-  return words[0].text.toLocaleLowerCase().replace(/ё/g, 'е');
+  return words.length === 1 ? foldWord(words[0].text) : '';
 }
 
 export function tokenizeL0TimingText(text: string): TextWord[] {
-  if (typeof text !== 'string' || !text) return [];
-  return tokenizeTranscriptText(text)
-    .filter((token) => token.kind === 'word')
-    .map((token) => ({
-      normalized: token.text.toLocaleLowerCase().replace(/ё/g, 'е'),
-      start: token.start,
-      end: token.end
-    }));
+  return typeof text === 'string' && text ? toTextWords(tokenizeTranscriptText(text)) : [];
 }
 
-function getTimedWords(tokens: readonly L0WordTimingToken[], range: TimedOffsetRange): TimedWord[] {
-  return tokens
-    .filter(
-      (token) =>
-        token.startSeconds < range.endSeconds &&
-        token.endSeconds > range.startSeconds
-    )
-    .map((token) => ({ ...token, normalized: normalizeL0TimingWord(token.text) }))
-    .filter((token) => token.normalized !== '')
-    .sort(
-      (left, right) =>
-        left.startSeconds - right.startSeconds || left.endSeconds - right.endSeconds
-    );
+/** `table[i][j]` is the longest exact-word match between the first i text words and j clocks. */
+function prefixMatchLengths(textWords: readonly TextWord[], timedWords: readonly TimedWord[]): Uint32Array[] {
+  const lengths = Array.from({ length: textWords.length + 1 }, () => new Uint32Array(timedWords.length + 1));
+  for (let i = 0; i < textWords.length; i += 1) {
+    for (let j = 0; j < timedWords.length; j += 1) {
+      lengths[i + 1][j + 1] = textWords[i].normalized === timedWords[j].normalized
+        ? lengths[i][j] + 1 : Math.max(lengths[i][j + 1], lengths[i + 1][j]);
+    }
+  }
+  return lengths;
 }
 
 /** Finds a maximum monotonic sequence of normalized exact-word matches. */
@@ -307,15 +317,7 @@ function findL0TimingAnchors(
   const timedCount = timedWords.length;
   if (textCount === 0 || timedCount === 0) return [];
 
-  const lengths = Array.from({ length: textCount + 1 }, () => new Uint32Array(timedCount + 1));
-  for (let textIndex = 1; textIndex <= textCount; textIndex += 1) {
-    for (let timedIndex = 1; timedIndex <= timedCount; timedIndex += 1) {
-      lengths[textIndex][timedIndex] =
-        textWords[textIndex - 1].normalized === timedWords[timedIndex - 1].normalized
-          ? lengths[textIndex - 1][timedIndex - 1] + 1
-          : Math.max(lengths[textIndex - 1][timedIndex], lengths[textIndex][timedIndex - 1]);
-    }
-  }
+  const lengths = prefixMatchLengths(textWords, timedWords);
 
   const anchors: Anchor[] = [];
   let textIndex = textCount;
@@ -351,22 +353,13 @@ export function computeL0CutBoundaryCharacterOffset(
   range: TimedOffsetRange,
   cutSeconds: number
 ): number | null {
-  if (!text || !Number.isFinite(cutSeconds) ||
-      !Number.isFinite(range.startSeconds) || !Number.isFinite(range.endSeconds) ||
-      range.endSeconds <= range.startSeconds ||
+  if (!text || !Number.isFinite(cutSeconds) || !isValidRange(range) ||
       cutSeconds < range.startSeconds || cutSeconds > range.endSeconds) return null;
 
   const textTokens = tokenizeTranscriptText(text);
-  const textWords = textTokens.filter((token) => token.kind === 'word').map((token) => ({
-    normalized: token.text.toLocaleLowerCase().replace(/ё/g, 'е'),
-    start: token.start,
-    end: token.end
-  }));
+  const textWords = toTextWords(textTokens);
   // Keep unrecognized timed tokens: silently dropping one would invent adjacency.
-  const timedWords = tokens.filter((token) =>
-    token.startSeconds < range.endSeconds && token.endSeconds > range.startSeconds
-  ).map((token) => ({ ...token, normalized: normalizeL0TimingWord(token.text) }))
-    .sort((left, right) => left.startSeconds - right.startSeconds || left.endSeconds - right.endSeconds);
+  const timedWords = toTimedWords(tokens.filter((token) => overlapsRange(token, range)));
   const n = textWords.length;
   const m = timedWords.length;
   if (!n || !m || timedWords.some(word =>
@@ -374,14 +367,8 @@ export function computeL0CutBoundaryCharacterOffset(
     word.endSeconds <= word.startSeconds
   )) return null;
 
-  const before = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  const before = prefixMatchLengths(textWords, timedWords);
   const after = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  for (let i = 0; i < n; i += 1) {
-    for (let j = 0; j < m; j += 1) {
-      before[i + 1][j + 1] = textWords[i].normalized === timedWords[j].normalized
-        ? before[i][j] + 1 : Math.max(before[i][j + 1], before[i + 1][j]);
-    }
-  }
   for (let i = n - 1; i >= 0; i -= 1) {
     for (let j = m - 1; j >= 0; j -= 1) {
       after[i][j] = textWords[i].normalized === timedWords[j].normalized

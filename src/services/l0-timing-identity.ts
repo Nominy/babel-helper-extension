@@ -35,8 +35,17 @@ function getPublishedReviewActionId(): string {
   try {
     return trimmedString(document.documentElement?.getAttribute(PAGE_TASK_ID_ATTRIBUTE));
   } catch {
+    // An unreadable publication is unknown, not a different task.
     return '';
   }
+}
+
+function currentPathname(): string {
+  return typeof location === 'undefined' ? '' : trimmedString(location.pathname);
+}
+
+function normalizeLaneLabel(value: unknown): string {
+  return trimmedString(value).replace(/\s+/g, ' ').toLocaleLowerCase();
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -45,10 +54,9 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-
-function getReviewActionIdFromRows(helper: TimingIdentityHelper, rows: readonly unknown[]): string {
+function getReviewActionIdFromRows(helper: TimingIdentityHelper | null | undefined, rows: readonly unknown[]): string {
   for (const row of rows) {
-    const reviewActionId = trimmedString(helper.getRowIdentity?.(row)?.reviewActionId);
+    const reviewActionId = trimmedString(helper?.getRowIdentity?.(row)?.reviewActionId);
     if (reviewActionId) return reviewActionId;
   }
   return '';
@@ -149,7 +157,7 @@ export function buildCurrentL0TimingTaskId(
   // discovery unnecessary. This path is sampled once for each cursor lane.
   if (publishedTaskId) return serializeL0TimingTaskId(publishedTaskId, []);
   const rows = getCurrentL0TimingRows(helper);
-  const scopedTaskId = (helper && getReviewActionIdFromRows(helper, rows)) || '';
+  const scopedTaskId = getReviewActionIdFromRows(helper, rows);
   const baseTaskId = scopedTaskId || buildL0TimingBaseTaskId(currentLocation);
   const rowIdentities = scopedTaskId || !helper ? [] : getL0TimingRowIdentities(helper, rows);
   return serializeL0TimingTaskId(baseTaskId, rowIdentities);
@@ -167,13 +175,11 @@ export function buildCurrentL0TimingTaskId(
  * are `location.pathname` and Gold's published `data-babel-review-action-id`.
  */
 export function captureL0TaskGuard({ requireIdentity = false, includeAudioVariant = false } = {}): () => boolean {
-  const pathname = typeof location === 'undefined' ? '' : trimmedString(location.pathname);
+  const pathname = currentPathname();
   const reviewActionId = getPublishedReviewActionId();
   const audioVariantKey = includeAudioVariant ? getAudioVariantKey(reviewActionId) : '';
   return () => {
-    const currentPathname =
-      typeof location === 'undefined' ? '' : trimmedString(location.pathname);
-    if (currentPathname !== pathname) return false;
+    if (currentPathname() !== pathname) return false;
     if (!reviewActionId) return !requireIdentity;
     const current = getPublishedReviewActionId();
     if (current && current !== reviewActionId) return false;
@@ -255,7 +261,7 @@ function getPublishedTimingLaneId(timingIndex: L0TimingIndex, aliases: L0TimingL
           for (const value of snapshot.tracks) {
             const track = asRecord(value);
             const id = trimmedString(track?.id);
-            const label = trimmedString(track?.label).replace(/\s+/g, ' ').toLocaleLowerCase();
+            const label = normalizeLaneLabel(track?.label);
             if (!id || !label) continue;
             idsByLabel.set(label, idsByLabel.has(label) && idsByLabel.get(label) !== id ? null : id);
           }
@@ -283,7 +289,7 @@ function getPublishedTimingLaneId(timingIndex: L0TimingIndex, aliases: L0TimingL
 
   let recordingId = '';
   for (const alias of Array.isArray(aliases.fallbackAliases) ? aliases.fallbackAliases : []) {
-    const label = trimmedString(alias).replace(/\s+/g, ' ').toLocaleLowerCase();
+    const label = normalizeLaneLabel(alias);
     const id = publishedLanes.idsByLabel.get(label);
     if (id === null || (id && recordingId && id !== recordingId)) return '';
     if (id) recordingId = id;
