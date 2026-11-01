@@ -265,10 +265,22 @@ export function registerMinimapService(helper: any) {
       minimap.syncQueued = false;
       scheduleSync(minimap);
     }
+    if (minimap.viewportQueued) {
+      minimap.viewportQueued = false;
+      scheduleViewportUpdate(minimap);
+    }
   }
 
   async function updateMinimapViewportOnly(minimap) {
-    if (minimap.destroyed || !minimap.fullSyncOk || minimap.syncPending || !ensureContainer(minimap)) {
+    if (minimap.destroyed || !minimap.fullSyncOk) {
+      return;
+    }
+    if (minimap.syncPending) {
+      // A scroll during an in-flight read must still be read once that read settles.
+      minimap.viewportQueued = true;
+      return;
+    }
+    if (!ensureContainer(minimap)) {
       return;
     }
     if (!primaryHostStillCurrent(minimap)) {
@@ -371,6 +383,7 @@ export function registerMinimapService(helper: any) {
       viewport,
       syncPending: false,
       syncQueued: false,
+      viewportQueued: false,
       rafId: 0,
       destroyed: false,
       hostSignature: '',
