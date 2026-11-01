@@ -9,6 +9,7 @@ type ProtocolWindow = Pick<Window, 'addEventListener' | 'removeEventListener' | 
 const REQUEST_TYPE = 'babel-gold-drafting:l0-replace-request';
 const READY_REQUEST_TYPE = 'babel-gold-drafting:l0-replace-ready-request';
 const READY_RESPONSE_TYPE = 'babel-gold-drafting:l0-replace-ready-response';
+const RESPONSE_TYPE = 'babel-gold-drafting:l0-replace-response';
 const listeners = new WeakMap<ProtocolWindow, () => void>();
 
 export function registerL0ReplaceListener(
@@ -40,30 +41,22 @@ export function registerL0ReplaceListener(
     }
     if (data.type !== REQUEST_TYPE) return;
 
+    const failure = (reason: string, message: string): ReplacementResponse => ({
+      type: RESPONSE_TYPE, version: 1, requestId: typeof data.requestId === 'string' ? data.requestId : '',
+      ok: false, reason, message
+    });
     mutationQueue = mutationQueue
       .catch(() => undefined)
       .then(async () => {
-        if (disposed) {
-          protocolWindow.postMessage({
-            type: 'babel-gold-drafting:l0-replace-response', version: 1,
-            requestId: typeof data.requestId === 'string' ? data.requestId : '',
-            ok: false, reason: 'service-disposed',
-            message: 'Transcript replacement was cancelled before it started.'
-          }, '*');
-          return;
-        }
         let result: ReplacementResponse;
-        try {
-          result = await replaceTranscriptSegmentation(helper, data);
-        } catch (error) {
-          result = {
-            type: 'babel-gold-drafting:l0-replace-response',
-            version: 1,
-            requestId: typeof data.requestId === 'string' ? data.requestId : '',
-            ok: false,
-            reason: 'internal-error',
-            message: error instanceof Error ? error.message : 'Unexpected transcript replacement failure.'
-          };
+        if (disposed) {
+          result = failure('service-disposed', 'Transcript replacement was cancelled before it started.');
+        } else {
+          try {
+            result = await replaceTranscriptSegmentation(helper, data);
+          } catch (error) {
+            result = failure('internal-error', error instanceof Error ? error.message : 'Unexpected transcript replacement failure.');
+          }
         }
         protocolWindow.postMessage(result, '*');
       });
