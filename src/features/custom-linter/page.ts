@@ -585,10 +585,6 @@ export function initLinterBridge() {
   // begins with a number ("1-й", "2020 год") has no initial to capitalize, so
   // the scan stops at the first digit instead of skipping into the suffix.
   function findFirstLetterIndex(text, startIndex = 0) {
-    if (typeof text !== "string") {
-      return -1;
-    }
-
     for (let index = Math.max(0, startIndex); index < text.length; index += 1) {
       const char = text[index];
       if (/[\p{L}]/u.test(char)) {
@@ -603,10 +599,7 @@ export function initLinterBridge() {
   }
 
   function skipLeadingCapitalizationTokens(text, startIndex = 0) {
-    if (typeof text !== "string") {
-      return startIndex;
-    }
-
+    const closers = { "[": "]", "{": "}", "<": ">" };
     let index = Math.max(0, startIndex);
     while (index < text.length) {
       const char = text[index];
@@ -615,28 +608,12 @@ export function initLinterBridge() {
         continue;
       }
 
-      if (char === "[" || char === "{") {
-        const closeChar = char === "[" ? "]" : "}";
-        const closeIndex = text.indexOf(closeChar, index + 1);
-        if (closeIndex === -1) {
-          break;
-        }
-
-        index = closeIndex + 1;
-        continue;
+      const closeIndex = closers[char] ? text.indexOf(closers[char], index + 1) : -1;
+      if (closeIndex === -1) {
+        break;
       }
 
-      if (char === "<") {
-        const closeIndex = text.indexOf(">", index + 1);
-        if (closeIndex === -1) {
-          break;
-        }
-
-        index = closeIndex + 1;
-        continue;
-      }
-
-      break;
+      index = closeIndex + 1;
     }
 
     return index;
@@ -651,30 +628,18 @@ export function initLinterBridge() {
   }
 
   function skipSentenceBoundaryTokens(text, startIndex = 0) {
-    if (typeof text !== "string") {
-      return startIndex;
-    }
-
     let index = Math.max(0, startIndex);
     while (index < text.length) {
-      const char = text[index];
-      if (/\s/.test(char)) {
-        index += 1;
-        continue;
-      }
-
-      if (/["'“”«»„‟‘’()\u00BB\u201D\u2019]/u.test(char)) {
+      if (/[\s"'“”«»„‟‘’()]/u.test(text[index])) {
         index += 1;
         continue;
       }
 
       const nextIndex = skipLeadingCapitalizationTokens(text, index);
-      if (nextIndex !== index) {
-        index = nextIndex;
-        continue;
+      if (nextIndex === index) {
+        break;
       }
-
-      break;
+      index = nextIndex;
     }
 
     return index;
@@ -788,10 +753,6 @@ export function initLinterBridge() {
     text,
     boundaryIndex,
   ) {
-    if (typeof text !== "string" || boundaryIndex < 0) {
-      return -1;
-    }
-
     if (!/[?!]/.test(text[boundaryIndex])) {
       return -1;
     }
@@ -835,10 +796,6 @@ export function initLinterBridge() {
   }
 
   function isInsideOpenQuoteAt(text, index) {
-    if (typeof text !== "string" || index < 0) {
-      return false;
-    }
-
     const normalizedText = normalizeUnicodeDoubleQuoteVariants(text);
     let quoteCount = 0;
     for (let pointer = 0; pointer < index; pointer += 1) {
@@ -851,30 +808,16 @@ export function initLinterBridge() {
   }
 
   function hasDoubleDashOutsideQuoteOrGenericTagViolation(text) {
-    if (typeof text !== "string" || text.indexOf("--") === -1) {
-      return false;
-    }
-
-    let index = text.indexOf("--");
-    while (index !== -1) {
-      if (
-        !isRangeInsideGenericTag(text, index, index + 2) &&
-        !isInsideOpenQuoteAt(text, index)
-      ) {
+    for (let index = text.indexOf("--"); index !== -1; index = text.indexOf("--", index + 2)) {
+      if (!isRangeInsideGenericTag(text, index, index + 2) && !isInsideOpenQuoteAt(text, index)) {
         return true;
       }
-
-      index = text.indexOf("--", index + 2);
     }
 
     return false;
   }
 
   function isInsidePairedInlineTagContent(text, index) {
-    if (typeof text !== "string" || index < 0 || index >= text.length) {
-      return false;
-    }
-
     const before = text.slice(0, index);
     const openMatch = before.match(/<([A-Za-zА-Яа-яЁё0-9_-]+)>[^<>]*$/u);
     if (!openMatch) {
@@ -1222,7 +1165,6 @@ export function initLinterBridge() {
     return index;
   }
 
-
   // Angle and square-bracket tags share one spacing rule: no padding inside the
   // delimiters or after a closing slash, and whitespace on both sides.
   function normalizeDelimitedTagText(tag) {
@@ -1399,29 +1341,27 @@ export function initLinterBridge() {
     return end === -1 ? [] : toMatches(text, [{ start: end - 1, end }]);
   }
 
-  // A segment's first letter, when lowercase without an ellipsis start or a
-  // same-speaker continuation ("..." / "--") before it.
+  // A segment's first letter when it is lowercase and the segment does not
+  // start with an ellipsis (after leading tags); -1 otherwise.
+  function findLowercaseSegmentStartIndex(text) {
+    const contentStartIndex = skipLeadingCapitalizationTokens(text);
+    const letterIndex = text.startsWith("...", contentStartIndex)
+      ? -1
+      : findFirstLetterIndex(text, contentStartIndex);
+    return letterIndex !== -1 && isLowercaseLetter(text[letterIndex]) ? letterIndex : -1;
+  }
+
+  // The lowercase first letter, unless a same-speaker continuation ("..." /
+  // "--") precedes the segment.
   function getSegmentStartCapitalizationMatches(entry, annotationEntries, index) {
     if (!entry || typeof entry.text !== "string") {
       return [];
     }
 
-    const text = entry.text;
-    const trimmed = text.trim();
-    const contentStartIndex = skipLeadingCapitalizationTokens(trimmed);
-    const letterIndex = trimmed.startsWith("...", contentStartIndex)
-      ? -1
-      : findFirstLetterIndex(trimmed, contentStartIndex);
-    if (
-      letterIndex === -1 ||
-      !isLowercaseLetter(trimmed[letterIndex]) ||
-      previousSameSpeakerAllowsLowercase(annotationEntries, index)
-    ) {
-      return [];
-    }
-
-    const start = text.match(/^\s*/)[0].length + letterIndex;
-    return toMatches(text, [{ start, end: start + 1 }]);
+    const start = findLowercaseSegmentStartIndex(entry.text);
+    return start === -1 || previousSameSpeakerAllowsLowercase(annotationEntries, index)
+      ? []
+      : toMatches(entry.text, [{ start, end: start + 1 }]);
   }
 
   function createBuiltInLintRules() {
@@ -1530,7 +1470,6 @@ export function initLinterBridge() {
     return builtInLintRules ||= createBuiltInLintRules();
   }
 
-
   const resolveCustomLintRules = createLateBoundLinterRuleResolver(
     getBuiltInLintRules,
     getExternalLintRules,
@@ -1557,41 +1496,26 @@ export function initLinterBridge() {
     if (!Array.isArray(value)) {
       return [];
     }
-    const availableRuleIds = new Set(
-      getBuiltInLintRules().map((rule) => rule.id),
-    );
-    const disabledRuleIds = [];
-    const seen = new Set();
-    for (const id of value) {
-      if (typeof id !== "string" || !availableRuleIds.has(id) || seen.has(id)) {
-        continue;
-      }
-
-      seen.add(id);
-      disabledRuleIds.push(id);
-    }
-
-    return disabledRuleIds;
+    const availableRuleIds = new Set(getBuiltInLintRules().map((rule) => rule.id));
+    return [...new Set(value.filter((id) => availableRuleIds.has(id)))];
   }
 
   function makeCustomIssue(entry, rule, matches) {
+    const compacted = compactMatches(matches);
     return {
       annotationId: entry.annotationId,
       reviewActionId: entry.reviewActionId || "",
       reason: rule.reason,
       severity: rule.severity,
-      highlights: compactMatches(matches).map(match => ({ start: match.start, end: match.end })),
+      highlights: compacted.map(match => ({ start: match.start, end: match.end })),
       babelHelper: {
-        matches: compactMatches(matches),
+        matches: compacted,
         sourceText: typeof entry.text === "string" ? entry.text : "",
       },
     };
   }
 
   function recordCustomLinterRuleError(error, rule, entry) {
-    const errors = Array.isArray(debugState.customRuleErrors)
-      ? debugState.customRuleErrors
-      : [];
     const details = {
       ruleId: rule && typeof rule.id === "string" ? rule.id : "",
       reason: rule && typeof rule.reason === "string" ? rule.reason : "",
@@ -1602,14 +1526,9 @@ export function initLinterBridge() {
       message: String(error && error.message ? error.message : error),
       recordedAt: Date.now(),
     };
-    errors.push(details);
-    debugState.customRuleErrors = errors.slice(-20);
-    if (typeof console !== "undefined" && typeof console.error === "function") {
-      console.error("[Babel Helper] Custom linter rule failed", {
-        ...details,
-        error,
-      });
-    }
+    debugState.customRuleErrors.push(details);
+    debugState.customRuleErrors = debugState.customRuleErrors.slice(-20);
+    console.error("[Babel Helper] Custom linter rule failed", { ...details, error });
   }
 
   function buildBuiltInCustomIssues(annotationEntries) {
@@ -1691,7 +1610,7 @@ export function initLinterBridge() {
           if (issue) issues.push(issue);
         } catch (error) {
           if (builtIn) record.failed = true;
-          recordCustomLinterRuleError(error, rule, entry, context);
+          recordCustomLinterRuleError(error, rule, entry);
         }
       }
       nextRows.set(entry.annotationId, record);
@@ -1730,36 +1649,18 @@ export function initLinterBridge() {
   }
 
   function mergeNativeAndHelperIssues(nativeIssues, helperIssues) {
-    const merged = [];
-    const seen = new Set();
-    for (const issue of Array.isArray(nativeIssues) ? nativeIssues : []) {
-      if (!isLintIssueLike(issue) || isHelperInjectedIssue(issue)) {
-        continue;
-      }
-
-      const key = getLintIssueKey(issue);
-      // Native signal prompts are per occurrence: repeated words can share the
-      // same reason/severity but retain distinct signals, ranges and fix edits.
-      if (!key) {
-        continue;
-      }
-
-      seen.add(key);
-      merged.push(issue);
-    }
-
+    // Native signal prompts are per occurrence: repeated words can share the
+    // same reason/severity but retain distinct signals, ranges and fix edits,
+    // so only helper issues are deduplicated.
+    const merged = (Array.isArray(nativeIssues) ? nativeIssues : [])
+      .filter((issue) => isLintIssueLike(issue) && !isHelperInjectedIssue(issue));
+    const seen = new Set(merged.map(getLintIssueKey));
     for (const issue of Array.isArray(helperIssues) ? helperIssues : []) {
-      if (!isLintIssueLike(issue)) {
-        continue;
-      }
-
       const key = getLintIssueKey(issue);
-      if (!key || seen.has(key)) {
-        continue;
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        merged.push(issue);
       }
-
-      seen.add(key);
-      merged.push(issue);
     }
 
     return merged;
@@ -2042,7 +1943,7 @@ export function initLinterBridge() {
   }
 
   function removeSuppressedIssuesFromArray(target, shouldSuppressIssue) {
-    if (!Array.isArray(target) || typeof shouldSuppressIssue !== "function") {
+    if (!Array.isArray(target)) {
       return false;
     }
 
@@ -2059,11 +1960,7 @@ export function initLinterBridge() {
   }
 
   function filterSuppressedIssuesInPayload(root, shouldSuppressIssue) {
-    if (
-      !root ||
-      typeof root !== "object" ||
-      typeof shouldSuppressIssue !== "function"
-    ) {
+    if (!root || typeof root !== "object") {
       return false;
     }
 
@@ -2110,66 +2007,29 @@ export function initLinterBridge() {
       return false;
     }
 
-    const existing = new Set();
-    for (const item of target) {
-      if (!isLintIssueLike(item)) {
-        continue;
-      }
-
-      existing.add(
-        item.annotationId + "\u0000" + item.reason + "\u0000" + item.severity,
-      );
-    }
-
-    let appended = 0;
+    const issueKey = (issue) => issue.annotationId + "\u0000" + issue.reason + "\u0000" + issue.severity;
+    const existing = new Set(target.filter(isLintIssueLike).map(issueKey));
+    let appended = false;
     for (const issue of additionalIssues) {
-      const key =
-        issue.annotationId +
-        "\u0000" +
-        issue.reason +
-        "\u0000" +
-        issue.severity;
-      if (existing.has(key)) {
-        continue;
+      const key = issueKey(issue);
+      if (!existing.has(key)) {
+        target.push(issue);
+        existing.add(key);
+        appended = true;
       }
-
-      target.push(issue);
-      existing.add(key);
-      appended += 1;
     }
 
-    return appended > 0;
+    return appended;
   }
 
   function appendIssuesAtTrpcPath(root, additionalIssues) {
     let changed = false;
-
-    function visit(value) {
-      if (!value || typeof value !== "object") {
-        return;
+    forEachPayloadObject(root, (value) => {
+      const candidate = value.result?.data?.json;
+      if (Array.isArray(candidate) && appendIssuesToArray(candidate, additionalIssues)) {
+        changed = true;
       }
-
-      if (Array.isArray(value)) {
-        for (const item of value) {
-          visit(item);
-        }
-        return;
-      }
-
-      const candidate =
-        value.result && value.result.data && value.result.data.json;
-      if (Array.isArray(candidate)) {
-        if (appendIssuesToArray(candidate, additionalIssues)) {
-          changed = true;
-        }
-      }
-
-      for (const nested of Object.values(value)) {
-        visit(nested);
-      }
-    }
-
-    visit(root);
+    });
     return changed;
   }
 
@@ -2331,14 +2191,13 @@ export function initLinterBridge() {
     (document.head || document.documentElement).appendChild(style);
   }
 
-  function removeHighlightStyle() {
-    document.getElementById(HIGHLIGHT_STYLE_ID)?.remove();
-  }
-
-  function unwrapHighlightMarks(root) {
-    for (const node of root.querySelectorAll?.(`[${HIGHLIGHT_OVERLAY_ATTR}], [${HIGHLIGHT_SWATCH_ATTR}]`) || []) {
-      node.remove();
+  function clearPaintedHighlights() {
+    for (const root of paintedHighlightRoots) {
+      for (const node of root.querySelectorAll?.(`[${HIGHLIGHT_OVERLAY_ATTR}], [${HIGHLIGHT_SWATCH_ATTR}]`) || []) {
+        node.remove();
+      }
     }
+    paintedHighlightRoots.clear();
   }
 
   function isHighlightableTextNode(node) {
@@ -2391,11 +2250,7 @@ export function initLinterBridge() {
     return typeof sourceText === "string" ? sourceText : "";
   }
 
-  function getIssueHighlightEntries(issues, rowText = "") {
-    if (!Array.isArray(issues)) {
-      return [];
-    }
-
+  function getIssueHighlightEntries(issues, rowText) {
     return issues
       .map((issue) => {
         const sourceText = getIssueSourceText(issue);
@@ -2411,10 +2266,6 @@ export function initLinterBridge() {
         };
       })
       .filter((entry) => entry && entry.reason && entry.ranges.length);
-  }
-
-  function getHoveredRowText() {
-    return getRowTextValue(highlightedRow);
   }
 
   // Native and helper reasons for the same rule share one highlight color.
@@ -2434,10 +2285,6 @@ export function initLinterBridge() {
   }
 
   function mergeHighlightEntries(entries) {
-    if (!Array.isArray(entries)) {
-      return [];
-    }
-
     const merged = [];
     const byRuleKey = new Map();
     for (const entry of entries) {
@@ -2485,7 +2332,7 @@ export function initLinterBridge() {
     });
   }
 
-  function getNativeTooltipHighlightEntries(rowText = getHoveredRowText()) {
+  function getNativeTooltipHighlightEntries(rowText) {
     if (!document.body || !rowText) {
       return [];
     }
@@ -2517,32 +2364,14 @@ export function initLinterBridge() {
   }
 
   function addReasonSwatch(reasonNode, color) {
-    if (!reasonNode || reasonNode.nodeType !== Node.TEXT_NODE) {
-      return false;
-    }
-
-    const parent = reasonNode.parentNode;
-    if (!parent) {
-      return false;
-    }
-
     const swatch = document.createElement("span");
     swatch.setAttribute(HIGHLIGHT_SWATCH_ATTR, "true");
-    swatch.style.backgroundColor = getOpaqueHighlightColor(color);
+    swatch.style.backgroundColor = color.replace(/\/\s*0?\.\d+\)/, "/ 1)");
     swatch.style.display = "inline-block";
     swatch.style.marginRight = "6px";
     swatch.style.position = "static";
     swatch.style.verticalAlign = "-1px";
-    parent.insertBefore(swatch, reasonNode);
-    return true;
-  }
-
-  function getOpaqueHighlightColor(color) {
-    if (typeof color !== "string") {
-      return "hsl(0 82% 46% / 1)";
-    }
-
-    return color.replace(/\/\s*0?\.\d+\)/, "/ 1)");
+    reasonNode.parentNode.insertBefore(swatch, reasonNode);
   }
 
   // Client rects of a span across the editor's rendered text segments; chips
@@ -2668,11 +2497,10 @@ export function initLinterBridge() {
 
     applyingHighlights = true;
     try {
-      for (const root of paintedHighlightRoots) unwrapHighlightMarks(root);
-      paintedHighlightRoots.clear();
+      clearPaintedHighlights();
       if (!(highlightedRow instanceof HTMLElement)) return;
       for (const root of highlightRoots) paintedHighlightRoots.add(root);
-      const rowText = getHoveredRowText();
+      const rowText = getRowTextValue(highlightedRow);
       const entries = mergeHighlightEntries(
         getIssueHighlightEntries(currentHighlightIssues, rowText).concat(
           getNativeTooltipHighlightEntries(rowText),
@@ -2687,26 +2515,19 @@ export function initLinterBridge() {
         ...entry,
         color: getHighlightColor(index, entries.length),
       }));
-      const textarea =
-        highlightedRow instanceof HTMLElement
-          ? highlightedRow.querySelector(ROW_EDITOR_SELECTOR) || highlightedRow.querySelector('[data-offset]')?.parentElement
-          : null;
-      applyEditorOverlayEntries(textarea, coloredEntries);
+      applyEditorOverlayEntries(
+        highlightedRow.querySelector(ROW_EDITOR_SELECTOR) || highlightedRow.querySelector('[data-offset]')?.parentElement,
+        coloredEntries,
+      );
 
       const swatchedReasonNodes = new Set();
-      coloredEntries.forEach((entry) => {
-        const reasonNode = (
-          Array.isArray(entry.aliases) ? entry.aliases : [entry.reason]
-        )
-          .map(findReasonTextNode)
-          .find(Boolean);
-        if (!reasonNode || swatchedReasonNodes.has(reasonNode)) {
-          return;
+      for (const entry of coloredEntries) {
+        const reasonNode = entry.aliases.map(findReasonTextNode).find(Boolean);
+        if (reasonNode && !swatchedReasonNodes.has(reasonNode)) {
+          swatchedReasonNodes.add(reasonNode);
+          addReasonSwatch(reasonNode, entry.color);
         }
-
-        swatchedReasonNodes.add(reasonNode);
-        addReasonSwatch(reasonNode, entry.color);
-      });
+      }
     } finally {
       // Discard only this synchronous pass's own overlay/swatch mutations.
       // Observing them would otherwise repaint the same highlights forever.
@@ -2781,13 +2602,8 @@ export function initLinterBridge() {
   }
 
   function handleHighlightPointerOut(event) {
-    if (!highlightedRow) return;
     const relatedTarget = event && event.relatedTarget;
-    if (
-      highlightedRow &&
-      relatedTarget instanceof Node &&
-      highlightedRow.contains(relatedTarget)
-    ) {
+    if (!highlightedRow || (relatedTarget instanceof Node && highlightedRow.contains(relatedTarget))) {
       return;
     }
 
@@ -2882,18 +2698,8 @@ export function initLinterBridge() {
     disconnectHighlightObserver();
     highlightedRow = null;
     currentHighlightIssues = [];
-    for (const root of paintedHighlightRoots) unwrapHighlightMarks(root);
-    paintedHighlightRoots.clear();
-    removeHighlightStyle();
-  }
-
-  function removeCurrentHighlightedWordIssues() {
-    const nextIssues = currentHighlightIssues.filter(
-      (issue) => !isHelperWarningReason(issue && issue.reason),
-    );
-    const changed = nextIssues.length !== currentHighlightIssues.length;
-    currentHighlightIssues = nextIssues;
-    return changed;
+    clearPaintedHighlights();
+    document.getElementById(HIGHLIGHT_STYLE_ID)?.remove();
   }
 
   function isCompactJsonlFramePayload(payload) {
@@ -2973,20 +2779,9 @@ export function initLinterBridge() {
 
   let currentRouteKey = getRouteKey();
 
-
-
-
   function nodeTouchesTranscriptRows(node) {
-    if (!(node instanceof Element)) {
-      return false;
-    }
-
-    return (
-      node.matches?.(TRANSCRIPT_ROW_SELECTOR) ||
-      node.matches?.(ROW_EDITOR_SELECTOR) ||
-      Boolean(node.querySelector?.(TRANSCRIPT_ROW_SELECTOR)) ||
-      Boolean(node.querySelector?.(ROW_EDITOR_SELECTOR))
-    );
+    const selector = `${TRANSCRIPT_ROW_SELECTOR}, ${ROW_EDITOR_SELECTOR}`;
+    return node instanceof Element && (node.matches(selector) || node.querySelector(selector) !== null);
   }
 
   function startNativeLintStateObserver() {
@@ -3049,9 +2844,6 @@ export function initLinterBridge() {
       scheduleNativeLintStateSync("textarea-input");
     }
   }
-
-
-
 
   function scheduleInitialNativeLintTrigger(reason) {
     if (!isPageLinterEnabled() || initialNativeLintQueued) return;
@@ -3159,7 +2951,6 @@ export function initLinterBridge() {
     const suppressionIds = getDoubleDashOutsideQuoteOrTagSuppressionIds(annotationEntries);
     if (!additionalIssues.length && suppressionIds.size === 0) {
       setCurrentNativeHelperIssues(annotationEntries, [], "legacy-lint-response-no-custom-issues");
-      scheduleLinterHighlights();
       debugState.last = { changed: false, reason: "no-custom-issues", issueCount: 0 };
       return response;
     }
@@ -3335,15 +3126,14 @@ export function initLinterBridge() {
 
   function setBuiltInEnabled(nextEnabled) {
     enabled = Boolean(nextEnabled);
-    if (!enabled) {
+    if (enabled) {
+      startNativeLintStateObserver();
+      scheduleInitialNativeLintTrigger("toggle-enable");
+    } else {
       clearCachedLintState();
       clearNativeHelperIssues();
       stopNativeLintStateObserver();
       stopHighlightObserver();
-    }
-    if (enabled) {
-      startNativeLintStateObserver();
-      scheduleInitialNativeLintTrigger("toggle-enable");
     }
   }
 
@@ -3360,7 +3150,7 @@ export function initLinterBridge() {
     );
     clearCachedLintState();
     if (!highlightedWordsEnabled) {
-      removeCurrentHighlightedWordIssues();
+      currentHighlightIssues = currentHighlightIssues.filter((issue) => !isHelperWarningReason(issue && issue.reason));
     }
     if (enabled) {
       scheduleNativeLintStateSync("config");
@@ -3573,7 +3363,6 @@ export function initLinterBridge() {
     return moveTagPunctuation(text, getAngleTagTrailingPunctuationParts(text));
   }
 
-
   function fixFreeMidSentenceDoubleDash(text) {
     const parts = getFreeMidSentenceDoubleDashParts(text);
     if (!parts.length) {
@@ -3654,19 +3443,10 @@ export function initLinterBridge() {
       return text;
     }
 
-    const contentStartIndex = skipLeadingCapitalizationTokens(text);
-    const letterIndex = text.startsWith("...", contentStartIndex)
-      ? -1
-      : findFirstLetterIndex(text, contentStartIndex);
-    if (
-      letterIndex === -1 ||
-      !isLowercaseLetter(text[letterIndex]) ||
-      endsWithLowercaseContinuationMarker(previousSameSpeakerText)
-    ) {
-      return text;
-    }
-
-    return text.slice(0, letterIndex) + text[letterIndex].toLocaleUpperCase() + text.slice(letterIndex + 1);
+    const letterIndex = findLowercaseSegmentStartIndex(text);
+    return letterIndex === -1 || endsWithLowercaseContinuationMarker(previousSameSpeakerText)
+      ? text
+      : text.slice(0, letterIndex) + text[letterIndex].toLocaleUpperCase() + text.slice(letterIndex + 1);
   }
 
   function applyBuiltInFixes(text, context = {}) {
