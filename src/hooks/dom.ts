@@ -10,46 +10,41 @@ export function normalizeText(element: unknown) {
   return element.innerText.replace(/\s+/g, ' ').trim();
 }
 
+/** Writes through the native value setter so React's controlled inputs observe the change. */
+export function setTextControlValue(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+  if (typeof setter === 'function') {
+    setter.call(element, value);
+  } else {
+    element.value = value;
+  }
+}
+
+export function dispatchTextInput(element: HTMLElement) {
+  element.dispatchEvent(
+    typeof InputEvent === 'function'
+      ? new InputEvent('input', { bubbles: true, cancelable: false, data: null, inputType: 'insertText' })
+      : new Event('input', { bubbles: true, cancelable: false })
+  );
+}
+
 export function setEditableValue(element: unknown, value: unknown) {
   if (isEditorControl(element)) return element.replaceValue(String(value ?? ''));
   const editor = element instanceof HTMLElement ? getEditorControlFromTarget(element) : null;
   if (editor) return editor.replaceValue(String(value ?? ''));
-  if (element instanceof HTMLElement && element.closest(BABEL_TRANSCRIPT_ROW_SELECTOR)) return false;
-  if (!(element instanceof HTMLElement)) {
-    return false;
-  }
+  if (!(element instanceof HTMLElement) || element.closest(BABEL_TRANSCRIPT_ROW_SELECTOR)) return false;
 
   const nextValue = typeof value === 'string' ? value : String(value ?? '');
-  const prototype =
-    element instanceof HTMLTextAreaElement
-      ? HTMLTextAreaElement.prototype
-      : element instanceof HTMLInputElement
-        ? HTMLInputElement.prototype
-        : null;
-  const setter = prototype ? Object.getOwnPropertyDescriptor(prototype, 'value')?.set : null;
-
-  if (typeof setter === 'function') {
-    setter.call(element, nextValue);
+  if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) {
+    setTextControlValue(element, nextValue);
   } else if ('value' in element) {
-    (element as HTMLInputElement | HTMLTextAreaElement).value = nextValue;
+    (element as { value: unknown }).value = nextValue;
   } else {
     return false;
   }
 
-  element.dispatchEvent(
-    typeof InputEvent === 'function'
-      ? new InputEvent('input', {
-          bubbles: true,
-          cancelable: false,
-          data: null,
-          inputType: 'insertText'
-        })
-      : new Event('input', {
-          bubbles: true,
-          cancelable: false
-        })
-  );
-
+  dispatchTextInput(element);
   return true;
 }
 

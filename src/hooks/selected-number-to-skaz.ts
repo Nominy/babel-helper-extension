@@ -1,5 +1,6 @@
 import { type EditorControl, isEditorControl, getEditorControlFromTarget } from '../site/editor-control';
 import { BABEL_TRANSCRIPT_ROW_SELECTOR } from '../core/babel-editor-contract';
+import { dispatchTextInput, setTextControlValue } from './dom';
 
 type TextSelectionControl = HTMLInputElement | HTMLTextAreaElement | EditorControl;
 
@@ -83,34 +84,6 @@ const FRACTION_DENOMINATORS = [
   ['девятнадцатая', 'девятнадцатых'],
   ['двадцатая', 'двадцатых']
 ];
-
-function dispatchInputEvent(element: HTMLInputElement | HTMLTextAreaElement) {
-  element.dispatchEvent(
-    typeof InputEvent === 'function'
-      ? new InputEvent('input', {
-          bubbles: true,
-          cancelable: false,
-          data: null,
-          inputType: 'insertText'
-        })
-      : new Event('input', {
-          bubbles: true,
-          cancelable: false
-        })
-  );
-}
-
-function setTextControlValue(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
-  const prototype =
-    element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
-
-  if (typeof setter === 'function') {
-    setter.call(element, value);
-  } else {
-    element.value = value;
-  }
-}
 
 export function isTextControl(
   element: EventTarget | null
@@ -346,7 +319,7 @@ export function replaceSelectionInTextControl(
     return control.replaceValue(nextValue, { start: cursor, end: cursor, focus: true });
   }
   setTextControlValue(control, nextValue);
-  dispatchInputEvent(control);
+  dispatchTextInput(control);
   control.focus({ preventScroll: true });
   try {
     control.setSelectionRange(cursor, cursor);
