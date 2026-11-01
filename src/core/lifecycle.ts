@@ -409,6 +409,16 @@ export function registerLifecycle(helper: any) {
       });
   }
 
+  function syncHotkeysHelp() {
+    if (isFeatureEnabled('hotkeysHelp')) {
+      helper.enhanceHotkeysDialog?.();
+      startHotkeysObserver();
+    } else {
+      stopHotkeysObserver();
+      stopHotkeysEnhanceFrame();
+    }
+  }
+
   helper.runtime.reconcileSessionSettings = function reconcileSessionSettings() {
     if (!helper.state.sessionActive || !helper.runtime.isSessionInteractive()) return;
     if (isFeatureEnabled('timelineSelection')) {
@@ -422,13 +432,7 @@ export function registerLifecycle(helper: any) {
     } else {
       helper.unbindNativeTimelineDoubleClickBlocker?.();
     }
-    if (isFeatureEnabled('hotkeysHelp')) {
-      helper.enhanceHotkeysDialog?.();
-      startHotkeysObserver();
-    } else {
-      stopHotkeysObserver();
-      stopHotkeysEnhanceFrame();
-    }
+    syncHotkeysHelp();
     if (isFeatureEnabled('waveformScaleUnlock')) {
       helper.bindWaveformScaleUnlock?.();
     } else {
@@ -487,16 +491,7 @@ export function registerLifecycle(helper: any) {
         helper.bindMagnifier();
       }
 
-      if (isFeatureEnabled('hotkeysHelp')) {
-        if (typeof helper.enhanceHotkeysDialog === 'function') {
-          helper.enhanceHotkeysDialog();
-        }
-        startHotkeysObserver();
-      } else {
-        stopHotkeysObserver();
-        stopHotkeysEnhanceFrame();
-      }
-
+      syncHotkeysHelp();
 
       if (
         isFeatureEnabled('waveformScaleUnlock') &&
