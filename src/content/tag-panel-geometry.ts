@@ -28,6 +28,10 @@ function finite(rect: TagPanelRect): boolean {
     Number.isFinite(rect.right) && Number.isFinite(rect.bottom);
 }
 
+function isEmpty(rect: TagPanelRect): boolean {
+  return rect.right <= rect.left || rect.bottom <= rect.top;
+}
+
 function intersect(first: TagPanelRect, second: TagPanelRect): TagPanelRect {
   return {
     left: Math.max(first.left, second.left), top: Math.max(first.top, second.top),
@@ -49,7 +53,7 @@ export function tagPanelViewport(document: Document): TagPanelRect {
 export function visibleTagPanelAnchor(
   rects: readonly TagPanelRect[], clip: TagPanelRect, selection: boolean
 ): TagPanelAnchor | null {
-  if (!finite(clip) || clip.right <= clip.left || clip.bottom <= clip.top) return null;
+  if (!finite(clip) || isEmpty(clip)) return null;
   let anchor: TagPanelAnchor | null = null;
   for (const source of rects) {
     if (!finite(source)) continue;
@@ -74,8 +78,7 @@ export function visibleTagPanelAnchor(
 /** The client box excludes borders and textarea scrollbars, including RTL left scrollbars. */
 function clientBox(element: HTMLElement): TagPanelRect | null {
   const box = element.getBoundingClientRect();
-  if (!finite(box) || box.right <= box.left || box.bottom <= box.top ||
-      element.offsetWidth <= 0 || element.offsetHeight <= 0) return null;
+  if (!finite(box) || isEmpty(box) || element.offsetWidth <= 0 || element.offsetHeight <= 0) return null;
   const scaleX = (box.right - box.left) / element.offsetWidth;
   const scaleY = (box.bottom - box.top) / element.offsetHeight;
   const left = box.left + element.clientLeft * scaleX;
@@ -101,7 +104,7 @@ export function readTagPanelAnchor(input: BabelClassicInput, document: Document)
     if (!scrollBox) return null;
     clip = intersect(clip, scrollBox);
   }
-  if (clip.right <= clip.left || clip.bottom <= clip.top) return null;
+  if (isEmpty(clip)) return null;
   const state = input.read();
   if (!Number.isFinite(state.start) || !Number.isFinite(state.end)) return null;
   const start = Math.min(state.start, state.end), end = Math.max(state.start, state.end);

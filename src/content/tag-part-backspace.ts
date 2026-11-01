@@ -75,15 +75,11 @@ function getBackspacePointBeforeAdjacentSuffix(value: string, cursorPosition: nu
     return null;
   }
 
+  // Skip the whitespace run, or the word, directly before the cursor.
+  const skipped = /\s/u.test(value[cursorPosition - 1]) ? /\s/u : /[^<>\s]/u;
   let index = cursorPosition;
-  if (/\s/u.test(value[index - 1] || '')) {
-    while (index > 0 && /\s/u.test(value[index - 1] || '')) {
-      index -= 1;
-    }
-  } else {
-    while (index > 0 && !/[<>\s]/u.test(value[index - 1] || '')) {
-      index -= 1;
-    }
+  while (index > 0 && skipped.test(value[index - 1])) {
+    index -= 1;
   }
 
   if (index === cursorPosition || value[index - 1] !== '>') {
@@ -113,12 +109,7 @@ export function getAngleTagPartBackspaceEdit(
     const backspacePoint = getBackspacePointBeforeAdjacentSuffix(value, selectionStart);
     if (backspacePoint !== null) {
       range = getAngleTagPartRangeAtBackspacePoint(value, backspacePoint);
-      if (range) {
-        range = {
-          start: range.start,
-          end: selectionStart,
-        };
-      }
+      if (range) range.end = selectionStart;
     }
   }
 
