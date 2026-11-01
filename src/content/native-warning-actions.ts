@@ -1,6 +1,7 @@
 import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits,
   type BabelNativeAnnotation, type BabelNativeTranscriptBindings } from '@nominy/babel-babel-runtime';
 import { currentMemoDependencies } from './native-annotation-transaction';
+import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
 
 interface Warning { annotationId: string; reason: string; severity: string; signal?: unknown }
 interface Root { alternate?: unknown }
@@ -109,7 +110,7 @@ export async function acceptAllNativeWarnings(payload: { reviewActionId: string 
     }
     if (!plan.size) return { ok: true, acceptedCount };
     unsubscribe = subscribeBabelEditorCommits(checkCommit);
-    window.addEventListener('babel-helper-bridge-teardown', teardown, true);
+    window.addEventListener(BRIDGE_TEARDOWN_EVENT, teardown, true);
     window.addEventListener('babel-helper:native-session-change', checkCommit);
     window.addEventListener('babel-helper:native-route-change', checkCommit);
     timer = window.setTimeout(() => stop(new Error('Native warning acknowledgement timed out waiting for a commit')), 30_000);
@@ -142,7 +143,7 @@ export async function acceptAllNativeWarnings(payload: { reviewActionId: string 
     waiting = null;
     window.clearTimeout(timer);
     unsubscribe?.();
-    window.removeEventListener('babel-helper-bridge-teardown', teardown, true);
+    window.removeEventListener(BRIDGE_TEARDOWN_EVENT, teardown, true);
     window.removeEventListener('babel-helper:native-session-change', checkCommit);
     window.removeEventListener('babel-helper:native-route-change', checkCommit);
     running = false;

@@ -1,5 +1,6 @@
 import { readBabelAnnotationBindings, readBabelTrackBindings, readBabelTranscriptBindings } from '@nominy/babel-babel-runtime';
 import type { WAVEFORM_COMPAT_CHECKS } from '../../core/compat/waveform';
+import { MAGNIFIER_BRIDGE_EVENTS } from '../../core/window-bridge';
 import { parseTimeValue } from '../../hooks/parsing';
 import { MAGNIFIER_BRIDGE_READY_EVENT, queryWaveformLane } from '../../site/waveform-query';
 import {
@@ -23,9 +24,6 @@ import { fail, pass, type CompatProbe, type CompatProbeContext, type CompatProbe
 type Native = any;
 type Lane = { trackId: string; wave: Native; host: HTMLElement | null; visible: boolean };
 
-// Mirrors the bridge protocol in site/page-waveforms.ts (handleRequest / respond).
-const REQUEST_EVENT = 'babel-helper-magnifier-request';
-const RESPONSE_EVENT = 'babel-helper-magnifier-response';
 // Bound for the bridge script Helper injects when a waveform feature starts.
 const BRIDGE_DEADLINE = 15_000;
 const REPLACED = 'The task reloaded during the check. Run it again.';
@@ -83,19 +81,19 @@ async function requestBridgeLanes(context: CompatProbeContext): Promise<Native |
   const outcome = await context.waitFor<{ result: Native } | null>(() => {
     if (reply || sent || !windowRef.__babelHelperMagnifierBridge) return reply;
     sent = true;
-    windowRef.dispatchEvent(new CustomEvent(REQUEST_EVENT, { detail: { id, operation: 'waveform-lanes', payload: {} } }));
+    windowRef.dispatchEvent(new CustomEvent(MAGNIFIER_BRIDGE_EVENTS.request, { detail: { id, operation: 'waveform-lanes', payload: {} } }));
     return reply;
   }, BRIDGE_DEADLINE, () => null, wake => {
     const onResponse = (event: Event) => {
       const detail = (event as CustomEvent).detail;
-      if (detail?.id !== id || detail.progress) return;
+      if (detail?.id !== id) return;
       reply = { result: detail.result ?? null };
       wake();
     };
-    windowRef.addEventListener(RESPONSE_EVENT, onResponse, true);
+    windowRef.addEventListener(MAGNIFIER_BRIDGE_EVENTS.response, onResponse, true);
     windowRef.addEventListener(MAGNIFIER_BRIDGE_READY_EVENT, wake);
     return [
-      () => windowRef.removeEventListener(RESPONSE_EVENT, onResponse, true),
+      () => windowRef.removeEventListener(MAGNIFIER_BRIDGE_EVENTS.response, onResponse, true),
       () => windowRef.removeEventListener(MAGNIFIER_BRIDGE_READY_EVENT, wake)
     ];
   });

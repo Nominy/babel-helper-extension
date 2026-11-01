@@ -114,7 +114,7 @@ function scaleHarness() {
   const control = { trackId: lane.id, reviewActionId: 'task-one', isCurrent: binding.isCurrent };
   const set = new Function('readBabelTrackBindings', 'waveformScaleState', 'bindWaveformScaleUnlock',
     'getWaveformScaleSliderByTrackId', 'HTMLElement', 'getWaveformScaleControl', 'setWaveformScaleValue',
-    'subscribeBabelEditorCommits', 'window', 'TEARDOWN_EVENT', 'WAVEFORM_SCALE_DEFAULT_MAX',
+    'subscribeBabelEditorCommits', 'window', 'BRIDGE_TEARDOWN_EVENT', 'WAVEFORM_SCALE_DEFAULT_MAX',
     `${section('  async function setWaveformScaleByTrackId(', '  function waitForZoomReady(')}\nreturn setWaveformScaleByTrackId;`)(
     () => { f.reads++; return f.binding; }, { max: 1000 }, () => {}, () => new Element(), Element, () => control,
     (_control, value) => { f.calls.push(value); return { ok: true, trackId: lane.id, target: value }; },

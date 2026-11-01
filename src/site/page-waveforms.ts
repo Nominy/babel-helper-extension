@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { AUDIO_ENHANCEMENT_STATE_EVENT, readAudioEnhancementState, readBabelAnnotationBindings, readBabelPlaybackBindings, readBabelTrackBindings, readBabelTranscriptBindings, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import { MAGNIFIER_BRIDGE_READY_EVENT, installWaveformQueryResponder } from './waveform-query';
+import { BRIDGE_TEARDOWN_EVENT, MAGNIFIER_BRIDGE_EVENTS, respondWindowBridge } from '../core/window-bridge';
 import {
   WAVEFORM_SCALE_DEFAULT_MIN, WAVEFORM_SCALE_SELECTOR, buildLensOptions, collectRegistryCandidates, findExactWaveCandidate,
   getCandidateContainer, getDecodedAudioChannelsForTrim, getDecodedAudioForPeaks, getDuration,
@@ -11,7 +12,6 @@ import {
 } from './waveform-resolvers';
 
 export function initMagnifierBridge() {
-  const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
   const existingBridge = window.__babelHelperMagnifierBridge;
   if (existingBridge) {
     if (typeof existingBridge.findNearestSpeechIsland === 'function') {
@@ -25,8 +25,6 @@ export function initMagnifierBridge() {
     }
   }
 
-  const REQUEST_EVENT = 'babel-helper-magnifier-request';
-  const RESPONSE_EVENT = 'babel-helper-magnifier-response';
   const SERVICE_ID = 'page.magnifier';
   const HOST_ATTR = 'data-babel-helper-magnifier-host';
   const MINIMAP_HOST_ATTR = 'data-babel-helper-minimap-host';
@@ -72,16 +70,7 @@ export function initMagnifierBridge() {
     return Math.min(Math.max(value, min), max);
   }
 
-  function respond(id, result) {
-    window.dispatchEvent(
-      new CustomEvent(RESPONSE_EVENT, {
-        detail: {
-          id,
-          result
-        }
-      })
-    );
-  }
+  const respond = (id, result) => respondWindowBridge(MAGNIFIER_BRIDGE_EVENTS, id, result);
 
   function queryMarker(root, attr, marker) {
     if (!marker || !root || typeof root.querySelector !== 'function') {
@@ -2375,7 +2364,7 @@ export function initMagnifierBridge() {
       settled = true;
       unsubscribe?.();
       if (timer !== null) window.clearTimeout(timer);
-      window.removeEventListener(TEARDOWN_EVENT, teardown, true);
+      window.removeEventListener(BRIDGE_TEARDOWN_EVENT, teardown, true);
       resolve(value);
     };
     const teardown = () => finish({ ok: false, reason: 'stale-task' });
@@ -2400,7 +2389,7 @@ export function initMagnifierBridge() {
       finish({ ok: false, reason: 'native-commit-subscription-failed', message: String(error) });
       return promise;
     }
-    window.addEventListener(TEARDOWN_EVENT, teardown, true);
+    window.addEventListener(BRIDGE_TEARDOWN_EVENT, teardown, true);
     timer = window.setTimeout(() => finish({ ok: false, reason: 'scale-unsettled', trackId }), 400);
     try {
       result = setWaveformScaleValue(control, value);
@@ -2836,8 +2825,8 @@ export function initMagnifierBridge() {
     }
     unbindWaveformScaleUnlock();
     disposeLaneQuery();
-    window.removeEventListener(REQUEST_EVENT, handleRequest, { capture: true });
-    window.removeEventListener(TEARDOWN_EVENT, dispose, true);
+    window.removeEventListener(MAGNIFIER_BRIDGE_EVENTS.request, handleRequest, { capture: true });
+    window.removeEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
     window.removeEventListener('babel-helper-waveform-content-release', releaseMinimapSources);
     delete window.__babelHelperMagnifierBridge;
   }
@@ -2845,8 +2834,8 @@ export function initMagnifierBridge() {
   serviceProviderHandle = registerMagnifierService();
   const disposeLaneQuery = installWaveformQueryResponder(window, readWaveformLane);
 
-  window.addEventListener(REQUEST_EVENT, handleRequest, { capture: true });
-  window.addEventListener(TEARDOWN_EVENT, dispose, true);
+  window.addEventListener(MAGNIFIER_BRIDGE_EVENTS.request, handleRequest, { capture: true });
+  window.addEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
   window.addEventListener('babel-helper-waveform-content-release', releaseMinimapSources);
 
   window.__babelHelperMagnifierBridge = {

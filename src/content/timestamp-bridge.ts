@@ -2,11 +2,9 @@
 import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits, flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
 import { formatTimeLabel, parseTimeValue } from '../hooks/parsing';
 import { invokeNativeSameLaneMerge, readSameLaneMerge } from './native-merge-policy';
+import { BRIDGE_TEARDOWN_EVENT, TIMESTAMP_BRIDGE_EVENTS, respondWindowBridge } from '../core/window-bridge';
 
 export function initTimestampBridge() {
-  const REQUEST_EVENT = 'babel-helper-timestamp-request';
-  const RESPONSE_EVENT = 'babel-helper-timestamp-response';
-  const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
   const SERVICE_ID = 'page.timestamp';
   window.__babelHelperTimestampBridge?.dispose();
   let disposed = false;
@@ -662,23 +660,22 @@ export function initTimestampBridge() {
     if (!id) return;
     Promise.resolve().then(() => operations[operation]
       ? services.invoke(SERVICE_ID, operations[operation], payload) : failure('page-react-transcript', 'unknown-operation'))
-      .then(result => window.dispatchEvent(new CustomEvent(RESPONSE_EVENT, { detail: { id, result } })),
-        error => window.dispatchEvent(new CustomEvent(RESPONSE_EVENT, { detail: { id,
-          result: { ok: false, reason: 'bridge-error', message: String(error) } } })));
+      .then(result => respondWindowBridge(TIMESTAMP_BRIDGE_EVENTS, id, result),
+        error => respondWindowBridge(TIMESTAMP_BRIDGE_EVENTS, id, { ok: false, reason: 'bridge-error', message: String(error) }));
   }
   function dispose() {
     if (disposed) return;
     disposed = true;
     for (const cancel of Array.from(pendingVerifications)) cancel();
-    window.removeEventListener(REQUEST_EVENT, handleRequest, true);
-    window.removeEventListener(TEARDOWN_EVENT, dispose, true);
+    window.removeEventListener(TIMESTAMP_BRIDGE_EVENTS.request, handleRequest, true);
+    window.removeEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
     provider.dispose();
     if (window.__babelHelperTimestampBridge === facade) delete window.__babelHelperTimestampBridge;
   }
   const facade = { dispose };
   for (const method of Object.keys(nativeService)) facade[method] = (...args) => services.invoke(SERVICE_ID, method, ...args);
-  window.addEventListener(REQUEST_EVENT, handleRequest, true);
-  window.addEventListener(TEARDOWN_EVENT, dispose, true);
+  window.addEventListener(TIMESTAMP_BRIDGE_EVENTS.request, handleRequest, true);
+  window.addEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
   window.__babelHelperTimestampBridge = facade;
 }
 

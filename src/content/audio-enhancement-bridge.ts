@@ -6,6 +6,7 @@ import {
 } from '@nominy/babel-babel-runtime';
 import type { BabelModsHost } from '../mod-platform/page-host';
 import type { ServiceRegistry } from '../mod-platform/service-registry';
+import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
 import {
   AUDIO_ENHANCEMENT_COMMAND_SOURCE, AUDIO_ENHANCEMENT_EVENT_SOURCE, audioSha256,
   validateEnhancementWav, isEnhancementInstalledTrack, isEnhancementCacheMetadata,
@@ -1074,7 +1075,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
         uninstallFetch();
         window.removeEventListener('message', listener);
         window.removeEventListener('babel-helper:native-session-change', handleNativeSessionChange, true);
-        window.removeEventListener('babel-helper-bridge-teardown', teardown);
+        window.removeEventListener(BRIDGE_TEARDOWN_EVENT, teardown);
         if (ownsBridge()) {
           delete page.__babelHelperAudioEnhancementBridge;
           delete page.__babelHelperAudioEnhancementRevision;
@@ -1102,7 +1103,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
   page.__babelHelperAudioEnhancementBridge = facade;
   window.addEventListener('message', listener);
   window.addEventListener('babel-helper:native-session-change', handleNativeSessionChange, true);
-  window.addEventListener('babel-helper-bridge-teardown', teardown);
+  window.addEventListener(BRIDGE_TEARDOWN_EVENT, teardown);
 }
 
 // A cancelled, removed injection must not leave a late MAIN-world bridge behind.

@@ -1,6 +1,7 @@
 import { createHelperKernel } from '../core/kernel';
 import { bootstrapCustomLinterBridge, preloadCustomLinterBridge } from '../features/custom-linter/feature';
 import { reportCompatibilityFailure } from '../ui/native-automation-failure';
+import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
 
 declare global {
   interface Window {
@@ -22,7 +23,7 @@ async function boot() {
   if (previousKernel && typeof previousKernel.stop === 'function') {
     await previousKernel.stop('kernel-replaced');
   }
-  window.dispatchEvent(new CustomEvent('babel-helper-bridge-teardown'));
+  window.dispatchEvent(new CustomEvent(BRIDGE_TEARDOWN_EVENT));
   document
     .querySelectorAll(
       'script[data-babel-helper-linter-bridge="true"], script[data-babel-helper-quick-region-autocomplete-bridge="true"], script[data-babel-helper-recovered-editor-bridge="true"]'

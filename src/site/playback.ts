@@ -3,9 +3,8 @@ import { reportCompatibilityFailure } from '../ui/native-automation-failure';
 import { showHelperNotice } from '../ui/helper-notice';
 import { readNativeSessionState } from './editor-control';
 import { createBridgeScriptLoader } from '../services/bridge-script-loader';
+import { BRIDGE_TEARDOWN_EVENT, PLAYBACK_BRIDGE_EVENTS, PLAYBACK_SAMPLE_EVENT, requestWindowBridge } from '../core/window-bridge';
 
-const PLAYBACK_BRIDGE_REQUEST_EVENT = 'babel-helper-playback-request';
-const PLAYBACK_BRIDGE_RESPONSE_EVENT = 'babel-helper-playback-response';
 const PLAYBACK_BRIDGE_TIMEOUT_MS = 750;
 const PLAYBACK_SPEED_TIMEOUT_MS = 11000;
 const PLAYBACK_SPEED_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2];
@@ -44,27 +43,11 @@ export function createPlaybackSiteApi(helper: any) {
       return null;
     }
 
-    const { promise, resolve } = Promise.withResolvers();
     const id = 'playback-request-' + ++playbackBridgeRequestId;
-    const handleResponse = (event) => {
-      if (event.detail?.id === id) {
-        finish(event.detail.result);
-      }
-    };
-    const timeoutId = window.setTimeout(() => finish(null),
+    const result = await requestWindowBridge(PLAYBACK_BRIDGE_EVENTS, id, operation, { ...(payload || {}), reviewActionId },
       operation === 'adjust-speed' ? PLAYBACK_SPEED_TIMEOUT_MS : PLAYBACK_BRIDGE_TIMEOUT_MS);
-    // Removing the listener and clearing the timer makes finish run at most once.
-    function finish(result) {
-      window.removeEventListener(PLAYBACK_BRIDGE_RESPONSE_EVENT, handleResponse, true);
-      window.clearTimeout(timeoutId);
-      if (operation !== 'state') pendingStateRead = null;
-      resolve(isCurrent() ? result || null : null);
-    }
-    window.addEventListener(PLAYBACK_BRIDGE_RESPONSE_EVENT, handleResponse, true);
-    window.dispatchEvent(new CustomEvent(PLAYBACK_BRIDGE_REQUEST_EVENT, {
-      detail: { id, operation, payload: { ...(payload || {}), reviewActionId } }
-    }));
-    return promise;
+    if (operation !== 'state') pendingStateRead = null;
+    return isCurrent() ? result || null : null;
   }
 
 
@@ -103,14 +86,14 @@ export function createPlaybackSiteApi(helper: any) {
       const live = readNativeSessionState();
       return live?.reviewActionId === reviewActionId && live.readOnly === false;
     };
-    const unsubscribeNative = () => window.dispatchEvent(new CustomEvent(PLAYBACK_BRIDGE_REQUEST_EVENT, {
+    const unsubscribeNative = () => window.dispatchEvent(new CustomEvent(PLAYBACK_BRIDGE_EVENTS.request, {
       detail: { id: 'playback-release-' + (++playbackBridgeRequestId), operation: 'unsubscribe', payload: { subscriptionId } }
     }));
     const dispose = () => {
       if (disposed) return;
       disposed = true;
-      window.removeEventListener('babel-helper-playback-sample', receive, true);
-      window.removeEventListener('babel-helper-bridge-teardown', dispose, true);
+      window.removeEventListener(PLAYBACK_SAMPLE_EVENT, receive, true);
+      window.removeEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
       unsubscribeNative();
     };
     const fail = result => {
@@ -139,8 +122,8 @@ export function createPlaybackSiteApi(helper: any) {
       if (document.hidden) return;
       listener(sample);
     };
-    window.addEventListener('babel-helper-playback-sample', receive, true);
-    window.addEventListener('babel-helper-bridge-teardown', dispose, true);
+    window.addEventListener(PLAYBACK_SAMPLE_EVENT, receive, true);
+    window.addEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
     void callPlaybackBridge('subscribe', { subscriptionId, href, lifecycleRevision }).then(result => {
       if (disposed) { unsubscribeNative(); return; }
       if (!current()) { dispose(); return; }

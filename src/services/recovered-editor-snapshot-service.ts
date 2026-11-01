@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { BABEL_EDITOR_CONTRACT_VERSION } from '../core/babel-editor-contract';
-import { RECOVERED_EDITOR_REQUEST_EVENT, RECOVERED_EDITOR_RESPONSE_EVENT } from '../core/native-compatibility';
+import { RECOVERED_EDITOR_BRIDGE_EVENTS, requestWindowBridge } from '../core/window-bridge';
 import { readNativeSessionState } from '../site/editor-control';
 import { createNativeFindReplaceClient } from './native-find-replace-client';
 import { createNativeBaselineResetClient } from './native-baseline-reset-client';
@@ -37,41 +37,12 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
       return { ok: false, error: 'The native warning acknowledgement session changed', outcome: 'changed', acceptedCount: 0 };
     }
 
-    return new Promise((resolve) => {
-      bridgeRequestId += 1;
-      const id = `recovered-editor-request-${bridgeRequestId}`;
-      let settled = false;
-
-      const finish = (result) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        window.removeEventListener(RECOVERED_EDITOR_RESPONSE_EVENT, handleResponse, true);
-        window.clearTimeout(timeoutId);
-        resolve(result || null);
-      };
-
-      const handleResponse = (event) => {
-        const detail = event.detail || {};
-        if (detail.id === id) finish(detail.result);
-      };
-
-      const timeoutId = window.setTimeout(() => {
-        bridgeLoader.reset();
-        finish(null);
-      }, timeoutMs);
-      window.addEventListener(RECOVERED_EDITOR_RESPONSE_EVENT, handleResponse, true);
-      window.dispatchEvent(
-        new CustomEvent(RECOVERED_EDITOR_REQUEST_EVENT, {
-          detail: {
-            id,
-            operation,
-            payload: payload || {}
-          }
-        })
-      );
+    const id = `recovered-editor-request-${++bridgeRequestId}`;
+    const result = await requestWindowBridge(RECOVERED_EDITOR_BRIDGE_EVENTS, id, operation, payload || {}, timeoutMs, () => {
+      bridgeLoader.reset();
+      return null;
     });
+    return result || null;
   }
 
   function isCurrentSnapshot(snapshot) {
@@ -96,7 +67,7 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
 
     const revision = helper.state.sessionLifecycleRevision;
     snapshotInFlight = (async () => {
-      const result = await callRecoveredEditorBridge('snapshot', { reason: reason || 'refresh' });
+      const result = await callRecoveredEditorBridge('snapshot');
       const snapshot = result && result.ok && result.snapshot ? result.snapshot : null;
       if (isCurrentSnapshot(snapshot) && revision === helper.state.sessionLifecycleRevision) {
         helper.state.editorSnapshot = snapshot;
@@ -134,8 +105,8 @@ export function registerRecoveredEditorSnapshotService(helper: any) {
     return callRecoveredEditorBridge('apply-extended-diff-state', payload || {});
   };
 
-  helper.clearRecoveredEditorDiffState = async function clearRecoveredEditorDiffState(reason) {
-    return callRecoveredEditorBridge('clear-extended-diff-state', { reason: reason || 'clear' });
+  helper.clearRecoveredEditorDiffState = async function clearRecoveredEditorDiffState() {
+    return callRecoveredEditorBridge('clear-extended-diff-state');
   };
 
   helper.acceptAllNativeWarnings = async function acceptAllNativeWarnings(payload) {

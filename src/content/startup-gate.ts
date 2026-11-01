@@ -17,6 +17,7 @@ import { FEATURE_REGISTRATIONS } from '../features/registry';
 import { createStartupGateDialog } from '../ui/startup-gate-dialog';
 import { requestL0TimingReplay, type TimingState } from './l0-timing-listener';
 import { BABEL_MOD_CONTROLLER_EVENT } from '../mod-platform/protocol';
+import { SELF_TEST_EVENTS } from '../core/window-bridge';
 import {
   NATIVE_AUTOMATION_FAILURE_EVENT,
   parseNativeAutomationFailure,
@@ -28,9 +29,6 @@ const SESSION_ATTRIBUTE = 'data-babel-helper-native-session';
 const SESSION_EVENT = 'babel-helper:native-session-change';
 const ROUTE_EVENT = 'babel-helper:native-route-change';
 const SELF_TEST_BRIDGE_PATH = 'dist/content/self-test-bridge.js';
-const SELF_TEST_REQUEST_EVENT = 'babel-helper:self-test-request';
-const SELF_TEST_RESULT_EVENT = 'babel-helper:self-test-result';
-const SELF_TEST_CANCEL_EVENT = 'babel-helper:self-test-cancel';
 const UPDATE_CHECK_MESSAGE = 'babel-helper:update-check';
 const APPLY_UPDATE_MESSAGE = 'babel-helper:apply-update';
 /** Bridge checks that finish only once Babel's players have their audio. */
@@ -810,16 +808,16 @@ function createSelfTestPort(runtime: ChromeRuntime | null, preparePlayback: () =
       function stop(cancel: boolean): void {
         if (!active) return;
         active = false;
-        window.removeEventListener(SELF_TEST_RESULT_EVENT, handleResult);
+        window.removeEventListener(SELF_TEST_EVENTS.result, handleResult);
         if (cancel && requested) {
-          window.dispatchEvent(new CustomEvent(SELF_TEST_CANCEL_EVENT, { detail: JSON.stringify({ requestId }) }));
+          window.dispatchEvent(new CustomEvent(SELF_TEST_EVENTS.cancel, { detail: JSON.stringify({ requestId }) }));
         }
       }
-      window.addEventListener(SELF_TEST_RESULT_EVENT, handleResult);
+      window.addEventListener(SELF_TEST_EVENTS.result, handleResult);
       void Promise.all([inject(), preparePlayback()]).then(() => {
         if (!active) return;
         requested = true;
-        window.dispatchEvent(new CustomEvent(SELF_TEST_REQUEST_EVENT, {
+        window.dispatchEvent(new CustomEvent(SELF_TEST_EVENTS.request, {
           detail: JSON.stringify({ requestId, ...request })
         }));
       }, (error: unknown) => {

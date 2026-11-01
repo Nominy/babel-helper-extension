@@ -4,11 +4,8 @@ import { COMPAT_CHECKS, isCompatCheckId } from '../core/compat';
 import { isEditorMode } from '../core/editor-mode';
 import { COMPAT_PROBES } from './compat';
 import { SelfTestCancelled, SelfTestFailure, errorText, isStreamingWave } from './self-test-isolated';
+import { BRIDGE_TEARDOWN_EVENT, SELF_TEST_EVENTS } from '../core/window-bridge';
 
-const REQUEST_EVENT = 'babel-helper:self-test-request';
-const RESULT_EVENT = 'babel-helper:self-test-result';
-const CANCEL_EVENT = 'babel-helper:self-test-cancel';
-const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
 const SESSION_EVENT = 'babel-helper:native-session-change';
 // Bounds for native completions that may never arrive.
 const EDITOR_DEADLINE = 30_000;
@@ -28,7 +25,7 @@ function createRun(request, documentRef, windowRef) {
     ids: phase => [...checks.keys()].filter(id => COMPAT_CHECKS[id].phase === phase),
     publish(done = false) {
       if (run.cancelled) return;
-      windowRef.dispatchEvent(new CustomEvent(RESULT_EVENT, { detail: JSON.stringify({
+      windowRef.dispatchEvent(new CustomEvent(SELF_TEST_EVENTS.result, { detail: JSON.stringify({
         requestId: run.requestId, reviewActionId: run.reviewActionId, done, checks: [...checks.values()]
       }) }));
     },
@@ -256,15 +253,15 @@ export function initSelfTestBridge() {
     disposed = true;
     active?.cancel();
     active = null;
-    windowRef.removeEventListener(REQUEST_EVENT, handleRequest, true);
-    windowRef.removeEventListener(CANCEL_EVENT, handleCancel, true);
-    windowRef.removeEventListener(TEARDOWN_EVENT, dispose, true);
+    windowRef.removeEventListener(SELF_TEST_EVENTS.request, handleRequest, true);
+    windowRef.removeEventListener(SELF_TEST_EVENTS.cancel, handleCancel, true);
+    windowRef.removeEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
     if (windowRef.__babelHelperSelfTestBridge === facade) delete windowRef.__babelHelperSelfTestBridge;
   }
   const facade = { dispose };
-  windowRef.addEventListener(REQUEST_EVENT, handleRequest, true);
-  windowRef.addEventListener(CANCEL_EVENT, handleCancel, true);
-  windowRef.addEventListener(TEARDOWN_EVENT, dispose, true);
+  windowRef.addEventListener(SELF_TEST_EVENTS.request, handleRequest, true);
+  windowRef.addEventListener(SELF_TEST_EVENTS.cancel, handleCancel, true);
+  windowRef.addEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
   windowRef.__babelHelperSelfTestBridge = facade;
 }
 

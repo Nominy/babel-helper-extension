@@ -3,16 +3,13 @@ import { readBabelPlaybackBindings, subscribeBabelEditorCommits } from '@nominy/
 import { setSpeakerWorkflow } from '../features/speaker-workflow';
 import { installNativeSpeedFix } from '../features/playback-speed-hotkeys';
 import { readNativePlaybackState, samePlaybackBindings, subscribeNativePlayback } from './native-playback-events';
+import { BRIDGE_TEARDOWN_EVENT, PLAYBACK_BRIDGE_EVENTS, PLAYBACK_SAMPLE_EVENT, respondWindowBridge } from '../core/window-bridge';
 
 export function initPlaybackBridge() {
   if (window.__babelHelperPlaybackBridge) {
     return;
   }
 
-  const REQUEST_EVENT = 'babel-helper-playback-request';
-  const RESPONSE_EVENT = 'babel-helper-playback-response';
-  const SAMPLE_EVENT = 'babel-helper-playback-sample';
-  const TEARDOWN_EVENT = 'babel-helper-bridge-teardown';
   const SERVICE_ID = 'page.playback';
   const DEFAULT_PLAYBACK_SPEED_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 
@@ -20,16 +17,7 @@ export function initPlaybackBridge() {
   const subscriptions = new Map();
   const pendingCommands = new Set();
 
-  function respond(id, result) {
-    window.dispatchEvent(
-      new CustomEvent(RESPONSE_EVENT, {
-        detail: {
-          id,
-          result
-        }
-      })
-    );
-  }
+  const respond = (id, result) => respondWindowBridge(PLAYBACK_BRIDGE_EVENTS, id, result);
 
   function normalizePlaybackSpeed(value) {
     const speed = Number(value);
@@ -213,7 +201,7 @@ export function initPlaybackBridge() {
       try {
         const release = subscribeNativePlayback(sample => {
           if (disposed || subscriptions.get(subscriptionId) !== release) return;
-          window.dispatchEvent(new CustomEvent(SAMPLE_EVENT, {
+          window.dispatchEvent(new CustomEvent(PLAYBACK_SAMPLE_EVENT, {
             detail: { subscriptionId, lifecycleRevision: payload.lifecycleRevision, href: payload.href, sample }
           }));
           if (sample.fatal) subscriptions.delete(subscriptionId);
@@ -263,16 +251,16 @@ export function initPlaybackBridge() {
     subscriptions.clear();
     for (const finish of pendingCommands) finish({ ok: false, reason: 'playback-disposed', paused: null });
     speedFix.dispose();
-    window.removeEventListener(REQUEST_EVENT, handleRequest, true);
-    window.removeEventListener(TEARDOWN_EVENT, dispose, true);
+    window.removeEventListener(PLAYBACK_BRIDGE_EVENTS.request, handleRequest, true);
+    window.removeEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
     provider.dispose();
     if (window.__babelHelperPlaybackBridge === facade) {
       delete window.__babelHelperPlaybackBridge;
     }
   }
 
-  window.addEventListener(REQUEST_EVENT, handleRequest, true);
-  window.addEventListener(TEARDOWN_EVENT, dispose, true);
+  window.addEventListener(PLAYBACK_BRIDGE_EVENTS.request, handleRequest, true);
+  window.addEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
 
   const facade = { dispose };
   for (const method of Object.keys(nativeService)) facade[method] = (...args) => invokeService(method, ...args);
