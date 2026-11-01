@@ -16,7 +16,6 @@ import {
 
 type SessionRuntime = {
   features: FeatureModule[];
-  servicesRegistered: boolean;
   serviceScopes: SessionServiceScopes;
   registeredServices: Set<string>;
   started: boolean;
@@ -26,6 +25,7 @@ type SessionRuntime = {
   transitionTail: Promise<void>;
   startPromise: Promise<boolean> | null;
   stopPromise: Promise<void> | null;
+  /** Set once by stopSessionRuntime and never cleared; the runtime is unusable from then on. */
   stopping: boolean;
   stopped: boolean;
 };
@@ -39,7 +39,6 @@ function getRuntime(ctx: FeatureContext): SessionRuntime {
   if (!runtime) {
     runtime = {
       features: [],
-      servicesRegistered: false,
       serviceScopes: [],
       registeredServices: new Set(),
       started: false,
@@ -63,15 +62,15 @@ function isFeatureEnabled(ctx: FeatureContext, key: string) {
     : true;
 }
 
+function isFeatureWanted(ctx: FeatureContext, key: string) {
+  return Boolean(ctx.helper.settings.features[key]) && isFeatureEnabled(ctx, key);
+}
+
 /** Features built on the timeline service (site/timeline.ts and its MAIN waveform bridge). */
 const TIMELINE_SERVICE_FEATURES = ['timelineSelection', 'disableNativeTimelineDoubleClick', 'timelineZoomDefaults'];
 
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function reportRuntimeError(ctx: FeatureContext, stage: string, id: string, error: unknown) {
-  const message = getErrorMessage(error);
+  const message = error instanceof Error ? error.message : String(error);
   ctx.helper.perf?.count?.('session-runtime.error', { stage, id, message });
   ctx.logger?.warn?.('[babel-helper] session runtime error', stage, id, message);
 }
@@ -120,7 +119,6 @@ async function registerSessionServices(ctx: FeatureContext): Promise<boolean> {
     register('minimap', () => installMinimapServiceProvider(ctx));
   }
 
-  runtime.servicesRegistered = failures === 0;
   if (failures > 0) {
     try {
       await disposeSessionServiceScopes(runtime.serviceScopes.splice(firstNewScope), 'service-registration-failed');
@@ -130,70 +128,45 @@ async function registerSessionServices(ctx: FeatureContext): Promise<boolean> {
     for (const id of addedServices) runtime.registeredServices.delete(id);
   }
   helper.perf?.count?.('session.services.registered', { failures });
-  return runtime.servicesRegistered;
+  return failures === 0;
 }
 
-async function invokeFeatureHook(
-  ctx: FeatureContext,
-  feature: FeatureModule,
-  method: FeatureHook,
-  reason: string
-) {
-  switch (method) {
-    case 'load':
-      await feature.load?.(ctx);
-      return;
-    case 'register':
-      feature.register?.(ctx);
-      return;
-    case 'start':
-      await feature.start?.(ctx);
-      return;
-    case 'onLoaded':
-      await feature.onLoaded?.(ctx);
-      return;
-    case 'activate':
-      await feature.activate?.(ctx, reason);
-      return;
-    case 'deactivate':
-      await feature.deactivate?.(ctx, reason);
-      return;
-    case 'stop':
-      await feature.stop?.(ctx);
-      return;
+/** Hooks that take only the context ignore the extra reason argument. */
+function callHook(ctx: FeatureContext, feature: FeatureModule, method: FeatureHook, reason: string) {
+  return (feature[method] as ((ctx: FeatureContext, reason: string) => unknown) | undefined)?.call(feature, ctx, reason);
+}
+
+/** Counts and runs a hook, reporting a failure; resolves false only when the hook threw. */
+async function runHook(ctx: FeatureContext, feature: FeatureModule, method: FeatureHook, reason: string) {
+  if (typeof feature[method] !== 'function') return true;
+  ctx.helper.perf?.count?.(`feature.${method}`, { id: feature.id, reason });
+  try {
+    await callHook(ctx, feature, method, reason);
+    return true;
+  } catch (error: unknown) {
+    reportRuntimeError(ctx, `feature.${method}`, feature.id, error);
+    return false;
   }
 }
 
-async function runFeatures(ctx: FeatureContext, method: FeatureHook, reason?: string) {
-  const runtime = getRuntime(ctx);
-  const activationReason = reason || String(method);
-  for (const feature of runtime.features) {
-    const hook = feature[method];
-    if (typeof hook !== 'function') {
-      continue;
-    }
-    ctx.helper.perf?.count?.(`feature.${String(method)}`, { id: feature.id, reason: activationReason });
-    try {
-      await invokeFeatureHook(ctx, feature, method, activationReason);
-    } catch (error: unknown) {
-      reportRuntimeError(ctx, `feature.${String(method)}`, feature.id, error);
-    }
+async function runFeatures(ctx: FeatureContext, method: FeatureHook, reason: string) {
+  for (const feature of getRuntime(ctx).features) {
+    await runHook(ctx, feature, method, reason);
   }
 }
 
 export async function ensureSessionRuntime(ctx: FeatureContext, reason = 'session-ready') {
   const runtime = getRuntime(ctx);
-  if (runtime.stopping || runtime.stopped) {
+  if (runtime.stopping) {
     return false;
   }
   if (!await registerSessionServices(ctx)) return false;
 
-  if (!runtime.features.length && !runtime.started) {
-    runtime.features = getRegisteredFeatureModules(ctx.helper.settings.features);
-  }
-
   if (runtime.started) {
     return true;
+  }
+  if (!runtime.features.length) {
+    runtime.features = getRegisteredFeatureModules(ctx.helper.settings.features);
   }
   if (!runtime.startPromise) {
     runtime.startPromise = (async () => {
@@ -203,7 +176,7 @@ export async function ensureSessionRuntime(ctx: FeatureContext, reason = 'sessio
       await runFeatures(ctx, 'start', reason);
       runtime.started = true;
       ctx.helper.perf?.measure?.('session-runtime-start', 'session-runtime-start');
-      return !runtime.stopping && !runtime.stopped;
+      return !runtime.stopping;
     })().finally(() => {
       runtime.startPromise = null;
     });
@@ -227,37 +200,35 @@ async function reconcileConfiguredFeatures(
   applyActiveSettings: boolean
 ) {
   const desired = (FEATURE_REGISTRATIONS as readonly FeatureRegistration[])
-    .filter(entry => entry.createModule && Boolean(ctx.helper.settings.features[entry.setting.key]) &&
-      isFeatureEnabled(ctx, entry.setting.key))
+    .filter(entry => entry.createModule && isFeatureWanted(ctx, entry.setting.key))
     .sort((left, right) => (left.moduleOrder || 0) - (right.moduleOrder || 0));
   const desiredIds = new Set(desired.map(entry => entry.id));
   for (const feature of runtime.features.filter(feature => !desiredIds.has(feature.id))) {
     runtime.features = runtime.features.filter(candidate => candidate !== feature);
     runtime.activeFeatures.delete(feature.id);
     for (const hook of ['deactivate', 'stop'] as const) {
-      try { await invokeFeatureHook(ctx, feature, hook, reason); }
+      try { await callHook(ctx, feature, hook, reason); }
       catch (error) { reportRuntimeError(ctx, `feature.${hook}`, feature.id, error); }
     }
   }
 
   for (const [index, registration] of desired.entries()) {
-    if (runtime.stopping || runtime.stopped) return;
+    if (runtime.stopping) return;
     let feature = runtime.features.find(candidate => candidate.id === registration.id);
     const added = !feature;
     if (!feature) {
       feature = registration.createModule!();
       runtime.features.splice(index, 0, feature);
       for (const hook of ['load', 'register', 'start'] as const) {
-        await invokeFeatureHook(ctx, feature, hook, reason);
+        await callHook(ctx, feature, hook, reason);
       }
     }
     if (applyActiveSettings && runtime.sessionActive && !runtime.stopping &&
-        Boolean(ctx.helper.settings.features[registration.setting.key]) &&
-        isFeatureEnabled(ctx, registration.setting.key)) {
-      if (added) await invokeFeatureHook(ctx, feature, 'onLoaded', reason);
+        isFeatureWanted(ctx, registration.setting.key)) {
+      if (added) await callHook(ctx, feature, 'onLoaded', reason);
       // Retain the instance and reapply current settings through its existing,
       // idempotent activation hook rather than reconstructing live features.
-      await invokeFeatureHook(ctx, feature, 'activate', reason);
+      await callHook(ctx, feature, 'activate', reason);
       runtime.activeFeatures.add(feature.id);
     }
   }
@@ -266,59 +237,36 @@ async function reconcileConfiguredFeatures(
 export function reconcileSessionFeatureAccess(ctx: FeatureContext, reason = 'feature-access-change') {
   const runtime = getRuntime(ctx);
   return enqueueTransition(runtime, async () => {
-    if (runtime.stopping || runtime.stopped) return;
+    if (runtime.stopping) return;
     if (runtime.startPromise) await runtime.startPromise;
-    if (!runtime.started || runtime.stopping || runtime.stopped) return;
+    if (!runtime.started || runtime.stopping) return;
     if (!await registerSessionServices(ctx)) return;
     await reconcileConfiguredFeatures(ctx, runtime, reason, true);
     ctx.helper.runtime?.reconcileSessionSettings?.();
   });
 }
 
-async function deactivateActiveFeatures(
-  ctx: FeatureContext,
-  runtime: SessionRuntime,
-  reason: string
-) {
-  let changed = false;
+async function deactivateActiveFeatures(ctx: FeatureContext, runtime: SessionRuntime, reason: string) {
   for (const feature of runtime.features) {
     if (!runtime.activeFeatures.has(feature.id)) {
       continue;
     }
-    changed = true;
-    try {
-      if (typeof feature.deactivate === 'function') {
-        ctx.helper.perf?.count?.('feature.deactivate', { id: feature.id, reason });
-        await feature.deactivate(ctx, reason);
-      }
-    } catch (error: unknown) {
-      reportRuntimeError(ctx, 'feature.deactivate', feature.id, error);
-    } finally {
-      runtime.activeFeatures.delete(feature.id);
-    }
+    await runHook(ctx, feature, 'deactivate', reason);
+    runtime.activeFeatures.delete(feature.id);
   }
-  return changed;
 }
 
 export function activateSessionFeatures(ctx: FeatureContext, reason = 'session-ready') {
   const runtime = getRuntime(ctx);
   const transitionRevision = ++runtime.transitionRevision;
+  const isStale = () => runtime.stopping || transitionRevision !== runtime.transitionRevision;
   return enqueueTransition(runtime, async () => {
-    if (
-      runtime.stopping ||
-      runtime.stopped ||
-      transitionRevision !== runtime.transitionRevision
-    ) {
+    if (isStale()) {
       return false;
     }
 
     const ready = await ensureSessionRuntime(ctx, reason);
-    if (
-      !ready ||
-      runtime.stopping ||
-      runtime.stopped ||
-      transitionRevision !== runtime.transitionRevision
-    ) {
+    if (!ready || isStale()) {
       return false;
     }
 
@@ -326,32 +274,15 @@ export function activateSessionFeatures(ctx: FeatureContext, reason = 'session-r
     await reconcileConfiguredFeatures(ctx, runtime, reason, false);
     await runFeatures(ctx, 'onLoaded', reason);
     for (const feature of runtime.features) {
-      if (
-        runtime.stopping ||
-        runtime.stopped ||
-        transitionRevision !== runtime.transitionRevision
-      ) {
+      if (isStale()) {
         break;
       }
-      if (runtime.activeFeatures.has(feature.id)) {
-        continue;
-      }
-      try {
-        if (typeof feature.activate === 'function') {
-          ctx.helper.perf?.count?.('feature.activate', { id: feature.id, reason });
-          await feature.activate(ctx, reason);
-        }
+      if (!runtime.activeFeatures.has(feature.id) && await runHook(ctx, feature, 'activate', reason)) {
         runtime.activeFeatures.add(feature.id);
-      } catch (error: unknown) {
-        reportRuntimeError(ctx, 'feature.activate', feature.id, error);
       }
     }
 
-    if (
-      runtime.stopping ||
-      runtime.stopped ||
-      transitionRevision !== runtime.transitionRevision
-    ) {
+    if (isStale()) {
       await deactivateActiveFeatures(ctx, runtime, `stale:${reason}`);
       return false;
     }
@@ -395,7 +326,6 @@ export function stopSessionRuntime(ctx: FeatureContext, reason = 'kernel-stop') 
       reportRuntimeError(ctx, 'service.dispose', 'session', error);
     }
     runtime.started = false;
-    runtime.servicesRegistered = false;
     runtime.registeredServices.clear();
     runtime.features = [];
     runtime.activeFeatures.clear();
