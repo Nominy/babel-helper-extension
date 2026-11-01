@@ -10,8 +10,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
 
   let rows = [], byRow = new Map(), byAnnotation = new Map(), rowOrder = new Map();
   let dirty = true, revision = 0, publication = null, activeIds = new Set();
-  let observer = null, observing = false;
-  const listeners = new Set();
+  let observer = null;
 
   const isVisibleRow = row => row instanceof HTMLElement &&
     !row.closest('[data-babel-split-pane]')?.hasAttribute('hidden');
@@ -19,7 +18,6 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     dirty = true;
     revision++;
     helper.invalidateRowTimeCache?.();
-    for (const listener of listeners) listener(revision);
   }
 
   function membershipChanged(mutations) {
@@ -57,18 +55,21 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     invalidate();
   }
 
+  const windowListeners = [
+    ['babel-helper:native-editor-commit', onCommit],
+    ['babel-helper:native-session-change', onSessionChange],
+    ['babel-helper:native-route-change', onSessionChange]
+  ];
+
   function observe() {
-    if (observing) return;
-    observing = true;
+    if (observer) return;
     observer = new MutationObserver(mutations => {
       if (membershipChanged(mutations)) invalidate();
     });
     observer.observe(document.documentElement, {
       childList: true, subtree: true, attributes: true, attributeFilter: ['data-annotation-id', 'data-babel-classic-row']
     });
-    window.addEventListener('babel-helper:native-editor-commit', onCommit);
-    window.addEventListener('babel-helper:native-session-change', onSessionChange);
-    window.addEventListener('babel-helper:native-route-change', onSessionChange);
+    for (const [type, listener] of windowListeners) window.addEventListener(type, listener);
   }
 
   function drainMembership() {
@@ -117,19 +118,10 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     drainMembership();
     return revision;
   };
-  helper.subscribeRowIndexChanges = function subscribeRowIndexChanges(listener) {
-    observe();
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  };
   helper.disposeRowIndex = function disposeRowIndex() {
     observer?.disconnect();
     observer = null;
-    observing = false;
-    window.removeEventListener('babel-helper:native-editor-commit', onCommit);
-    window.removeEventListener('babel-helper:native-session-change', onSessionChange);
-    window.removeEventListener('babel-helper:native-route-change', onSessionChange);
-    listeners.clear();
+    for (const [type, listener] of windowListeners) window.removeEventListener(type, listener);
     onSessionChange();
   };
 
@@ -180,34 +172,21 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
 
 
   helper.findAdjacentRowBySpeaker = function findAdjacentRowBySpeaker(row, offset) {
-    if (!(row instanceof HTMLElement)) {
+    if (!(row instanceof HTMLElement) || !offset) {
       return null;
     }
 
     const rows = helper.getTranscriptRows();
     const currentIndex = rows.indexOf(row);
-    if (currentIndex < 0 || !offset) {
+    const speakerKey = helper.getRowSpeakerKey(row);
+    if (currentIndex < 0 || !speakerKey) {
       return null;
     }
 
     const direction = offset < 0 ? -1 : 1;
-    const speakerKey = helper.getRowSpeakerKey(row);
-    if (!speakerKey) {
-      return null;
-    }
-
-    for (
-      let index = currentIndex + direction;
-      index >= 0 && index < rows.length;
-      index += direction
-    ) {
-      const candidate = rows[index];
-      if (!(candidate instanceof HTMLElement)) {
-        continue;
-      }
-
-      if (helper.getRowSpeakerKey(candidate) === speakerKey) {
-        return candidate;
+    for (let index = currentIndex + direction; index >= 0 && index < rows.length; index += direction) {
+      if (helper.getRowSpeakerKey(rows[index]) === speakerKey) {
+        return rows[index];
       }
     }
 
@@ -215,38 +194,14 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
   };
 
 
-  helper.findActiveRowByReactState = function findActiveRowByReactState() {
-    ensureIndex();
-    let first = null;
-    for (const id of activeIds) {
-      const row = byAnnotation.get(id);
-      if (isVisibleRow(row) && row.isConnected && (!first || rowOrder.get(row) < rowOrder.get(first))) first = row;
-    }
-    return first;
-  };
-
-
-  helper.findActiveRowByDomState = function findActiveRowByDomState() {
-    const rows = helper.getTranscriptRows();
-    return (
-      rows.find((row) => {
-        if (!isVisibleRow(row)) {
-          return false;
-        }
-
-        return isBabelActiveRowClassList(row.classList);
-      }) || null
-    );
-  };
-
-
-  function getActiveRowFromCommittedIndex() {
+  /** The earliest visible active row by `start` (constant without `byStart`), then transcript order. */
+  function findFirstActiveRow(byStart) {
     ensureIndex();
     let first = null, firstStart = Infinity, firstOrder = Infinity;
     for (const id of activeIds) {
       const row = byAnnotation.get(id);
       if (!isVisibleRow(row) || !row.isConnected) continue;
-      const start = byRow.get(row)?.startSeconds ?? 0, order = rowOrder.get(row);
+      const start = byStart ? byRow.get(row)?.startSeconds ?? 0 : 0, order = rowOrder.get(row);
       if (start < firstStart || start === firstStart && order < firstOrder) {
         first = row;
         firstStart = start;
@@ -254,6 +209,50 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
       }
     }
     return first;
+  }
+
+
+  helper.findActiveRowByReactState = function findActiveRowByReactState() {
+    return findFirstActiveRow(false);
+  };
+
+
+  helper.findActiveRowByDomState = function findActiveRowByDomState() {
+    return helper.getTranscriptRows().find(row => isVisibleRow(row) && isBabelActiveRowClassList(row.classList)) || null;
+  };
+
+
+  function adoptRow(row) {
+    helper.setCurrentRow(row);
+    return row;
+  }
+
+  /**
+   * Focus, optionally the timeline target, the live ghost, the committed active
+   * row, then the last playback row. `undefined` lets the caller fall back further.
+   */
+  function resolvePrimaryRow(includeTimelineTarget) {
+    const active = document.activeElement;
+    const activeRow = active instanceof HTMLElement ? active.closest(BABEL_TRANSCRIPT_ROW_SELECTOR) : null;
+    if (isVisibleRow(activeRow)) return adoptRow(activeRow);
+
+    if (includeTimelineTarget) {
+      const timelineRow = helper.resolveTimelineSegmentTargetRow?.();
+      if (isVisibleRow(timelineRow)) return adoptRow(timelineRow);
+    }
+
+    // The live ghost owns playback-time/lane selection, including gaps and
+    // filtered remounts. A missing projection must not become a first-row guess.
+    if (helper.state.ghostCursorElement) {
+      const ghostRow = helper.getGhostCursorTarget?.()?.row;
+      return isVisibleRow(ghostRow) && ghostRow.isConnected ? adoptRow(ghostRow) : null;
+    }
+
+    const snapshotRow = findFirstActiveRow(true);
+    if (snapshotRow) return adoptRow(snapshotRow);
+
+    const playbackRow = api.time.getLastPlaybackRow();
+    return isVisibleRow(playbackRow) ? adoptRow(playbackRow) : undefined;
   }
 
 
@@ -267,30 +266,17 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
       return false;
     }
 
-    if (
-      identity.annotationId &&
-      rowIdentity.annotationId &&
-      identity.annotationId === rowIdentity.annotationId
-    ) {
+    if (identity.annotationId && identity.annotationId === rowIdentity.annotationId) {
       return true;
     }
 
+    // Without an annotation match, the same lane and either the same labels or no labels at all.
     return Boolean(
       identity.speakerKey &&
-      rowIdentity.speakerKey &&
       identity.speakerKey === rowIdentity.speakerKey &&
-      (
-        (
-          identity.startText &&
-          identity.endText &&
-          identity.startText === rowIdentity.startText &&
-          identity.endText === rowIdentity.endText
-        ) ||
-        (
-          !identity.startText &&
-          !identity.endText
-        )
-      )
+      (identity.startText && identity.endText
+        ? identity.startText === rowIdentity.startText && identity.endText === rowIdentity.endText
+        : !identity.startText && !identity.endText)
     );
   };
 
@@ -307,22 +293,14 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     }
 
     if (identity.startText && identity.endText) {
-      return (
-        rows.find((row) => {
-          const rowIdentity = helper.getRowIdentity(row);
-          return (
-            rowIdentity &&
-            (!identity.reviewActionId || identity.reviewActionId === rowIdentity.reviewActionId) &&
-            (
-              !identity.speakerKey ||
-              !rowIdentity.speakerKey ||
-              rowIdentity.speakerKey === identity.speakerKey
-            ) &&
-            rowIdentity.startText === identity.startText &&
-            rowIdentity.endText === identity.endText
-          );
-        }) || null
-      );
+      return rows.find((row) => {
+        const rowIdentity = helper.getRowIdentity(row);
+        return rowIdentity &&
+          (!identity.reviewActionId || identity.reviewActionId === rowIdentity.reviewActionId) &&
+          (!identity.speakerKey || !rowIdentity.speakerKey || rowIdentity.speakerKey === identity.speakerKey) &&
+          rowIdentity.startText === identity.startText &&
+          rowIdentity.endText === identity.endText;
+      }) || null;
     }
 
     return null;
@@ -330,50 +308,13 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
 
 
   helper.getCurrentRow = function getCurrentRow(options) {
-    const settings = options || {};
-    const allowFallback = settings.allowFallback !== false;
+    const primaryRow = resolvePrimaryRow(false);
+    if (primaryRow !== undefined) return primaryRow;
 
-    const active = document.activeElement;
-    if (active instanceof HTMLElement) {
-      const activeRow = active.closest(BABEL_TRANSCRIPT_ROW_SELECTOR);
-      if (isVisibleRow(activeRow)) {
-        helper.setCurrentRow(activeRow);
-        return activeRow;
-      }
-    }
-
-    // The live ghost owns playback-time/lane selection, including gaps and
-    // filtered remounts. A missing projection must not become a first-row guess.
-    if (helper.state.ghostCursorElement) {
-      const ghostRow = helper.getGhostCursorTarget?.()?.row;
-      if (!isVisibleRow(ghostRow) || !ghostRow.isConnected) return null;
-      helper.setCurrentRow(ghostRow);
-      return ghostRow;
-    }
-
-    const snapshotRow = getActiveRowFromCommittedIndex();
-    if (snapshotRow) {
-      helper.setCurrentRow(snapshotRow);
-      return snapshotRow;
-    }
-
-    const playbackRow = api.time.getLastPlaybackRow();
-    if (isVisibleRow(playbackRow)) {
-      helper.setCurrentRow(playbackRow);
-      return playbackRow;
-    }
-
+    // The committed index already excluded every visible active row, so only
+    // Babel's active-row class can still name one here.
     const activeRowByDom = helper.findActiveRowByDomState();
-    if (activeRowByDom) {
-      helper.setCurrentRow(activeRowByDom);
-      return activeRowByDom;
-    }
-
-    const activeRowByState = helper.findActiveRowByReactState();
-    if (activeRowByState) {
-      helper.setCurrentRow(activeRowByState);
-      return activeRowByState;
-    }
+    if (activeRowByDom) return adoptRow(activeRowByDom);
 
     const cachedRow = helper.state.currentRow;
     const cachedIdentity =
@@ -395,75 +336,22 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
       }
     }
 
-    if (!allowFallback) {
-      return null;
-    }
-
-    const rows = helper.getTranscriptRows();
-    return rows.find(isVisibleRow) || null;
+    return options?.allowFallback === false ? null : helper.getTranscriptRows().find(isVisibleRow) || null;
   };
 
 
   helper.getCurrentActionRow = function getCurrentActionRow(options) {
-    const settings = options || {};
-    const active = document.activeElement;
-    if (active instanceof HTMLElement) {
-      const activeRow = active.closest(BABEL_TRANSCRIPT_ROW_SELECTOR);
-      if (isVisibleRow(activeRow)) {
-        helper.setCurrentRow(activeRow);
-        return activeRow;
-      }
-    }
-
-    if (typeof helper.resolveTimelineSegmentTargetRow === 'function') {
-      const timelineRow = helper.resolveTimelineSegmentTargetRow();
-      if (isVisibleRow(timelineRow)) {
-        helper.setCurrentRow(timelineRow);
-        return timelineRow;
-      }
-    }
-
-    if (helper.state.ghostCursorElement) {
-      const ghostRow = helper.getGhostCursorTarget?.()?.row;
-      if (!isVisibleRow(ghostRow) || !ghostRow.isConnected) return null;
-      helper.setCurrentRow(ghostRow);
-      return ghostRow;
-    }
-
-    const snapshotRow = getActiveRowFromCommittedIndex();
-    if (snapshotRow) {
-      helper.setCurrentRow(snapshotRow);
-      return snapshotRow;
-    }
-
-    const playbackRow = api.time.getLastPlaybackRow();
-    if (isVisibleRow(playbackRow)) {
-      helper.setCurrentRow(playbackRow);
-      return playbackRow;
-    }
+    const primaryRow = resolvePrimaryRow(true);
+    if (primaryRow !== undefined) return primaryRow;
 
     const cachedRow = helper.state.currentRow;
     const cachedIdentity =
       helper.state.currentRowIdentity ||
       (cachedRow instanceof HTMLElement ? helper.getRowIdentity(cachedRow) : null);
     const resolvedCached = api.time.resolveConnectedRow(cachedRow, cachedIdentity);
-    if (isVisibleRow(resolvedCached)) {
-      helper.setCurrentRow(resolvedCached);
-      return resolvedCached;
-    }
+    if (isVisibleRow(resolvedCached)) return adoptRow(resolvedCached);
 
-    if (settings.allowFallback === true) {
-      return helper.getCurrentRow({ allowFallback: true });
-    }
-
-    return null;
-  };
-
-
-  helper.getCurrentRowIndex = function getCurrentRowIndex() {
-    const rows = helper.getTranscriptRows();
-    const currentRow = helper.getCurrentRow();
-    return currentRow ? rows.indexOf(currentRow) : -1;
+    return options?.allowFallback === true ? helper.getCurrentRow({ allowFallback: true }) : null;
   };
 
 
