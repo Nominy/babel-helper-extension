@@ -373,7 +373,9 @@ export function registerMagnifierService(helper: any) {
   }
 
   function handlePointerDown(event) {
-    if (isSessionBlocked()) {
+    // Another pointer pressed mid-drag cannot take over: its release would never end the lens.
+    const active = helper.state.magnifierDrag;
+    if (isSessionBlocked() || active && active.pointerId !== pointerIdOf(event)) {
       return;
     }
 

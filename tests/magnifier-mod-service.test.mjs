@@ -952,3 +952,99 @@ test('magnifier keeps visible overlay nodes during drag and discards stale async
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(firstNode.style.width, widthBeforeNavigation, 'the previous task cannot repaint after navigation');
 });
+
+test('a second pointer pressed during a handle drag cannot orphan the lens', async t => {
+  const frames = [];
+  class LensElement {
+    constructor(part = '') {
+      this.attributes = new Map(part ? [['part', part]] : []);
+      this.children = [];
+      this.style = {};
+      this.isConnected = true;
+      this.parentElement = null;
+    }
+    setAttribute(name, value) { this.attributes.set(name, value); }
+    getAttribute(name) { return this.attributes.get(name) || null; }
+    removeAttribute(name) { this.attributes.delete(name); }
+    appendChild(node) { this.children.push(node); node.parentElement = this; node.isConnected = true; }
+    remove() {
+      this.isConnected = false;
+      if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(node => node !== this);
+    }
+    querySelector() { return null; }
+    getRootNode() { return scope; }
+    getBoundingClientRect() { return { left: 0, right: 100, top: 0, width: 400, height: 100 }; }
+  }
+  class LensShadowRoot {
+    querySelector(selector) {
+      return selector === '[part="regions-container"]' ? container
+        : ['[part="hover"]', '[part="wrapper"]', '[part="scroll"]'].includes(selector) ? host : null;
+    }
+  }
+  const host = new LensElement();
+  const container = new LensElement();
+  const scope = new LensShadowRoot();
+  scope.host = host;
+  host.shadowRoot = scope;
+  const region = new LensElement('region turn-one');
+  const handle = new LensElement('region-handle-right');
+  container.appendChild(region);
+  region.appendChild(handle);
+  const pageDocument = new EventTarget();
+  pageDocument.createElement = () => new LensElement();
+  const bridge = Object.assign(async operation => operation === 'ensure' ? { ok: true, id: 'lens-1' }
+    : operation === 'update' ? { ok: true, time: 2, windowStart: 0, windowEnd: 3, regions: [] } : { ok: true },
+  { inject: async () => true });
+  const helper = { state: {}, config: { hotkeysHelpRows: [] } };
+  t.after(() => helper.unbindMagnifier?.());
+  for (const [name, value] of Object.entries({
+    window: { requestAnimationFrame(callback) { frames.push(callback); return frames.length; }, cancelAnimationFrame() {} },
+    document: pageDocument, location: { href: 'https://dashboard.babel.audio/transcription?reviewActionId=one' },
+    HTMLElement: LensElement, Element: LensElement, ShadowRoot: LensShadowRoot, __lensBridgeTest: bridge
+  })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : delete globalThis[name]);
+  }
+  const bundled = await build({
+    entryPoints: [path.resolve('src/features/magnifier-feature.ts')],
+    bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2020',
+    plugins: [{
+      name: 'lens-render-boundaries',
+      setup(build) {
+        build.onResolve({ filter: /^(?:@nominy\/babel-extension-frontend|\.\.\/services\/bridge-client-service)$/ },
+          args => ({ path: args.path, namespace: 'lens-test' }));
+        build.onLoad({ filter: /.*/, namespace: 'lens-test' }, args => ({
+          contents: args.path.includes('bridge-client')
+            ? 'export const createMagnifierBridgeClient = () => globalThis.__lensBridgeTest;'
+            : 'export const themeRoot = () => {}; export const applyComponent = () => {};',
+          loader: 'js'
+        }));
+      }
+    }]
+  });
+  const feature = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`);
+  feature.registerMagnifierService(helper);
+  helper.bindMagnifier();
+  const pointer = (type, pointerId, path) => {
+    const event = new Event(type);
+    Object.assign(event, { button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId, composedPath: () => path });
+    pageDocument.dispatchEvent(event);
+  };
+
+  pointer('pointerdown', 1, [handle, region, container]);
+  frames.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  const lens = helper.state.magnifier.element;
+  assert.equal(lens.isConnected, true);
+  // A second finger/pen lands on the waveform body, not on a region handle.
+  pointer('pointerdown', 2, [container]);
+  pointer('pointermove', 1, [handle, region, container]);
+  assert.equal(helper.state.magnifierDrag?.pointerId, 1, 'the first pointer still owns its drag');
+  assert.equal(helper.state.magnifier?.element, lens);
+  assert.equal(frames.length, 1, 'its moves keep updating the lens');
+  pointer('pointerup', 2, [container]);
+  pointer('pointerup', 1, [handle, region, container]);
+  assert.equal(helper.state.magnifier, null);
+  assert.equal(lens.isConnected, false, 'releasing the dragging pointer removes its lens');
+});
