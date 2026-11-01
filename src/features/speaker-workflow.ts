@@ -15,72 +15,46 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
     helper.state.speakerSwitchPending = false;
   };
 
-
   function normalizeSpeakerLabel(value) {
-    const text = typeof value === 'string' ? value : String(value ?? '');
-    const match = text.match(/\bspeaker\s*([12])\b/i);
-    if (!match) {
-      return '';
-    }
-
-    return 'Speaker ' + match[1];
+    const match = String(value ?? '').match(/\bspeaker\s*([12])\b/i);
+    return match ? 'Speaker ' + match[1] : '';
   }
 
-
   function recordSpeakerWorkflow(stage, details) {
-    const data = {
-      stage,
-      ...(details && typeof details === 'object' ? details : {})
-    };
+    const data = { stage, ...details };
     try {
       document.documentElement.dataset.babelHelperSpeakerWorkflow = JSON.stringify(data);
     } catch (_error) {
       document.documentElement.dataset.babelHelperSpeakerWorkflow = stage;
     }
-    if (helper.analytics) {
-      helper.analytics.record('speaker-workflow:state', data);
-    }
+    helper.analytics?.record('speaker-workflow:state', data);
   }
 
-
-  helper.switchSpeakerWorkflow = async function switchSpeakerWorkflow(targetSpeakerLabel) {
-    if (typeof helper.isFeatureEnabled === 'function' && !helper.isFeatureEnabled('speakerWorkflowHotkeys')) {
-      return false;
-    }
-
-    if (
-      helper.runtime &&
-      typeof helper.runtime.isSessionInteractive === 'function' &&
-      !helper.runtime.isSessionInteractive()
-    ) {
-      return false;
-    }
-
-    const targetLabel = normalizeSpeakerLabel(targetSpeakerLabel);
-    if (!targetLabel) {
-      return false;
-    }
-
-    if (helper.state.speakerSwitchPending) {
-      return false;
-    }
+  /** `targetLabel === null` resets both lanes and restores automatic lane locking. */
+  async function runSpeakerWorkflow(targetLabel: string | null) {
+    if (typeof helper.isFeatureEnabled === 'function' && !helper.isFeatureEnabled('speakerWorkflowHotkeys')) return false;
+    if (typeof helper.runtime?.isSessionInteractive === 'function' && !helper.runtime.isSessionInteractive()) return false;
+    if (targetLabel === '' || helper.state.speakerSwitchPending) return false;
 
     helper.state.speakerSwitchPending = true;
     const operation = {};
     pendingSwitch = operation;
     const isCurrentTask = captureL0TaskGuard();
+    const isCurrent = () => pendingSwitch === operation && isCurrentTask();
+    const [stage, details] = targetLabel === null ? ['reset', {}] : ['switch', { targetLabel }];
     api.cursor.suspendGhostCursorForSpeakerWorkflow();
 
     try {
       const result = await api.playback.callPlaybackBridge('speaker-workflow', { targetLabel });
       const ok = Boolean(result?.ok);
-      if (ok && pendingSwitch === operation && isCurrentTask()) {
-        api.cursor.setGhostCursorLaneLockForSpeaker(targetLabel, 'manual');
-        recordSpeakerWorkflow('switch-ok', { targetLabel });
+      if (ok && isCurrent()) {
+        if (targetLabel === null) api.cursor.setGhostCursorLaneLockAuto();
+        else api.cursor.setGhostCursorLaneLockForSpeaker(targetLabel, 'manual');
+        recordSpeakerWorkflow(`${stage}-ok`, details);
       } else {
-        recordSpeakerWorkflow('switch-failed', { targetLabel, reason: result?.reason || 'bridge-unavailable' });
+        recordSpeakerWorkflow(`${stage}-failed`, { ...details, reason: result?.reason || 'bridge-unavailable' });
       }
-      return ok && pendingSwitch === operation && isCurrentTask();
+      return ok && isCurrent();
     } finally {
       if (pendingSwitch === operation) {
         pendingSwitch = null;
@@ -88,53 +62,15 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
         if (isCurrentTask()) api.cursor.refreshGhostCursorForSpeakerWorkflow();
       }
     }
-  };
+  }
 
-
-  helper.resetSpeakerWorkflow = async function resetSpeakerWorkflow() {
-    if (typeof helper.isFeatureEnabled === 'function' && !helper.isFeatureEnabled('speakerWorkflowHotkeys')) {
-      return false;
-    }
-
-    if (
-      helper.runtime &&
-      typeof helper.runtime.isSessionInteractive === 'function' &&
-      !helper.runtime.isSessionInteractive()
-    ) {
-      return false;
-    }
-
-    if (helper.state.speakerSwitchPending) {
-      return false;
-    }
-
-    helper.state.speakerSwitchPending = true;
-    const operation = {};
-    pendingSwitch = operation;
-    const isCurrentTask = captureL0TaskGuard();
-    api.cursor.suspendGhostCursorForSpeakerWorkflow();
-
-    try {
-      const result = await api.playback.callPlaybackBridge('speaker-workflow', { targetLabel: null });
-      const ok = Boolean(result?.ok);
-      if (ok && pendingSwitch === operation && isCurrentTask()) {
-        api.cursor.setGhostCursorLaneLockAuto();
-        recordSpeakerWorkflow('reset-ok', {});
-      } else {
-        recordSpeakerWorkflow('reset-failed', { reason: result?.reason || 'bridge-unavailable' });
-      }
-      return ok && pendingSwitch === operation && isCurrentTask();
-    } finally {
-      if (pendingSwitch === operation) {
-        pendingSwitch = null;
-        helper.state.speakerSwitchPending = false;
-        if (isCurrentTask()) api.cursor.refreshGhostCursorForSpeakerWorkflow();
-      }
-    }
-  };
+  helper.switchSpeakerWorkflow = async targetSpeakerLabel => runSpeakerWorkflow(normalizeSpeakerLabel(targetSpeakerLabel));
+  helper.resetSpeakerWorkflow = () => runSpeakerWorkflow(null);
 
   return { normalizeSpeakerLabel };
 }
+
+const SPEAKER_SHORTCUTS = [['speaker.first', 'Speaker 1'], ['speaker.second', 'Speaker 2'], ['speaker.reset', null]] as const;
 
 export function registerSpeakerInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled } = input;
@@ -152,51 +88,21 @@ export function registerSpeakerInput(helper: any, hooks: EditorHooks, input: Edi
     return true;
   }, 20);
 
-  hooks.on('keydown', (event) => {
-    let handled = false;
-    if (isFeatureEnabled('rowActions') &&
-      isFeatureEnabled('speakerWorkflowHotkeys') &&
-      matchesShortcut(helper.config?.shortcuts, 'speaker.first', event, helper.state?.rightShiftPressed) &&
-      typeof helper.switchSpeakerWorkflow === 'function') {
-      handled = true;
-      void helper.switchSpeakerWorkflow('Speaker 1');
-      if (helper.analytics) {
-        helper.analytics.record('hotkey:speaker-switch', { speaker: 'Speaker 1' });
-      }
-    }
-    if (handled) { event.preventDefault(); event.stopPropagation(); }
-    return handled;
-  }, 90);
-  hooks.on('keydown', (event) => {
-    let handled = false;
-    if (isFeatureEnabled('rowActions') &&
-      isFeatureEnabled('speakerWorkflowHotkeys') &&
-      matchesShortcut(helper.config?.shortcuts, 'speaker.second', event, helper.state?.rightShiftPressed) &&
-      typeof helper.switchSpeakerWorkflow === 'function') {
-      handled = true;
-      void helper.switchSpeakerWorkflow('Speaker 2');
-      if (helper.analytics) {
-        helper.analytics.record('hotkey:speaker-switch', { speaker: 'Speaker 2' });
-      }
-    }
-    if (handled) { event.preventDefault(); event.stopPropagation(); }
-    return handled;
-  }, 91);
-  hooks.on('keydown', (event) => {
-    let handled = false;
-    if (isFeatureEnabled('rowActions') &&
-      isFeatureEnabled('speakerWorkflowHotkeys') &&
-      matchesShortcut(helper.config?.shortcuts, 'speaker.reset', event, helper.state?.rightShiftPressed) &&
-      typeof helper.resetSpeakerWorkflow === 'function') {
-      handled = true;
+  SPEAKER_SHORTCUTS.forEach(([shortcut, speaker], index) => hooks.on('keydown', (event) => {
+    if (!isFeatureEnabled('rowActions') || !isFeatureEnabled('speakerWorkflowHotkeys') ||
+        !matchesShortcut(helper.config?.shortcuts, shortcut, event, helper.state?.rightShiftPressed) ||
+        typeof helper[speaker === null ? 'resetSpeakerWorkflow' : 'switchSpeakerWorkflow'] !== 'function') return false;
+    if (speaker === null) {
       void helper.resetSpeakerWorkflow();
-      if (helper.analytics) {
-        helper.analytics.record('hotkey:speaker-reset', {});
-      }
+      helper.analytics?.record('hotkey:speaker-reset', {});
+    } else {
+      void helper.switchSpeakerWorkflow(speaker);
+      helper.analytics?.record('hotkey:speaker-switch', { speaker });
     }
-    if (handled) { event.preventDefault(); event.stopPropagation(); }
-    return handled;
-  }, 92);
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }, 90 + index));
 }
 
 export async function setSpeakerWorkflow(targetLabel) {
@@ -209,11 +115,7 @@ export async function setSpeakerWorkflow(targetLabel) {
   if (lanes.some(lane => !lane) || (targetLabel !== null && !lanes.some(lane => lane.label === targetLabel))) {
     return { ok: false, reason: 'speaker-unavailable' };
   }
-  const desired = lanes.map(lane => ({
-    id: lane.id,
-    collapsed: targetLabel !== null && lane.label !== targetLabel,
-    muted: targetLabel !== null && lane.label !== targetLabel
-  }));
+  const hidden = lanes.map(lane => targetLabel !== null && lane.label !== targetLabel);
   const filterValue = targetLabel === null ? 'all' : lanes.find(lane => lane.label === targetLabel).id;
   const { promise, resolve } = Promise.withResolvers();
   let unsubscribe = null;
@@ -230,17 +132,11 @@ export async function setSpeakerWorkflow(targetLabel) {
   const teardown = () => finish({ ok: false, reason: 'stale-task' });
   const inspect = () => {
     const current = readBabelTrackBindings();
-    if (current?.reviewActionId !== bindings.reviewActionId) {
-      finish({ ok: false, reason: 'stale-task' });
-      return;
-    }
-    if (!bindings.isCurrent()) {
-      finish({ ok: false, reason: 'stale-source' });
-      return;
-    }
-    if (current.filterValue === filterValue && desired.every(expected => {
+    if (current?.reviewActionId !== bindings.reviewActionId) finish({ ok: false, reason: 'stale-task' });
+    else if (!bindings.isCurrent()) finish({ ok: false, reason: 'stale-source' });
+    else if (current.filterValue === filterValue && lanes.every((expected, index) => {
       const lane = current.tracks.find(track => track.id === expected.id);
-      return lane?.collapsed === expected.collapsed && lane?.muted === expected.muted;
+      return lane?.collapsed === hidden[index] && lane?.muted === hidden[index];
     })) finish({ ok: true });
   };
   try {
@@ -255,8 +151,8 @@ export async function setSpeakerWorkflow(targetLabel) {
   try {
     // Call each toggle at most once. Collapsed tracks retain mute callbacks.
     lanes.forEach((lane, index) => {
-      if (lane.collapsed !== desired[index].collapsed) lane.toggleCollapsed();
-      if (lane.muted !== desired[index].muted) lane.toggleMuted();
+      if (lane.collapsed !== hidden[index]) lane.toggleCollapsed();
+      if (lane.muted !== hidden[index]) lane.toggleMuted();
     });
     if (bindings.filterValue !== filterValue) bindings.setFilter(filterValue);
     inspect();

@@ -24,6 +24,18 @@ function isPreparedBaseline(value: unknown, reviewActionId: string): value is Pr
     value.baselineReviewActionId.length > 0 && value.baselineReviewActionId !== reviewActionId);
 }
 
+function isOk(result: unknown): boolean {
+  return Boolean(result && typeof result === 'object' && 'ok' in result && result.ok === true);
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function segments(count: number): string {
+  return `${count} segment${count === 1 ? '' : 's'}`;
+}
+
 function failureMessage(result: unknown): string {
   if (result && typeof result === 'object') {
     if ('message' in result && typeof result.message === 'string' && result.message) return result.message;
@@ -45,9 +57,12 @@ export function createBaselineResetFeature(): FeatureModule {
   let notice: HTMLElement | null = null;
   let status: HTMLElement | null = null;
 
+  function enabled(): boolean {
+    return (ctx.helper.isFeatureEnabled?.('baselineReset') ?? ctx.helper.settings?.features?.baselineReset !== false) !== false;
+  }
+
   function currentSession(): Session | null {
-    if (!active || (ctx.helper.isFeatureEnabled?.('baselineReset') ?? ctx.helper.settings?.features?.baselineReset !== false) === false ||
-        !ctx.helper.runtime?.isSessionInteractive?.()) return null;
+    if (!active || !enabled() || !ctx.helper.runtime?.isSessionInteractive?.()) return null;
     const native = readNativeSessionState();
     const admission = ctx.helper.state?.nativeSessionAdmission;
     if (!native || native.readOnly || !admission || admission.reviewActionId !== native.reviewActionId ||
@@ -69,21 +84,12 @@ export function createBaselineResetFeature(): FeatureModule {
     const token = pending.token;
     pending.token = '';
     if (!token) return;
-    try {
-      void Promise.resolve(pending.discard({ token })).then(result => {
-        if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true) {
-          throw new Error(failureMessage(result));
-        }
-      }).catch(error => {
-        if (active && !operation && sameSession(pending, currentSession())) {
-          showStatus(`Couldn't cancel the reset: ${error instanceof Error ? error.message : String(error)}`, true);
-        }
-      });
-    } catch (error) {
-      if (active && (!operation || operation === pending) && sameSession(pending, currentSession())) {
-        showStatus(`Couldn't cancel the reset: ${error instanceof Error ? error.message : String(error)}`, true);
-      }
-    }
+    // The executor runs synchronously, so a throwing discard is reported like a rejected one.
+    void new Promise(resolve => resolve(pending.discard({ token }))).then(result => {
+      if (!isOk(result)) throw new Error(failureMessage(result));
+    }).catch(error => {
+      if (active && !operation && sameSession(pending, currentSession())) showStatus(`Couldn't cancel the reset: ${errorText(error)}`, true);
+    });
   }
 
   function cancelOperation(): void {
@@ -100,7 +106,10 @@ export function createBaselineResetFeature(): FeatureModule {
     status = null;
   }
 
-  function stopKeyPropagation(event: Event): void { event.stopPropagation(); }
+  /** Keeps Babel's document-level hotkeys from acting on keys aimed at helper controls. */
+  function isolateKeys(element: HTMLElement): void {
+    for (const type of ['keydown', 'keyup']) element.addEventListener(type, event => event.stopPropagation());
+  }
 
   function showStatus(message: string, error = false): void {
     if (!active) return;
@@ -124,8 +133,7 @@ export function createBaselineResetFeature(): FeatureModule {
       dismiss.textContent = 'Dismiss';
       applyComponent(dismiss, 'button');
       dismiss.addEventListener('click', () => { clearStatus(); button?.focus(); });
-      notice.addEventListener('keydown', stopKeyPropagation);
-      notice.addEventListener('keyup', stopKeyPropagation);
+      isolateKeys(notice);
       notice.append(status, dismiss);
       document.body.appendChild(notice);
     }
@@ -153,8 +161,7 @@ export function createBaselineResetFeature(): FeatureModule {
       button.style.setProperty('--bui-accent-soft', 'var(--bui-success-soft)');
       Object.assign(button.style, { width: '36px', height: '36px', minWidth: '36px', minHeight: '36px', padding: '0', fontSize: '20px' });
       button.innerHTML = '<span aria-hidden="true">♻️</span>';
-      button.addEventListener('keydown', stopKeyPropagation);
-      button.addEventListener('keyup', stopKeyPropagation);
+      isolateKeys(button);
       button.addEventListener('click', () => { void reset(); });
       host.appendChild(button);
     }
@@ -211,7 +218,7 @@ export function createBaselineResetFeature(): FeatureModule {
       dialogOpened = true;
       const confirmed = await confirmDialog({
         title: `Reset to L${prepared.level}?`,
-        message: `Replace the whole transcript with the ${prepared.segmentCount} segment${prepared.segmentCount === 1 ? '' : 's'} from L${prepared.level}? Timing, speakers and text all change. Undo can reverse it. Nothing is saved or submitted.`,
+        message: `Replace the whole transcript with the ${segments(prepared.segmentCount)} from L${prepared.level}? Timing, speakers and text all change. Undo can reverse it. Nothing is saved or submitted.`,
         confirmLabel: `Reset to L${prepared.level}`,
         cancelLabel: 'Cancel',
         signal: pending.controller.signal
@@ -220,13 +227,10 @@ export function createBaselineResetFeature(): FeatureModule {
       showStatus(`Restoring L${prepared.level}…`);
       const result: unknown = await helper.applyBaselineReset({ token: pending.token, expectedReviewActionId: pending.reviewActionId });
       if (!isCurrent(pending)) return;
-      if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true) {
-        showStatus(failureMessage(result), true);
-        return;
-      }
-      showStatus(`Restored ${prepared.segmentCount} segment${prepared.segmentCount === 1 ? '' : 's'} from L${prepared.level}. Undo reverses it. Not saved.`);
+      const ok = isOk(result);
+      showStatus(ok ? `Restored ${segments(prepared.segmentCount)} from L${prepared.level}. Undo reverses it. Not saved.` : failureMessage(result), !ok);
     } catch (error) {
-      if (isCurrent(pending)) showStatus(error instanceof Error ? error.message : String(error), true);
+      if (isCurrent(pending)) showStatus(errorText(error), true);
     } finally {
       discard(pending);
       if (operation === pending) {
@@ -255,7 +259,7 @@ export function createBaselineResetFeature(): FeatureModule {
 
   function activate(context?: FeatureContext): void {
     if (context) ctx = context;
-    if (!ctx || (ctx.helper.isFeatureEnabled?.('baselineReset') ?? ctx.helper.settings?.features?.baselineReset !== false) === false) return;
+    if (!ctx || !enabled()) return;
     if (!active) {
       active = true;
       for (const event of SESSION_EVENTS) window.addEventListener(event, reconcile, true);

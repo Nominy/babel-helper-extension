@@ -5,196 +5,70 @@ import type { EditorInputState } from './editor-input';
 import { replaceClassicEditorValues } from '../site/editor-control';
 
 export function registerTextMove(helper: any) {
-
   helper.joinSegmentText = function joinSegmentText(left, right) {
-    const before = typeof left === 'string' ? left : String(left ?? '');
-    const after = typeof right === 'string' ? right : String(right ?? '');
-    if (!before) {
-      return after;
-    }
-    if (!after) {
-      return before;
-    }
-
-    if (/\s$/.test(before) || /^\s/.test(after)) {
-      return before + after;
-    }
-
+    const before = String(left ?? '');
+    const after = String(right ?? '');
+    if (!before || !after || /\s$/.test(before) || /^\s/.test(after)) return before + after;
     return before + ' ' + after;
   };
 
-
-  helper.splitTextByWordRatio = function splitTextByWordRatio(text, ratio) {
-    const source = typeof text === 'string' ? text : String(text ?? '');
-    const words = source.trim().split(/\s+/).filter(Boolean);
-    if (!words.length) {
-      return {
-        firstText: '',
-        secondText: '',
-        splitCount: 0,
-        wordCount: 0
-      };
-    }
-
-    const clampedRatio = Math.min(Math.max(Number(ratio) || 0, 0), 1);
-    let splitCount = Math.round(words.length * clampedRatio);
-    if (clampedRatio > 0 && clampedRatio < 1 && words.length > 1) {
-      splitCount = Math.max(1, Math.min(words.length - 1, splitCount));
-    } else {
-      splitCount = Math.max(0, Math.min(words.length, splitCount));
-    }
-
-    return {
-      firstText: words.slice(0, splitCount).join(' '),
-      secondText: words.slice(splitCount).join(' '),
-      splitCount,
-      wordCount: words.length
-    };
-  };
-
-
-  helper.applySmartSplitToRows = function applySmartSplitToRows(leftRow, rightRow, sourceText, ratio) {
-    const leftTextarea = helper.getRowEditor(leftRow);
-    const rightTextarea = helper.getRowEditor(rightRow);
-    if (!leftTextarea || !rightTextarea || leftTextarea.readOnly || rightTextarea.readOnly) {
-      return false;
-    }
-
-    const parts = helper.splitTextByWordRatio(sourceText, ratio);
-    if (!parts.wordCount) {
-      return false;
-    }
-
-    const classic = replaceClassicEditorValues([
-      { control: leftTextarea, text: parts.firstText }, { control: rightTextarea, text: parts.secondText }
-    ]);
-    if (classic !== null) return classic;
-    const wroteLeft = helper.setEditableValue(leftTextarea, parts.firstText);
-    const wroteRight = helper.setEditableValue(rightTextarea, parts.secondText);
-    return Boolean(wroteLeft && wroteRight);
-  };
-
-
+  /** Moves the text before the caret (offset < 0) or after it to the adjacent same-speaker segment. */
   helper.moveTextToAdjacentSegment = function moveTextToAdjacentSegment(offset) {
     const textarea = helper.getActiveRowEditor();
-    if (!textarea || textarea.readOnly) {
-      return false;
-    }
-
+    if (!textarea || textarea.readOnly) return false;
     const row = textarea.row;
-    if (!(row instanceof HTMLElement)) {
-      return false;
-    }
-
-    const rows = helper.getTranscriptRows();
-    const currentIndex = rows.indexOf(row);
-    if (currentIndex < 0) {
-      return false;
-    }
-
+    if (!(row instanceof HTMLElement) || !helper.getTranscriptRows().includes(row)) return false;
     const targetRow = helper.findAdjacentRowBySpeaker(row, offset);
-    if (!(targetRow instanceof HTMLElement)) {
-      return false;
-    }
-
+    if (!(targetRow instanceof HTMLElement)) return false;
     const targetTextarea = helper.getRowEditor(targetRow);
-    if (!targetTextarea || targetTextarea.readOnly) {
-      return false;
-    }
+    if (!targetTextarea || targetTextarea.readOnly) return false;
 
+    const backward = offset < 0;
     const currentValue = textarea.value || '';
     const targetValue = targetTextarea.value || '';
-    const selectionStart =
-      typeof textarea.selectionStart === 'number' ? textarea.selectionStart : currentValue.length;
-    const selectionEnd =
-      typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : selectionStart;
+    const selectionStart = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : currentValue.length;
+    const selectionEnd = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : selectionStart;
+    const splitIndex = Math.max(0, Math.min(currentValue.length, backward ? selectionStart : selectionEnd));
+    const head = currentValue.slice(0, splitIndex);
+    const tail = currentValue.slice(splitIndex);
+    const movedText = (backward ? head : tail).trim();
+    if (!movedText) return false;
 
-    if (offset < 0) {
-      const splitIndex = Math.max(0, Math.min(currentValue.length, selectionStart));
-      const movedText = currentValue.slice(0, splitIndex).replace(/^\s+/, '').replace(/\s+$/, '');
-      if (!movedText) {
-        return false;
-      }
+    const nextCurrentValue = backward ? tail.trimStart() : head.trimEnd();
+    const nextTargetValue = backward ? helper.joinSegmentText(targetValue, movedText) : helper.joinSegmentText(movedText, targetValue);
+    const current = { control: textarea, text: nextCurrentValue };
+    const target = { control: targetTextarea, text: nextTargetValue };
+    // Write in document order so the earlier segment always commits first.
+    const writes = backward ? [target, current] : [current, target];
+    const classic = replaceClassicEditorValues(writes);
+    if (classic === false || (classic === null && !writes.every(write => helper.setEditableValue(write.control, write.text)))) return false;
 
-      const nextCurrentValue = currentValue.slice(splitIndex).replace(/^\s+/, '');
-      const nextTargetValue = helper.joinSegmentText(targetValue, movedText);
-      const classic = replaceClassicEditorValues([
-        { control: targetTextarea, text: nextTargetValue }, { control: textarea, text: nextCurrentValue }
-      ]);
-      if (classic === false || (classic === null &&
-          (!helper.setEditableValue(targetTextarea, nextTargetValue) || !helper.setEditableValue(textarea, nextCurrentValue)))) return false;
-
-      textarea.focus({ preventScroll: true });
-      textarea.setSelectionRange(0, 0);
-      helper.setCurrentRow(row);
-
-      if (helper.analytics) {
-        helper.analytics.record('text:move-left', {
-          movedLength: movedText.length,
-          splitIndex,
-          remainingLength: nextCurrentValue.length,
-          targetLength: nextTargetValue.length
-        });
-      }
-      return true;
-    }
-
-    const splitIndex = Math.max(0, Math.min(currentValue.length, selectionEnd));
-    const movedText = currentValue.slice(splitIndex).replace(/^\s+/, '').replace(/\s+$/, '');
-    if (!movedText) {
-      return false;
-    }
-
-    const nextCurrentValue = currentValue.slice(0, splitIndex).replace(/\s+$/, '');
-    const nextTargetValue = helper.joinSegmentText(movedText, targetValue);
-    const classic = replaceClassicEditorValues([
-      { control: textarea, text: nextCurrentValue }, { control: targetTextarea, text: nextTargetValue }
-    ]);
-    if (classic === false || (classic === null &&
-        (!helper.setEditableValue(textarea, nextCurrentValue) || !helper.setEditableValue(targetTextarea, nextTargetValue)))) return false;
-
-    const caret = nextCurrentValue.length;
+    const caret = backward ? 0 : nextCurrentValue.length;
     textarea.focus({ preventScroll: true });
     textarea.setSelectionRange(caret, caret);
     helper.setCurrentRow(row);
-
-    if (helper.analytics) {
-      helper.analytics.record('text:move-right', {
-        movedLength: movedText.length,
-        splitIndex,
-        remainingLength: nextCurrentValue.length,
-        targetLength: nextTargetValue.length
-      });
-    }
+    helper.analytics?.record(backward ? 'text:move-left' : 'text:move-right', {
+      movedLength: movedText.length,
+      splitIndex,
+      remainingLength: nextCurrentValue.length,
+      targetLength: nextTargetValue.length
+    });
     return true;
   };
 
   return {};
 }
 
+const TEXT_MOVE_SHORTCUTS = [['text.previous', -1, 'left'], ['text.next', 1, 'right']] as const;
+
 export function registerTextMoveInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled } = input;
-
-  hooks.on('keydown', (event) => {
-    let handled = false;
-    if (isFeatureEnabled('textMove') && matchesShortcut(helper.config?.shortcuts, 'text.previous', event, helper.state?.rightShiftPressed)) {
-      handled = helper.moveTextToAdjacentSegment(-1);
-      if (handled && helper.analytics) {
-        helper.analytics.record('hotkey:text-move', { direction: 'left' });
-      }
-    }
-    if (handled) { event.preventDefault(); event.stopPropagation(); }
-    return handled;
-  }, 93);
-  hooks.on('keydown', (event) => {
-    let handled = false;
-    if (isFeatureEnabled('textMove') && matchesShortcut(helper.config?.shortcuts, 'text.next', event, helper.state?.rightShiftPressed)) {
-      handled = helper.moveTextToAdjacentSegment(1);
-      if (handled && helper.analytics) {
-        helper.analytics.record('hotkey:text-move', { direction: 'right' });
-      }
-    }
-    if (handled) { event.preventDefault(); event.stopPropagation(); }
-    return handled;
-  }, 94);
+  TEXT_MOVE_SHORTCUTS.forEach(([shortcut, offset, direction], index) => hooks.on('keydown', (event) => {
+    if (!isFeatureEnabled('textMove') || !matchesShortcut(helper.config?.shortcuts, shortcut, event, helper.state?.rightShiftPressed) ||
+        !helper.moveTextToAdjacentSegment(offset)) return false;
+    helper.analytics?.record('hotkey:text-move', { direction });
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }, 93 + index));
 }

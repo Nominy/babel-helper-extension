@@ -3,105 +3,77 @@ import { themeRoot, applyComponent } from '@nominy/babel-extension-frontend';
 
 import type { FeatureModule } from '../core/types';
 
-export function registerHotkeysHelpService(helper: any) {
-  if (!helper || helper.__hotkeysRegistered) {
-    return;
-  }
+const CONTENT_MAX_HEIGHT = 'min(80vh, calc(100vh - 96px))';
 
+function createStyled(tag, component, style) {
+  const element = document.createElement(tag);
+  applyComponent(element, component);
+  Object.assign(element.style, style);
+  return element;
+}
+
+export function registerHotkeysHelpService(helper: any) {
+  if (!helper || helper.__hotkeysRegistered) return;
   helper.__hotkeysRegistered = true;
   const resizedHosts = new Map();
+  const markerSelector = () => '[' + helper.config.hotkeysHelpMarker + ']';
+
   helper.clearHotkeysHelp = function clearHotkeysHelp() {
-    document.querySelectorAll('[' + helper.config.hotkeysHelpMarker + ']').forEach((node) => node.remove());
+    document.querySelectorAll(markerSelector()).forEach((node) => node.remove());
     for (const [host, previous] of resizedHosts) {
       if (host.style.overflowY === 'auto') host.style.overflowY = previous.overflowY;
-      if (host.style.maxHeight === 'min(80vh, calc(100vh - 96px))') host.style.maxHeight = previous.maxHeight;
+      if (host.style.maxHeight === CONTENT_MAX_HEIGHT) host.style.maxHeight = previous.maxHeight;
     }
     resizedHosts.clear();
   };
 
-  helper.findHotkeysHosts = function findHotkeysHosts() {
-    const candidates = Array.from(
-      document.querySelectorAll('[role="dialog"], [data-radix-popper-content-wrapper], [data-radix-portal]')
-    );
-
-    return candidates
-      .filter((candidate) => candidate instanceof HTMLElement && helper.isVisible(candidate))
+  function findHotkeysHosts() {
+    const isVisibleElement = (candidate) => candidate instanceof HTMLElement && helper.isVisible(candidate);
+    return Array.from(document.querySelectorAll('[role="dialog"], [data-radix-popper-content-wrapper], [data-radix-portal]'))
+      .filter(isVisibleElement)
       .map((candidate) =>
-        candidate.matches('[role="dialog"]') ? candidate : candidate.querySelector('[role="dialog"]') || candidate
-      )
-      .filter((candidate) => candidate instanceof HTMLElement && helper.isVisible(candidate))
+        candidate.matches('[role="dialog"]') ? candidate : candidate.querySelector('[role="dialog"]') || candidate)
+      .filter(isVisibleElement)
       .filter((candidate) => {
         const text = helper.normalizeText(candidate);
         return helper.config.hotkeysDialogPatterns.some((pattern) => pattern.test(text));
       });
-  };
+  }
 
-  helper.buildHotkeysHelpBlock = function buildHotkeysHelpBlock() {
-    const wrapper = document.createElement('div');
+  function buildHotkeysHelpBlock(rowsJson) {
+    const wrapper = createStyled('div', 'body', {
+      marginTop: '12px', paddingTop: '12px', borderTop: '1px solid rgba(148, 163, 184, 0.35)'
+    });
     wrapper.setAttribute(helper.config.hotkeysHelpMarker, 'true');
-    wrapper.dataset.shortcutRows = JSON.stringify(helper.config.hotkeysHelpRows);
+    wrapper.dataset.shortcutRows = rowsJson;
     themeRoot(wrapper, 'white');
-    applyComponent(wrapper, 'body');
-    wrapper.style.marginTop = '12px';
-    wrapper.style.paddingTop = '12px';
-    wrapper.style.borderTop = '1px solid rgba(148, 163, 184, 0.35)';
 
-    const title = document.createElement('div');
-    applyComponent(title, 'row');
-    title.style.marginBottom = '8px';
-    title.style.display = 'flex';
-    title.style.alignItems = 'center';
-    title.style.gap = '8px';
-    title.style.flexWrap = 'wrap';
-
-    const titleText = document.createElement('span');
-    applyComponent(titleText, 'title');
+    const title = createStyled('div', 'row', { marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' });
+    const titleText = createStyled('span', 'title', {});
     titleText.textContent = 'Babel Helper';
-
-    const supportLink = document.createElement('a');
-    applyComponent(supportLink, 'link');
+    const supportLink = createStyled('a', 'link', { textDecoration: 'none' });
     supportLink.classList.add('babel-helper-support-link');
     supportLink.href = 'https://ko-fi.com/naftsan';
     supportLink.target = '_blank';
     supportLink.rel = 'noopener noreferrer';
     supportLink.textContent = 'Saves you time? Support Helper on Ko-fi';
-    supportLink.style.textDecoration = 'none';
     supportLink.addEventListener('click', (event) => event.stopPropagation());
-
-    title.appendChild(titleText);
-    title.appendChild(supportLink);
+    title.append(titleText, supportLink);
     wrapper.appendChild(title);
 
     for (const [shortcut, description] of helper.config.hotkeysHelpRows) {
-      const row = document.createElement('div');
-    applyComponent(row, 'row');
-      row.style.display = 'flex';
-      row.style.alignItems = 'center';
-      row.style.justifyContent = 'space-between';
-      row.style.gap = '12px';
-      row.style.marginTop = '4px';
-
-      const text = document.createElement('span');
-    applyComponent(text, 'meta');
+      const row = createStyled('div', 'row', {
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginTop: '4px'
+      });
+      const text = createStyled('span', 'meta', { flex: '1', minWidth: '0', textAlign: 'left' });
       text.textContent = description;
-      text.style.flex = '1';
-      text.style.minWidth = '0';
-      text.style.textAlign = 'left';
-
-      const key = document.createElement('kbd');
-    applyComponent(key, 'kbd');
+      const key = createStyled('kbd', 'kbd', { marginLeft: 'auto', padding: '3px 8px', whiteSpace: 'nowrap' });
       key.textContent = shortcut;
-      key.style.marginLeft = 'auto';
-      key.style.padding = '3px 8px';
-      key.style.whiteSpace = 'nowrap';
-
-      row.appendChild(text);
-      row.appendChild(key);
+      row.append(text, key);
       wrapper.appendChild(row);
     }
-
     return wrapper;
-  };
+  }
 
   helper.enhanceHotkeysDialog = function enhanceHotkeysDialog() {
     if (helper.settings?.features?.hotkeysHelp === false) {
@@ -111,10 +83,10 @@ export function registerHotkeysHelpService(helper: any) {
     for (const host of resizedHosts.keys()) {
       if (!host.isConnected) resizedHosts.delete(host);
     }
-    for (const host of helper.findHotkeysHosts()) {
-      if (!(host instanceof HTMLElement)) continue;
-      const existing = host.querySelector('[' + helper.config.hotkeysHelpMarker + ']');
-      if (existing?.dataset.shortcutRows === JSON.stringify(helper.config.hotkeysHelpRows)) continue;
+    const rowsJson = JSON.stringify(helper.config.hotkeysHelpRows);
+    for (const host of findHotkeysHosts()) {
+      const existing = host.querySelector(markerSelector());
+      if (existing?.dataset.shortcutRows === rowsJson) continue;
       existing?.remove();
 
       const contentTarget =
@@ -125,35 +97,27 @@ export function registerHotkeysHelpService(helper: any) {
         host;
       if (contentTarget instanceof HTMLElement) {
         if (!resizedHosts.has(contentTarget)) {
-          resizedHosts.set(contentTarget, {
-            overflowY: contentTarget.style.overflowY,
-            maxHeight: contentTarget.style.maxHeight
-          });
+          resizedHosts.set(contentTarget, { overflowY: contentTarget.style.overflowY, maxHeight: contentTarget.style.maxHeight });
         }
         contentTarget.style.overflowY = 'auto';
-        contentTarget.style.maxHeight = 'min(80vh, calc(100vh - 96px))';
+        contentTarget.style.maxHeight = CONTENT_MAX_HEIGHT;
       }
-      contentTarget.appendChild(helper.buildHotkeysHelpBlock());
+      contentTarget.appendChild(buildHotkeysHelpBlock(rowsJson));
     }
   };
 }
 
 export function createHotkeysHelpFeature(): FeatureModule {
+  const clear = (ctx) => ctx.helper.clearHotkeysHelp();
   return {
     id: 'hotkeys-help',
     register(ctx) {
-      if (!Array.isArray(ctx.config.hotkeysHelpRows)) {
-        ctx.config.hotkeysHelpRows = [];
-      }
+      if (!Array.isArray(ctx.config.hotkeysHelpRows)) ctx.config.hotkeysHelpRows = [];
     },
     activate(ctx) {
       ctx.helper.enhanceHotkeysDialog();
     },
-    deactivate(ctx) {
-      ctx.helper.clearHotkeysHelp();
-    },
-    stop(ctx) {
-      ctx.helper.clearHotkeysHelp();
-    }
+    deactivate: clear,
+    stop: clear
   };
 }

@@ -29,11 +29,7 @@ export interface EditorInputState {
 export function createEditorInput(helper: any) {
   let composing = false;
   function isFeatureEnabled(featureKey: string) {
-    if (typeof helper.isFeatureEnabled === 'function') {
-      return helper.isFeatureEnabled(featureKey);
-    }
-
-    return true;
+    return typeof helper.isFeatureEnabled === 'function' ? helper.isFeatureEnabled(featureKey) : true;
   }
   function isEditableTextTarget(element: EventTarget | null) {
     return Boolean(
@@ -43,12 +39,8 @@ export function createEditorInput(helper: any) {
     );
   }
   function isTypingInTextControl(event: KeyboardEvent) {
-    const target = event.target instanceof HTMLElement ? event.target : null;
-    if (isEditableTextTarget(target)) {
-      return true;
-    }
-
-    return isEditableTextTarget(document.activeElement);
+    return isEditableTextTarget(event.target instanceof HTMLElement ? event.target : null) ||
+      isEditableTextTarget(document.activeElement);
   }
   function updateRightShiftState(event: KeyboardEvent) {
     if (event.code === 'ShiftRight') {
@@ -60,15 +52,15 @@ export function createEditorInput(helper: any) {
       helper.state.rightShiftPressed = false;
     }
   }
-  function isDialogEvent(event: Event) {
+  /** Events from an actual dialog or the audio-strength control are not transcript input. */
+  function isForeignEvent(event: Event) {
     // Nonmodal notices do not own transcript input; only yield for an event
     // originating inside an actual dialog.
-    return event.composedPath().some((node) =>
-      node instanceof HTMLElement && node.matches('[role="dialog"], [role="alertdialog"], dialog[open]'));
+    return event.composedPath().some((node) => node instanceof HTMLElement &&
+      node.matches('[role="dialog"], [role="alertdialog"], dialog[open], [data-babel-helper-audio-enhancement]'));
   }
-  function isAudioStrengthEvent(event: Event) {
-    return event.composedPath?.().some(node =>
-      node instanceof HTMLElement && node.matches('[data-babel-helper-audio-enhancement]')) === true;
+  function isComposingKey(event: KeyboardEvent) {
+    return composing || event.isComposing || event.keyCode === 229;
   }
   function hasIndependentArrowControl(event: KeyboardEvent) {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return false;
@@ -95,16 +87,16 @@ export function createEditorInput(helper: any) {
   return {
     hooks,
     handleKeydown(event: KeyboardEvent) {
-      if (!helper.runtime.isSessionInteractive() || isDialogEvent(event) || isAudioStrengthEvent(event)) {
+      if (!helper.runtime.isSessionInteractive() || isForeignEvent(event)) {
         return;
       }
-      if (!event.defaultPrevented && !composing && !event.isComposing && event.keyCode !== 229) {
+      if (!event.defaultPrevented && !isComposingKey(event)) {
         const editor = getEditorControlFromTarget(event.target);
+        const ownsFocus = () => editor && editor.element === document.activeElement &&
+          editor.element?.matches(BABEL_ROW_EDITOR_SELECTOR);
         if ((event.key === 'PageDown' || event.key === 'PageUp') &&
-            !event.altKey && !event.ctrlKey && !event.metaKey &&
-            editor && editor.element === document.activeElement &&
-            editor.element?.matches(BABEL_ROW_EDITOR_SELECTOR) &&
-            editor.pageSelection(event.key === 'PageDown' ? 'down' : 'up', event.shiftKey)) {
+            !event.altKey && !event.ctrlKey && !event.metaKey && ownsFocus() &&
+            editor!.pageSelection(event.key === 'PageDown' ? 'down' : 'up', event.shiftKey)) {
           // Own only focused native paging: browser default reveals every
           // scroll ancestor, while this command moves the caret and transcript.
           event.preventDefault();
@@ -112,11 +104,10 @@ export function createEditorInput(helper: any) {
           return;
         }
         if (event.code === 'KeyA' && (event.ctrlKey !== event.metaKey) &&
-            !event.altKey && !event.shiftKey && editor && editor.element === document.activeElement &&
-            editor.element?.matches(BABEL_ROW_EDITOR_SELECTOR)) {
+            !event.altKey && !event.shiftKey && ownsFocus()) {
           // Select-all is an explicit native command, not a delayed DOM range
           // notification. Commit its known range before native render effects.
-          if (editor.selectAll()) {
+          if (editor!.selectAll()) {
             event.preventDefault();
             event.stopPropagation();
             return;
@@ -130,7 +121,7 @@ export function createEditorInput(helper: any) {
     },
     handleNativeTextInput(event: InputEvent | ClipboardEvent) {
       if (event.defaultPrevented || composing || ('isComposing' in event && event.isComposing) ||
-          !helper.runtime.isSessionInteractive() || isDialogEvent(event) || isAudioStrengthEvent(event)) return;
+          !helper.runtime.isSessionInteractive() || isForeignEvent(event)) return;
       // Paste and browser text replacement can select DOM containers without
       // a preceding keydown. Slate must see that range before its own handler.
       getEditorControlFromTarget(event.target)?.synchronizeSelection();
@@ -149,7 +140,7 @@ export function createEditorInput(helper: any) {
     },
     handleNativePointerDown(event: PointerEvent) {
       if (event.defaultPrevented || composing || !helper.runtime.isSessionInteractive() ||
-          isDialogEvent(event) || isAudioStrengthEvent(event)) return;
+          isForeignEvent(event)) return;
       // A new pointer gesture supersedes an explicit focus/selection command;
       // it has not produced its final DOM range yet, so release ownership only.
       getEditorControlFromTarget(event.target)?.synchronizeSelection('intent');
@@ -159,27 +150,21 @@ export function createEditorInput(helper: any) {
     },
     handleKeyCapture(event: KeyboardEvent) {
       updateRightShiftState(event);
-      if (isDialogEvent(event) || isAudioStrengthEvent(event)) {
-        return;
-      }
-      if (!event.defaultPrevented && !composing && !event.isComposing && event.keyCode !== 229 &&
-          helper.runtime.isSessionInteractive() && SELECTION_NAVIGATION_KEYS[event.key] === true) {
+      if (isForeignEvent(event)) return;
+      if (!event.defaultPrevented && !isComposingKey(event) && helper.runtime.isSessionInteractive() && SELECTION_NAVIGATION_KEYS[event.key] === true) {
         getEditorControlFromTarget(event.target)?.synchronizeSelection('intent');
       }
       if (hasIndependentArrowControl(event)) return;
       hooks.dispatch('capture', event);
     },
     handleKeyBubble(event: KeyboardEvent) {
-      if (!helper.runtime.isSessionInteractive() || isDialogEvent(event) || isAudioStrengthEvent(event) ||
+      if (!helper.runtime.isSessionInteractive() || isForeignEvent(event) ||
           hasIndependentArrowControl(event)) return;
       hooks.dispatch('bubble', event);
     },
     handleGlobalKeyup(event: KeyboardEvent) {
       updateRightShiftState(event);
-      if (isDialogEvent(event) || isAudioStrengthEvent(event)) {
-        return;
-      }
-      hooks.dispatch('keyup', event);
+      if (!isForeignEvent(event)) hooks.dispatch('keyup', event);
     },
     handleWindowBlur() { helper.state.rightShiftPressed = false; composing = false; }
   };

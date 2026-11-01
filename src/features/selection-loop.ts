@@ -7,47 +7,30 @@ export function registerSelectionLoop(helper: any, api: Pick<TimelineModules, 's
 
   helper.state.selectionLoop = null;
 
-
   function setSelectionLoopDebug(stage, details) {
     const root = document.documentElement;
-    if (!(root instanceof HTMLElement)) {
+    if (!(root instanceof HTMLElement)) return;
+    root.dataset.babelHelperSelectionLoopStage = stage || '';
+    if (!details || typeof details !== 'object') {
+      delete root.dataset.babelHelperSelectionLoopInfo;
       return;
     }
-
-    root.dataset.babelHelperSelectionLoopStage = stage || '';
-    if (details && typeof details === 'object') {
-      try {
-        root.dataset.babelHelperSelectionLoopInfo = JSON.stringify(details);
-      } catch (error) {
-        root.dataset.babelHelperSelectionLoopInfo = String(error && error.message ? error.message : error);
-      }
-    } else {
-      delete root.dataset.babelHelperSelectionLoopInfo;
+    try {
+      root.dataset.babelHelperSelectionLoopInfo = JSON.stringify(details);
+    } catch (error) {
+      root.dataset.babelHelperSelectionLoopInfo = String(error && error.message ? error.message : error);
     }
   }
-
-
-  function nextLoopMarker() {
-    return 'selection-loop-' + Date.now() + '-' + Math.random().toString(36).slice(2);
-  }
-
 
   function ensureSelectionHostMarker(container) {
     const host = api.site.getWaveformHostFromContainer(container);
-    if (!(host instanceof HTMLElement)) {
-      return null;
-    }
-
+    if (!(host instanceof HTMLElement)) return null;
     const existing = host.getAttribute(SELECTION_LOOP_HOST_ATTR);
-    if (existing) {
-      return existing;
-    }
-
-    const marker = nextLoopMarker();
+    if (existing) return existing;
+    const marker = 'selection-loop-' + Date.now() + '-' + Math.random().toString(36).slice(2);
     host.setAttribute(SELECTION_LOOP_HOST_ATTR, marker);
     return marker;
   }
-
 
   function showLoopFailure(preview, reason, message = '') {
     const text = 'Loop unavailable: ' + (message || reason || 'native playback unavailable');
@@ -74,24 +57,13 @@ export function registerSelectionLoop(helper: any, api: Pick<TimelineModules, 's
         }).catch((error) => showLoopFailure(loop.preview, 'bridge-failed', String(error)));
     }
 
-    const activePreview = helper.state.cutPreview;
-    const previewOwnsMarker =
-      activePreview &&
-      activePreview.hostMarker &&
-      activePreview.hostMarker === loop.hostMarker;
-
-    if (
-      loop.host instanceof HTMLElement &&
-      loop.hostMarker &&
-      loop.host.getAttribute(SELECTION_LOOP_HOST_ATTR) === loop.hostMarker &&
-      !previewOwnsMarker
-    ) {
+    // Release the host marker unless the active preview still owns it.
+    if (loop.host instanceof HTMLElement && loop.hostMarker &&
+        loop.host.getAttribute(SELECTION_LOOP_HOST_ATTR) === loop.hostMarker &&
+        helper.state.cutPreview?.hostMarker !== loop.hostMarker) {
       loop.host.removeAttribute(SELECTION_LOOP_HOST_ATTR);
     }
-
-    helper.state.selectionLoop = null;
   };
-
 
   helper.startSelectionLoop = async function startSelectionLoop() {
     const preview = helper.state.cutPreview;
@@ -107,18 +79,11 @@ export function registerSelectionLoop(helper: any, api: Pick<TimelineModules, 's
       return false;
     }
 
+    const { startSeconds, endSeconds } = timeRange;
     const existing = helper.state.selectionLoop;
-    if (
-      existing &&
-      existing.preview === preview &&
-      Math.abs(existing.startSeconds - timeRange.startSeconds) < 0.01 &&
-      Math.abs(existing.endSeconds - timeRange.endSeconds) < 0.01
-    ) {
-      setSelectionLoopDebug('toggle-off', {
-        startSeconds: timeRange.startSeconds,
-        endSeconds: timeRange.endSeconds,
-        kind: existing.kind || 'unknown'
-      });
+    if (existing && existing.preview === preview &&
+        Math.abs(existing.startSeconds - startSeconds) < 0.01 && Math.abs(existing.endSeconds - endSeconds) < 0.01) {
+      setSelectionLoopDebug('toggle-off', { startSeconds, endSeconds, kind: existing.kind || 'unknown' });
       helper.stopSelectionLoop();
       return true;
     }
@@ -126,21 +91,13 @@ export function registerSelectionLoop(helper: any, api: Pick<TimelineModules, 's
     helper.stopSelectionLoop();
 
     const host = api.site.getWaveformHostFromContainer(preview.container);
-    if (!(host instanceof HTMLElement)) {
-      showLoopFailure(preview, 'missing-waveform-host');
-      return false;
-    }
-    const hostMarker = preview.hostMarker || ensureSelectionHostMarker(preview.container);
+    const hostMarker = host instanceof HTMLElement && (preview.hostMarker || ensureSelectionHostMarker(preview.container));
     if (!hostMarker) {
       showLoopFailure(preview, 'missing-waveform-host');
       return false;
     }
     preview.hostMarker = hostMarker;
-    const loop = {
-      preview, host, hostMarker, kind: 'bridge',
-      startSeconds: timeRange.startSeconds, endSeconds: timeRange.endSeconds,
-      unsubscribe: null
-    };
+    const loop = { preview, host, hostMarker, kind: 'bridge', startSeconds, endSeconds, unsubscribe: null };
     const onLoopState = (event) => {
       if (event.detail?.hostMarker !== hostMarker || helper.state.selectionLoop !== loop) return;
       // Explicit stops already clear isolated ownership. A queued stop for the
@@ -155,9 +112,7 @@ export function registerSelectionLoop(helper: any, api: Pick<TimelineModules, 's
     loop.unsubscribe = () => window.removeEventListener('babel-helper-selection-loop-state', onLoopState);
     helper.state.selectionLoop = loop;
     try {
-      const result = await api.site.callSelectionBridge('loop-start', {
-        hostMarker, startSeconds: timeRange.startSeconds, endSeconds: timeRange.endSeconds
-      });
+      const result = await api.site.callSelectionBridge('loop-start', { hostMarker, startSeconds, endSeconds });
       if (helper.state.selectionLoop !== loop) return false;
       if (!isCurrentTask() || helper.state.cutPreview !== preview || !host.isConnected) {
         helper.stopSelectionLoop();
@@ -168,9 +123,7 @@ export function registerSelectionLoop(helper: any, api: Pick<TimelineModules, 's
         showLoopFailure(preview, result?.reason, result?.message);
         return false;
       }
-      setSelectionLoopDebug('started', {
-        startSeconds: timeRange.startSeconds, endSeconds: timeRange.endSeconds, kind: 'bridge'
-      });
+      setSelectionLoopDebug('started', { startSeconds, endSeconds, kind: 'bridge' });
       return true;
     } catch (error) {
       if (helper.state.selectionLoop === loop) {

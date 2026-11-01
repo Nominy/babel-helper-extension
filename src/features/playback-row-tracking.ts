@@ -6,61 +6,41 @@ export function registerPlaybackRowTracking(helper: any) {
   const isFeatureEnabled = (key) => helper.isFeatureEnabled?.(key) ?? true;
   let unsubscribePlayback = null;
   let trackingGeneration = 0;
+
+  /** The transcript row (with an editor) an interactive-session event targets, if any. */
+  function eventEditorRow(event) {
+    if (!helper.runtime.isSessionInteractive() || !(event.target instanceof HTMLElement)) return null;
+    const row = event.target.closest(BABEL_TRANSCRIPT_ROW_SELECTOR);
+    return row && row.querySelector(helper.config.rowEditorSelector) ? row : null;
+  }
+
   function handleRowFocusIn(event) {
-    if (!helper.runtime.isSessionInteractive()) {
-      return;
-    }
-
-    const target = event.target;
-    if (!(target instanceof HTMLElement)) {
-      return;
-    }
-
-    const row = target.closest(BABEL_TRANSCRIPT_ROW_SELECTOR);
-    if (row && row.querySelector(helper.config.rowEditorSelector)) {
-      // Reset the cursor baseline when focus moves to a different row,
-      // since the baseline is only meaningful within a single segment.
-      const rowChanged = helper.state.currentRow && helper.state.currentRow !== row;
-      if (rowChanged) {
-        helper.state.cursorBaseline = null;
-      }
-      helper.setCurrentRow(row);
-
-      if (helper.analytics) {
-        const rowId = typeof helper.getRowIdentity === 'function'
-          ? (helper.getRowIdentity(row)?.annotationId ?? null)
-          : null;
-        helper.analytics.record('row:focus-in', {
-          rowId,
-          rowChanged,
-          isEditor: Boolean(getEditorControlFromTarget(target))
-        });
-      }
-    }
+    const row = eventEditorRow(event);
+    if (!row) return;
+    // Reset the cursor baseline when focus moves to a different row,
+    // since the baseline is only meaningful within a single segment.
+    const rowChanged = helper.state.currentRow && helper.state.currentRow !== row;
+    if (rowChanged) helper.state.cursorBaseline = null;
+    helper.setCurrentRow(row);
+    helper.analytics?.record('row:focus-in', {
+      rowId: typeof helper.getRowIdentity === 'function' ? (helper.getRowIdentity(row)?.annotationId ?? null) : null,
+      rowChanged,
+      isEditor: Boolean(getEditorControlFromTarget(event.target))
+    });
   }
 
   function handleRowPointerDown(event) {
-    if (!helper.runtime.isSessionInteractive()) {
-      return;
+    const row = eventEditorRow(event);
+    if (!row) return;
+    const active = document.activeElement;
+    if (event.button === 0 && active instanceof HTMLElement && active.isConnected &&
+        active.matches(BABEL_ROW_EDITOR_SELECTOR) &&
+        active.closest(BABEL_TRANSCRIPT_ROW_SELECTOR) !== row) {
+      // Native onMouseDown activates the next turn before the browser's
+      // default blur. Flush the still-mounted Slate editor first.
+      active.blur();
     }
-
-    const target = event.target;
-    if (!(target instanceof HTMLElement)) {
-      return;
-    }
-
-    const row = target.closest(BABEL_TRANSCRIPT_ROW_SELECTOR);
-    if (row && row.querySelector(helper.config.rowEditorSelector)) {
-      const active = document.activeElement;
-      if (event.button === 0 && active instanceof HTMLElement && active.isConnected &&
-          active.matches(BABEL_ROW_EDITOR_SELECTOR) &&
-          active.closest(BABEL_TRANSCRIPT_ROW_SELECTOR) !== row) {
-        // Native onMouseDown activates the next turn before the browser's
-        // default blur. Flush the still-mounted Slate editor first.
-        active.blur();
-      }
-      helper.setCurrentRow(row);
-    }
+    helper.setCurrentRow(row);
   }
 
   /**
@@ -72,45 +52,23 @@ export function registerPlaybackRowTracking(helper: any) {
    */
   function handleCursorBaselineUpdate(event) {
     const target = getEditorControlFromTarget(event.target);
-    if (!target) return;
-
-    const pos = target.selectionStart;
-    if (typeof pos === 'number') {
-      const prevBaseline = helper.state.cursorBaseline;
-      helper.state.cursorBaseline = pos;
-
+    const pos = target?.selectionStart;
+    if (typeof pos !== 'number') return;
+    const prevBaseline = helper.state.cursorBaseline;
+    helper.state.cursorBaseline = pos;
+    if (!helper.analytics) return;
+    const textLength = (target.value || '').length;
+    if (event.type === 'input') {
+      helper.analytics.recordTextEdit({ cursorPos: pos, textLength, prevBaseline });
+    } else if (prevBaseline !== pos) {
       // Only log meaningful baseline changes (not every micro-movement)
-      if (helper.analytics && event.type === 'input') {
-        helper.analytics.recordTextEdit({
-          cursorPos: pos,
-          textLength: (target.value || '').length,
-          prevBaseline
-        });
-      }
-
-      if (helper.analytics && prevBaseline !== pos && event.type !== 'input') {
-        helper.analytics.record('cursor:baseline-update', {
-          pos,
-          prevBaseline,
-          eventType: event.type,
-          textLength: (target.value || '').length
-        });
-      }
+      helper.analytics.record('cursor:baseline-update', { pos, prevBaseline, eventType: event.type, textLength });
     }
   }
 
   function handleTimestampWordSeekClick(event) {
-    if (
-      !helper.runtime.isSessionInteractive() ||
-      !isFeatureEnabled('rowActions') ||
-      !event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.button !== 0
-    ) {
-      return;
-    }
+    if (!helper.runtime.isSessionInteractive() || !isFeatureEnabled('rowActions') || !event.altKey ||
+        event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
     const editor = getEditorControlFromTarget(event.target);
     if (!editor) return;
     // Native text and Slate handlers may play on mouseup.
@@ -120,20 +78,16 @@ export function registerPlaybackRowTracking(helper: any) {
     if (event.type !== 'click') return;
     const row = editor.row;
     const offset = editor.getOffsetAtPoint(event.clientX, event.clientY);
-    if (
-      !(row instanceof HTMLElement) ||
-      typeof offset !== 'number' ||
-      typeof helper.getL0TimestampForRowOffset !== 'function'
-    ) {
-      return;
-    }
+    if (!(row instanceof HTMLElement) || typeof offset !== 'number' ||
+        typeof helper.getL0TimestampForRowOffset !== 'function') return;
     const revision = helper.state.sessionLifecycleRevision;
+    const isLive = () => editor.isConnected && editor.state &&
+      revision === helper.state.sessionLifecycleRevision &&
+      helper.runtime.isSessionInteractive() && isFeatureEnabled('rowActions');
     // Slate's pointer handlers still own the mounted editor for this event.
     // Activate/select only after the whole gesture has finished dispatching.
     queueMicrotask(() => {
-      if (!editor.isConnected || !editor.state ||
-          revision !== helper.state.sessionLifecycleRevision ||
-          !helper.runtime.isSessionInteractive() || !isFeatureEnabled('rowActions')) return;
+      if (!isLive()) return;
       let targetSeconds = helper.getL0TimestampForRowOffset(row, offset);
       if (!Number.isFinite(targetSeconds)) return;
       if (helper.getActiveRowEditor()?.row === row) {
@@ -144,39 +98,33 @@ export function registerPlaybackRowTracking(helper: any) {
       helper.setCurrentRow(row);
       void helper.getPlaybackState()
         .then((playback) => {
-          if (
-            !editor.isConnected || !editor.state ||
-            revision !== helper.state.sessionLifecycleRevision ||
-            !helper.runtime.isSessionInteractive() || !isFeatureEnabled('rowActions') ||
-            !playback ||
-            !Number.isFinite(playback.currentTime) ||
-            typeof helper.seekPlaybackBySeconds !== 'function'
-          ) {
-            return false;
-          }
+          if (!isLive() || !Number.isFinite(playback?.currentTime) ||
+              typeof helper.seekPlaybackBySeconds !== 'function') return false;
           targetSeconds = helper.getL0TimestampForRowOffset(row, offset);
           if (!Number.isFinite(targetSeconds)) return false;
           return helper.seekPlaybackBySeconds(targetSeconds - playback.currentTime);
         })
         .then((seekResult) => {
-          if (seekResult !== false && helper.analytics) {
-            helper.analytics.record('playback:seek', {
-              source: 'timestamp-word-alt-click',
-              targetSeconds,
-              rowId: helper.getRowIdentity(row)?.annotationId ?? null,
-              characterOffset: offset
-            });
-          }
+          if (seekResult !== false) helper.analytics?.record('playback:seek', {
+            source: 'timestamp-word-alt-click',
+            targetSeconds,
+            rowId: helper.getRowIdentity(row)?.annotationId ?? null,
+            characterOffset: offset
+          });
         });
     });
+  }
+
+  function stopPlayback() {
+    unsubscribePlayback?.();
+    unsubscribePlayback = null;
+    helper.stopGhostCursor?.();
   }
 
   function handlePlaybackSample(playback) {
     if (!helper.state.rowTrackingBound || document.hidden) return;
     if (playback?.fatal) {
-      unsubscribePlayback?.();
-      unsubscribePlayback = null;
-      helper.stopGhostCursor?.();
+      stopPlayback();
       return;
     }
     if (!helper.runtime.isSessionInteractive()) return;
@@ -184,19 +132,20 @@ export function registerPlaybackRowTracking(helper: any) {
     helper.syncCurrentRowToPlayback?.(playback);
   }
 
-  helper.bindRowTracking = function bindRowTracking() {
-    if (helper.state.rowTrackingBound) {
-      return;
-    }
+  const documentListeners = [
+    ['focusin', handleRowFocusIn],
+    ['pointerdown', handleRowPointerDown],
+    ['input', handleCursorBaselineUpdate],
+    ['keyup', handleCursorBaselineUpdate],
+    ['pointerup', handleCursorBaselineUpdate],
+    ['mousedown', handleTimestampWordSeekClick],
+    ['mouseup', handleTimestampWordSeekClick],
+    ['click', handleTimestampWordSeekClick]
+  ] as const;
 
-    document.addEventListener('focusin', handleRowFocusIn, true);
-    document.addEventListener('pointerdown', handleRowPointerDown, true);
-    document.addEventListener('input', handleCursorBaselineUpdate, true);
-    document.addEventListener('keyup', handleCursorBaselineUpdate, true);
-    document.addEventListener('pointerup', handleCursorBaselineUpdate, true);
-    document.addEventListener('mousedown', handleTimestampWordSeekClick, true);
-    document.addEventListener('mouseup', handleTimestampWordSeekClick, true);
-    document.addEventListener('click', handleTimestampWordSeekClick, true);
+  helper.bindRowTracking = function bindRowTracking() {
+    if (helper.state.rowTrackingBound) return;
+    for (const [type, listener] of documentListeners) document.addEventListener(type, listener, true);
     helper.state.rowTrackingBound = true;
     const generation = ++trackingGeneration;
     try {
@@ -213,9 +162,7 @@ export function registerPlaybackRowTracking(helper: any) {
 
   helper.unbindRowTracking = function unbindRowTracking() {
     trackingGeneration += 1;
-    unsubscribePlayback?.();
-    unsubscribePlayback = null;
-    helper.stopGhostCursor?.();
+    stopPlayback();
     helper.state.ghostCursorLaneLock = null;
     helper.cancelSpeakerWorkflow?.();
     helper.invalidateRowTimeCache?.();
@@ -224,21 +171,10 @@ export function registerPlaybackRowTracking(helper: any) {
     helper.state.blurPlaybackTime = null;
     helper.state.restorePlaybackTime = null;
     helper.state.cursorBaseline = null;
-    if (!helper.state.rowTrackingBound) {
-      return;
-    }
-
-    document.removeEventListener('focusin', handleRowFocusIn, true);
-    document.removeEventListener('pointerdown', handleRowPointerDown, true);
-    document.removeEventListener('input', handleCursorBaselineUpdate, true);
-    document.removeEventListener('keyup', handleCursorBaselineUpdate, true);
-    document.removeEventListener('pointerup', handleCursorBaselineUpdate, true);
-    document.removeEventListener('mousedown', handleTimestampWordSeekClick, true);
-    document.removeEventListener('mouseup', handleTimestampWordSeekClick, true);
-    document.removeEventListener('click', handleTimestampWordSeekClick, true);
+    if (!helper.state.rowTrackingBound) return;
+    for (const [type, listener] of documentListeners) document.removeEventListener(type, listener, true);
     helper.state.lastPlaybackRow = null;
     helper.state.lastPlaybackRowIdentity = null;
     helper.state.rowTrackingBound = false;
   };
-
 }
