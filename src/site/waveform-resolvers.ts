@@ -31,30 +31,6 @@ export function parsePixels(value) {
   return Number.isFinite(numeric) ? numeric : null;
 }
 
-export function scoreCandidate(value) {
-  if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
-    return 0;
-  }
-
-  let score = 0;
-  if (typeof value.zoom === 'function') score += 4;
-  if (typeof value.getDuration === 'function') score += 4;
-  if (typeof value.exportPeaks === 'function') score += 3;
-  if (typeof value.setOptions === 'function') score += 2;
-  if (typeof value.setTime === 'function') score += 2;
-  if (typeof value.getCurrentTime === 'function') score += 2;
-  if (typeof value.registerPlugin === 'function') score += 2;
-  if (typeof value.play === 'function') score += 1;
-  if (typeof value.pause === 'function') score += 1;
-  if (value.options && typeof value.options === 'object') score += 3;
-  if (value.renderer && typeof value.renderer === 'object') score += 1;
-  if (value.plugins && typeof value.plugins === 'object') score += 1;
-  if (value.regions && typeof value.regions === 'object') score += 1;
-  if (value.container instanceof HTMLElement) score += 1;
-  if (value.constructor && typeof value.constructor.create === 'function') score += 2;
-  return score;
-}
-
 export function isVisibleElement(element) {
   if (!(element instanceof HTMLElement) || !element.isConnected) {
     return false;
@@ -236,9 +212,7 @@ export function collectRegistryCandidates(host) {
   ).map(({ wave, trackId }) => ({
     value: wave,
     trackId,
-    path: 'native.tracks[' + JSON.stringify(trackId) + '].wavesurfer',
-    depth: 0,
-    score: scoreCandidate(wave) + 10
+    path: 'native.tracks[' + JSON.stringify(trackId) + '].wavesurfer'
   }));
 }
 

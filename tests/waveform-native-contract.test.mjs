@@ -32,8 +32,8 @@ test('waveform ownership preserves recording IDs and rejects cross-lane, retired
   const wave = { getWrapper: () => new Element(host) }, otherWave = { getWrapper: () => new Element(otherHost) };
   const binding = { isCurrent: () => true, recordingTracks: [{ id: 'recording-a' }, { id: 'recording-b' }],
     waveTracks: [{ wave, trackId: 'recording-a' }, { wave: otherWave, trackId: 'recording-b' }] };
-  const find = new Function('HTMLElement', 'readBabelPlaybackBindings', 'scoreCandidate', 'isUsableWaveCandidate',
-    `${registrySource}\n${exactSource}\nreturn findExactWaveCandidate;`)(Element, () => binding, () => 1, () => true);
+  const find = new Function('HTMLElement', 'readBabelPlaybackBindings', 'isUsableWaveCandidate',
+    `${registrySource}\n${exactSource}\nreturn findExactWaveCandidate;`)(Element, () => binding, () => true);
   assert.equal(find(host).value, wave);
   assert.equal(find(host).trackId, 'recording-a');
   assert.equal(find(otherHost).value, otherWave);
