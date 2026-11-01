@@ -424,9 +424,14 @@ export const FEATURE_REGISTRATIONS = [
 
 const REGISTRATIONS: readonly FeatureRegistration[] = FEATURE_REGISTRATIONS;
 
+/** Registrations with a module whose setting `isWanted`, in module order. */
+export function getModuleRegistrations(isWanted: (key: string) => boolean): readonly FeatureRegistration[] {
+  return REGISTRATIONS.filter((entry) => entry.createModule && isWanted(entry.setting.key))
+    .sort((left, right) => (left.moduleOrder || 0) - (right.moduleOrder || 0));
+}
+
 export function getRegisteredFeatureModules(featureSettings: FeatureSettingsLike): FeatureModule[] {
-  return REGISTRATIONS.filter((entry) => entry.createModule && featureSettings[entry.setting.key])
-    .sort((left, right) => (left.moduleOrder || 0) - (right.moduleOrder || 0))
+  return getModuleRegistrations((key) => Boolean(featureSettings[key]))
     .flatMap((entry) => (entry.createModule ? [entry.createModule()] : []));
 }
 
