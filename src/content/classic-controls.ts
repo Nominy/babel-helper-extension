@@ -368,10 +368,13 @@ export function createClassicControls(React, useContext) {
   function flushBeforeAction(event) {
     if (!leases.size || event.defaultPrevented || event.isComposing) return;
     const target = event.target instanceof Element ? event.target : null;
-    const key = event.type === 'keydown' && (event.ctrlKey || event.metaKey) && !event.altKey
-      ? event.key.toLowerCase() : '';
+    const shortcut = event.type === 'keydown' && (event.ctrlKey || event.metaKey) && !event.altKey;
+    const key = shortcut ? event.key.toLowerCase() : '';
     const input = target?.closest(CLASSIC_INPUT_SELECTOR);
-    const undo = input && (key === 'z' || key === 'y');
+    // Babel's own Undo/Redo hotkeys match Z/Y key codes, so non-Latin layouts
+    // reach native history instead of the textarea's local undo.
+    const redo = shortcut && event.keyCode === 89;
+    const undo = input && shortcut && (event.keyCode === 90 || redo);
     // Native save/submit/row actions run after capture. Input events retain the
     // captured row's own debounce; no duplicate timer, controller or save path.
     if (!undo && !(event.type === 'pointerdown' && !target?.closest(`${CLASSIC_INPUT_SELECTOR}, [data-slate-editor="true"]`)) &&
@@ -386,7 +389,7 @@ export function createClassicControls(React, useContext) {
       const owned = readBabelClassicInput(input.closest(CLASSIC_ROW_SELECTOR).getAttribute('data-annotation-id'));
       if (!owned || owned.readOnly || !leases.has(owned.input)) return;
       event.preventDefault(); event.stopImmediatePropagation();
-      owned.input.history(key === 'y' || event.shiftKey);
+      owned.input.history(redo || event.shiftKey);
     }
   }
   const actionEvents = ['pointerdown', 'click', 'keydown'];

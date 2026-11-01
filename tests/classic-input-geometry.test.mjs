@@ -21,7 +21,7 @@ const bundled = await build({
         return input ? { input, readOnly: input.readOnly, annotation: input.annotation } : null;
       }
       export function flushBabelClassicInputs() { return true; }
-      export function readBabelTranscriptBindings() { return null; }
+      export function readBabelTranscriptBindings() { return globalThis.classicGeometryBindings ?? null; }
     ` : 'export function showHelperNotice(text) { throw new Error(`Unexpected notice: ${text}`); }' }));
   } }]
 });
@@ -522,4 +522,35 @@ test('Classic controls resolve current activation, blur and deletion handlers th
     for (const handler of row.listeners.get('keydown')) handler({ key: 'Backspace', target: input,
       preventDefault() {}, stopPropagation() {} });
   }, /current onDelete handler/);
+});
+
+test('Classic textarea undo and redo reach native history from non-Latin keyboard layouts', t => {
+  const f = fixture(t), react = hooks(), input = f.input('sample'), row = f.doc.createElement('tr'), calls = [];
+  f.doc.body.appendChild(row); row.appendChild(input); f.doc.activeElement = input;
+  const binding = { annotation: { id: 'turn', content: 'sample' }, text: 'sample', readOnly: false,
+    rootRef: { current: row }, inputRef: { current: input }, cancel() {} };
+  const context = { reviewActionId: 'task', flushSync: callback => callback(), transcriptProps: { handlers: {} } };
+  const controls = api.createClassicControls(react.React, () => context);
+  globalThis.Element = input.constructor;
+  globalThis.classicGeometryBindings = { reviewActionId: 'task', readOnly: false,
+    history: { undo: () => calls.push('undo'), redo: () => calls.push('redo') } };
+  f.cleanups.push(() => {
+    react.unmount(); controls.release();
+    delete globalThis.Element; delete globalThis.classicGeometryBindings;
+  });
+  react.render(() => controls.useRow(binding));
+  input.closest = selector => selector.startsWith('textarea') ? input : selector.startsWith('[data-babel-classic-row') ? row : null;
+  const press = (key, keyCode, modifiers = {}) => {
+    let prevented = false;
+    const event = { type: 'keydown', key, keyCode, target: input, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false,
+      ...modifiers, preventDefault() { prevented = true; }, stopImmediatePropagation() {} };
+    for (const listener of f.view.listeners.get('keydown')) listener(event);
+    return prevented;
+  };
+  assert.equal(press('z', 90), true, 'Latin Ctrl+Z uses native history');
+  assert.equal(press('я', 90), true, 'Russian Ctrl+Z (physical Z) uses native history, not textarea-local undo');
+  assert.equal(press('Я', 90, { shiftKey: true }), true);
+  assert.equal(press('н', 89), true, 'Russian Ctrl+Y (physical Y) redoes native history');
+  assert.equal(press('я', 90, { altKey: true }), false, 'AltGr chords are text input, not undo');
+  assert.deepEqual(calls, ['undo', 'undo', 'redo', 'redo']);
 });
