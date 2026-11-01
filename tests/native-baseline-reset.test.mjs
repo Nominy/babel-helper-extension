@@ -236,6 +236,14 @@ test('invalidating an in-flight preparation cancels the read and leaves no hidde
   assert.equal(f.writes, 0);
 });
 
+test('a tokenless discard without a running reset is a no-op and keeps the prepared plan', async t => {
+  fixture(t);
+  assert.deepEqual(api.discardBaselineReset({}), { ok: true });
+  const plan = await prepare();
+  assert.deepEqual(api.discardBaselineReset({}), { ok: true });
+  assert.equal((await apply(plan)).ok, true, 'a discard naming no token cannot cancel the prepared plan');
+});
+
 test('commit success is not published until native model, history and regions are committed', async t => {
   const f = fixture(t), plan = await prepare(), original = f.transaction.execute;
   let deferred;

@@ -230,7 +230,7 @@ export async function prepareBaselineReset(request) {
 
 export function discardBaselineReset(request) {
   if (prepared?.token === request?.token) prepared = null;
-  if (activePlan?.token === request?.token) activePlan.cancelled = true;
+  if (activePlan && activePlan.token === request?.token) activePlan.cancelled = true;
   return { ok: true };
 }
 
