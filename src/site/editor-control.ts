@@ -3,7 +3,7 @@ import { BABEL_ROW_EDITOR_SELECTOR, BABEL_TRANSCRIPT_ROW_SELECTOR } from '../cor
 const REQUEST_EVENT = 'babel-helper:editor-control';
 const RESULT_ATTRIBUTE = 'data-babel-helper-editor-result';
 let requestId = 0;
-const controls = new WeakMap<HTMLElement, { control: EditorControl; reviewActionId: string; processedRecordingId: string | null }>();
+const controls = new WeakMap<HTMLElement, EditorControl>();
 const EDITOR_CONTROL_BRAND = Symbol.for('babel-helper.native-editor-control');
 
 export type NativeEditorState = {
@@ -70,18 +70,19 @@ export function readTurnIdentity(row: HTMLElement): NativeTurnIdentity | null {
   return request<NativeTurnIdentity>(row, 'identity');
 }
 
+function requestDocument<T>(documentRef: Document, operation: 'identities' | 'session'): T | null {
+  const root = documentRef.documentElement;
+  return root instanceof HTMLElement ? request<T>(root, operation) : null;
+}
+
 /** One synchronous bridge roundtrip per committed row revision, not per row. */
 export function readNativeRowIdentityIndex(documentRef: Document = document): NativeRowIdentityIndex | null {
-  const root = documentRef.documentElement;
-  if (!(root instanceof HTMLElement)) return null;
-  const result = request<NativeRowIdentityIndex>(root, 'identities');
+  const result = requestDocument<NativeRowIdentityIndex>(documentRef, 'identities');
   return result?.href === documentRef.location?.href && Array.isArray(result.identities) ? result : null;
 }
 
 export function readNativeSessionState(documentRef: Document = document): NativeSessionState | null {
-  const root = documentRef.documentElement;
-  if (!(root instanceof HTMLElement)) return null;
-  const state = request<NativeSessionState>(root, 'session');
+  const state = requestDocument<NativeSessionState>(documentRef, 'session');
   if (!state || typeof state.reviewActionId !== 'string' || !state.reviewActionId ||
       typeof state.readOnly !== 'boolean' ||
       state.routeKey !== `${documentRef.location?.pathname || ''}${documentRef.location?.search || ''}`) return null;
@@ -100,8 +101,8 @@ export class EditorControl {
   readonly [EDITOR_CONTROL_BRAND] = true;
   private readonly annotationId: string;
   private readonly routeKey: string;
-  private readonly reviewActionId: string;
-  private readonly processedRecordingId: string | null;
+  readonly reviewActionId: string;
+  readonly processedRecordingId: string | null;
 
   constructor(readonly row: HTMLElement, state: NativeTurnIdentity | null = readTurnIdentity(row)) {
     this.annotationId = row.dataset.annotationId || '';
@@ -176,10 +177,10 @@ export function getEditorControl(row: HTMLElement): EditorControl | null {
   const state = readTurnIdentity(row);
   if (!state || state.readOnly) return null;
   const cached = controls.get(row);
-  if (cached?.control.isConnected && cached.reviewActionId === state.reviewActionId &&
-      cached.processedRecordingId === (state.processedRecordingId ?? null)) return cached.control;
+  if (cached?.isConnected && cached.reviewActionId === state.reviewActionId &&
+      cached.processedRecordingId === (state.processedRecordingId ?? null)) return cached;
   const control = new EditorControl(row, state);
-  controls.set(row, { control, reviewActionId: state.reviewActionId || '', processedRecordingId: state.processedRecordingId ?? null });
+  controls.set(row, control);
   return control;
 }
 
