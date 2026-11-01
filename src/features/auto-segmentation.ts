@@ -51,13 +51,11 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
 
   /** `total: 0` reports a sub-step without counts: the bar holds (indeterminate before the first count). */
   function updateAutoSegmentProgress({ phase, current, total, detail, label }) {
-    const config = AUTO_SEGMENT_PROGRESS_PHASES[phase] || AUTO_SEGMENT_PROGRESS_PHASES.prepare;
+    const { label: phaseLabel, percentBase, percentSpan } = AUTO_SEGMENT_PROGRESS_PHASES[phase] || AUTO_SEGMENT_PROGRESS_PHASES.prepare;
     const safeTotal = Math.max(0, Number(total) || 0);
     const safeCurrent = api.site.clamp(Number(current) || 0, 0, safeTotal || 1);
-    const percentBase = Number(config.percentBase) || 0;
-    const percentSpan = Number(config.percentSpan) || 0;
     api.progress.updateLongTaskProgress({
-      label: label || config.label,
+      label: label || phaseLabel,
       current: safeCurrent,
       total: safeTotal,
       detail,
@@ -133,10 +131,6 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
 
 
   async function requestAutoSegmentSilenceRuns(target) {
-    if (!target || !target.entry) {
-      return null;
-    }
-
     const hostMarker =
       target.container instanceof HTMLElement ? api.loop.ensureSelectionHostMarker(target.container) : '';
     if (target.container instanceof HTMLElement && !hostMarker) {
@@ -212,7 +206,9 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
           continue;
         }
 
+        // Lanes may share displayed times when annotation ids are unavailable.
         const key = [
+          current.speakerKey,
           current.annotationId || current.startText,
           next.annotationId || next.startText,
           Math.round(current.endSeconds * 1000),
@@ -223,12 +219,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         }
         seen.add(key);
 
-        plans.push({
-          key,
-          current,
-          next,
-          gapSeconds
-        });
+        plans.push({ key, current });
       }
     }
 
@@ -236,21 +227,18 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
   }
 
 
-  async function mergeAutoSegmentCloseRows(options) {
+  async function mergeAutoSegmentCloseRows() {
     const isCurrentTask = captureL0TaskGuard({ includeAudioVariant: true });
-    const progressPhase = options && typeof options.progressPhase === 'string' ? options.progressPhase : '';
     const skipped = new Set();
     let mergeCount = 0;
     let skippedCount = 0;
 
-    if (progressPhase) {
-      updateAutoSegmentProgress({
-        phase: progressPhase,
-        current: 0,
-        total: 1,
-        detail: 'Finding close segments…'
-      });
-    }
+    updateAutoSegmentProgress({
+      phase: 'merge',
+      current: 0,
+      total: 1,
+      detail: 'Finding close segments…'
+    });
 
     for (let attempt = 0; attempt < 200; attempt += 1) {
       const pendingPlans = collectAutoSegmentMergePlans().filter((candidate) => !skipped.has(candidate.key));
@@ -260,14 +248,12 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       }
 
       // Merges can cascade, so the phase total is what is merged plus what is still planned.
-      if (progressPhase) {
-        updateAutoSegmentProgress({
-          phase: progressPhase,
-          current: mergeCount,
-          total: mergeCount + pendingPlans.length,
-          detail: 'Merged ' + mergeCount + ' segments'
-        });
-      }
+      updateAutoSegmentProgress({
+        phase: 'merge',
+        current: mergeCount,
+        total: mergeCount + pendingPlans.length,
+        detail: 'Merged ' + mergeCount + ' segments'
+      });
 
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed', mergeCount };
       const result = await helper.mergeSegmentWithNativeAction({
@@ -283,14 +269,12 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
 
       if (result && result.ok) {
         mergeCount += 1;
-        if (progressPhase) {
-          updateAutoSegmentProgress({
-            phase: progressPhase,
-            current: mergeCount,
-            total: mergeCount + pendingPlans.length - 1,
-            detail: 'Merged ' + mergeCount + ' segments'
-          });
-        }
+        updateAutoSegmentProgress({
+          phase: 'merge',
+          current: mergeCount,
+          total: mergeCount + pendingPlans.length - 1,
+          detail: 'Merged ' + mergeCount + ' segments'
+        });
         skipped.clear();
         await helper.sleep(AUTO_SEGMENT_SPLIT_SETTLE_MS);
         continue;
@@ -300,14 +284,12 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       skippedCount += 1;
     }
 
-    if (progressPhase) {
-      updateAutoSegmentProgress({
-        phase: progressPhase,
-        current: 1,
-        total: 1,
-        detail: 'Merged ' + mergeCount + ' segments'
-      });
-    }
+    updateAutoSegmentProgress({
+      phase: 'merge',
+      current: 1,
+      total: 1,
+      detail: 'Merged ' + mergeCount + ' segments'
+    });
 
     return {
       ok: true,
@@ -410,47 +392,32 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
   }
 
 
-  async function collectAutoSegmentSilentRowPlans(options) {
+  async function collectAutoSegmentSilentRowPlans() {
     const targets = collectAutoSegmentTargets();
-    const progressPhase = options && typeof options.progressPhase === 'string' ? options.progressPhase : '';
     const silentRows = [];
     for (let index = 0; index < targets.length; index += 1) {
       const target = targets[index];
-      if (progressPhase) {
-        updateAutoSegmentProgress({
-          phase: progressPhase,
-          current: index,
-          total: targets.length,
-          detail: 'Checking ' + index + ' / ' + targets.length
-        });
-      }
-      const labels =
-        target && target.entry && target.entry.startText && target.entry.endText
-          ? target.entry
-          : null;
-      if (!labels) {
-        continue;
-      }
-
-      const probe = await api.trim.requestTrimTargets(target, labels, target.speakerKey, {
+      updateAutoSegmentProgress({
+        phase: 'cleanupProbe',
+        current: index,
+        total: targets.length,
+        detail: 'Checking ' + index + ' / ' + targets.length
+      });
+      // Collected targets always carry parsed, non-empty labels.
+      const probe = await api.trim.requestTrimTargets(target, target.entry, target.speakerKey, {
         amplitudeThreshold: AUTO_SEGMENT_STRUCTURAL_SILENCE_THRESHOLD
       });
       if (probe && probe.ok && !probe.foundAudio) {
-        silentRows.push({
-          ...target,
-          probe
-        });
+        silentRows.push(target);
       }
     }
 
-    if (progressPhase) {
-      updateAutoSegmentProgress({
-        phase: progressPhase,
-        current: targets.length,
-        total: targets.length,
-        detail: 'Found ' + silentRows.length + ' silent segments'
-      });
-    }
+    updateAutoSegmentProgress({
+      phase: 'cleanupProbe',
+      current: targets.length,
+      total: targets.length,
+      detail: 'Found ' + silentRows.length + ' silent segments'
+    });
 
     return silentRows;
   }
@@ -496,12 +463,11 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
   }
 
 
-  async function cleanupAutoSegmentSilentRows(options) {
+  async function cleanupAutoSegmentSilentRows() {
     const isCurrentTask = captureL0TaskGuard({ includeAudioVariant: true });
-    const progressPhase = options && typeof options.progressPhase === 'string' ? options.progressPhase : '';
     let silentRows = [];
     try {
-      silentRows = await collectAutoSegmentSilentRowPlans({ progressPhase: options && options.probePhase });
+      silentRows = await collectAutoSegmentSilentRowPlans();
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed' };
     } catch (error) {
       return {
@@ -545,14 +511,12 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       const silent = rowsToDelete[index];
       let stitchResult = null;
       try {
-        if (progressPhase) {
-          updateAutoSegmentProgress({
-            phase: progressPhase,
-            current: index,
-            total: rowsToDelete.length,
-            detail: 'Removed ' + deleteCount + ' silent segments'
-          });
-        }
+        updateAutoSegmentProgress({
+          phase: 'cleanup',
+          current: index,
+          total: rowsToDelete.length,
+          detail: 'Removed ' + deleteCount + ' silent segments'
+        });
         if (!(silent.row instanceof HTMLElement) || !silent.row.isConnected) {
           continue;
         }
@@ -605,14 +569,12 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       }
     }
 
-    if (progressPhase) {
-      updateAutoSegmentProgress({
-        phase: progressPhase,
-        current: rowsToDelete.length,
-        total: rowsToDelete.length,
-        detail: 'Removed ' + deleteCount + ' silent segments'
-      });
-    }
+    updateAutoSegmentProgress({
+      phase: 'cleanup',
+      current: rowsToDelete.length,
+      total: rowsToDelete.length,
+      detail: 'Removed ' + deleteCount + ' silent segments'
+    });
 
     const result = {
       ok: true,
@@ -657,8 +619,6 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       timingLaneAliases: getL0TimingLaneAliases(row, speakerKey),
       startSeconds: range.startSeconds,
       endSeconds: range.endSeconds,
-      startText: labels.startText,
-      endText: labels.endText,
       text: normalizeAutoSegmentText(helper.getRowTextValue(row))
     };
   }
@@ -684,7 +644,6 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         gapSeconds > AUTO_SEGMENT_MERGE_GAP_SECONDS
       ) {
         current = {
-          id: 'baseline-' + groups.length,
           speakerKey: segment.speakerKey,
           timingLaneAliases: segment.timingLaneAliases,
           startSeconds: segment.startSeconds,
@@ -698,51 +657,34 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       current.segments.push(segment);
       current.startSeconds = Math.min(current.startSeconds, segment.startSeconds);
       current.endSeconds = Math.max(current.endSeconds, segment.endSeconds);
-      current.fullText = current.segments
-        .map((item) => normalizeAutoSegmentText(item.text))
-        .filter(Boolean)
-        .join(' ');
     }
 
-    return groups.filter(
-      (group) =>
-        normalizeAutoSegmentText(group.fullText) &&
-        group.segments.some((segment) => normalizeAutoSegmentText(segment.text))
-    );
-  }
-
-
-  function collectCurrentAutoSegmentRedistributionSegments() {
-    const rows = helper.getTranscriptRows();
-    return rows
-      .map((row, index) => getAutoSegmentRedistributionRowSegment(row, index))
-      .filter(Boolean);
+    // Segment text is already normalized, so the joined text is too.
+    for (const group of groups) group.fullText = group.segments.map((segment) => segment.text).filter(Boolean).join(' ');
+    return groups.filter((group) => group.fullText);
   }
 
 
   function collectAutoSegmentTextRedistributionGroups(baselineGroups) {
-    const baselines = Array.isArray(baselineGroups) ? baselineGroups : [];
-    const currentSegments = collectCurrentAutoSegmentRedistributionSegments();
-    if (baselines.length) {
-      return baselines
-        .map((baseline) => {
-          const segments = currentSegments
+    const currentSegments = helper.getTranscriptRows()
+      .map((row, index) => getAutoSegmentRedistributionRowSegment(row, index))
+      .filter(Boolean);
+    if (baselineGroups.length) {
+      return baselineGroups
+        .map((baseline) => ({
+          speakerKey: baseline.speakerKey,
+          timingLaneAliases: baseline.timingLaneAliases,
+          fullText: baseline.fullText,
+          segments: currentSegments
             .filter(
               (segment) =>
                 segment.speakerKey === baseline.speakerKey &&
                 segment.endSeconds > baseline.startSeconds - AUTO_SEGMENT_SPLIT_EDGE_GUARD_SECONDS &&
                 segment.startSeconds < baseline.endSeconds + AUTO_SEGMENT_SPLIT_EDGE_GUARD_SECONDS
             )
-            .sort((left, right) => left.startSeconds - right.startSeconds);
-          return {
-            speakerKey: baseline.speakerKey,
-            timingLaneAliases:
-              baseline.timingLaneAliases || segments[0]?.timingLaneAliases || buildL0TimingLaneAliases({ speakerKey: baseline.speakerKey }),
-            fullText: normalizeAutoSegmentText(baseline.fullText),
-            segments
-          };
-        })
-        .filter((group) => group.fullText && group.segments.length > 0);
+            .sort((left, right) => left.startSeconds - right.startSeconds)
+        }))
+        .filter((group) => group.segments.length > 0);
     }
 
     const groups = [];
@@ -758,16 +700,11 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         groups.push(current);
       }
       current.segments.push(segment);
-      current.fullText = current.segments
-        .map((item) => normalizeAutoSegmentText(item.text))
-        .filter(Boolean)
-        .join(' ');
     }
 
-    return groups.filter((group) => group.segments.length > 0 && normalizeAutoSegmentText(group.fullText));
+    for (const group of groups) group.fullText = group.segments.map((segment) => segment.text).filter(Boolean).join(' ');
+    return groups.filter((group) => group.fullText);
   }
-
-
 
 
   function applyAutoSegmentTextRedistributionAllocations(group, allocations) {
@@ -831,10 +768,8 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
   }
 
 
-  async function redistributeAutoSegmentTextWithL0Timing(baselineGroups, options) {
+  async function redistributeAutoSegmentTextWithL0Timing(baselineGroups, timingIndex) {
     const isCurrentTask = captureL0TaskGuard({ includeAudioVariant: true });
-    const progressPhase = options && typeof options.progressPhase === 'string' ? options.progressPhase : '';
-    const timingIndex = options && options.timingIndex;
     const groups = collectAutoSegmentTextRedistributionGroups(baselineGroups);
     if (!groups.length) {
       return {
@@ -847,7 +782,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         reason: 'no-text-redistribution-groups'
       };
     }
-    if (!timingIndex || !Array.isArray(timingIndex.tracks)) {
+    if (!Array.isArray(timingIndex.tracks)) {
       return {
         ok: false,
         changedCount: 0,
@@ -866,27 +801,14 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
 
     for (let index = 0; index < groups.length; index += 1) {
       const group = groups[index];
-      const detail = 'Aligned ' + appliedGroupCount + ' / ' + groups.length;
-      if (progressPhase) {
-        updateAutoSegmentProgress({
-          phase: progressPhase,
-          current: index,
-          total: groups.length,
-          detail
-        });
-      } else {
-        api.progress.updateLongTaskProgress({
-          label: 'Placing text…',
-          current: index,
-          total: groups.length,
-          detail
-        });
-      }
+      updateAutoSegmentProgress({
+        phase: 'alignText',
+        current: index,
+        total: groups.length,
+        detail: 'Aligned ' + appliedGroupCount + ' / ' + groups.length
+      });
 
-      const timingTrack = resolveL0TimingTrack(
-        timingIndex,
-        group.timingLaneAliases || buildL0TimingLaneAliases({ speakerKey: group.speakerKey })
-      );
+      const timingTrack = resolveL0TimingTrack(timingIndex, group.timingLaneAliases);
       if (!timingTrack) {
         skippedCount += 1;
         lastErrorMessage = 'No timestamps for speaker ' + group.speakerKey + '.';
@@ -931,22 +853,12 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       }
     }
 
-    const finalDetail = 'Aligned ' + appliedGroupCount + ' / ' + groups.length;
-    if (progressPhase) {
-      updateAutoSegmentProgress({
-        phase: progressPhase,
-        current: groups.length,
-        total: groups.length,
-        detail: finalDetail
-      });
-    } else {
-      api.progress.updateLongTaskProgress({
-        label: 'Placing text…',
-        current: groups.length,
-        total: groups.length,
-        detail: finalDetail
-      });
-    }
+    updateAutoSegmentProgress({
+      phase: 'alignText',
+      current: groups.length,
+      total: groups.length,
+      detail: 'Aligned ' + appliedGroupCount + ' / ' + groups.length
+    });
 
     return {
       ok: skippedCount === 0,
@@ -961,9 +873,8 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
   }
 
 
-  async function redistributeAutoSegmentTextWithLegacyModels(baselineGroups, options) {
+  async function redistributeAutoSegmentTextWithLegacyModels(baselineGroups) {
     const isCurrentTask = captureL0TaskGuard({ includeAudioVariant: true });
-    const progressPhase = options && typeof options.progressPhase === 'string' ? options.progressPhase : '';
     const groups = collectAutoSegmentTextRedistributionGroups(baselineGroups);
     if (!groups.length) {
       return {
@@ -1019,14 +930,12 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         skippedCount += 1;
         continue;
       }
-      if (progressPhase) {
-        updateAutoSegmentProgress({
-          phase: progressPhase,
-          current: index,
-          total: groups.length,
-          detail: 'Aligning ' + (index + 1) + ' / ' + groups.length
-        });
-      }
+      updateAutoSegmentProgress({
+        phase: 'alignText',
+        current: index,
+        total: groups.length,
+        detail: 'Aligning ' + (index + 1) + ' / ' + groups.length
+      });
 
       let allocations = draft.allocations;
       const brokerReview =
@@ -1093,11 +1002,10 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
   function collectAutoSegmentSplitPlans(targets, silenceResults) {
     const plans = [];
     const seen = new Set();
-    const results = Array.isArray(silenceResults) ? silenceResults : [];
 
     for (let index = 0; index < targets.length; index += 1) {
       const target = targets[index];
-      const result = results[index];
+      const result = silenceResults[index];
       const runs = result && result.ok && Array.isArray(result.runs) ? result.runs : [];
       for (const run of runs) {
         const splitSeconds = Number(run && run.splitSeconds);
@@ -1119,7 +1027,6 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         seen.add(key);
 
         plans.push({
-          container: target.container,
           row: target.row,
           rowIdentity: target.rowIdentity || null,
           annotationId: target.annotationId || '',
@@ -1237,24 +1144,11 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       });
       const timingWaitResult = await waitForAutoSegmentL0Timing();
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed', splitCount: 0 };
-      if (
-        timingWaitResult &&
-        timingWaitResult.reason === 'task-changed'
-      ) {
-        return { ok: false, reason: 'task-changed', splitCount: 0 };
+      if (timingWaitResult.reason === 'task-changed' || timingWaitResult.reason === 'timing-provider-unavailable') {
+        return { ok: false, reason: timingWaitResult.reason, splitCount: 0 };
       }
-      if (
-        timingWaitResult &&
-        timingWaitResult.reason === 'timing-provider-unavailable'
-      ) {
-        return { ok: false, reason: 'timing-provider-unavailable', splitCount: 0 };
-      }
-      const timingIndex =
-        timingWaitResult && timingWaitResult.ok
-          ? timingWaitResult.timingIndex
-          : null;
-      const useLegacyRedistribution = !timingIndex;
-      if (useLegacyRedistribution) {
+      const timingIndex = timingWaitResult.ok ? timingWaitResult.timingIndex : null;
+      if (!timingIndex) {
         updateAutoSegmentProgress({
           phase: 'prepare',
           current: 1,
@@ -1270,10 +1164,11 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       });
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed', splitCount: 0 };
       if (!(preTrimResult && preTrimResult.ok)) {
+        const reason = preTrimResult && preTrimResult.reason ? preTrimResult.reason : 'pre-trim-failed';
         emitAutoSegmentDebug({
           phase: 'complete',
           ok: false,
-          reason: preTrimResult && preTrimResult.reason ? preTrimResult.reason : 'pre-trim-failed',
+          reason,
           targetCount: 0,
           splitCount: 0,
           preTrim: preTrimResult || null,
@@ -1281,21 +1176,20 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         });
         return {
           ok: false,
-          reason: preTrimResult && preTrimResult.reason ? preTrimResult.reason : 'pre-trim-failed',
+          reason,
           splitCount: 0,
           preTrim: preTrimResult || null
         };
       }
 
-      const mergeResult = await mergeAutoSegmentCloseRows({
-        progressPhase: 'merge'
-      });
+      const mergeResult = await mergeAutoSegmentCloseRows();
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed', splitCount: 0 };
       if (!mergeResult || !mergeResult.ok) {
+        const reason = mergeResult && mergeResult.reason ? mergeResult.reason : 'merge-failed';
         emitAutoSegmentDebug({
           phase: 'complete',
           ok: false,
-          reason: mergeResult && mergeResult.reason ? mergeResult.reason : 'merge-failed',
+          reason,
           targetCount: 0,
           splitCount: 0,
           preTrim: preTrimResult,
@@ -1304,7 +1198,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         });
         return {
           ok: false,
-          reason: mergeResult && mergeResult.reason ? mergeResult.reason : 'merge-failed',
+          reason,
           splitCount: 0,
           preTrim: preTrimResult,
           merge: mergeResult || null
@@ -1463,10 +1357,11 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
       });
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed', splitCount };
       if (!(postTrimResult && postTrimResult.ok)) {
+        const reason = postTrimResult && postTrimResult.reason ? postTrimResult.reason : 'trim-failed';
         emitAutoSegmentDebug({
           phase: 'complete',
           ok: false,
-          reason: postTrimResult && postTrimResult.reason ? postTrimResult.reason : 'trim-failed',
+          reason,
           targetCount: targets.length,
           splitPlanCount: splitPlans.length,
           splitCount,
@@ -1476,7 +1371,7 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         });
         return {
           ok: false,
-          reason: postTrimResult && postTrimResult.reason ? postTrimResult.reason : 'trim-failed',
+          reason,
           splitCount,
           preTrim: preTrimResult,
           merge: mergeResult,
@@ -1484,32 +1379,21 @@ export function registerAutoSegmentation(helper: any, api: Pick<TimelineModules,
         };
       }
 
-      const silentCleanupResult = await cleanupAutoSegmentSilentRows({
-        probePhase: 'cleanupProbe',
-        progressPhase: 'cleanup'
-      }).catch((error) =>
-        createAutoSegmentCleanupFailureResult(error)
-      );
+      const silentCleanupResult = await cleanupAutoSegmentSilentRows().catch(createAutoSegmentCleanupFailureResult);
       if (!isCurrentTask()) return { ok: false, reason: 'task-changed', splitCount };
       const redistributionResult = await (
-        useLegacyRedistribution
-          ? redistributeAutoSegmentTextWithLegacyModels(textBaselineGroups, {
-            progressPhase: 'alignText'
-          })
-          : redistributeAutoSegmentTextWithL0Timing(textBaselineGroups, {
-            progressPhase: 'alignText',
-            timingIndex
-          })
-      ).catch((error) =>
-        createAutoSegmentRedistributionFailureResult(error)
-      );
-      const finalPhaseOk =
-        Boolean(silentCleanupResult && silentCleanupResult.ok) &&
-        Boolean(redistributionResult && redistributionResult.ok);
+        timingIndex
+          ? redistributeAutoSegmentTextWithL0Timing(textBaselineGroups, timingIndex)
+          : redistributeAutoSegmentTextWithLegacyModels(textBaselineGroups)
+      ).catch(createAutoSegmentRedistributionFailureResult);
+      // Each phase yields a result object here (failures are caught into one).
+      const finalPhaseOk = Boolean(silentCleanupResult.ok && redistributionResult.ok);
       const result = {
         ok: finalPhaseOk,
         reason: finalPhaseOk ? null : 'finalize-failed',
-        changed: splitCount > 0 || Boolean(postTrimResult && postTrimResult.changedCount) || Boolean(mergeResult && mergeResult.mergeCount) || Boolean(silentCleanupResult && silentCleanupResult.deleteCount) || Boolean(redistributionResult && redistributionResult.changedCount),
+        changed: splitCount > 0 || Boolean(
+          preTrimResult.changedCount || mergeResult.mergeCount || postTrimResult.changedCount ||
+          silentCleanupResult.deleteCount || redistributionResult.changedCount),
         splitCount,
         preTrim: preTrimResult,
         merge: mergeResult,

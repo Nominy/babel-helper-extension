@@ -50,19 +50,19 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     return visibleEntries;
   }
 
+  function resetTimingRows(index) {
+    timingAlignmentCache.clear();
+    timingRowsIndex = index;
+    timingRows = new WeakMap();
+  }
+
   function invalidatePlaybackContext() {
     playbackGeneration += 1;
     playbackSnapshot = null;
-    timingAlignmentCache.clear();
-    timingRowsIndex = null;
-    timingRows = new WeakMap();
+    resetTimingRows(null);
     timingRowEntries = null;
     helper.state.ghostCursorPlaybackTime = null;
-    helper.state.ghostCursorPlaybackPaused = null;
-    for (const projection of Object.values(getGhostCursorLaneProjections())) {
-      projection.timingValid = false;
-      projection.playbackTime = null;
-    }
+    for (const projection of Object.values(getGhostCursorLaneProjections())) projection.timingValid = false;
     if (helper.state.ghostCursorElement) helper.state.ghostCursorElement.style.display = 'none';
   }
 
@@ -140,8 +140,8 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     if (!text || offset <= 0) { return 0; }
     if (offset >= text.length) { return text.length; }
 
-    // If already at a word boundary (space before or at position 0), return as-is.
-    if (offset === 0 || /\s/.test(text[offset - 1])) { return offset; }
+    // If already at a word boundary (whitespace before), return as-is.
+    if (/\s/.test(text[offset - 1])) { return offset; }
 
     // Scan backward and forward for the nearest whitespace and pick the closer one.
     let backward = offset;
@@ -222,18 +222,10 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
   function getL0AlignmentForRow(text, row, timeRange, index = getCurrentL0PlaybackTimingIndex(helper.state, helper)) {
     if (isSourceSwitching() || !index || !(row instanceof HTMLElement)) {
-      if (timingRowsIndex !== null) {
-        timingAlignmentCache.clear();
-        timingRowsIndex = null;
-        timingRows = new WeakMap();
-      }
+      if (timingRowsIndex !== null) resetTimingRows(null);
       return null;
     }
-    if (timingRowsIndex !== index) {
-      timingAlignmentCache.clear();
-      timingRowsIndex = index;
-      timingRows = new WeakMap();
-    }
+    if (timingRowsIndex !== index) resetTimingRows(index);
     const identity = helper.getRowIdentity(row) || {};
     const speakerKey = api.time.getRowSpeakerKeySafe(row);
     const laneMetadata = document.documentElement?.getAttribute('data-babel-recording-lanes');
@@ -380,9 +372,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     pendingLaneNavigation = null;
     playbackSnapshot = null;
     refreshSpeakerProjection = null;
-    timingAlignmentCache.clear();
-    timingRowsIndex = null;
-    timingRows = new WeakMap();
+    resetTimingRows(null);
     timingRowEntries = null;
     visibleEntriesSource = hiddenSplitPane = visibleEntries = null;
     window.removeEventListener(AUDIO_ENHANCEMENT_STATE_EVENT, onSourceChange);
@@ -414,7 +404,6 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     if (discardPlayback) {
       helper.state.ghostCursorLaneProjections = {};
       helper.state.ghostCursorPlaybackTime = null;
-      helper.state.ghostCursorPlaybackPaused = null;
       helper.state.ghostCursorProjectionSpeakerKey = null;
       helper.state.ghostCursorDefaultProjectionSpeakerKey = null;
       helper.state.ghostCursorProjectionSource = 'auto';
@@ -513,36 +502,14 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       recordingTracks = playback.recordingTracks;
       recordingIds = new Set(recordingTracks.map(track => track.id));
     }
-    helper.state.ghostCursorPlaybackTime =
-      playback && typeof playback.currentTime === 'number' && Number.isFinite(playback.currentTime)
-        ? playback.currentTime
-        : null;
-    helper.state.ghostCursorPlaybackPaused =
-      playback && typeof playback.paused === 'boolean'
-        ? playback.paused
-        : null;
+    helper.state.ghostCursorPlaybackTime = Number.isFinite(playback?.currentTime) ? playback.currentTime : null;
   }
 
 
-  function getCurrentGhostCursorPlaybackSnapshot() {
-    if (isSourceSwitching() || helper.state.speakerSwitchPending) {
-      return { ok: false, currentTime: null, paused: null };
-    }
+  function getCurrentGhostCursorPlaybackTime() {
+    if (isSourceSwitching() || helper.state.speakerSwitchPending) return null;
     const rememberedTime = helper.state.ghostCursorPlaybackTime;
-    if (typeof rememberedTime === 'number' && Number.isFinite(rememberedTime)) {
-      return {
-        ok: true,
-        currentTime: rememberedTime,
-        paused: helper.state.ghostCursorPlaybackPaused
-      };
-    }
-
-
-    return {
-      ok: false,
-      currentTime: null,
-      paused: null
-    };
+    return Number.isFinite(rememberedTime) ? rememberedTime : null;
   }
 
 
@@ -644,25 +611,11 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
   function getGhostCursorProjectionBaseline(speakerKey, entry) {
     const remembered = getGhostCursorLaneProjections()[speakerKey];
-    if (
-      remembered &&
-      ghostCursorProjectionMatchesEntry(remembered, entry) &&
-      typeof remembered.cursorBaseline === 'number'
-    ) {
-      return remembered.cursorBaseline;
-    }
-
-    return (
-      remembered &&
-      ghostCursorProjectionMatchesEntry(remembered, entry) &&
-      typeof remembered.offset === 'number'
-    )
-      ? remembered.offset
-      : 0;
+    return ghostCursorProjectionMatchesEntry(remembered, entry) ? remembered.offset : 0;
   }
 
 
-  function rememberGhostCursorProjection(row, offset, options) {
+  function rememberGhostCursorProjection(row, offset, settings = {}) {
     if (!(row instanceof HTMLElement)) {
       return null;
     }
@@ -672,24 +625,13 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       return null;
     }
 
-    const numericOffset = Math.max(0, Math.round(Number(offset) || 0));
-    const settings = options || {};
     const projection = {
       row,
       rowIdentity: helper.getRowIdentity(row),
-      offset: numericOffset,
-      cursorBaseline:
-        typeof settings.cursorBaseline === 'number' && Number.isFinite(settings.cursorBaseline)
-          ? Math.max(0, Math.round(settings.cursorBaseline))
-          : numericOffset,
-      playbackTime:
-        typeof settings.playbackTime === 'number' && Number.isFinite(settings.playbackTime)
-          ? settings.playbackTime
-          : null,
+      offset: Math.max(0, Math.round(Number(offset) || 0)),
       timeRange: settings.timeRange || api.time.getRowTimeRange(row),
       clamped: Boolean(settings.clamped),
-      timingValid: true,
-      updatedAt: Date.now()
+      timingValid: true
     };
 
     getGhostCursorLaneProjections()[speakerKey] = projection;
@@ -716,15 +658,8 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       return null;
     }
 
-    const offset =
-      typeof textarea.selectionStart === 'number' && Number.isFinite(textarea.selectionStart)
-        ? textarea.selectionStart
-        : 0;
-    return rememberGhostCursorProjection(row, offset, {
-      cursorBaseline: offset,
-      playbackTime: helper.state.ghostCursorPlaybackTime,
-      timeRange: api.time.getRowTimeRange(row)
-    });
+    const offset = Number.isFinite(textarea.selectionStart) ? textarea.selectionStart : 0;
+    return rememberGhostCursorProjection(row, offset);
   }
 
 
@@ -764,8 +699,6 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     }
 
     return rememberGhostCursorProjection(entry.row, result.offset, {
-      cursorBaseline: result.offset,
-      playbackTime: currentTime,
       timeRange: {
         startSeconds: entry.startSeconds,
         endSeconds: entry.endSeconds
@@ -1072,38 +1005,35 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
           }
           const newRow = nextEntry.row;
           if (newRow !== trackedRow) {
-            const newRange = nextEntry;
-            if (newRange) {
-              const prevRowId = helper.getRowIdentity(trackedRow)?.annotationId ?? null;
-              trackedRow = newRow;
-              trackedIdentity = helper.getRowIdentity(newRow);
-              trackedTimeRange = newRange;
-              helper.state.ghostCursorRow = newRow;
-              helper.state.ghostCursorRowIdentity = helper.getRowIdentity(newRow);
-              helper.state.cursorBaseline = 0;
+            const prevRowId = helper.getRowIdentity(trackedRow)?.annotationId ?? null;
+            trackedRow = newRow;
+            trackedIdentity = helper.getRowIdentity(newRow);
+            trackedTimeRange = nextEntry;
+            helper.state.ghostCursorRow = newRow;
+            helper.state.ghostCursorRowIdentity = helper.getRowIdentity(newRow);
+            helper.state.cursorBaseline = 0;
 
-              if (helper.analytics) {
-                const newRowId = helper.getRowIdentity(newRow)?.annotationId ?? null;
-                helper.analytics.record('ghost:row-switch', {
-                  fromRowId: prevRowId,
-                  toRowId: newRowId,
-                  playbackTime: currentTime
-                });
-              }
+            if (helper.analytics) {
+              const newRowId = helper.getRowIdentity(newRow)?.annotationId ?? null;
+              helper.analytics.record('ghost:row-switch', {
+                fromRowId: prevRowId,
+                toRowId: newRowId,
+                playbackTime: currentTime
+              });
+            }
 
-              // Update the remembered blur's row so State 2 restores into
-              // the correct row when the user presses Esc.  This must
-              // happen for both synthetic and real blurs: if the user
-              // blurred from row A (State 3) and playback advanced into
-              // row B, the restore must target row B — otherwise
-              // focusRow would scroll back to the old segment and
-              // Babel's active-segment highlight would jump.
-              const remembered = helper.state.lastBlur;
-              if (remembered) {
-                remembered.row = newRow;
-                remembered.selectionStart = 0;
-                remembered.selectionEnd = 0;
-              }
+            // Update the remembered blur's row so State 2 restores into
+            // the correct row when the user presses Esc.  This must
+            // happen for both synthetic and real blurs: if the user
+            // blurred from row A (State 3) and playback advanced into
+            // row B, the restore must target row B — otherwise
+            // focusRow would scroll back to the old segment and
+            // Babel's active-segment highlight would jump.
+            const remembered = helper.state.lastBlur;
+            if (remembered) {
+              remembered.row = newRow;
+              remembered.selectionStart = 0;
+              remembered.selectionEnd = 0;
             }
           }
         }
@@ -1145,8 +1075,6 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
         updateGhostCursorLaneProjectionsForPlayback(currentTime, blurTime, api.time.getRowSpeakerKeySafe(trackedRow), rowTimeEntries, timingIndex);
         const activeProjection = rememberGhostCursorProjection(trackedRow, result.offset, {
           source: 'active',
-          cursorBaseline: result.offset,
-          playbackTime: currentTime,
           timeRange: trackedTimeRange,
           clamped: result.clamped
         });
@@ -1181,6 +1109,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     } catch (error) {
       stopGhostCursor(true);
       helper.reportPlaybackFailure?.({ reason: 'native-playback-subscription-failed', message: String(error) });
+      return;
     }
 
     if (helper.analytics) {
@@ -1267,12 +1196,11 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       return true;
     }
 
-    const playbackSnapshot = getCurrentGhostCursorPlaybackSnapshot();
-    if (playbackSnapshot.ok && typeof playbackSnapshot.currentTime === 'number') {
-      const entry = findGhostCursorProjectionEntryByPlaybackTime(playbackSnapshot.currentTime, targetKey);
+    const currentTime = getCurrentGhostCursorPlaybackTime();
+    if (currentTime !== null) {
       computeGhostCursorProjectionForEntry(
-        entry,
-        playbackSnapshot.currentTime,
+        findGhostCursorProjectionEntryByPlaybackTime(currentTime, targetKey),
+        currentTime,
         helper.state.blurPlaybackTime
       );
     }
@@ -1283,7 +1211,6 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
       const range = api.time.getRowTimeRange(focusedProjection.row);
       const entry = range && findGhostCursorProjectionEntryByPlaybackTime(range.startSeconds, targetKey);
       if (entry) projection = rememberGhostCursorProjection(entry.row, 0, {
-        cursorBaseline: 0, playbackTime: null,
         timeRange: { startSeconds: entry.startSeconds, endSeconds: entry.endSeconds }
       });
     }
@@ -1312,25 +1239,18 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
 export function registerGhostCursorInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled } = input;
-  hooks.on('keydown', (event) => {
-    if (isFeatureEnabled('rowActions') &&
-      matchesShortcut(helper.config?.shortcuts, 'ghost.lane', event, helper.state?.rightShiftPressed) &&
-      typeof helper.toggleGhostCursorLane === 'function') {
-      const handled = helper.toggleGhostCursorLane();
-      if (handled) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-      return true;
+  // Both hooks claim the shortcut even when the toggle declines it.
+  function handleGhostLaneShortcut(event, viaCapture) {
+    if (!isFeatureEnabled('rowActions') ||
+      !matchesShortcut(helper.config?.shortcuts, 'ghost.lane', event, helper.state?.rightShiftPressed) ||
+      typeof helper.toggleGhostCursorLane !== 'function') {
+      return undefined;
     }
-  }, 40);
-  hooks.on('capture', (event) => {
-    if (isFeatureEnabled('rowActions') &&
-      matchesShortcut(helper.config?.shortcuts, 'ghost.lane', event, helper.state?.rightShiftPressed) &&
-      typeof helper.toggleGhostCursorLane === 'function') {
-      const handled = helper.toggleGhostCursorLane();
-      if (handled) {
-        event.preventDefault();
+    if (helper.toggleGhostCursorLane()) {
+      event.preventDefault();
+      if (!viaCapture) {
+        event.stopPropagation();
+      } else {
         event.stopImmediatePropagation();
         if (helper.analytics) {
           helper.analytics.record('hotkey:ghost-lane-toggle', {
@@ -1339,7 +1259,9 @@ export function registerGhostCursorInput(helper: any, hooks: EditorHooks, input:
           });
         }
       }
-      return true;
     }
-  }, 10);
+    return true;
+  }
+  hooks.on('keydown', (event) => handleGhostLaneShortcut(event, false), 40);
+  hooks.on('capture', (event) => handleGhostLaneShortcut(event, true), 10);
 }

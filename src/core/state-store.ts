@@ -41,7 +41,6 @@
     ghostCursorDefaultProjectionSpeakerKey: null,
     ghostCursorLaneProjections: {},
     ghostCursorPlaybackTime: null,
-    ghostCursorPlaybackPaused: null,
     l0TimingIndex: null,
     l0TimingPairKey: null,
     l0TimingCache: null,

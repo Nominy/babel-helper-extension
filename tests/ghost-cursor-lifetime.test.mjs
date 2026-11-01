@@ -868,13 +868,13 @@ const fixtureTime = seconds => `0:${String(seconds).padStart(2, '0')}`;
 
 // Waveform-backed auto segmentation over the harness rows: timing is published,
 // the first trim succeeds and the selection bridge reports `runs(speakerKey)`.
-function registerSegmentationOverWaveform(h, { runs = () => [], postTrim = { ok: false, reason: 'post-trim-stop' }, trim = {} } = {}) {
+function registerSegmentationOverWaveform(h, { runs = () => [], preTrim = { ok: true }, postTrim = { ok: false, reason: 'post-trim-stop' }, trim = {} } = {}) {
   const pair = 'b'.repeat(64);
   h.publish({ strength: 100, desiredStrength: 100, variantKey: pair, pairedVariantKey: pair });
   h.installTiming([{ lane: 'stable-1', tokens: words([0, 1, 2, 10]) }]);
   let trims = 0;
   h.helper.sleep = async () => {};
-  h.helper.trimAllSegmentsToAudio = async () => (++trims === 1 ? { ok: true } : postTrim);
+  h.helper.trimAllSegmentsToAudio = async () => (++trims === 1 ? preTrim : postTrim);
   registerAutoSegmentation(h.helper, {
     site: {
       clamp: (value, min, max) => Math.max(min, Math.min(max, value)),
@@ -942,6 +942,40 @@ test('silent-row cleanup restores the neighbour text when the native delete is r
   assert.deepEqual(deletes, ['annotation-silent']);
   assert.equal(silent.editor.value, 'tail words');
   assert.equal(neighbour.editor.value, before, 'the kept neighbour does not duplicate the undeleted text');
+});
+
+test('auto segmentation reports a pre-trim boundary edit as a change', async t => {
+  const h = createHarness(t);
+  registerSegmentationOverWaveform(h, {
+    preTrim: { ok: true, changedCount: 1 },
+    postTrim: { ok: true, changedCount: 0 },
+    trim: { requestTrimTargets: async () => ({ ok: true, foundAudio: true }) }
+  });
+  const result = await h.helper.autoSegmentVisibleSilences();
+  assert.equal(result.splitCount, 0);
+  assert.equal(result.merge.mergeCount, 0);
+  assert.equal(result.cleanup.deleteCount, 0);
+  assert.equal(result.redistribution.changedCount, 0);
+  assert.equal(result.changed, true);
+});
+
+test('auto segmentation merge plans for identical timestamps in different lanes stay distinct', async t => {
+  const h = createHarness(t);
+  // Without annotation ids, each lane's pair is keyed by its displayed times.
+  const span = (row, start, end) => Object.assign(row.identity,
+    { annotationId: '', startSeconds: start, endSeconds: end, startText: `${start}`, endText: `${end}` });
+  for (const lane of [1, 2]) {
+    span(h.rows[lane - 1], 0, 2);
+    const next = new RowFixture('', lane);
+    span(next, 2.5, 4);
+    h.rows.push(next);
+    h.body.appendChild(next);
+  }
+  const attempts = [];
+  h.helper.mergeSegmentWithNativeAction = async options => { attempts.push(options.speakerKey); return { ok: false, reason: 'native-rejected' }; };
+  registerSegmentationOverWaveform(h);
+  await h.helper.autoSegmentVisibleSilences();
+  assert.deepEqual(attempts.sort(), ['stable-1', 'stable-2']);
 });
 
 test('auto segmentation accepts timestamps arriving while broker admission is pending and releases that pending port', async t => {
@@ -1644,6 +1678,16 @@ test('native subscription failure stops cursor automation without a timer fallba
   assert.match(h.failure.message, /unsupported WaveSurfer/);
   assert.equal(h.intervals.size + h.timers.size, 0);
   assert.equal(h.playbackCalls(), 0);
+});
+
+test('native subscription failure does not record a ghost cursor start', async t => {
+  const h = createHarness(t);
+  const events = [];
+  h.helper.analytics = { record: name => events.push(name) };
+  h.helper.subscribePlayback = () => { throw new Error('unsupported WaveSurfer .on'); };
+  await h.start();
+  assert.equal(h.helper.state.ghostCursorElement, null);
+  assert.ok(!events.includes('ghost:start'), `recorded ${events.join(', ')}`);
 });
 
 test('steady frames use indexed off-lane gaps and read active text once', async t => {
