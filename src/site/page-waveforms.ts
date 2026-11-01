@@ -217,19 +217,14 @@ export function initMagnifierBridge() {
     };
   }
 
-  function normalizeSpeakerLaneLabel(value) {
-    const text = typeof value === 'string' ? value : String(value ?? '');
-    const match = text.match(/\bspeaker\s*([12])\b/i);
-    return match ? 'Speaker ' + match[1] : '';
-  }
-
-  // 'hidden' / 'visible' from the speaker lane header's show/hide button, '' when unknown.
-  function getSpeakerLaneVisibilityForLabel(label) {
-    const target = normalizeSpeakerLaneLabel(label).toLowerCase();
-    if (!target) {
-      return '';
+  // A "Speaker 1/2" lane is hidden only when its header's button offers to show the track.
+  function isTrackLaneSemanticallyVisible(trackLabel) {
+    const match = String(trackLabel ?? '').match(/\bspeaker\s*([12])\b/i);
+    if (!match) {
+      return true;
     }
 
+    const target = 'speaker ' + match[1];
     const normalizedText = (node) =>
       typeof node.textContent === 'string' ? node.textContent.replace(/\s+/g, ' ').trim().toLowerCase() : '';
     for (const heading of Array.from(document.querySelectorAll('h3'))) {
@@ -244,24 +239,14 @@ export function initMagnifierBridge() {
       const semantic = (button.getAttribute('aria-label') || '').trim().toLowerCase();
       const buttonText = normalizedText(button);
       if (semantic === 'show track' || buttonText === 'show track') {
-        return 'hidden';
+        return false;
       }
       if (semantic === 'hide track' || buttonText === 'hide track') {
-        return 'visible';
+        return true;
       }
     }
-    return '';
+    return true;
   }
-
-  function isTrackLaneSemanticallyVisible(trackLabel) {
-    const normalized = normalizeSpeakerLaneLabel(trackLabel);
-    if (!normalized) {
-      return true;
-    }
-
-    return getSpeakerLaneVisibilityForLabel(normalized) !== 'hidden';
-  }
-
 
   function syncLensDecodedAudio(record, options) {
     const decodedData = getDecodedAudioForPeaks(record.sourceWave);
@@ -434,11 +419,6 @@ export function initMagnifierBridge() {
     return out;
   }
 
-  function peaksFromExportPeaks(wave, binCount) {
-    const merged = getRawExportPeaks(wave);
-    return merged ? resamplePeaksLinear(merged, binCount) : null;
-  }
-
   function getAudioBufferSignature(audio) {
     if (!audio || typeof audio.getChannelData !== 'function') {
       return 'no-audio';
@@ -464,7 +444,6 @@ export function initMagnifierBridge() {
     ].join(':');
   }
 
-
   function getMinimapPeakSignature(wave) {
     const enhancement = readAudioEnhancementState();
     return [
@@ -473,7 +452,6 @@ export function initMagnifierBridge() {
       'variant:' + (enhancement?.strength ? enhancement.variantKey : 'original')
     ].join('|');
   }
-
 
   function downsampleAbsPeaksBounded(channelData, binCount) {
     if (!channelData || !channelData.length || !(binCount > 0)) {
@@ -501,20 +479,6 @@ export function initMagnifierBridge() {
     }
 
     return out;
-  }
-
-  function peaksFromDecodedAudio(wave, binCount) {
-    const audio = getDecodedAudioForPeaks(wave);
-    if (!audio || typeof audio.getChannelData !== 'function') {
-      return null;
-    }
-
-    const channelData = safe(() => audio.getChannelData(0), null);
-    if (!channelData || !channelData.length) {
-      return null;
-    }
-
-    return downsampleAbsPeaksBounded(channelData, binCount);
   }
 
   function describeError(error) {
@@ -610,10 +574,8 @@ export function initMagnifierBridge() {
       return null;
     }
 
-    for (let index = 0; index < segments.length; index += 1) {
-      if (draftAllocations[index].id !== segments[index].id) {
-        return null;
-      }
+    if (draftAllocations.some((allocation, index) => allocation.id !== segments[index].id)) {
+      return null;
     }
 
     return {
@@ -1026,32 +988,21 @@ export function initMagnifierBridge() {
     );
   }
 
+  // The scan window narrowed to the nearest segment edges before and after the
+  // caret; `regions` are validated source region entries (finite, end > start).
   function getDirectionalNearestSpeechIslandScanLimits(regions, searchStart, searchEnd, caretSeconds) {
-    let leftStopSeconds = searchStart;
-    let rightStopSeconds = searchEnd;
-
-    if (Array.isArray(regions) && Number.isFinite(caretSeconds)) {
-      for (const region of regions) {
-        const regionStart = Number(region && region.start);
-        const regionEnd = Number(region && region.end);
-        if (!Number.isFinite(regionStart) || !Number.isFinite(regionEnd) || regionEnd <= regionStart) {
-          continue;
-        }
-
-        if (regionEnd <= caretSeconds && regionEnd > leftStopSeconds && regionStart < caretSeconds) {
-          leftStopSeconds = clamp(regionEnd, searchStart, caretSeconds);
-        }
-
-        if (regionStart >= caretSeconds && regionStart < rightStopSeconds && regionEnd > caretSeconds) {
-          rightStopSeconds = clamp(regionStart, caretSeconds, searchEnd);
-        }
+    let leftSearchStartSeconds = searchStart;
+    let rightSearchEndSeconds = searchEnd;
+    for (const { start, end } of regions) {
+      if (end <= caretSeconds && end > leftSearchStartSeconds) {
+        leftSearchStartSeconds = clamp(end, searchStart, caretSeconds);
+      }
+      if (start >= caretSeconds && start < rightSearchEndSeconds) {
+        rightSearchEndSeconds = clamp(start, caretSeconds, searchEnd);
       }
     }
 
-    return {
-      leftSearchStartSeconds: leftStopSeconds,
-      rightSearchEndSeconds: rightStopSeconds
-    };
+    return { leftSearchStartSeconds, rightSearchEndSeconds };
   }
 
   function chooseNearestDirectionalSpeechIsland(leftCandidate, rightCandidate, caretSeconds) {
@@ -1414,26 +1365,15 @@ export function initMagnifierBridge() {
       : null;
   }
 
-  function getSpeakerKeysForHost(host) {
-    if (!(host instanceof HTMLElement)) {
-      return [];
-    }
-
-    const track = getHostTrack(host);
-    const keys = [];
-    if (track && typeof track.label === 'string' && track.label.trim()) {
-      keys.push(track.label);
-    }
-    const trackId = getTrackIdFromTrack(track);
-    if (trackId) {
-      keys.push(trackId);
-    }
-    return Array.from(new Set(keys.map(normalizeSpeakerKey).filter(Boolean)));
+  // Whether the host's track label or ID, trimmed and lowercased, equals a non-empty normalized key.
+  function hostHasSpeakerKey(host, normalizedSpeakerKey) {
+    const track = host instanceof HTMLElement ? getHostTrack(host) : null;
+    return [track?.label, getTrackIdFromTrack(track)].some((key) => normalizeSpeakerKey(key) === normalizedSpeakerKey);
   }
 
   function hostMatchesSpeaker(host, speakerKey) {
     const normalizedSpeakerKey = normalizeSpeakerKey(speakerKey);
-    return !normalizedSpeakerKey || getSpeakerKeysForHost(host).includes(normalizedSpeakerKey);
+    return !normalizedSpeakerKey || hostHasSpeakerKey(host, normalizedSpeakerKey);
   }
 
   function resolveHostWave(host) {
@@ -1450,7 +1390,7 @@ export function initMagnifierBridge() {
     const hosts = getVisibleWaveHosts();
     const normalizedSpeakerKey = normalizeSpeakerKey(speakerKey);
     return resolveHostWave(normalizedSpeakerKey
-      ? hosts.find((candidate) => getSpeakerKeysForHost(candidate).includes(normalizedSpeakerKey))
+      ? hosts.find((candidate) => hostHasSpeakerKey(candidate, normalizedSpeakerKey))
       : hosts.length === 1 ? hosts[0] : null);
   }
 
@@ -1508,38 +1448,30 @@ export function initMagnifierBridge() {
     return findExtendTargetsForResolvedWave(host, wave, ...args);
   }
 
-  function computeMinimapPeaksRaw(wave, binCount) {
-    const fromExport = peaksFromExportPeaks(wave, binCount);
-    if (fromExport && fromExport.length) {
-      return fromExport;
-    }
-
-    const fromDecoded = peaksFromDecodedAudio(wave, binCount);
-    return fromDecoded && fromDecoded.length ? fromDecoded : [];
-  }
-
+  // Minimap peaks from the export peaks, else from the first decoded channel;
+  // cached per wave at no fewer than 1024 bins until its audio signature changes.
   function collectMinimapPeaks(wave, requestedBins) {
     const bins = clamp(Math.floor(Number(requestedBins) || 512), 64, 2048);
-    const cacheBins = Math.max(bins, 1024);
     const signature = getMinimapPeakSignature(wave);
-
-    let base = minimapPeakCache.get(wave);
-    if (!base || base.signature !== signature || !Array.isArray(base.peaks) || !base.peaks.length) {
-      const peaks = computeMinimapPeaksRaw(wave, cacheBins);
-      base = {
-        signature,
-        peaks
-      };
-      if (peaks.length) {
-        minimapPeakCache.set(wave, base);
+    const cached = minimapPeakCache.get(wave);
+    let peaks = cached?.signature === signature ? cached.peaks : null;
+    if (!peaks) {
+      const cacheBins = Math.max(bins, 1024);
+      const exportPeaks = getRawExportPeaks(wave);
+      peaks = exportPeaks ? resamplePeaksLinear(exportPeaks, cacheBins) : [];
+      if (!peaks.length) {
+        const audio = getDecodedAudioForPeaks(wave);
+        peaks = typeof audio?.getChannelData === 'function'
+          ? downsampleAbsPeaksBounded(safe(() => audio.getChannelData(0), null), cacheBins)
+          : [];
       }
+      if (!peaks.length) {
+        return [];
+      }
+      minimapPeakCache.set(wave, { signature, peaks });
     }
 
-    if (!base || !Array.isArray(base.peaks) || !base.peaks.length) {
-      return [];
-    }
-
-    return bins === base.peaks.length ? Array.from(base.peaks) : resamplePeaksLinear(base.peaks, bins);
+    return resamplePeaksLinear(peaks, bins);
   }
 
   function getSourceRegionEntries(sourceWave) {
@@ -1686,8 +1618,6 @@ export function initMagnifierBridge() {
       scroll
     };
   }
-
-
 
   function centerViewportOnTime(viewport, targetTime, pixelsPerSecond) {
     if (
@@ -2011,7 +1941,6 @@ export function initMagnifierBridge() {
     return { ok: true };
   }
 
-
   function getLoopWaveSet(hostMarker) {
     const host = findLoopHostElement(hostMarker);
     if (!(host instanceof HTMLElement)) {
@@ -2020,25 +1949,14 @@ export function initMagnifierBridge() {
 
     const anchor = findExactWaveCandidate(host);
     if (!anchor) return null;
-    const seen = new Set([anchor.value]);
     const waves = [anchor.value];
     for (const candidateHost of getVisibleWaveHosts()) {
-      if (candidateHost === host) continue;
-      const record = findExactWaveCandidate(candidateHost);
-      const wave = record?.value;
-      if (!wave || seen.has(wave)) continue;
-      seen.add(wave);
-      waves.push(wave);
+      const wave = candidateHost === host ? null : findExactWaveCandidate(candidateHost)?.value;
+      if (wave && !waves.includes(wave)) waves.push(wave);
     }
 
-
-    return {
-      host,
-      wave: waves[0],
-      waves
-    };
+    return { host, wave: anchor.value, waves };
   }
-
 
   function stopLoop(hostMarker, reason = 'stopped', message = '') {
     const loop = loops.get(hostMarker);
@@ -2061,15 +1979,10 @@ export function initMagnifierBridge() {
   }
 
   function getWaveformScaleTrack(slider) {
-    if (!(slider instanceof HTMLElement)) {
-      return null;
-    }
-
     let current = slider.parentElement;
     while (current instanceof HTMLElement) {
       if (
         current.getAttribute('data-orientation') === 'vertical' &&
-        current !== slider &&
         current.getBoundingClientRect().height > slider.getBoundingClientRect().height + 4
       ) {
         return current;
@@ -2148,9 +2061,7 @@ export function initMagnifierBridge() {
       return false;
     }
 
-    const nextMax = Math.max(WAVEFORM_SCALE_DEFAULT_MAX, Number(waveformScaleState.max) || 1000);
-    const currentMin = getSliderNumericProp(slider, 'min', WAVEFORM_SCALE_DEFAULT_MIN);
-
+    const nextMax = waveformScaleState.max;
     if (slider.getAttribute('aria-valuemax') !== String(nextMax)) {
       slider.setAttribute('aria-valuemax', String(nextMax));
     }
@@ -2163,7 +2074,7 @@ export function initMagnifierBridge() {
       applyWaveformScaleVisuals(
         slider,
         currentValue,
-        Number.isFinite(currentMin) ? currentMin : WAVEFORM_SCALE_DEFAULT_MIN,
+        getSliderNumericProp(slider, 'min', WAVEFORM_SCALE_DEFAULT_MIN),
         nextMax
       );
     }
@@ -2213,7 +2124,7 @@ export function initMagnifierBridge() {
       isCurrent: bindings.isCurrent,
       min: getSliderNumericProp(slider, 'min', Number(slider.getAttribute('aria-valuemin')) || WAVEFORM_SCALE_DEFAULT_MIN),
       max: Math.max(
-        Number(waveformScaleState.max) || 1000,
+        waveformScaleState.max,
         getSliderNumericProp(slider, 'max', Number(slider.getAttribute('aria-valuemax')) || WAVEFORM_SCALE_DEFAULT_MAX)
       ),
       step: getSliderNumericProp(slider, 'step', WAVEFORM_SCALE_DEFAULT_STEP),
@@ -2231,7 +2142,7 @@ export function initMagnifierBridge() {
     const target = clamp(
       Number(value),
       Number.isFinite(control.min) ? control.min : WAVEFORM_SCALE_DEFAULT_MIN,
-      Number.isFinite(control.max) ? control.max : Number(waveformScaleState.max) || 1000
+      Number.isFinite(control.max) ? control.max : waveformScaleState.max
     );
     if (!Number.isFinite(target)) {
       return { ok: false, reason: 'invalid-value' };
@@ -2371,14 +2282,20 @@ export function initMagnifierBridge() {
     ['keydown', handleWaveformScaleKeyDown]
   ];
 
-  function bindWaveformScaleUnlock() {
+  // Raises the scale maximum to `max` when that exceeds the native default,
+  // unlocks the scale once, and returns how many sliders are patched.
+  function bindWaveformScaleUnlock(max) {
+    const numericMax = Number(max);
+    if (Number.isFinite(numericMax) && numericMax > WAVEFORM_SCALE_DEFAULT_MAX) {
+      waveformScaleState.max = numericMax;
+    }
+
+    const patched = patchWaveformScaleSliders();
     if (waveformScaleState.enabled) {
-      patchWaveformScaleSliders();
-      return true;
+      return patched;
     }
 
     waveformScaleState.enabled = true;
-    patchWaveformScaleSliders();
 
     if (typeof MutationObserver === 'function' && document.body instanceof HTMLElement) {
       waveformScaleState.observer = new MutationObserver((mutations) => {
@@ -2411,7 +2328,7 @@ export function initMagnifierBridge() {
     for (const [type, listener] of WAVEFORM_SCALE_LISTENERS) {
       document.addEventListener(type, listener, true);
     }
-    return true;
+    return patched;
   }
 
   function unbindWaveformScaleUnlock() {
@@ -2420,25 +2337,14 @@ export function initMagnifierBridge() {
     for (const [type, listener] of WAVEFORM_SCALE_LISTENERS) {
       document.removeEventListener(type, listener, true);
     }
-    if (waveformScaleState.observer && typeof waveformScaleState.observer.disconnect === 'function') {
-      waveformScaleState.observer.disconnect();
-    }
+    waveformScaleState.observer?.disconnect();
     waveformScaleState.observer = null;
     return { ok: true };
   }
 
   function enableWaveformScaleUnlock(max) {
-    const numericMax = Number(max);
-    if (Number.isFinite(numericMax) && numericMax > WAVEFORM_SCALE_DEFAULT_MAX) {
-      waveformScaleState.max = numericMax;
-    }
-
-    bindWaveformScaleUnlock();
-    return {
-      ok: true,
-      max: waveformScaleState.max,
-      patched: patchWaveformScaleSliders()
-    };
+    const patched = bindWaveformScaleUnlock(max);
+    return { ok: true, max: waveformScaleState.max, patched };
   }
 
   async function setWaveformScaleByTrackId(trackId, value, max, reviewActionId) {
@@ -2447,12 +2353,7 @@ export function initMagnifierBridge() {
       return { ok: false, reason: 'stale-task' };
     }
     if (!bindings.isCurrent()) return { ok: false, reason: 'stale-source' };
-    const numericMax = Number(max);
-    if (Number.isFinite(numericMax) && numericMax > WAVEFORM_SCALE_DEFAULT_MAX) {
-      waveformScaleState.max = numericMax;
-    }
-
-    bindWaveformScaleUnlock();
+    bindWaveformScaleUnlock(max);
 
     const slider = getWaveformScaleSliderByTrackId(trackId);
     if (!(slider instanceof HTMLElement)) {
