@@ -87,7 +87,7 @@ interface DecoratorLayer<Services extends object> extends LayerBase {
   decorator: ServiceDecorator<Services, keyof Services>;
 }
 
-interface InterceptorLayer<Services extends object> extends LayerBase {
+interface InterceptorLayer extends LayerBase {
   readonly kind: 'intercept';
   method: PropertyKey;
   interceptor: (invocation: {
@@ -100,7 +100,7 @@ interface InterceptorLayer<Services extends object> extends LayerBase {
 type ServiceLayer<Services extends object> =
   | ProviderLayer<Services>
   | DecoratorLayer<Services>
-  | InterceptorLayer<Services>;
+  | InterceptorLayer;
 
 interface ServiceState<Services extends object> {
   readonly layers: ServiceLayer<Services>[];
@@ -171,9 +171,9 @@ export class ServiceRegistry<Services extends object> {
     interceptor: ServiceInterceptor<Services[Key], Method>,
     options: ServiceRegistrationOptions = {}
   ): DisposableHandle {
-    const layer = this.createLayer('intercept', options) as InterceptorLayer<Services>;
+    const layer = this.createLayer('intercept', options) as InterceptorLayer;
     layer.method = method as PropertyKey;
-    layer.interceptor = interceptor as unknown as InterceptorLayer<Services>['interceptor'];
+    layer.interceptor = interceptor as unknown as InterceptorLayer['interceptor'];
     return this.installLayer(id, layer, options.scope);
   }
 
@@ -391,10 +391,10 @@ export class ServiceRegistry<Services extends object> {
   private interceptorLayers<Key extends keyof Services>(
     id: Key,
     method: PropertyKey
-  ): InterceptorLayer<Services>[] {
+  ): InterceptorLayer[] {
     return (this.states.get(id)?.layers ?? [])
       .filter(
-        (layer): layer is InterceptorLayer<Services> =>
+        (layer): layer is InterceptorLayer =>
           layer.active && layer.kind === 'intercept' && layer.method === method
       )
       .sort(compareInterceptorPrecedence);
