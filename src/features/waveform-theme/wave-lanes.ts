@@ -24,12 +24,7 @@ export function safe(callback, fallbackValue) {
 }
 
 export function normalizeColor(value) {
-  if (typeof value !== 'string') {
-    return null;
-  }
-
-  const trimmed = value.trim();
-  return trimmed ? trimmed : null;
+  return typeof value === 'string' ? value.trim() || null : null;
 }
 
 export function isObjectLike(value) {
@@ -57,10 +52,6 @@ export function readWaveHostScroll(host) {
   }
 
   const shadowRoot = safe(() => host.shadowRoot, null);
-  if (!shadowRoot || typeof shadowRoot.querySelector !== 'function') {
-    return null;
-  }
-
   const wrapper = safe(() => shadowRoot.querySelector('[part="wrapper"]'), null);
   const scroll = safe(() => shadowRoot.querySelector('[part="scroll"]'), null);
   return wrapper instanceof HTMLElement && scroll instanceof HTMLElement ? scroll : null;
@@ -74,22 +65,19 @@ export function isVisibleWaveHost(host) {
 }
 
 function getInstanceContainer(instance) {
-  const direct = safe(() => instance.container, null);
-  if (direct instanceof HTMLElement) {
-    return direct;
-  }
-
-  const rendererContainer = safe(() => instance.renderer.container, null);
-  if (rendererContainer instanceof HTMLElement) {
-    return rendererContainer;
-  }
-
-  const optionContainer = safe(() => instance.options.container, null);
-  if (optionContainer instanceof HTMLElement) {
-    return optionContainer;
+  for (const read of [() => instance.container, () => instance.renderer.container, () => instance.options.container]) {
+    const container = safe(read, null);
+    if (container instanceof HTMLElement) {
+      return container;
+    }
   }
 
   return null;
+}
+
+// `contains` on a missing shadow root throws, which `safe` turns into `false`.
+function holds(node, other) {
+  return safe(() => node.contains(other), false);
 }
 
 function containerMatchesHost(host, container) {
@@ -97,27 +85,14 @@ function containerMatchesHost(host, container) {
     return false;
   }
 
-  if (host === container || safe(() => host.contains(container), false) || safe(() => container.contains(host), false)) {
-    return true;
-  }
-
-  const hostShadow = safe(() => host.shadowRoot, null);
-  if (hostShadow && safe(() => hostShadow.contains(container), false)) {
-    return true;
-  }
-
-  const containerShadow = safe(() => container.shadowRoot, null);
-  if (containerShadow && safe(() => containerShadow.contains(host), false)) {
-    return true;
-  }
-
-  const hostRoot = safe(() => host.getRootNode(), null);
-  if (hostRoot && hostRoot.host === container) {
-    return true;
-  }
-
-  const containerRoot = safe(() => container.getRootNode(), null);
-  return Boolean(containerRoot && containerRoot.host === host);
+  return (
+    holds(host, container) ||
+    holds(container, host) ||
+    holds(safe(() => host.shadowRoot, null), container) ||
+    holds(safe(() => container.shadowRoot, null), host) ||
+    safe(() => host.getRootNode().host, null) === container ||
+    safe(() => container.getRootNode().host, null) === host
+  );
 }
 
 function isThemableInstance(value, host) {
@@ -148,16 +123,13 @@ export function readStyleValue(style, property) {
 // identity onto a shared node would be worse than leaving the frame unthemed.
 function getLaneRoot(host) {
   let current = safe(() => host.parentElement, null);
-  let hops = 0;
-
-  while (current instanceof HTMLElement && hops < MAX_LANE_ROOT_HOPS) {
+  for (let hops = 0; current instanceof HTMLElement && hops < MAX_LANE_ROOT_HOPS; hops += 1) {
     const style = safe(() => current.style, null);
     if (style && (readStyleValue(style, 'border-left-color') || readStyleValue(style, 'border-right-color'))) {
       return current;
     }
 
     current = safe(() => current.parentElement, null);
-    hops += 1;
   }
 
   return null;
@@ -165,26 +137,8 @@ function getLaneRoot(host) {
 
 export function getRegionsPlugin(instance) {
   const plugins = safe(() => instance.plugins, null);
-  const candidates = [];
-
-  if (Array.isArray(plugins)) {
-    for (const plugin of plugins) {
-      if (candidates.length >= MAX_PLUGINS) {
-        break;
-      }
-      candidates.push(plugin);
-    }
-  } else if (isObjectLike(plugins)) {
-    candidates.push(safe(() => plugins.regions, null));
-  }
-
-  for (const plugin of candidates) {
-    if (isObjectLike(plugin) && typeof safe(() => plugin.getRegions, null) === 'function') {
-      return plugin;
-    }
-  }
-
-  return null;
+  const candidates = Array.isArray(plugins) ? plugins.slice(0, MAX_PLUGINS) : [safe(() => plugins.regions, null)];
+  return candidates.find((plugin) => isObjectLike(plugin) && typeof safe(() => plugin.getRegions, null) === 'function') || null;
 }
 
 /**

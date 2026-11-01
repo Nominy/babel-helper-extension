@@ -56,8 +56,10 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
   // The app writes `border-left`/`border-right` shorthands with `!important`, so only an
   // `!important` longhand can recolour them, and a longhand keeps the app's own border width:
   // the bridge never introduces geometry.
-  const REGION_BORDER_PROPERTIES = ['border-left-color', 'border-right-color'];
+  const REGION_STYLE_PROPERTIES = [REGION_FILL_PROPERTY, 'border-left-color', 'border-right-color'];
   const REGION_EVENTS = ['region-created', 'region-updated'];
+  const SOURCE_EVENTS = ['load', 'decode', 'ready'];
+  const OBSERVED_ATTRIBUTES = ['value', 'selected', 'data-annotation-id'];
 
   const existingBridge = window[GLOBAL_KEY];
   if (existingBridge) {
@@ -114,34 +116,22 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
     }
 
     const digits = match[1];
-    const full =
-      digits.length === 3
-        ? digits[0] + digits[0] + digits[1] + digits[1] + digits[2] + digits[2]
-        : digits;
+    const full = digits.length === 3 ? digits.replace(/./g, '$&$&') : digits;
     const red = parseInt(full.slice(0, 2), 16);
     const green = parseInt(full.slice(2, 4), 16);
     const blue = parseInt(full.slice(4, 6), 16);
     return `rgba(${red}, ${green}, ${blue}, ${REGION_FILL_ALPHA})`;
   }
 
+  // A slot with nothing usable in it is dropped, which leaves that lane native: the frame
+  // and the native speaker controls are stylesheet-owned off the stamps, so they never ride here.
   function normalizeLaneSlot(value) {
     if (!isObjectLike(value)) {
       return null;
     }
 
-    const slot = {};
-    let populated = false;
-    for (const key of LANE_SLOT_KEYS) {
-      const color = normalizeColor(safe(() => value[key], null));
-      slot[key] = color;
-      if (color) {
-        populated = true;
-      }
-    }
-
-    // A slot with nothing usable in it is dropped, which leaves that lane native: the frame
-    // and the native speaker controls are stylesheet-owned off the stamps, so they never ride here.
-    return populated ? slot : null;
+    const slot = Object.fromEntries(LANE_SLOT_KEYS.map((key) => [key, normalizeColor(safe(() => value[key], null))]));
+    return LANE_SLOT_KEYS.some((key) => slot[key]) ? slot : null;
   }
 
   function normalizeLanes(value) {
@@ -149,17 +139,8 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
       return null;
     }
 
-    const lanes = [];
-    let populated = false;
-    for (let index = 0; index < LANE_SLOT_COUNT; index += 1) {
-      const slot = normalizeLaneSlot(value[index]);
-      lanes.push(slot);
-      if (slot) {
-        populated = true;
-      }
-    }
-
-    return populated ? lanes : null;
+    const lanes = Array.from({ length: LANE_SLOT_COUNT }, (_, index) => normalizeLaneSlot(value[index]));
+    return lanes.some(Boolean) ? lanes : null;
   }
 
   // Both sides are already normalized: three slots, each either null or the five keys with a
@@ -194,30 +175,21 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
     return true;
   }
 
-  function getLaneSlot(laneIndex) {
-    if (!config.lanes || typeof laneIndex !== 'number' || !Number.isFinite(laneIndex) || laneIndex < 1) {
-      return null;
-    }
-
-    return config.lanes[(Math.floor(laneIndex) - 1) % LANE_SLOT_COUNT];
+  function laneAttributes(meta) {
+    return {
+      [LANE_INDEX_ATTRIBUTE]: String(meta.laneIndex),
+      [LANE_SLOT_ATTRIBUTE]: String(((meta.laneIndex - 1) % LANE_SLOT_COUNT) + 1),
+      [LANE_LABEL_ATTRIBUTE]: meta.label
+    };
   }
 
   function readWaveMetadata(instance, trackId, bindings) {
     const lane = resolveWaveLane(instance, trackId, bindings);
     if (!lane) return null;
     const previous = waveMetadata.get(instance);
-    if (previous && previous.host === lane.host && previous.laneRoot === lane.laneRoot &&
-        previous.trackId === trackId && previous.laneIndex === lane.laneIndex &&
-        previous.label === lane.label && previous.media === lane.media &&
-        previous.source === lane.source && previous.decoded === lane.decoded &&
-        previous.regionsPlugin === lane.regionsPlugin) return previous;
+    if (previous && Object.keys(lane).every((key) => previous[key] === lane[key])) return previous;
     waveMetadata.set(instance, lane);
     return lane;
-  }
-
-  function readStylePriority(style, property) {
-    const value = safe(() => style.getPropertyPriority(property), '');
-    return typeof value === 'string' ? value : '';
   }
 
   function writeStyleValue(style, property, value, priority) {
@@ -232,7 +204,7 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
   }
 
   function readAttribute(element, name) {
-    return safe(() => (element.getAttribute(name) == null ? null : element.getAttribute(name)), null);
+    return safe(() => element.getAttribute(name), null);
   }
 
   function writeAttribute(element, name, value) {
@@ -252,19 +224,9 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
         continue;
       }
 
-      let stamp = null;
-      for (const candidate of stamps) {
-        if (candidate.element === element) {
-          stamp = candidate;
-          break;
-        }
-      }
-
+      let stamp = stamps.find((candidate) => candidate.element === element);
       if (!stamp) {
-        const original = {};
-        for (const name of LANE_ATTRIBUTES) {
-          original[name] = readAttribute(element, name);
-        }
+        const original = Object.fromEntries(LANE_ATTRIBUTES.map((name) => [name, readAttribute(element, name)]));
         stamp = { element, original, applied: {} };
         stamps.push(stamp);
       }
@@ -285,16 +247,10 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
   function restoreStamps(stamps) {
     for (const stamp of stamps) {
       for (const name of LANE_ATTRIBUTES) {
-        if (!Object.prototype.hasOwnProperty.call(stamp.applied, name)) {
-          continue;
+        // Leave alone anything never stamped, or that the page rewrote after we stamped it.
+        if (name in stamp.applied && readAttribute(stamp.element, name) === stamp.applied[name]) {
+          writeAttribute(stamp.element, name, stamp.original[name]);
         }
-
-        // Leave alone anything the page rewrote after we stamped it.
-        if (readAttribute(stamp.element, name) !== stamp.applied[name]) {
-          continue;
-        }
-
-        writeAttribute(stamp.element, name, stamp.original[name]);
       }
     }
 
@@ -303,65 +259,31 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
 
   // Native speaker selects carry recording IDs. Labels and colours are not unique.
   function stampSpeakerCells(laneByTrackId) {
-    const labels = Object.keys(laneByTrackId);
-    if (!labels.length) {
+    if (!Object.keys(laneByTrackId).length) {
       restoreStamps(speakerCellStamps);
       return;
     }
 
-    const cells = safe(() => Array.from(document.querySelectorAll(NATIVE_SPEAKER_SELECT_SELECTOR)), []);
     const stamped = new Set();
+    const stampTurn = (attributes, elements) => {
+      for (const element of elements) if (element) stamped.add(element);
+      stampElements(speakerCellStamps, elements, attributes);
+    };
 
-    for (const cell of cells) {
-
-      if (!(cell instanceof HTMLElement)) {
-        continue;
-      }
-
-      const lane = laneByTrackId[cell.value];
-      if (!lane) {
-        continue;
-      }
-
-      const row = cell.closest('section[data-annotation-id]');
-      stamped.add(cell);
-      if (row) stamped.add(row);
-      stampElements(speakerCellStamps, [cell, row], {
-        [LANE_INDEX_ATTRIBUTE]: String(lane.laneIndex),
-        [LANE_SLOT_ATTRIBUTE]: String(lane.slotIndex),
-        [LANE_LABEL_ATTRIBUTE]: lane.label
-      });
+    for (const cell of safe(() => Array.from(document.querySelectorAll(NATIVE_SPEAKER_SELECT_SELECTOR)), [])) {
+      const attributes = cell instanceof HTMLElement && laneByTrackId[cell.value];
+      if (attributes) stampTurn(attributes, [cell, cell.closest('section[data-annotation-id]')]);
     }
     const editorMode = getActiveEditorMode();
     if (editorMode === 'classic' || isSplitEditorMode(editorMode)) for (const row of document.querySelectorAll(CLASSIC_ROW_SELECTOR)) {
       const identity = readBabelTurnIdentity(row.getAttribute('data-annotation-id'));
-      const lane = identity && laneByTrackId[identity.processedRecordingId];
-      if (!lane) continue;
-      const cell = row.querySelector(CLASSIC_SPEAKER_SELECTOR);
-      stamped.add(row);
-      if (cell) stamped.add(cell);
-      stampElements(speakerCellStamps, [row, cell], {
-        [LANE_INDEX_ATTRIBUTE]: String(lane.laneIndex),
-        [LANE_SLOT_ATTRIBUTE]: String(lane.slotIndex),
-        [LANE_LABEL_ATTRIBUTE]: lane.label
-      });
+      const attributes = identity && laneByTrackId[identity.processedRecordingId];
+      if (attributes) stampTurn(attributes, [row, row.querySelector(CLASSIC_SPEAKER_SELECTOR)]);
     }
 
     // Reassigned and unmounted turns must not retain obsolete lane identity.
-    const stale = speakerCellStamps.filter((stamp) => !stamped.has(stamp.element));
-    if (stale.length) {
-      restoreStamps(stale);
-      speakerCellStamps = speakerCellStamps.filter((stamp) => stamped.has(stamp.element));
-    }
-  }
-
-  function getRegionList(plugin) {
-    const list = safe(() => plugin.getRegions(), null);
-    if (!Array.isArray(list)) {
-      return [];
-    }
-
-    return list;
+    restoreStamps(speakerCellStamps.filter((stamp) => !stamped.has(stamp.element)));
+    speakerCellStamps = speakerCellStamps.filter((stamp) => stamped.has(stamp.element));
   }
 
   function getRegionStyle(region) {
@@ -373,23 +295,22 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
     return safe(() => element.style, null);
   }
 
-  function captureRegionOriginal(region) {
+  // Fill and both border longhands share one bookkeeping shape. `echo` is what the browser
+  // reported straight after our write: comparing against it rather than the requested string
+  // keeps a serialised `rgba(…)` from looking like a page override on every pass, while a
+  // genuine repaint by the app still triggers a rewrite. A missing style reads back as ''.
+  function createRegionEntry(region) {
     const style = getRegionStyle(region);
-    const original = {
+    return {
       hasColor: safe(() => 'color' in region, false),
       color: safe(() => region.color, undefined),
-      fill: style ? readStyleValue(style, REGION_FILL_PROPERTY) : '',
-      fillPriority: style ? readStylePriority(style, REGION_FILL_PROPERTY) : '',
-      border: {},
-      borderPriority: {}
+      styles: Object.fromEntries(REGION_STYLE_PROPERTIES.map((property) => [property, {
+        original: readStyleValue(style, property),
+        priority: safe(() => style.getPropertyPriority(property), ''),
+        echo: '',
+        applied: false
+      }]))
     };
-
-    for (const property of REGION_BORDER_PROPERTIES) {
-      original.border[property] = style ? readStyleValue(style, property) : '';
-      original.borderPriority[property] = style ? readStylePriority(style, property) : '';
-    }
-
-    return original;
   }
 
   function applyRegionColors(region, entry, colors) {
@@ -398,103 +319,68 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
       return;
     }
 
-    if (colors.fill) {
-      // Comparing against the echo (what the browser reported straight after our write)
-      // rather than the requested string keeps a serialised `rgba(…)` from looking like a
-      // page override on every pass, while a genuine repaint by the app still triggers a
-      // rewrite. The app re-asserts its own colours around every region event.
-      if (readStyleValue(style, REGION_FILL_PROPERTY) !== entry.fillEcho) {
-        // The plugin's own setter keeps its cached colour and the element in step, which is
-        // what it replays on the next re-render; the direct style write is the fallback for a
-        // region object that does not expose it. No `!important`: the app paints this fill
-        // with a plain inline style too, so plain is enough to hold it.
-        const wrote =
-          typeof safe(() => region.setOptions, null) === 'function'
-            ? safe(() => {
-                region.setOptions({ color: colors.fill });
-                return true;
-              }, false)
-            : writeStyleValue(style, REGION_FILL_PROPERTY, colors.fill, '');
-
-        if (wrote) {
-          entry.fillEcho = readStyleValue(style, REGION_FILL_PROPERTY);
-          entry.appliedFill = true;
-        }
-      }
-    } else if (entry.appliedFill) {
-      restoreRegionFill(region, entry);
-    }
-
-    for (const property of REGION_BORDER_PROPERTIES) {
-      if (colors.border) {
-        if (readStyleValue(style, property) === entry.borderEcho[property]) {
-          continue;
-        }
-
-        // The app writes `border-left`/`border-right` shorthands with `!important`, so only
-        // an `!important` longhand reaches the colour, and only the colour: the width stays
-        // whatever the app chose, so the bridge never moves anything.
-        if (writeStyleValue(style, property, colors.border, 'important')) {
-          entry.borderEcho[property] = readStyleValue(style, property);
-          entry.appliedBorder[property] = true;
-        }
+    // The app re-asserts its own colours around every region event.
+    for (const property of REGION_STYLE_PROPERTIES) {
+      const isFill = property === REGION_FILL_PROPERTY;
+      const color = isFill ? colors.fill : colors.border;
+      const state = entry.styles[property];
+      if (!color) {
+        restoreRegionStyle(region, entry, property);
         continue;
       }
 
-      if (entry.appliedBorder[property]) {
-        restoreRegionBorder(region, entry, property);
+      if (readStyleValue(style, property) === state.echo) {
+        continue;
+      }
+
+      // Fill: the plugin's own setter keeps its cached colour and the element in step, which
+      // is what it replays on the next re-render; the direct style write is the fallback for a
+      // region object that does not expose it. No `!important`: the app paints this fill with
+      // a plain inline style too. Borders: the app writes `!important` shorthands, so only an
+      // `!important` longhand reaches the colour, and only the colour: the width stays put.
+      const wrote =
+        isFill && typeof safe(() => region.setOptions, null) === 'function'
+          ? safe(() => {
+              region.setOptions({ color });
+              return true;
+            }, false)
+          : writeStyleValue(style, property, color, isFill ? '' : 'important');
+
+      if (wrote) {
+        state.echo = readStyleValue(style, property);
+        state.applied = true;
       }
     }
   }
 
-  function restoreRegionFill(region, entry) {
+  function restoreRegionStyle(region, entry, property) {
+    const state = entry.styles[property];
+    if (!state.applied) {
+      return;
+    }
+
+    state.applied = false;
     const style = getRegionStyle(region);
-    if (!entry.appliedFill) {
-      return;
+    if (style && readStyleValue(style, property) === state.echo) {
+      writeStyleValue(style, property, state.original, state.priority);
     }
 
-    entry.appliedFill = false;
-    if (style && readStyleValue(style, REGION_FILL_PROPERTY) === entry.fillEcho) {
-      writeStyleValue(style, REGION_FILL_PROPERTY, entry.original.fill, entry.original.fillPriority);
+    if (property === REGION_FILL_PROPERTY) {
+      safe(() => {
+        if (entry.hasColor) {
+          region.color = entry.color;
+        } else {
+          delete region.color;
+        }
+        return true;
+      }, false);
     }
-
-    safe(() => {
-      if (entry.original.hasColor) {
-        region.color = entry.original.color;
-      } else {
-        delete region.color;
-      }
-      return true;
-    }, false);
-  }
-
-  function restoreRegionBorder(region, entry, property) {
-    if (!entry.appliedBorder[property]) {
-      return;
-    }
-
-    entry.appliedBorder[property] = false;
-    const style = getRegionStyle(region);
-    if (!style || readStyleValue(style, property) !== entry.borderEcho[property]) {
-      return;
-    }
-
-    writeStyleValue(style, property, entry.original.border[property], entry.original.borderPriority[property]);
   }
 
   function restoreRegion(region, entry) {
-    restoreRegionFill(region, entry);
-    for (const property of REGION_BORDER_PROPERTIES) {
-      restoreRegionBorder(region, entry, property);
+    for (const property of REGION_STYLE_PROPERTIES) {
+      restoreRegionStyle(region, entry, property);
     }
-  }
-
-  function restoreRegions(record) {
-    for (const [region, entry] of Array.from(record.regions.entries())) {
-      restoreRegion(region, entry);
-    }
-
-    record.regions.clear();
   }
 
   function themeRegion(record, region) {
@@ -504,22 +390,12 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
 
     let entry = record.regions.get(region);
     if (!entry) {
-      entry = {
-        original: captureRegionOriginal(region),
-        appliedFill: false,
-        appliedBorder: {},
-        fillEcho: '',
-        borderEcho: {}
-      };
-      for (const property of REGION_BORDER_PROPERTIES) {
-        entry.appliedBorder[property] = false;
-        entry.borderEcho[property] = '';
-      }
+      entry = createRegionEntry(region);
       record.regions.set(region, entry);
     }
 
     const colors = record.regionColors;
-    if (!colors || (!colors.fill && !colors.border)) {
+    if (!colors) {
       restoreRegion(region, entry);
       record.regions.delete(region);
       return;
@@ -532,14 +408,14 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
   }
 
   function applyRegions(record) {
-    const plugin = record.regionsPlugin;
-    if (!plugin) {
+    if (!record.regionsPlugin) {
       return;
     }
 
-    const live = getRegionList(plugin);
+    const list = safe(() => record.regionsPlugin.getRegions(), null);
+    const live = Array.isArray(list) ? list : [];
     const liveSet = new Set(live);
-    for (const region of Array.from(record.regions.keys())) {
+    for (const region of record.regions.keys()) {
       // A removed region took our styles with it; there is nothing left to restore.
       if (!liveSet.has(region)) {
         record.regions.delete(region);
@@ -581,45 +457,18 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
     }
   }
 
-  function subscribeRegions(instance, record) {
-    const plugin = record.regionsPlugin;
-    if (!plugin || record.regionUnsubscribes.length || typeof safe(() => plugin.on, null) !== 'function') {
+  // Region plugins and wavesurfer instances share the emitter shape: `on` returns its own `off`.
+  function subscribe(target, events, handler, unsubscribes) {
+    if (typeof safe(() => target.on, null) !== 'function') {
       return;
     }
 
-    for (const eventName of REGION_EVENTS) {
-      const off = safe(
-        () => plugin.on(eventName, (region) => handleRegionEvent(instance, region)),
-        null
-      );
+    for (const event of events) {
+      const off = safe(() => target.on(event, handler), null);
       if (typeof off === 'function') {
-        record.regionUnsubscribes.push(off);
+        unsubscribes.push(off);
       }
     }
-  }
-
-  function unsubscribeRegions(record) {
-    for (const off of record.regionUnsubscribes) {
-      safe(() => {
-        off();
-        return true;
-      }, false);
-    }
-
-    record.regionUnsubscribes = [];
-  }
-
-  function captureOriginal(instance) {
-    const options = safe(() => instance.options, null);
-    const original = {};
-
-    // Presence, not truthiness: wavesurfer leaves unset colors absent from options, and
-    // writing that explicit `undefined` back is what restores its native fallback.
-    for (const key of COLOR_KEYS) {
-      original[key] = safe(() => options[key], undefined);
-    }
-
-    return original;
   }
 
   function writeInstanceOptions(instance, patch) {
@@ -634,117 +483,69 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
   }
 
   // Every canvas colour comes from the lane's slot; there is no global fallback. A lane the
-  // payload does not cover reads back as three nulls, which is the same thing a disable says,
-  // so the shared clearing path in applyToInstance hands it straight back to native.
-  function resolveOptionColors(laneIndex) {
-    const slot = getLaneSlot(laneIndex);
-    return {
-      waveColor: (slot && slot.waveColor) || null,
-      progressColor: (slot && slot.progressColor) || null,
-      cursorColor: (slot && slot.cursorColor) || null
-    };
-  }
-
-  function resolveRegionColors(laneIndex) {
-    const slot = getLaneSlot(laneIndex);
-    if (!slot) {
-      return null;
+  // payload does not cover (a null slot) is the same thing a disable says: every key we own
+  // goes back to native, but only while we still own it; anything the page recolored stays.
+  // Returns the setOptions patch and the ownership the record holds once it lands.
+  function diffOptions(instance, record, slot) {
+    const patch = {};
+    const applied = { ...record.applied };
+    for (const key of COLOR_KEYS) {
+      const next = slot && slot[key];
+      if (next) {
+        if (applied[key] !== next) {
+          patch[key] = next;
+        }
+        applied[key] = next;
+      } else if (key in applied) {
+        if (safe(() => instance.options[key], undefined) === applied[key]) {
+          patch[key] = record.original[key];
+        }
+        delete applied[key];
+      }
     }
 
-    const fill = withRegionAlpha(slot.regionColor);
-    const border = slot.regionBorderColor;
-    return fill || border ? { fill: fill || null, border: border || null } : null;
+    return { patch, applied };
   }
 
+  // A record is bound to one lane meta: when the meta changes, the scan restores the record and
+  // builds a fresh one, so `record.meta` always describes the lane this record stamped.
   function applyToInstance(instance, meta, bindings) {
+    const onRegion = (region) => handleRegionEvent(instance, region);
     let record = records.get(instance);
     if (!record) {
       record = {
         meta,
-        sourceUnsubscribes: [],
-        original: captureOriginal(instance),
+        // Presence, not truthiness: wavesurfer leaves unset colors absent from options, and
+        // writing that explicit `undefined` back is what restores its native fallback.
+        original: Object.fromEntries(COLOR_KEYS.map((key) => [key, safe(() => instance.options[key], undefined)])),
         applied: {},
-        laneIndex: null,
-        label: null,
-        trackId: null,
         stamps: [],
         regions: new Map(),
         regionColors: null,
         regionsPlugin: meta.regionsPlugin,
-        regionUnsubscribes: []
+        unsubscribes: []
       };
       records.set(instance, record);
-      subscribeRegions(instance, record);
-      if (typeof instance.on === 'function') {
-        for (const event of ['load', 'decode', 'ready']) {
-          const off = instance.on(event, scheduleRescan);
-          if (typeof off === 'function') record.sourceUnsubscribes.push(off);
-        }
-      }
+      subscribe(record.regionsPlugin, REGION_EVENTS, onRegion, record.unsubscribes);
+      subscribe(instance, SOURCE_EVENTS, scheduleRescan, record.unsubscribes);
     }
 
-    const laneIndex = meta.laneIndex;
-    const slotIndex = ((laneIndex - 1) % LANE_SLOT_COUNT) + 1;
-    if (record.laneIndex !== laneIndex || record.label !== meta.label) {
-      // A lane that moved (a track above it was removed) has to shed its old stamp before it
-      // takes the new one, so the page never keeps a value we no longer own.
-      restoreStamps(record.stamps);
-      record.laneIndex = laneIndex;
-      record.label = meta.label;
-    }
-    record.trackId = meta.trackId;
-    record.regionColors = resolveRegionColors(laneIndex);
+    // Lane indexes are 1-based recording positions; slots rotate over them like the dashboard palette.
+    const slot = config.lanes ? config.lanes[(meta.laneIndex - 1) % LANE_SLOT_COUNT] : null;
+    const fill = slot && withRegionAlpha(slot.regionColor);
+    const border = slot && slot.regionBorderColor;
+    record.regionColors = fill || border ? { fill: fill || null, border: border || null } : null;
 
     // Stamp before writing: setOptions can re-enter the bridge (a disable triggered by the
     // dashboard from inside our own write), and that nested restore has to already see every
     // attribute we own.
-    stampElements(record.stamps, [meta.host, meta.laneRoot], {
-      [LANE_INDEX_ATTRIBUTE]: String(laneIndex),
-      [LANE_SLOT_ATTRIBUTE]: String(slotIndex),
-      [LANE_LABEL_ATTRIBUTE]: meta.label
-    });
-
-    const desired = resolveOptionColors(laneIndex);
-    const patch = {};
-    const cleared = [];
-    for (const key of COLOR_KEYS) {
-      const next = desired[key];
-      const applied = record.applied[key];
-
-      if (next) {
-        if (applied !== next) {
-          patch[key] = next;
-        }
-        continue;
-      }
-
-      // A key dropped from the config while the group stays on must go back to native.
-      if (applied === undefined) {
-        continue;
-      }
-
-      // Only hand back a key we still own; anything the page recolored stays as it is.
-      if (safe(() => instance.options[key], undefined) === applied) {
-        patch[key] = record.original[key];
-      }
-      cleared.push(key);
-    }
+    stampElements(record.stamps, [meta.host, meta.laneRoot], laneAttributes(meta));
 
     // Book the ownership before writing, for the same re-entrancy reason as the stamp.
     // A failed write rolls the bookkeeping back.
     const previousApplied = record.applied;
-    const nextApplied = { ...previousApplied };
-    for (const key of COLOR_KEYS) {
-      if (desired[key]) {
-        nextApplied[key] = desired[key];
-      }
-    }
-
-    for (const key of cleared) {
-      delete nextApplied[key];
-    }
-
-    record.applied = nextApplied;
+    const { patch, applied } = diffOptions(instance, record, slot);
+    record.applied = applied;
     if (!writeInstanceOptions(instance, patch)) {
       record.applied = previousApplied;
       return false;
@@ -761,7 +562,7 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
 
     if (!record.regionsPlugin) {
       record.regionsPlugin = getRegionsPlugin(instance);
-      subscribeRegions(instance, record);
+      subscribe(record.regionsPlugin, REGION_EVENTS, onRegion, record.unsubscribes);
     }
 
     applyRegions(record);
@@ -769,22 +570,18 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
   }
 
   function restoreInstance(instance, record) {
-    const patch = {};
-    for (const key of COLOR_KEYS) {
-      if (record.applied[key] === undefined) {
-        continue;
-      }
-
-      // Leave alone anything the page itself recolored after we wrote it.
-      if (safe(() => instance.options[key], undefined) === record.applied[key]) {
-        patch[key] = record.original[key];
-      }
+    const { patch } = diffOptions(instance, record, null);
+    for (const off of record.unsubscribes) {
+      safe(() => {
+        off();
+        return true;
+      }, false);
     }
-
-    unsubscribeRegions(record);
-    for (const off of record.sourceUnsubscribes) off();
-    record.sourceUnsubscribes.length = 0;
-    restoreRegions(record);
+    record.unsubscribes.length = 0;
+    for (const [region, entry] of record.regions) {
+      restoreRegion(region, entry);
+    }
+    record.regions.clear();
     restoreStamps(record.stamps);
     writeInstanceOptions(instance, patch);
   }
@@ -838,10 +635,7 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
       const bindings = readBabelPlaybackBindings();
       if (!bindings) {
         restoreAll();
-        if (unsubscribeCommits) unsubscribeCommits();
-        unsubscribeCommits = null;
-        sessionId = null;
-        sessionRoot = null;
+        endSession();
         lastApplied = 0;
         return 0;
       }
@@ -851,8 +645,7 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
       if (sessionId !== bindings.reviewActionId || sessionRoot !== currentRoot) {
         restoreAll();
         if (disposed || generation !== scanGeneration) return 0;
-        if (unsubscribeCommits) unsubscribeCommits();
-        unsubscribeCommits = null;
+        endSession();
         sessionId = bindings.reviewActionId;
         sessionRoot = currentRoot;
       }
@@ -877,26 +670,23 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
         live.add(instance);
       }
       pruneRecords(live);
+      const superseded = () => disposed || generation !== scanGeneration || !bindings.isCurrent();
       for (const instance of live) {
-        if (disposed || generation !== scanGeneration || !bindings.isCurrent()) break;
+        if (superseded()) break;
         const meta = waveMetadata.get(instance);
         const record = records.get(instance);
         if (record && record.meta !== meta) {
           records.delete(instance);
           restoreInstance(instance, record);
-          if (disposed || generation !== scanGeneration || !bindings.isCurrent()) break;
+          if (superseded()) break;
         }
         // Hidden native lanes remain owned/restorable but do not require canvas work.
         if (!isVisibleWaveHost(meta.host)) continue;
-        laneByTrackId[meta.trackId] = {
-          laneIndex: meta.laneIndex,
-          slotIndex: ((meta.laneIndex - 1) % LANE_SLOT_COUNT) + 1,
-          label: meta.label
-        };
+        laneByTrackId[meta.trackId] = laneAttributes(meta);
         if (applyToInstance(instance, meta, bindings)) applied += 1;
       }
 
-      if (!disposed && config.enabled && generation === scanGeneration && bindings.isCurrent()) {
+      if (!superseded() && config.enabled) {
         stampSpeakerCells(laneByTrackId);
       }
     } finally {
@@ -936,22 +726,6 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
     }, RESCAN_DELAY_MS);
   }
 
-  function hasAddedElement(mutations) {
-    for (const mutation of mutations) {
-      if (mutation.type !== 'childList') {
-        continue;
-      }
-
-      for (const node of safe(() => Array.from(mutation.addedNodes), [])) {
-        if (node instanceof HTMLElement) {
-          return true;
-        }
-      }
-    }
-
-    return false;
-  }
-
   function startObserver() {
     if (observer || typeof MutationObserver !== 'function') {
       return;
@@ -962,15 +736,15 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
       return;
     }
 
+    // Select options and turn identity can update without mounting a new lane.
     observer = new MutationObserver((mutations) => {
-      // Select options and turn identity can update without mounting a new lane.
-      if (hasAddedElement(mutations) || mutations.some((mutation) =>
-        mutation.type === 'attributes' &&
-        ['value', 'selected', 'data-annotation-id'].includes(mutation.attributeName))) {
+      if (mutations.some((mutation) => mutation.type === 'attributes'
+        ? OBSERVED_ATTRIBUTES.includes(mutation.attributeName)
+        : Array.from(mutation.addedNodes).some((node) => node instanceof HTMLElement))) {
         scheduleRescan();
       }
     });
-    safe(() => observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['value', 'selected', 'data-annotation-id'] }), null);
+    safe(() => observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: OBSERVED_ATTRIBUTES }), null);
   }
 
   function handleSpeakerChange(event) {
@@ -979,19 +753,16 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
     }
   }
 
-  function stopObserver() {
-    cancelRescan();
-    if (unsubscribeCommits) {
-      unsubscribeCommits();
-      unsubscribeCommits = null;
-    }
+  function endSession() {
+    if (unsubscribeCommits) unsubscribeCommits();
+    unsubscribeCommits = null;
     sessionId = null;
     sessionRoot = null;
+  }
 
-    if (!observer) {
-      return;
-    }
-
+  function stopObserver() {
+    cancelRescan();
+    endSession();
     safe(() => observer.disconnect(), null);
     observer = null;
   }
@@ -1009,9 +780,9 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
     // dispatches carry exactly what the page already wears: the dial that moved feeds a
     // token no lane slot reads, or the same slot arrived twice inside one frame. Everything
     // below reconciles the native registry, speaker cells and lane options, so an unchanged
-    // payload stops here. It stops
-    // before the rescan is cancelled too: a reconciliation already in flight is still owed
-    // to this very config, so dropping it would strand a lane that mounted mid-debounce.
+    // payload stops here. It stops before the rescan is cancelled too: a reconciliation
+    // already in flight is still owed to this very config, so dropping it would strand a
+    // lane that mounted mid-debounce.
     if (enabled === config.enabled && lanesEqual(lanes, config.lanes)) {
       return config.enabled ? lastApplied : 0;
     }
@@ -1019,16 +790,14 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
     // A pending rescan belongs to the previous generation; drop it so a lane mounting right
     // after this change can arm a fresh timer instead of being swallowed by the stale one.
     cancelRescan();
-    const wasEnabled = config.enabled;
     generation += 1;
     config.enabled = enabled;
     config.lanes = lanes;
 
     if (!config.enabled) {
+      // Nothing is owned while disabled, so restoring after a disabled→disabled change is a no-op.
       stopObserver();
-      if (wasEnabled || records.size || speakerCellStamps.length) {
-        restoreAll();
-      }
+      restoreAll();
       lastApplied = 0;
       return 0;
     }
@@ -1071,8 +840,7 @@ import { CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
     refresh: () => applyCurrentConfig(),
     instanceCount: () => records.size,
     laneInfo: () =>
-      Array.from(records.values())
-        .map((record) => ({ laneIndex: record.laneIndex, label: record.label, trackId: record.trackId }))
+      Array.from(records.values(), ({ meta }) => ({ laneIndex: meta.laneIndex, label: meta.label, trackId: meta.trackId }))
         .sort((left, right) => left.laneIndex - right.laneIndex),
     dispose
   };
