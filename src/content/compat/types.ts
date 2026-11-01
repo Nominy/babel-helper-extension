@@ -1,10 +1,8 @@
 import type { CompatRoute } from '../../core/compat';
 import type { EditorMode } from '../../core/editor-mode';
 
-export type CompatProbeStatus = 'pass' | 'fail' | 'skip';
-
 export interface CompatProbeOutcome {
-  status: CompatProbeStatus;
+  status: 'pass' | 'fail' | 'skip';
   /** Plain, short, user-facing. */
   detail: string;
   /** Technical detail; Copy diagnostics only. */

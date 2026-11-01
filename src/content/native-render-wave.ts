@@ -6,7 +6,7 @@ import {
 } from './native-render-algorithms';
 import { createPitchPreservingMedia } from './pitch-preserving-media';
 import { readNativeActiveQuery } from './native-active-query';
-import { nativeWaveClassKind } from './native-wave-classes';
+import { methods, nativeWaveClassKind } from './native-wave-classes';
 
 const identifier = '[A-Za-z_$][\\w$]*';
 // Inspect only the small method being replaced. No source is executed or rewritten.
@@ -27,7 +27,6 @@ function source(callback) {
   return compact
     .replace(/\(([A-Za-z_$][\w$]*)\)=>/g, '$1=>').replace(/;}/g, '}').replace(/\+\.05/g, '+0.05');
 }
-function methods(value, names) { return names.every(name => typeof value?.[name] === 'function'); }
 function ownMethod(owner, key, replacement) {
   const descriptor = Object.getOwnPropertyDescriptor(owner, key);
   if (descriptor && !descriptor.configurable && (!descriptor.writable || !('value' in descriptor))) return null;

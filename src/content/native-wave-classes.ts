@@ -1,6 +1,7 @@
-export type NativeWaveClassKind = 'regions' | 'timeline' | 'wave';
+type NativeWaveClassKind = 'regions' | 'timeline' | 'wave';
 
-function methods(value: unknown, names: readonly string[]): boolean {
+/** Whether every named member of `value` is callable. */
+export function methods(value: unknown, names: readonly string[]): boolean {
   return names.every(name => typeof (value as Record<string, unknown> | null | undefined)?.[name] === 'function');
 }
 

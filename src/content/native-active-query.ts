@@ -2,7 +2,7 @@
 import { parse } from 'acorn';
 import { traverse } from 'estree-toolkit';
 
-export type NativeActiveQuery = Readonly<{ predicateSource: string }>;
+type NativeActiveQuery = Readonly<{ predicateSource: string }>;
 const contracts = new WeakMap<Function, NativeActiveQuery | null>();
 const isFunction = node => node?.type === 'ArrowFunctionExpression' || node?.type === 'FunctionExpression';
 const memberName = node => node?.type === 'MemberExpression'
@@ -10,9 +10,11 @@ const memberName = node => node?.type === 'MemberExpression'
 const methodCall = (node, name) => node?.type === 'CallExpression' && !node.optional &&
   node.callee?.type === 'MemberExpression' && !node.callee.optional && memberName(node.callee) === name;
 
+const singleIdentifierParameter = node => isFunction(node) && !node.async && !node.generator &&
+  node.params.length === 1 && node.params[0].type === 'Identifier';
+
 function predicateBody(node) {
-  if (!isFunction(node) || node.async || node.generator || node.params.length !== 1 ||
-      node.params[0].type !== 'Identifier') return null;
+  if (!singleIdentifierParameter(node)) return null;
   if (node.body.type !== 'BlockStatement') return node.body;
   return node.body.body.length === 1 && node.body.body[0].type === 'ReturnStatement'
     ? node.body.body[0].argument : null;
@@ -41,8 +43,7 @@ function inspectQuery(callback): NativeActiveQuery | null {
   try { ast = parse(text, { ecmaVersion: 'latest', sourceType: 'script' }); }
   catch (error) { if (error instanceof SyntaxError) return null; throw error; }
   const root = ast.body[0]?.expression;
-  if (!isFunction(root) || root.async || root.generator || root.params.length !== 1 ||
-      root.params[0].type !== 'Identifier' || root.body.type !== 'BlockStatement') return null;
+  if (!singleIdentifierParameter(root) || root.body.type !== 'BlockStatement') return null;
 
   const bindings = new WeakMap(), declarations = [];
   traverse(ast, {
@@ -62,15 +63,13 @@ function inspectQuery(callback): NativeActiveQuery | null {
     !node.optional && isBound(node.object, owner);
   const compare = (node, operator, left, right) => node?.type === 'BinaryExpression' &&
     node.operator === operator && left(node.left) && right(node.right);
-  const startsBeforeTime = (node, region) =>
-    compare(node, '>=', value => isBound(value, time), value => isField(value, region, 'start')) ||
-    compare(node, '<=', value => isField(value, region, 'start'), value => isBound(value, time));
-  const endsAfterTime = (node, region) =>
-    compare(node, '<', value => isBound(value, time), value => isField(value, region, 'end')) ||
-    compare(node, '>', value => isField(value, region, 'end'), value => isBound(value, time));
-  const endsAtTime = (node, region) =>
-    compare(node, '===', value => isBound(value, time), value => isField(value, region, 'end')) ||
-    compare(node, '===', value => isField(value, region, 'end'), value => isBound(value, time));
+  // `left operator right`, or the same relation written as `right mirrored left`.
+  const either = (node, operator, mirrored, left, right) =>
+    compare(node, operator, left, right) || compare(node, mirrored, right, left);
+  const isTime = value => isBound(value, time);
+  const startsBeforeTime = (node, region) => either(node, '>=', '<=', isTime, value => isField(value, region, 'start'));
+  const endsAfterTime = (node, region) => either(node, '<', '>', isTime, value => isField(value, region, 'end'));
+  const endsAtTime = (node, region) => either(node, '===', '===', isTime, value => isField(value, region, 'end'));
 
   let found = null;
   for (const declaration of declarations) {
@@ -116,8 +115,7 @@ function inspectQuery(callback): NativeActiveQuery | null {
         tailReferences.push(node.object, index.left.object);
         return true;
       };
-      if (!lastClauses.some(node => compare(node, '===', value => isBound(value, lastRegion), isTail) ||
-          compare(node, '===', isTail, value => isBound(value, lastRegion)))) continue;
+      if (!lastClauses.some(node => either(node, '===', '===', value => isBound(value, lastRegion), isTail))) continue;
       const references = new Set([first.callee.object, last.callee.object, ...tailReferences]);
       // Replacing the full eligible array is safe only when these searches own
       // every use: no escaping, mutation, extra consumers or shadowed lookups.
