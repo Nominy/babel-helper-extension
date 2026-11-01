@@ -50,10 +50,10 @@ function payload(task = 'task', comparison = 'comparison', text = 'new words') {
     }] }] };
 }
 
-function harness({ status = 'ready', observeFailure = false, read } = {}) {
+function harness({ status = 'ready', observeFailure = false, read, url = 'https://babel.test/transcription/task?reviewActionId=task', bodyText = '' } = {}) {
   const root = new Element('html'), body = new Element('body'), toggle = new Element('button');
   root.appendChild(body); body.appendChild(toggle); toggle.id = 'diff-mode';
-  toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-checked', 'true');
+  toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-checked', 'true'); body.innerText = bodyText;
   const document = {
     documentElement: root, body,
     getElementById: id => root.querySelector(`#${id}`),
@@ -62,7 +62,7 @@ function harness({ status = 'ready', observeFailure = false, read } = {}) {
     querySelectorAll: selector => root.querySelectorAll(selector)
   };
   const window = new EventTarget();
-  window.location = new URL('https://babel.test/transcription/task?reviewActionId=task');
+  window.location = new URL(url);
   let reloads = 0;
   window.location.reload = () => { reloads++; };
   window.setTimeout = window.setInterval = () => { throw new Error('Diff automation must not schedule timer retries'); };
@@ -116,7 +116,7 @@ test('native pending data waits for notifications, cached arrival and turn chang
   assert.equal(h.reads, reads, 'waiting does not poll');
   h.native.status = 'ready'; h.event(); await h.settle();
   assert.equal(h.calls.length, 1);
-  assert.equal(h.debug().renderableCount, 1);
+  assert.equal(h.debug().diff.currentReviewActionId, 'task');
   assert.equal(h.fetches.length, 0);
   h.native.payload = payload('task', 'comparison', 'cached update'); h.event(); await h.settle();
   assert.equal(h.calls.length, 2, 'cache-only native changes reapply the projection');
@@ -131,7 +131,7 @@ test('native pending data waits for notifications, cached arrival and turn chang
   h.toggle.setAttribute('aria-checked', 'false'); h.mutation(); await h.settle();
   assert.equal(h.document.getElementById('bh-segmentation-mode-controls'), null);
   h.toggle.setAttribute('aria-checked', 'true'); h.mutation(); await h.settle();
-  assert.equal(h.debug().renderableCount, 1);
+  assert.equal(h.debug().diff.currentReviewActionId, 'task');
   h.helper.unbindExtendedDiffView();
   assert.equal(h.observers[0].connected, false);
   assert.equal(h.performanceObservers[0].connected, false);
@@ -159,7 +159,7 @@ test('text patch counts include every changed mapping and skip unchanged ones', 
   ] };
   h.event(); await h.settle();
   const debug = h.debug();
-  assert.equal(debug.diffs[0].textPatchCount, 5);
+  assert.equal(debug.diff.textPatchCount, 5);
   assert.equal(debug.textDiff.patchCount, 5);
   assert.equal(debug.textDiff.tagCount, 5);
   h.helper.unbindExtendedDiffView();
@@ -181,7 +181,7 @@ test('other Compare levels are left to Babel and historical resource URLs never 
     selectedCompareActionId: 'comparison', availableReviewActions: [{ id: 'comparison', level: 1 }], payload: payload('next') };
   h.event('babel-helper:native-route-change'); await h.settle();
   assert.equal(h.calls.at(-1).currentReviewActionId, 'next');
-  assert.equal(h.debug().diffCount, 1);
+  assert.equal(h.debug().diff.currentReviewActionId, 'next', 'the previous task’s diff is not kept');
   h.helper.unbindExtendedDiffView();
 });
 
@@ -220,7 +220,7 @@ test('a slow bridge and Babel’s own failed diff request wait for the next nati
   assert.equal(h.calls.length, 0, 'Babel’s own request failed: nothing applied');
   h.event(); await h.settle();
   assert.equal(h.calls.length, 1, 'the next native signal applies the diff');
-  assert.equal(h.debug().renderableCount, 1);
+  assert.equal(h.debug().diff.currentReviewActionId, 'task');
   assert.equal(h.observers[0].connected, true);
   assert.deepEqual(reported, []);
   h.helper.unbindExtendedDiffView();
@@ -280,4 +280,31 @@ test('a commit arriving during native read supersedes the stale snapshot instead
   assert.equal(h.calls.length, 1);
   assert.equal(h.calls[0].editorGeneration, 2);
   h.helper.unbindExtendedDiffView();
+});
+
+test('switching back to the applied mode while another mode is in flight projects the selected mode', async () => {
+  const h = harness(); await h.settle();
+  assert.equal(h.calls.at(-1).textMode, 'fusion');
+  const pending = [];
+  h.helper.applyRecoveredEditorDiffState = state => { h.calls.push(state); return new Promise(resolve => pending.push(resolve)); };
+  const click = mode => h.document.getElementById('bh-segmentation-mode-controls').children
+    .find(button => button.dataset.mode === mode).dispatchEvent(new Event('click'));
+  click('reference'); await h.settle();
+  click('fusion'); await h.settle();
+  pending.shift()({ ok: true }); await h.settle();
+  assert.equal(h.calls.at(-1).textMode, 'fusion', 'the superseded reference projection is followed by the selected one');
+  pending.shift()({ ok: true }); await h.settle();
+  const calls = h.calls.length;
+  h.event(); await h.settle();
+  assert.equal(h.calls.length, calls, 'the selected projection is recorded as applied');
+  h.helper.unbindExtendedDiffView();
+});
+
+test('a Compare label without the page review action never reads native diff state', async () => {
+  for (const bodyText of ['Show Reviewers Compare: L1', 'Show Reviewers Compare:L1']) {
+    const h = harness({ url: 'https://babel.test/transcription/task', bodyText });
+    await h.settle();
+    assert.equal(h.reads, 0, bodyText);
+    h.helper.unbindExtendedDiffView();
+  }
 });

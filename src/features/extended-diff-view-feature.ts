@@ -50,14 +50,13 @@ type DiffPayload = {
   timestampMetrics?: unknown;
 };
 
+type Side = 'reference' | 'current';
+
 type OverlayItem = {
   id: string;
-  speakerLabel: string;
   speakerKeys: string[];
-  kind: 'segment';
-  side: 'reference' | 'current';
+  side: Side;
   changeKind: 'segmentation' | 'timestamp';
-  level: number | null;
   startSeconds: number;
   endSeconds: number;
   label: string;
@@ -65,16 +64,12 @@ type OverlayItem = {
 };
 
 type TimestampAnchor = {
-  speakerLabel: string;
   speakerKeys: string[];
-  referenceText: string;
-  hypothesisText: string;
-  segmentsA: SegmentRecord[];
-  segmentsB: SegmentRecord[];
+  texts: Record<Side, string>;
+  segments: Record<Side, SegmentRecord[]>;
 };
 
 type LoadedDiff = {
-  url: string;
   referenceReviewActionId: string;
   currentReviewActionId: string;
   selectedCompareActionId: string;
@@ -91,7 +86,6 @@ type WaveformLane = {
   speakerLabel: string;
   speakerKeys: string[];
   container: HTMLElement;
-  durationSeconds: number;
   pxPerSecond: number;
 };
 
@@ -108,20 +102,23 @@ type ExtendedDiffState = {
   mutationObserver: MutationObserver | null;
   performanceObserver: PerformanceObserver | null;
   routeKey: string;
-  lifecycle: 'inactive' | 'waiting' | 'loading' | 'mounted';
+  /** A native read started since the last reset, so leaving the diff view must reset again. */
+  active: boolean;
   loadGeneration: number;
   disposed: boolean;
   loading: boolean;
   lastLoadError: string;
-  activeNativeUrl: string | null;
-  appliedRecoveredDiffActionId: string;
-  pendingRecoveredDiffActionId: string;
+  /** The diff of the task the native editor shows, or null while Babel's diff isn't ready. */
+  diff: LoadedDiff | null;
   appliedRecoveredDiffSignature: string;
   pendingRecoveredDiffSignature: string;
-  overlayMode: 'reference' | 'current' | 'fusion';
-  diffs: LoadedDiff[];
+  overlayMode: Side | 'fusion';
 };
 
+const SIDES = [
+  { side: 'reference', key: 'ref', age: 'old' },
+  { side: 'current', key: 'cur', age: 'new' }
+] as const;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
@@ -145,11 +142,6 @@ function normalizeText(text: string): string {
 
 function getSegments(value: unknown): SegmentRecord[] {
   return asArray(value).map((item) => asRecord(item) || {});
-}
-
-function getWaveformHostFromContainer(container: HTMLElement): HTMLElement | null {
-  const root = typeof container.getRootNode === 'function' ? container.getRootNode() : null;
-  return root instanceof ShadowRoot && root.host instanceof HTMLElement ? root.host : null;
 }
 
 function getDomSpeakerLabelForHost(host: HTMLElement): string {
@@ -176,46 +168,13 @@ function speakerIdToLabel(value: unknown, fallbackIndex: number): string {
   return match ? `Speaker ${match[1]}` : `Speaker ${fallbackIndex + 1}`;
 }
 
-function normalizeSpeakerKey(value: unknown): string {
-  return normalizeText(asString(value)).toLowerCase();
-}
-
 function collectSpeakerKeys(...values: unknown[]): string[] {
   const keys = new Set<string>();
   for (const value of values) {
-    const key = normalizeSpeakerKey(value);
+    const key = normalizeText(asString(value)).toLowerCase();
     if (key) keys.add(key);
   }
   return Array.from(keys);
-}
-
-function speakerIdToKeys(value: unknown, label: string): string[] {
-  const raw = asString(value);
-  const numeric = raw.match(/speaker-(\d+)/i);
-  return collectSpeakerKeys(raw, label, numeric ? `Speaker ${numeric[1]}` : '');
-}
-
-function hasMappingChange(mapping: SegmentMapping): boolean {
-  const relationship = asString(mapping.relationship) || 'modified';
-  const beforeCount = getSegments(mapping.segmentsA).length;
-  const afterCount = getSegments(mapping.segmentsB).length;
-  const edits =
-    (asNumber(mapping.substitutions) || 0) +
-    (asNumber(mapping.insertions) || 0) +
-    (asNumber(mapping.deletions) || 0);
-  return (
-    relationship !== 'unchanged' ||
-    beforeCount !== afterCount ||
-    edits > 0 ||
-    normalizeText(asString(mapping.referenceText)) !== normalizeText(asString(mapping.hypothesisText))
-  );
-}
-
-function isStructuralMapping(mapping: SegmentMapping): boolean {
-  const relationship = asString(mapping.relationship) || 'modified';
-  const beforeCount = getSegments(mapping.segmentsA).length;
-  const afterCount = getSegments(mapping.segmentsB).length;
-  return relationship !== 'unchanged' && (relationship !== 'modified' || beforeCount !== afterCount);
 }
 
 function getTimestampDetails(payload: DiffPayload): TimestampDetail[] {
@@ -265,65 +224,33 @@ function findBestTimestampSegment(segments: SegmentRecord[], starts: number[], e
   return bestDistance <= 0.25 ? bestSegment : null;
 }
 
-function resolveTimestampAnchor(detail: TimestampDetail, anchors: TimestampAnchor[]): TimestampAnchor | null {
-  const start = asNumber(detail.hypStart);
-  const end = asNumber(detail.hypEnd);
-  if (start != null && end != null) {
-    const shiftedStart = start - (asNumber(detail.startShiftMs) || 0) / 1000;
-    const shiftedEnd = end - (asNumber(detail.endShiftMs) || 0) / 1000;
-    const starts = [start, shiftedStart];
-    const ends = [end, shiftedEnd];
-    let bestAnchor: TimestampAnchor | null = null;
-    let bestDistance = Number.POSITIVE_INFINITY;
-    for (const anchor of anchors) {
-      for (const segment of [...anchor.segmentsA, ...anchor.segmentsB]) {
-        const distance = getTimestampSegmentDistance(segment, starts, ends);
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          bestAnchor = anchor;
-        }
+function resolveTimestampAnchor(detailText: string, starts: number[], ends: number[], anchors: TimestampAnchor[]): TimestampAnchor | null {
+  let bestAnchor: TimestampAnchor | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const anchor of anchors) {
+    for (const segment of [...anchor.segments.reference, ...anchor.segments.current]) {
+      const distance = getTimestampSegmentDistance(segment, starts, ends);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestAnchor = anchor;
       }
     }
-    if (bestAnchor && bestDistance <= 0.25) return bestAnchor;
   }
+  if (bestAnchor && bestDistance <= 0.25) return bestAnchor;
 
-  const detailText = asString(detail.refText);
   const textMatch = anchors.find(
-    (anchor) => textMatchesTimestampDetail(detailText, anchor.referenceText) || textMatchesTimestampDetail(detailText, anchor.hypothesisText)
+    (anchor) => textMatchesTimestampDetail(detailText, anchor.texts.reference) || textMatchesTimestampDetail(detailText, anchor.texts.current)
   );
   return textMatch || null;
 }
 
 function addSegmentOverlay(
   overlays: OverlayItem[],
-  options: {
-    id: string;
-    speakerLabel: string;
-    speakerKeys?: string[];
-    side: OverlayItem['side'];
-    changeKind: OverlayItem['changeKind'];
-    level: number | null;
-    startSeconds: number | null;
-    endSeconds: number | null;
-    label: string;
-    title: string;
-  }
+  item: Omit<OverlayItem, 'startSeconds' | 'endSeconds'> & { startSeconds: number | null; endSeconds: number | null }
 ) {
-  const { startSeconds, endSeconds } = options;
+  const { startSeconds, endSeconds } = item;
   if (startSeconds == null || endSeconds == null || !(endSeconds > startSeconds)) return;
-  overlays.push({
-    id: options.id,
-    speakerLabel: options.speakerLabel,
-    speakerKeys: collectSpeakerKeys(options.speakerLabel, ...(options.speakerKeys || [])),
-    kind: 'segment',
-    side: options.side,
-    changeKind: options.changeKind,
-    level: options.level,
-    startSeconds,
-    endSeconds,
-    label: options.label,
-    title: options.title
-  });
+  overlays.push({ ...item, startSeconds, endSeconds });
 }
 
 function getCurrentReviewActionId(): string {
@@ -339,20 +266,14 @@ function getCurrentReviewActionId(): string {
   return '';
 }
 
-function getBodyText(): string {
-  const body = document.body;
-  return body instanceof HTMLElement ? body.innerText || '' : '';
-}
-
-function isFeedbackRoute(): boolean {
-  const params = new URLSearchParams(window.location.search || '');
-  const displayFeedback = params.get('displayFeedback');
-  const bodyText = getBodyText();
-  const hasFeedbackContext =
-    Boolean(params.get('reviewActionId')) ||
-    Boolean(getCurrentReviewActionId()) ||
-    Boolean(bodyText.match(/\bCompare:\b/));
-  return /^\/transcription(?:\/|$)/.test(window.location.pathname || '') && hasFeedbackContext && displayFeedback !== 'false';
+/** A feedback page of a known task with Babel's diff switch on. */
+function isDiffViewActive(): boolean {
+  return (
+    /^\/transcription(?:\/|$)/.test(window.location.pathname || '') &&
+    new URLSearchParams(window.location.search || '').get('displayFeedback') !== 'false' &&
+    Boolean(getCurrentReviewActionId()) &&
+    isDiffViewEnabled()
+  );
 }
 
 export function isDiffViewEnabled(): boolean {
@@ -372,13 +293,6 @@ function getRouteKey(): string {
   return `${window.location.pathname}${window.location.search}`;
 }
 
-function buildDiffUrl(referenceReviewActionId: string, currentReviewActionId: string): string {
-  const url = new URL('/api/trpc/transcriptions.getTranscriptionDiff', window.location.origin);
-  url.searchParams.set('batch', '1');
-  url.searchParams.set('input', JSON.stringify({ 0: { json: { referenceReviewActionId, currentReviewActionId } } }));
-  return url.toString();
-}
-
 
 function payloadMentionsPageAction(payload: DiffPayload): boolean {
   const currentReviewActionId = getCurrentReviewActionId();
@@ -389,7 +303,7 @@ function payloadMentionsPageAction(payload: DiffPayload): boolean {
   );
 }
 
-function buildLoadedDiff(url: string, payload: DiffPayload): LoadedDiff {
+function buildLoadedDiff(payload: DiffPayload): LoadedDiff {
   let textPatchCount = 0;
   const overlays: OverlayItem[] = [];
   const timestampAnchors: TimestampAnchor[] = [];
@@ -397,61 +311,44 @@ function buildLoadedDiff(url: string, payload: DiffPayload): LoadedDiff {
   const currentReviewActionId = asString(payload.currentReviewActionId);
   const referenceLevel = asNumber(payload.referenceLevel);
   const currentLevel = asNumber(payload.currentLevel);
+  const levels = { reference: referenceLevel, current: currentLevel };
   const levelLabel = `L${referenceLevel ?? '?'}->L${currentLevel ?? '?'}`;
-  const pageReviewActionId = getCurrentReviewActionId();
-  const anchorSide = currentReviewActionId === pageReviewActionId ? 'current' : 'reference';
-  const pageLevel = anchorSide === 'current' ? currentLevel : referenceLevel;
-  const compareLevel = anchorSide === 'current' ? referenceLevel : currentLevel;
+  const pageIsCurrent = currentReviewActionId === getCurrentReviewActionId();
   const comparisonKey = `${referenceReviewActionId.slice(0, 8)}-${currentReviewActionId.slice(0, 8)}`;
 
   (asArray(payload.speakerDiffs) as SpeakerDiff[]).forEach((speaker, speakerIndex) => {
-    const speakerLabel = speakerIdToLabel(speaker.processedRecordingId, speakerIndex);
-    const speakerKeys = speakerIdToKeys(speaker.processedRecordingId, speakerLabel);
+    const speakerKeys = collectSpeakerKeys(speaker.processedRecordingId, speakerIdToLabel(speaker.processedRecordingId, speakerIndex));
     (asArray(speaker.segmentMappings) as SegmentMapping[]).forEach((mapping, mappingIndex) => {
-      const before = asString(mapping.referenceText);
-      const after = asString(mapping.hypothesisText);
-      const segmentsA = getSegments(mapping.segmentsA);
-      const segmentsB = getSegments(mapping.segmentsB);
+      const texts = { reference: asString(mapping.referenceText), current: asString(mapping.hypothesisText) };
+      const segments = { reference: getSegments(mapping.segmentsA), current: getSegments(mapping.segmentsB) };
       const relationship = asString(mapping.relationship) || 'modified';
-      timestampAnchors.push({
-        speakerLabel,
-        speakerKeys,
-        referenceText: before,
-        hypothesisText: after,
-        segmentsA,
-        segmentsB
-      });
-      if (!hasMappingChange(mapping)) return;
+      timestampAnchors.push({ speakerKeys, texts, segments });
+      const sameSegmentCount = segments.reference.length === segments.current.length;
+      const edits =
+        (asNumber(mapping.substitutions) || 0) +
+        (asNumber(mapping.insertions) || 0) +
+        (asNumber(mapping.deletions) || 0);
+      const changed =
+        relationship !== 'unchanged' ||
+        !sameSegmentCount ||
+        edits > 0 ||
+        normalizeText(texts.reference) !== normalizeText(texts.current);
+      if (!changed) return;
 
       textPatchCount += 1;
 
-      if (isStructuralMapping(mapping)) {
-        segmentsA.forEach((segment, segmentIndex) => {
+      if (relationship === 'unchanged' || (relationship === 'modified' && sameSegmentCount)) return;
+      for (const { side, key, age } of SIDES) {
+        segments[side].forEach((segment, segmentIndex) => {
           addSegmentOverlay(overlays, {
-            id: `seg-ref-${comparisonKey}-${speakerIndex}-${mappingIndex}-${segmentIndex}`,
-            speakerLabel,
+            id: `seg-${key}-${comparisonKey}-${speakerIndex}-${mappingIndex}-${segmentIndex}`,
             speakerKeys,
-            side: 'reference',
+            side,
             changeKind: 'segmentation',
-            level: referenceLevel,
             startSeconds: asNumber(segment.startTimeInSeconds),
             endSeconds: asNumber(segment.endTimeInSeconds),
-            label: `L${referenceLevel ?? '?'} ${relationship}`,
-            title: `${levelLabel} old segment ${relationship}: ${normalizeText(before)}`
-          });
-        });
-        segmentsB.forEach((segment, segmentIndex) => {
-          addSegmentOverlay(overlays, {
-            id: `seg-cur-${comparisonKey}-${speakerIndex}-${mappingIndex}-${segmentIndex}`,
-            speakerLabel,
-            speakerKeys,
-            side: 'current',
-            changeKind: 'segmentation',
-            level: currentLevel,
-            startSeconds: asNumber(segment.startTimeInSeconds),
-            endSeconds: asNumber(segment.endTimeInSeconds),
-            label: `L${currentLevel ?? '?'} ${relationship}`,
-            title: `${levelLabel} new segment ${relationship}: ${normalizeText(after)}`
+            label: `L${levels[side] ?? '?'} ${relationship}`,
+            title: `${levelLabel} ${age} segment ${relationship}: ${normalizeText(texts[side])}`
           });
         });
       }
@@ -462,63 +359,38 @@ function buildLoadedDiff(url: string, payload: DiffPayload): LoadedDiff {
     const metricStart = asNumber(detail.hypStart);
     const metricEnd = asNumber(detail.hypEnd);
     if (metricStart == null || metricEnd == null || !(metricEnd > metricStart)) return;
-    const timestampAnchor = resolveTimestampAnchor(detail, timestampAnchors);
-    const speakerLabel = timestampAnchor?.speakerLabel || '';
-    const speakerKeys = timestampAnchor?.speakerKeys || [];
-    const startShift = asNumber(detail.startShiftMs) || 0;
-    const endShift = asNumber(detail.endShiftMs) || 0;
-    const title = `${levelLabel} timestamp shift: start ${formatMs(detail.startShiftMs)}, end ${formatMs(detail.endShiftMs)}, ${asString(detail.quality) || 'unknown'}`;
-    const shiftedStart = metricStart - startShift / 1000;
-    const shiftedEnd = metricEnd - endShift / 1000;
-    const candidateStarts = [metricStart, shiftedStart];
-    const candidateEnds = [metricEnd, shiftedEnd];
-    const referenceSegment = timestampAnchor
-      ? findBestTimestampSegment(timestampAnchor.segmentsA, candidateStarts, candidateEnds)
-      : null;
-    const currentSegment = timestampAnchor
-      ? findBestTimestampSegment(timestampAnchor.segmentsB, candidateStarts, candidateEnds)
-      : null;
-    const referenceStart = asNumber(referenceSegment?.startTimeInSeconds) ?? metricStart;
-    const referenceEnd = asNumber(referenceSegment?.endTimeInSeconds) ?? metricEnd;
-    const currentStart = asNumber(currentSegment?.startTimeInSeconds) ?? shiftedStart;
-    const currentEnd = asNumber(currentSegment?.endTimeInSeconds) ?? shiftedEnd;
-    const labelSuffix = `${formatMs(detail.startShiftMs)} / ${formatMs(detail.endShiftMs)}`;
-
-    addSegmentOverlay(overlays, {
-      id: `time-ref-${comparisonKey}-${index}`,
-      speakerLabel,
-      speakerKeys,
-      side: 'reference',
-      changeKind: 'timestamp',
-      level: referenceLevel,
-      startSeconds: referenceStart,
-      endSeconds: referenceEnd,
-      label: `L${referenceLevel ?? '?'} ${labelSuffix}`,
-      title: `${title}; old segment ${referenceStart.toFixed(3)}s-${referenceEnd.toFixed(3)}s`
-    });
-    addSegmentOverlay(overlays, {
-      id: `time-cur-${comparisonKey}-${index}`,
-      speakerLabel,
-      speakerKeys,
-      side: 'current',
-      changeKind: 'timestamp',
-      level: currentLevel,
-      startSeconds: currentStart,
-      endSeconds: currentEnd,
-      label: `L${currentLevel ?? '?'} ${labelSuffix}`,
-      title: `${title}; new segment ${currentStart.toFixed(3)}s-${currentEnd.toFixed(3)}s`
+    // The metric's bounds and its bounds less the shift, in SIDES order: each side's fallback segment.
+    const starts = [metricStart, metricStart - (asNumber(detail.startShiftMs) || 0) / 1000];
+    const ends = [metricEnd, metricEnd - (asNumber(detail.endShiftMs) || 0) / 1000];
+    const anchor = resolveTimestampAnchor(asString(detail.refText), starts, ends, timestampAnchors);
+    const startShift = formatMs(detail.startShiftMs);
+    const endShift = formatMs(detail.endShiftMs);
+    const title = `${levelLabel} timestamp shift: start ${startShift}, end ${endShift}, ${asString(detail.quality) || 'unknown'}`;
+    SIDES.forEach(({ side, key, age }, sideIndex) => {
+      const segment = anchor ? findBestTimestampSegment(anchor.segments[side], starts, ends) : null;
+      const start = asNumber(segment?.startTimeInSeconds) ?? starts[sideIndex];
+      const end = asNumber(segment?.endTimeInSeconds) ?? ends[sideIndex];
+      addSegmentOverlay(overlays, {
+        id: `time-${key}-${comparisonKey}-${index}`,
+        speakerKeys: anchor?.speakerKeys || [],
+        side,
+        changeKind: 'timestamp',
+        startSeconds: start,
+        endSeconds: end,
+        label: `L${levels[side] ?? '?'} ${startShift} / ${endShift}`,
+        title: `${title}; ${age} segment ${start.toFixed(3)}s-${end.toFixed(3)}s`
+      });
     });
   });
 
   return {
-    url,
-    referenceReviewActionId: asString(payload.referenceReviewActionId),
-    currentReviewActionId: asString(payload.currentReviewActionId),
-    selectedCompareActionId: anchorSide === 'current' ? referenceReviewActionId : currentReviewActionId,
+    referenceReviewActionId,
+    currentReviewActionId,
+    selectedCompareActionId: pageIsCurrent ? referenceReviewActionId : currentReviewActionId,
     referenceLevel,
     currentLevel,
-    pageLevel,
-    compareLevel,
+    pageLevel: pageIsCurrent ? currentLevel : referenceLevel,
+    compareLevel: pageIsCurrent ? referenceLevel : currentLevel,
     textPatchCount,
     overlays
   };
@@ -539,17 +411,8 @@ function removeSegmentationModeControls() {
   document.querySelectorAll('#bh-segmentation-mode-controls, .bh-segmentation-mode-controls').forEach((node) => node.remove());
 }
 
-function removeInjectedStyles() {
-  document.getElementById('babel-helper-extended-diff-style')?.remove();
-}
-
-function renderSegmentationModeControls(state: ExtendedDiffState) {
-  if (!isFeedbackRoute() || !isDiffViewEnabled()) {
-    removeSegmentationModeControls();
-    return;
-  }
-  const activeDiff = getRenderableDiffs(state)[0];
-  if (!activeDiff) {
+function renderSegmentationModeControls(state: ExtendedDiffState, diff: LoadedDiff | null) {
+  if (!diff) {
     removeSegmentationModeControls();
     return;
   }
@@ -571,12 +434,12 @@ function renderSegmentationModeControls(state: ExtendedDiffState) {
   const options: Array<{ mode: ExtendedDiffState['overlayMode']; label: string; title: string }> = [
     {
       mode: 'reference',
-      label: `L${activeDiff.referenceLevel ?? '?'}`,
+      label: `L${diff.referenceLevel ?? '?'}`,
       title: 'Show the earlier version only'
     },
     {
       mode: 'current',
-      label: `L${activeDiff.currentLevel ?? '?'}`,
+      label: `L${diff.currentLevel ?? '?'}`,
       title: 'Show the current version only'
     },
     {
@@ -603,10 +466,6 @@ function renderSegmentationModeControls(state: ExtendedDiffState) {
   );
 }
 
-function getRenderableDiffs(state: ExtendedDiffState): LoadedDiff[] {
-  return state.diffs.filter((diff) => diff.url === state.activeNativeUrl);
-}
-
 function createElement<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const element = document.createElement(tag);
   if (className) element.className = className;
@@ -617,10 +476,8 @@ function createElement<K extends keyof HTMLElementTagNameMap>(tag: K, className?
 function clearRecoveredEditorTextDiffState(state: ExtendedDiffState) {
   const helper = state.helper;
   const shouldClearRecoveredDiff = Boolean(
-    state.appliedRecoveredDiffActionId || state.pendingRecoveredDiffActionId
+    state.appliedRecoveredDiffSignature || state.pendingRecoveredDiffSignature
   );
-  state.appliedRecoveredDiffActionId = '';
-  state.pendingRecoveredDiffActionId = '';
   state.appliedRecoveredDiffSignature = '';
   state.pendingRecoveredDiffSignature = '';
   if (shouldClearRecoveredDiff && typeof helper?.clearRecoveredEditorDiffState === 'function') {
@@ -632,27 +489,18 @@ function clearRecoveredEditorTextDiffState(state: ExtendedDiffState) {
 }
 
 function reconcileRecoveredEditorTextDiffState(state: ExtendedDiffState) {
-  if (!isFeedbackRoute() || !isDiffViewEnabled()) {
-    clearRecoveredEditorTextDiffState(state);
-    return null;
-  }
-
   const helper = state.helper;
   const snapshot = typeof helper?.getEditorSnapshot === 'function' ? helper.getEditorSnapshot() : null;
   if (!snapshot && typeof helper?.refreshEditorSnapshot === 'function') {
     void helper.refreshEditorSnapshot('extended-diff-text-state');
   }
 
-  const renderableDiffs = getRenderableDiffs(state);
-  const recoveredDiff = renderableDiffs.find((diff) => diff.selectedCompareActionId);
+  const recoveredDiff = state.diff?.selectedCompareActionId ? state.diff : null;
   if (recoveredDiff && typeof helper?.applyRecoveredEditorDiffState === 'function') {
     const actionId = recoveredDiff.selectedCompareActionId;
     const textDiffSignature = `${state.nativeSessionKey}:${state.nativeEditorGeneration}:${getRouteKey()}:${actionId}:${state.overlayMode}:${state.nativeDiffSignature}`;
-    if (
-      state.appliedRecoveredDiffSignature !== textDiffSignature &&
-      state.pendingRecoveredDiffSignature !== textDiffSignature
-    ) {
-      state.pendingRecoveredDiffActionId = actionId;
+    // A pending projection lands after the applied one, so it is what the editor will show.
+    if ((state.pendingRecoveredDiffSignature || state.appliedRecoveredDiffSignature) !== textDiffSignature) {
       state.pendingRecoveredDiffSignature = textDiffSignature;
       void helper.applyRecoveredEditorDiffState({
         routeKey: getRouteKey(),
@@ -666,14 +514,11 @@ function reconcileRecoveredEditorTextDiffState(state: ExtendedDiffState) {
       }).then((result: any) => {
         if (state.disposed || state.failed || state.routeKey !== getRouteKey() || state.pendingRecoveredDiffSignature !== textDiffSignature) return;
         if (result?.ok) {
-          state.pendingRecoveredDiffActionId = '';
           state.pendingRecoveredDiffSignature = '';
-          state.appliedRecoveredDiffActionId = actionId;
           state.appliedRecoveredDiffSignature = textDiffSignature;
         } else if (!result || result.reason === 'stale-task') {
           // No answer in time, or the task moved on mid-apply: nothing is applied and the next
           // render applies the current diff again.
-          state.pendingRecoveredDiffActionId = '';
           state.pendingRecoveredDiffSignature = '';
         } else {
           stopDiffAutomation(state, result.reason || 'Native diff projection was rejected');
@@ -692,25 +537,23 @@ function reconcileRecoveredEditorTextDiffState(state: ExtendedDiffState) {
         }
       });
     }
-  } else if (state.appliedRecoveredDiffActionId && typeof helper?.clearRecoveredEditorDiffState === 'function') {
-    state.appliedRecoveredDiffActionId = '';
-    state.pendingRecoveredDiffActionId = '';
-    state.appliedRecoveredDiffSignature = '';
-    state.pendingRecoveredDiffSignature = '';
-    void helper.clearRecoveredEditorDiffState('extended-diff-text-state');
   } else {
-    state.pendingRecoveredDiffActionId = '';
     state.pendingRecoveredDiffSignature = '';
+    if (state.appliedRecoveredDiffSignature && typeof helper?.clearRecoveredEditorDiffState === 'function') {
+      state.appliedRecoveredDiffSignature = '';
+      void helper.clearRecoveredEditorDiffState('extended-diff-text-state');
+    }
   }
 
+  const patchCount = state.diff?.textPatchCount ?? 0;
   const textState = {
     textDiffMode: 'babel-native-state',
     textMode: state.overlayMode,
     selectedCompareActionId: recoveredDiff?.selectedCompareActionId || null,
     snapshotRows: Array.isArray(snapshot?.rows) ? snapshot.rows.length : 0,
     snapshotCapturedAt: Number.isFinite(Number(snapshot?.capturedAt)) ? Number(snapshot.capturedAt) : null,
-    tagCount: renderableDiffs.reduce((total, diff) => total + diff.textPatchCount, 0),
-    patchCount: renderableDiffs.reduce((total, diff) => total + diff.textPatchCount, 0)
+    tagCount: patchCount,
+    patchCount
   };
 
   if (helper?.state && typeof helper.state === 'object') {
@@ -719,54 +562,40 @@ function reconcileRecoveredEditorTextDiffState(state: ExtendedDiffState) {
   return textState;
 }
 
-function getWaveformLanes(): WaveformLane[] {
-  const hosts = Array.from(document.querySelectorAll('div')).filter(
-    (node): node is HTMLDivElement => node instanceof HTMLDivElement && node.shadowRoot instanceof ShadowRoot
+function getShadowRoots(): ShadowRoot[] {
+  return Array.from(document.querySelectorAll('div'), (host) => host.shadowRoot).filter(
+    (root): root is ShadowRoot => root instanceof ShadowRoot
   );
-  return hosts
-    .map((host, index) => {
-      const root = host.shadowRoot;
-      if (!(root instanceof ShadowRoot)) return null;
-      const container = getWaveformOverlayContainer(root);
-      if (!(container instanceof HTMLElement)) return null;
-      const pxPerSecond = getTimelinePixelsPerSecond(root, container);
-      const waveformHost = getWaveformHostFromContainer(container);
-      // React fibers are MAIN-world expandos this content script cannot read; the MAIN
-      // waveform responder names the lane's recording when it is installed.
-      const trackId = waveformHost ? queryWaveformLane(waveformHost)?.trackId ?? '' : '';
-      const domLabel = waveformHost ? getDomSpeakerLabelForHost(waveformHost) : '';
-      const speakerLabel = domLabel || `Speaker ${index + 1}`;
-      const speakerKeys = collectSpeakerKeys(trackId, domLabel, speakerLabel);
-      return {
-        speakerLabel,
-        speakerKeys,
-        container,
-        durationSeconds: pxPerSecond > 0 ? (container.scrollWidth || container.getBoundingClientRect().width) / pxPerSecond : 0,
-        pxPerSecond
-      };
-    })
-    .filter((lane): lane is WaveformLane => Boolean(lane && lane.pxPerSecond > 0));
+}
+
+function getWaveformLanes(): WaveformLane[] {
+  return getShadowRoots().flatMap((root, index) => {
+    const container = getWaveformOverlayContainer(root);
+    if (!container) return [];
+    const pxPerSecond = getTimelinePixelsPerSecond(root, container);
+    if (!(pxPerSecond > 0)) return [];
+    const host = root.host as HTMLElement;
+    // React fibers are MAIN-world expandos this content script cannot read; the MAIN
+    // waveform responder names the lane's recording when it is installed.
+    const trackId = queryWaveformLane(host)?.trackId ?? '';
+    const domLabel = getDomSpeakerLabelForHost(host);
+    const speakerLabel = domLabel || `Speaker ${index + 1}`;
+    return [{ speakerLabel, speakerKeys: collectSpeakerKeys(trackId, domLabel, speakerLabel), container, pxPerSecond }];
+  });
 }
 
 function clearWaveformOverlays() {
   document.querySelectorAll('.bh-waveform-overlay-layer').forEach((layer) => layer.remove());
-  for (const host of Array.from(document.querySelectorAll('div'))) {
-    if (!(host instanceof HTMLElement) || !(host.shadowRoot instanceof ShadowRoot)) continue;
-    host.shadowRoot.querySelectorAll('.bh-waveform-overlay-layer').forEach((layer) => layer.remove());
+  for (const root of getShadowRoots()) {
+    root.querySelectorAll('.bh-waveform-overlay-layer').forEach((layer) => layer.remove());
   }
 }
 
-function getDirectOverlayLayers(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.children).filter(
-    (child): child is HTMLElement => child instanceof HTMLElement && child.classList.contains('bh-waveform-overlay-layer')
-  );
-}
-
 function getLaneOverlayItems(lane: WaveformLane, overlays: OverlayItem[], mode: ExtendedDiffState['overlayMode']): OverlayItem[] {
-  const laneKeys = new Set(lane.speakerKeys.length ? lane.speakerKeys : collectSpeakerKeys(lane.speakerLabel));
+  const laneKeys = new Set(lane.speakerKeys);
   return overlays.filter((item) => {
-    const itemKeys = item.speakerKeys.length ? item.speakerKeys : collectSpeakerKeys(item.speakerLabel);
-    const speakerMatches = !itemKeys.length || itemKeys.some((key) => laneKeys.has(key));
+    // Timestamp shifts no mapping claims belong to every lane.
+    const speakerMatches = !item.speakerKeys.length || item.speakerKeys.some((key) => laneKeys.has(key));
     return speakerMatches && (mode === 'fusion' || item.side === mode);
   });
 }
@@ -780,7 +609,6 @@ function getOverlaySignature(lane: WaveformLane, items: OverlayItem[], mode: Ext
     ...items.map((item) =>
       [
         item.id,
-        item.kind,
         item.side,
         item.changeKind,
         Math.round(item.startSeconds * 1000) / 1000,
@@ -836,7 +664,6 @@ function styleOverlayLabel(label: HTMLElement, item: OverlayItem) {
   label.style.overflow = 'hidden';
   label.style.textOverflow = 'ellipsis';
   label.style.whiteSpace = 'nowrap';
-  label.style.color = '#111827';
   label.style.font = '700 10px/1.2 Inter, ui-sans-serif, system-ui, sans-serif';
   label.style.background = item.side === 'reference' ? 'rgba(127, 29, 29, 0.92)' : 'rgba(15, 118, 110, 0.92)';
   label.style.color = '#f8fafc';
@@ -844,19 +671,10 @@ function styleOverlayLabel(label: HTMLElement, item: OverlayItem) {
   label.style.padding = '1px 3px';
 }
 
-function applyWaveformOverlays(state: ExtendedDiffState) {
-  if (!isFeedbackRoute() || !isDiffViewEnabled()) {
-    clearWaveformOverlays();
-    removeSegmentationModeControls();
-    return;
-  }
-
-  const overlays = getRenderableDiffs(state).flatMap((diff) => diff.overlays);
-  const lanes = getWaveformLanes();
+function applyWaveformOverlays(lanes: WaveformLane[], overlays: OverlayItem[], mode: ExtendedDiffState['overlayMode']) {
   const currentContainers = new Set(lanes.map((lane) => lane.container));
-  for (const host of Array.from(document.querySelectorAll('div'))) {
-    if (!(host instanceof HTMLElement) || !(host.shadowRoot instanceof ShadowRoot)) continue;
-    host.shadowRoot.querySelectorAll('.bh-waveform-overlay-layer').forEach((layer) => {
+  for (const root of getShadowRoots()) {
+    root.querySelectorAll('.bh-waveform-overlay-layer').forEach((layer) => {
       if (!(layer.parentElement instanceof HTMLElement) || !currentContainers.has(layer.parentElement)) {
         layer.remove();
       }
@@ -864,19 +682,18 @@ function applyWaveformOverlays(state: ExtendedDiffState) {
   }
 
   for (const lane of lanes) {
-    const laneItems = getLaneOverlayItems(lane, overlays, state.overlayMode);
-    const existingLayers = getDirectOverlayLayers(lane.container);
+    const laneItems = getLaneOverlayItems(lane, overlays, mode);
+    const [existing, ...extraLayers] = Array.from(lane.container.children).filter(
+      (child): child is HTMLElement => child instanceof HTMLElement && child.classList.contains('bh-waveform-overlay-layer')
+    );
+    extraLayers.forEach((layer) => layer.remove());
     if (!laneItems.length) {
-      existingLayers.forEach((layer) => layer.remove());
+      existing?.remove();
       continue;
     }
 
-    const signature = getOverlaySignature(lane, laneItems, state.overlayMode);
-    const existing = existingLayers[0] || null;
-    if (existing && existing.dataset.bhWaveformOverlaySignature === signature) {
-      existingLayers.slice(1).forEach((layer) => layer.remove());
-      continue;
-    }
+    const signature = getOverlaySignature(lane, laneItems, mode);
+    if (existing?.dataset.bhWaveformOverlaySignature === signature) continue;
 
     const layer = createElement('div', 'bh-waveform-overlay-layer');
     layer.dataset.bhWaveformOverlaySignature = signature;
@@ -885,11 +702,11 @@ function applyWaveformOverlays(state: ExtendedDiffState) {
       const start = Math.max(0, item.startSeconds);
       const end = Math.max(start + 0.01, item.endSeconds);
       const marker = createElement('div', 'bh-waveform-overlay');
-      marker.dataset.kind = item.kind;
+      marker.dataset.kind = 'segment';
       marker.dataset.side = item.side;
       marker.dataset.changeKind = item.changeKind;
       marker.title = item.title;
-      styleOverlayMarker(marker, item, start * lane.pxPerSecond, (end - start) * lane.pxPerSecond, state.overlayMode);
+      styleOverlayMarker(marker, item, start * lane.pxPerSecond, (end - start) * lane.pxPerSecond, mode);
       const label = createElement('div', 'bh-waveform-overlay-label', item.label);
       styleOverlayLabel(label, item);
       marker.appendChild(label);
@@ -901,7 +718,6 @@ function applyWaveformOverlays(state: ExtendedDiffState) {
     }
     if (existing) {
       existing.replaceWith(layer);
-      existingLayers.slice(1).forEach((extraLayer) => extraLayer.remove());
     } else {
       lane.container.appendChild(layer);
     }
@@ -909,29 +725,39 @@ function applyWaveformOverlays(state: ExtendedDiffState) {
 }
 
 function renderDiffAugmentations(state: ExtendedDiffState) {
-  const textDiff = reconcileRecoveredEditorTextDiffState(state);
-  applyWaveformOverlays(state);
-  renderSegmentationModeControls(state);
+  const { diff } = state;
+  let textDiff = null;
+  let lanes: WaveformLane[];
+  if (isDiffViewActive()) {
+    textDiff = reconcileRecoveredEditorTextDiffState(state);
+    lanes = getWaveformLanes();
+    applyWaveformOverlays(lanes, diff?.overlays || [], state.overlayMode);
+    renderSegmentationModeControls(state, diff);
+  } else {
+    clearRecoveredEditorTextDiffState(state);
+    clearWaveformOverlays();
+    removeSegmentationModeControls();
+    lanes = getWaveformLanes();
+  }
   document.documentElement.dataset.bhExtendedDiffDebug = JSON.stringify({
     textDiff,
     textMode: state.overlayMode,
     visibleCompareLevel: getVisibleCompareLevel(),
-    activeNativeUrl: state.activeNativeUrl,
-    diffCount: state.diffs.length,
-    renderableCount: getRenderableDiffs(state).length,
-    lanes: getWaveformLanes().map((lane) => ({
+    lanes: lanes.map((lane) => ({
       speakerLabel: lane.speakerLabel,
       speakerKeys: lane.speakerKeys,
       pxPerSecond: Math.round(lane.pxPerSecond * 100) / 100
     })),
-    diffs: state.diffs.map((diff) => ({
+    diff: diff && {
+      referenceReviewActionId: diff.referenceReviewActionId,
+      currentReviewActionId: diff.currentReviewActionId,
       referenceLevel: diff.referenceLevel,
       currentLevel: diff.currentLevel,
       pageLevel: diff.pageLevel,
       compareLevel: diff.compareLevel,
       textPatchCount: diff.textPatchCount,
       overlayCount: diff.overlays.length
-    })),
+    },
     lastLoadError: state.lastLoadError
   });
 }
@@ -943,7 +769,7 @@ async function loadAvailableDiffs(state: ExtendedDiffState) {
   }
   let generation = state.loadGeneration;
   state.loading = true;
-  state.lifecycle = 'loading';
+  state.active = true;
   try {
     if (typeof state.helper.readExtendedDiffState !== 'function') {
       throw new Error('Native diff state reader is unavailable');
@@ -954,10 +780,7 @@ async function loadAvailableDiffs(state: ExtendedDiffState) {
     if (state.refreshPending) return;
     // No answer in time (the page was busy) or Babel's own diff request failed: Babel shows its own
     // state, and the next native notification reads the diff again.
-    if (!native || native.transient) {
-      state.lifecycle = 'waiting';
-      return;
-    }
+    if (!native || native.transient) return;
     if (!native.ok) throw new Error(native.reason || 'Native diff state is unavailable');
     if (native.routeKey !== state.routeKey) return;
     const sessionKey = `${native.generation}:${native.reviewActionId}`;
@@ -966,36 +789,29 @@ async function loadAvailableDiffs(state: ExtendedDiffState) {
       resetForRoute(state);
       generation = state.loadGeneration;
       state.loading = true;
+      state.active = true;
     }
     state.nativeSessionKey = sessionKey;
     state.nativeGeneration = native.generation;
     state.nativeEditorGeneration = native.editorGeneration;
     if (native.status !== 'ready') {
       if (!['loading', 'unmounted', 'disabled'].includes(native.status)) throw new Error('Unsupported native diff readiness state');
-      state.activeNativeUrl = null;
+      state.diff = null;
       state.nativeDiffSignature = '';
       clearWaveformOverlays();
       removeSegmentationModeControls();
-      state.lifecycle = 'waiting';
       return;
     }
     if (typeof state.helper.applyRecoveredEditorDiffState !== 'function') throw new Error('Native diff projection hook is unavailable');
     const payload = asRecord(native.payload) as DiffPayload | null;
     // The bridge only returns a diff of the task its editor shows. During a task switch the page URL
     // can already name the next task; the switch's own notifications read the diff again.
-    if (!payload || !payloadMentionsPageAction(payload)) {
-      state.lifecycle = 'waiting';
-      return;
-    }
-    const nativeUrl = buildDiffUrl(asString(payload.referenceReviewActionId), asString(payload.currentReviewActionId));
+    if (!payload || !payloadMentionsPageAction(payload)) return;
     const signature = JSON.stringify(payload);
-    state.activeNativeUrl = nativeUrl;
     if (signature !== state.nativeDiffSignature) {
       state.nativeDiffSignature = signature;
-      state.diffs = state.diffs.filter((diff) => diff.url !== nativeUrl);
-      state.diffs.push(buildLoadedDiff(nativeUrl, payload));
+      state.diff = buildLoadedDiff(payload);
     }
-    state.lifecycle = 'mounted';
     renderDiffAugmentations(state);
   } catch (error) {
     if (!state.disposed && generation === state.loadGeneration) stopDiffAutomation(state, error);
@@ -1030,15 +846,14 @@ function resetForRoute(state: ExtendedDiffState) {
   state.nativeGeneration = null;
   state.nativeEditorGeneration = null;
   state.refreshPending = false;
-  state.activeNativeUrl = null;
   state.lastLoadError = '';
-  state.diffs = [];
+  state.diff = null;
   state.loading = false;
-  state.lifecycle = 'inactive';
+  state.active = false;
   clearRecoveredEditorTextDiffState(state);
   clearWaveformOverlays();
   removeSegmentationModeControls();
-  removeInjectedStyles();
+  document.getElementById('babel-helper-extended-diff-style')?.remove();
   delete document.documentElement.dataset.bhExtendedDiffDebug;
 }
 
@@ -1049,8 +864,8 @@ function tick(state: ExtendedDiffState) {
     resetForRoute(state);
     state.routeKey = routeKey;
   }
-  if (!isFeedbackRoute() || !isDiffViewEnabled()) {
-    if (state.lifecycle !== 'inactive') resetForRoute(state);
+  if (!isDiffViewActive()) {
+    if (state.active) resetForRoute(state);
     return;
   }
   const sessionText = document.documentElement.getAttribute('data-babel-helper-native-session');
@@ -1134,18 +949,15 @@ export function registerExtendedDiffViewService(helper: any) {
     mutationObserver: null,
     performanceObserver: null,
     routeKey: '',
-    lifecycle: 'inactive',
+    active: false,
     loadGeneration: 0,
     disposed: false,
     loading: false,
     lastLoadError: '',
-    activeNativeUrl: null,
-    appliedRecoveredDiffActionId: '',
-    pendingRecoveredDiffActionId: '',
+    diff: null,
     appliedRecoveredDiffSignature: '',
     pendingRecoveredDiffSignature: '',
-    overlayMode: 'fusion',
-    diffs: []
+    overlayMode: 'fusion'
   };
 
   try {
