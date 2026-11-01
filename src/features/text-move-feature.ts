@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { matchesShortcut } from '../core/shortcuts';
-import type { FeatureModule } from '../core/types';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
 import { replaceClassicEditorValues } from '../site/editor-control';
@@ -171,12 +170,6 @@ export function registerTextMove(helper: any) {
   };
 
   return {};
-}
-
-export function createTextMoveFeature(): FeatureModule {
-  return {
-    id: 'text-move'
-  };
 }
 
 export function registerTextMoveInput(helper: any, hooks: EditorHooks, input: EditorInputState) {

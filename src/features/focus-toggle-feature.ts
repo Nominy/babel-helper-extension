@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { matchesShortcut } from '../core/shortcuts';
-import type { FeatureModule } from '../core/types';
 import type { RowModules } from '../services/row-service';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
@@ -656,12 +655,6 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
   };
 
   return {};
-}
-
-export function createFocusToggleFeature(): FeatureModule {
-  return {
-    id: 'focus-toggle'
-  };
 }
 
 export function registerFocusInput(helper: any, hooks: EditorHooks, input: EditorInputState) {

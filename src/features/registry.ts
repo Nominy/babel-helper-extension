@@ -4,7 +4,6 @@ import { formatShortcut, type ShortcutSettings } from '../core/shortcuts';
 import { createAudioEnhancementFeature } from './audio-enhancement-feature';
 import { createBaselineResetFeature } from './baseline-reset-feature';
 import { createCustomLinterFeature } from './custom-linter/feature';
-import { createFocusToggleFeature } from './focus-toggle-feature';
 import { createHotkeysHelpFeature } from './hotkeys-help-feature';
 import { createHideInlineIssuesFeature } from './hide-inline-issues-feature';
 import { createMagnifierFeature } from './magnifier-feature';
@@ -15,8 +14,6 @@ import { createNativeMergeGapsFeature } from './native-merge-gaps-feature';
 import { createNativeFindReplaceFeature } from './native-find-replace-feature';
 import { createQuickRegionAutocompleteFeature } from './quick-region-autocomplete-feature';
 import { createRowActionsFeature } from './row-actions-feature';
-import { createTextMoveFeature } from './text-move-feature';
-import { createTimelineSelectionFeature } from './timeline-selection-feature';
 import { createWavesurferTooltipEllipsisFeature } from './wavesurfer-tooltip-ellipsis-feature';
 
 export type HotkeysHelpRow = [shortcut: string, description: string];
@@ -204,8 +201,6 @@ export const FEATURE_REGISTRATIONS = [
       label: 'Move text',
       description: 'Move text between neighboring segments.'
     },
-    moduleOrder: 30,
-    createModule: createTextMoveFeature,
     hotkeysHelpOrder: 20,
     hotkeysHelp: (_featureSettings, shortcuts) => [
       [formatShortcut(shortcuts, 'text.previous'), 'Move text before caret to previous segment'],
@@ -278,8 +273,6 @@ export const FEATURE_REGISTRATIONS = [
       label: 'Focus toggle',
       description: 'One key to pause and leave the editor, then come back.'
     },
-    moduleOrder: 40,
-    createModule: createFocusToggleFeature,
     hotkeysHelpOrder: 10,
     hotkeysHelp: (featureSettings, shortcuts) => [
       [
@@ -298,8 +291,6 @@ export const FEATURE_REGISTRATIONS = [
       label: 'Timeline selection',
       description: 'Alt + Drag to preview a cut, plus timeline shortcuts.'
     },
-    moduleOrder: 50,
-    createModule: createTimelineSelectionFeature,
     hotkeysHelpOrder: 60,
     hotkeysHelp: (_featureSettings, shortcuts) => [
       ['Alt + Drag', 'Select a timeline cut preview'],
