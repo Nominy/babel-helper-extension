@@ -7,6 +7,7 @@ const gapHints = {
   above: "This speaker's previous turn is more than 2s away",
   below: "This speaker's next turn is more than 2s away"
 };
+const mergeSuffix = { above: 'Above', below: 'Below' };
 
 // Current native joining omits the inserted space only between these CJK
 // code-point ranges. Keep supplementary-plane characters intact at the seam.
@@ -261,10 +262,15 @@ export function inspectNativeMergePolicy(binding, editor, original = (object, ke
   return { turns, menus: menus.length, keyboard };
 }
 
-function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMerge, route, readBindings, findEditor, onFailure, closeMenus,
+function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMerge, route, readBindings, findEditor, onFailure,
   annotationId = null, keyboardOnly = false }) {
   const panel = findMergePanel(editor, binding);
   let capabilityValidated = false;
+  const validateCapability = () => {
+    if (capabilityValidated) return;
+    resolveNativeAnnotationTransaction(editor, binding);
+    capabilityValidated = true;
+  };
   // Keeping these records adapted preserves eligibility on playback renders
   // without touching the React commit hot path.
   const eligibility = findMergeEligibility(panel, binding);
@@ -272,14 +278,11 @@ function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMe
     for (const turn of eligibility.turns) {
       const record = eligibility.records[turn.id];
       for (const direction of ['above', 'below']) {
-        const suffix = direction === 'above' ? 'Above' : 'Below';
+        const suffix = mergeSuffix[direction];
         if (original(record, `merge${suffix}Hint`) !== gapHints[direction]) continue;
         const pair = readSameLaneMerge(binding, turn.id, direction);
         if (pair.reason || pair.gap <= 2) continue;
-        if (!capabilityValidated) {
-          resolveNativeAnnotationTransaction(editor, binding);
-          capabilityValidated = true;
-        }
+        validateCapability();
         patch(record, `canMerge${suffix}`, true);
         patch(record, `merge${suffix}Hint`, undefined);
       }
@@ -291,14 +294,11 @@ function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMe
     const actions = {};
     for (const direction of ['above', 'below']) {
       const pair = readSameLaneMerge(binding, menuProps.annotationId, direction);
-      const suffix = direction === 'above' ? 'Above' : 'Below';
+      const suffix = mergeSuffix[direction];
       if (pair.reason || pair.gap <= 2 || original(menuProps, `canMerge${suffix}`) ||
           original(menuProps, `merge${suffix}Hint`) !== gapHints[direction]) continue;
       if (!eligibility) throw new Error('native-merge-eligibility-unsupported');
-      if (!capabilityValidated) {
-        resolveNativeAnnotationTransaction(editor, binding);
-        capabilityValidated = true;
-      }
+      validateCapability();
       actions[`Merge With ${suffix}`] = direction;
     }
     if (!Object.keys(actions).length) continue;
@@ -309,12 +309,7 @@ function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMe
       if (actions[label] && isMenuItem(props)) itemProps.add(props);
       if (actions[label] && Object.values(gapHints).includes(props.title)) hintProps.add(props);
     }
-    let openMenu = null;
-    for (const props of roots) {
-      if (!isOpenMenu(props)) continue;
-      openMenu = props;
-      closeMenus.add(props.onOpenChange);
-    }
+    const openMenu = roots.filter(isOpenMenu).at(-1);
     for (const label of Object.keys(actions)) {
       if (![...itemProps].some(props => elementText(props.children) === label)) {
         throw new Error('native-merge-menu-elements-unsupported');
@@ -328,7 +323,7 @@ function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMe
     }
     for (const props of hintProps) patch(props, 'title', undefined);
     for (const direction of Object.values(actions)) {
-      const suffix = direction === 'above' ? 'Above' : 'Below';
+      const suffix = mergeSuffix[direction];
       patch(menuProps, `canMerge${suffix}`, true);
       patch(menuProps, `merge${suffix}Hint`, undefined);
       patch(menuProps, `onMerge${suffix}`, () => requestMerge(menuProps.annotationId, direction,
@@ -348,12 +343,7 @@ function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMe
   const keyboard = readMergeKeyboard(binding, original);
   if (keyboard) {
     const { handlers, callbackSource } = keyboard;
-    const direction = 'above';
-    const nativeOperation = 'mergeUp';
-    if (!capabilityValidated) {
-      resolveNativeAnnotationTransaction(editor, binding);
-      capabilityValidated = true;
-    }
+    validateCapability();
     patch(handlers, 'onMergeUp', annotationId => {
       const current = readBindings();
       const currentEditor = findEditor();
@@ -363,12 +353,11 @@ function reconcileNativeMergeMenus({ binding, editor, patch, original, requestMe
         onFailure(new Error('native-merge-stale-task'));
         return;
       }
-      const pair = readSameLaneMerge(current, annotationId, direction);
+      const pair = readSameLaneMerge(current, annotationId, 'above');
       if (!pair.reason && pair.gap > 2) {
-        requestMerge(annotationId, direction, binding.reviewActionId, editor, route);
-      } else if ((!pair.reason || pair.reason === 'merge-disabled') &&
-          current?.reviewActionId === binding.reviewActionId) {
-        const operation = current.controller?.[nativeOperation];
+        requestMerge(annotationId, 'above', binding.reviewActionId, editor, route);
+      } else if (!pair.reason || pair.reason === 'merge-disabled') {
+        const operation = current.controller?.mergeUp;
         if (typeof operation !== 'function' || Function.prototype.toString.call(operation) !== callbackSource) {
           onFailure(new Error('native-merge-keyboard-unsupported'));
           return;
@@ -396,7 +385,6 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
   let ownership = new WeakMap();
   let prepared = null;
   const pending = new Set();
-  const closeMenus = new Set();
   const route = () => `${location.pathname}${location.search}`;
 
   function merge(annotationId, direction, expectedTask, expectedRoot = null, expectedRoute = route()) {
@@ -408,8 +396,7 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
     }
     const pair = readSameLaneMerge(binding, annotationId, direction);
     if (pair.reason) throw new Error(pair.reason);
-    if (pair.gap <= 2) return binding.panel.onMergeAnnotations(annotationId, direction);
-    if (!isEnabled()) return binding.panel.onMergeAnnotations(annotationId, direction);
+    if (pair.gap <= 2 || !isEnabled()) return binding.panel.onMergeAnnotations(annotationId, direction);
     const scope = prepare(annotationId, true);
     if (!scope || scope.binding.annotations !== binding.annotations) throw new Error('native-merge-stale-transcript');
     if (!scope.restricted) throw new Error('native-merge-policy-unsupported');
@@ -507,7 +494,7 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
       return null;
     }
     try {
-      const restricted = reconcileNativeMergeMenus({ binding, editor, patch, original, requestMerge, readBindings, findEditor, onFailure, closeMenus,
+      const restricted = reconcileNativeMergeMenus({ binding, editor, patch, original, requestMerge, readBindings, findEditor, onFailure,
         route: route(), annotationId, keyboardOnly });
       prepared = { annotations: binding.annotations, task: binding.reviewActionId, editor, restricted };
     } catch (error) { restore(); throw error; }
@@ -561,7 +548,7 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
   }
 
   function closeOwnedMenus() {
-    closeMenus.clear();
+    const closeMenus = new Set();
     const editor = findEditor();
     if (!prepared || (editor !== prepared.editor && editor?.alternate !== prepared.editor)) return;
     const binding = readBindings();
@@ -577,7 +564,6 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
       return false;
     });
     for (const close of closeMenus) close(false);
-    closeMenus.clear();
   }
 
   const policy = {
@@ -587,7 +573,6 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
       const enabled = !disposed && isEnabled();
       if (!enabled) closeOwnedMenus();
       restore();
-      closeMenus.clear();
       if (!enabled) return;
       prepare();
     },
@@ -603,7 +588,6 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
       for (const cancel of Array.from(pending)) cancel();
       closeOwnedMenus();
       restore();
-      closeMenus.clear();
       const current = Object.getOwnPropertyDescriptor(globalThis, mergePolicyKey);
       if (current?.value === lease && lease.owner === owner) delete globalThis[mergePolicyKey];
     }
