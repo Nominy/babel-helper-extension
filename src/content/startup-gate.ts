@@ -185,6 +185,8 @@ interface GateRun {
   closed: boolean;
   /** Babel's editor showed this run's task; its next unmount ends the entry. */
   entered: boolean;
+  /** The previous entry's editor closed on this URL (Babel's project page); nothing is held until it reopens. */
+  awaitingReentry: boolean;
   automationFailures: NativeAutomationFailure[];
   /** Highest whole-task progress shown this visit; the dialog's one bar never goes back. */
   loadingPeak: number;
@@ -560,25 +562,30 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     const identity = session?.reviewActionId || signals.routeReviewActionId;
     // Babel's project page and editor share one URL, and reopening a started task keeps its id,
     // so the editor closing (Helper publishes 'unmounted') is what ends an entry.
-    if (run && (run.route !== signals.route || (run.entered && signals.session?.status === 'unmounted') ||
-        (run.reviewActionId ? Boolean(identity) && identity !== run.reviewActionId : signals.routeKey !== run.routeKey))) {
-      endRun();
-    }
+    const replaced = run !== null && (run.route !== signals.route ||
+      (run.reviewActionId ? Boolean(identity) && identity !== run.reviewActionId : signals.routeKey !== run.routeKey));
+    const editorClosed = run !== null && run.entered && signals.session?.status === 'unmounted';
+    if (replaced || editorClosed) endRun();
     if (!run) {
       run = { routeKey: signals.routeKey, route: signals.route, reviewActionId: identity, selfTest: null, replayRequested: false,
-        update: { state: 'idle' }, copyStatus: '', closed: false, entered: false, automationFailures: [...pageFailures], loadingPeak: 0 };
+        update: { state: 'idle' }, copyStatus: '', closed: false, entered: false, awaitingReentry: editorClosed && !replaced,
+        automationFailures: [...pageFailures], loadingPeak: 0 };
     } else if (!run.reviewActionId && identity) {
       run.reviewActionId = identity;
     }
-    if (session && session.reviewActionId === run.reviewActionId) run.entered = true;
+    if (session && session.reviewActionId === run.reviewActionId) {
+      run.entered = true;
+      run.awaitingReentry = false;
+    }
     const target = run;
     if (target.closed) {
       close(target);
       return;
     }
-    // Checks always run; the task is held only on editable task pages with the startup check on.
+    // Checks always run; the task is held only on editable task pages with the startup check on,
+    // and not on the project page a closed editor leaves on the same URL.
     // Otherwise the dialog appears only when something fails.
-    const holding = settings.startupCheck.enabled && target.route === 'task';
+    const holding = settings.startupCheck.enabled && target.route === 'task' && !target.awaitingReentry;
     const effective: GateSettings = holding ? settings : {
       ...settings, startupCheck: { ...settings.startupCheck, waitForTimestamps: false, waitForDenoising: false }
     };

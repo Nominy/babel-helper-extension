@@ -320,6 +320,28 @@ test('continue is always available and closes this entry only; every editor entr
   assert.equal(h.selfTests.length, 3, 'and checked again, though it passed before');
 });
 
+test('closing the editor ends the entry without covering Babel\'s project page; reopening it is held and checked', async () => {
+  const h = harness({ signals: { session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle') } });
+  h.gate.start();
+  passAll(h.selfTests[0]);
+  await h.change({ timing: timing('available'), audio: audio('ready', { strength: 100, desiredStrength: 100 }) });
+  assert.equal(h.view.open, false);
+  // The project page shares the editor's URL; Helper publishes the closed editor as 'unmounted'.
+  await h.change({ session: { ...editable(), status: 'unmounted', reviewActionId: '' }, helperSessionReviewActionId: '' });
+  assert.equal(h.view.open, false, 'the project page stays usable while no editor shows the task');
+  await h.change({ session: { ...editable(), status: 'unmounted', reviewActionId: '' }, timing: timing('available', { revision: 2 }) });
+  assert.equal(h.view.open, false, 'later signals on the project page do not cover it either');
+  await h.change({ session: editable(), helperSessionReviewActionId: 'task-a' });
+  assert.equal(h.view.open, true, 'the reopened editor is held');
+  assert.equal(h.selfTests.length, 2, 'and checked again');
+  passAll(h.selfTests[1]);
+  await flush();
+  assert.equal(h.view.open, false);
+  await h.change({ route: null, session: null, helperSessionReviewActionId: '' });
+  await h.change({ route: 'task', routeKey: '/transcription?reviewActionId=task-b', session: null });
+  assert.equal(h.view.open, true, 'a task entered from elsewhere is still covered before Babel publishes it');
+});
+
 test('review pages, a disabled setting and non-task routes are checked without being held', async () => {
   const review = harness({ signals: { route: 'review' }, checks: [{ id: 'linter-bridge', group: 'Custom linter' }] });
   review.gate.start();
