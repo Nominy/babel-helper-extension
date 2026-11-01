@@ -1563,7 +1563,7 @@ test('the transcript scope is marked while the master switch is on', () => {
 
   assert.equal(fixture.observers.length, 1);
   assert.equal(fixture.observer.observed.length, 1);
-  assert.equal(fixture.observer.observed[0].target, fixture.body);
+  assert.equal(fixture.observer.observed[0].target, fixture.document.documentElement);
   assert.deepEqual(fixture.observer.observed[0].options, {
     childList: true,
     subtree: true,
@@ -1665,6 +1665,47 @@ test('a replaced transcript is re-marked once per mutation burst', () => {
   assert.equal(fixture.pending(), 0);
 
   controller.dispose();
+});
+
+test('a page that swaps its whole body still has its transcript marked', () => {
+  const fixture = scopeFixture();
+  const first = mountTranscript(fixture.body);
+  const controller = createWebsiteAppearanceController(fixture.document);
+  controller.apply(appearance({ themeEnabled: true }));
+  assert.equal(first.main.getAttribute(SCOPE_ATTRIBUTE), 'transcript');
+
+  const root = fixture.document.documentElement;
+  fixture.body.remove();
+  const body = new FakeElement('body');
+  root.appendChild(body);
+  fixture.document.body = body;
+  const second = mountTranscript(body);
+  // A browser only reports a mutation to an observer whose observed subtree holds its target.
+  const record = { type: 'childList', target: root, addedNodes: [body], removedNodes: [fixture.body] };
+  const within = (node, ancestor) => {
+    for (let current = node; current; current = current.parentNode) {
+      if (current === ancestor) return true;
+    }
+    return false;
+  };
+  for (const observer of fixture.observers) {
+    if (
+      !observer.disconnected &&
+      observer.observed.some(({ target, options }) =>
+        options.subtree ? within(record.target, target) : record.target === target)
+    ) {
+      fixture.emit([record], observer);
+    }
+  }
+  fixture.flush();
+  controller.apply(appearance({ themeEnabled: true, accentColor: '#111111' }));
+
+  assert.equal(second.main.getAttribute(SCOPE_ATTRIBUTE), 'transcript');
+  assert.equal(second.panel.getAttribute(SCOPE_ATTRIBUTE), 'transcript-turns');
+  assert.equal(first.main.getAttribute(SCOPE_ATTRIBUTE), null, 'the swapped-out body keeps no mark');
+
+  controller.dispose();
+  assert.deepEqual(scopeMarks(fixture.document), []);
 });
 
 test('disable and dispose put the transcript back exactly as it was', () => {

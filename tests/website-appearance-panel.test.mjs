@@ -141,17 +141,6 @@ function findElement(root, selector) {
   return null;
 }
 
-function findElements(root, selector) {
-  const matches = [];
-  for (const child of root.children) {
-    if (matchesSelector(child, selector)) {
-      matches.push(child);
-    }
-    matches.push(...findElements(child, selector));
-  }
-  return matches;
-}
-
 class FakeElement extends FakeNode {
   constructor(tagName, ownerDocument) {
     super();
@@ -608,12 +597,6 @@ test('the toolbar launcher is an accessible picture button that toggles exactly 
   assert.equal(launcher.style.backgroundColor, undefined);
   assert.equal(launcher.style.border, undefined);
   assert.equal(launcher.style.color, undefined);
-  const launcherStyles = findElements(
-    harness.document.documentElement,
-    '[data-babel-helper-appearance-button-style]'
-  );
-  assert.equal(launcherStyles.length, 1);
-  assert.equal(launcherStyles[0].tagName, 'STYLE');
   assert.equal(launcher.parentElement, toolbar);
   assert.equal(toolbar.children[toolbar.children.indexOf(wand) + 1], launcher);
   assert.equal(
@@ -666,13 +649,6 @@ test('the toolbar launcher follows a dynamically appearing or replaced toolbar a
     harness.document.querySelector('[data-babel-helper-appearance-button]');
   assert.ok(firstLauncher);
   assert.equal(firstLauncher.parentElement, first.toolbar);
-  assert.equal(
-    findElements(
-      harness.document.documentElement,
-      '[data-babel-helper-appearance-button-style]'
-    ).length,
-    1
-  );
 
   first.toolbar.remove();
   const replacement = appendDashboardToolbar(harness.document);
@@ -687,21 +663,10 @@ test('the toolbar launcher follows a dynamically appearing or replaced toolbar a
     ).length,
     1
   );
-  assert.equal(
-    findElements(
-      harness.document.documentElement,
-      '[data-babel-helper-appearance-button-style]'
-    ).length,
-    1
-  );
 
   harness.panel.dispose();
   assert.equal(
     harness.document.querySelector('[data-babel-helper-appearance-button]'),
-    null
-  );
-  assert.equal(
-    harness.document.querySelector('[data-babel-helper-appearance-button-style]'),
     null
   );
   replacement.toolbar.remove();
@@ -709,10 +674,6 @@ test('the toolbar launcher follows a dynamically appearing or replaced toolbar a
   harness.window.runMutations();
   assert.equal(
     harness.document.querySelector('[data-babel-helper-appearance-button]'),
-    null
-  );
-  assert.equal(
-    harness.document.querySelector('[data-babel-helper-appearance-button-style]'),
     null
   );
 });
@@ -1030,6 +991,44 @@ test('a failed commit is reported, keeps the draft, and blocks sync until it suc
   assert.equal(control(harness, 'textSizePx').value, '19');
 });
 
+test('sync never adopts storage while this panel has a commit in flight', async () => {
+  const harness = createHarness(createWebsiteAppearancePanel);
+  harness.panel.open();
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise((settle) => { resolve = settle; });
+    return { promise, resolve };
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  const first = deferred();
+  harness.commitResult = first.promise;
+  input(harness, 'enabled', true);
+  harness.window.runTimers();
+  assert.equal(harness.commits.length, 1);
+  harness.panel.sync({ ...DEFAULTS, enabled: false });
+  assert.equal(control(harness, 'enabled').checked, true, 'an in-flight edit outranks a storage echo');
+
+  const second = deferred();
+  harness.commitResult = second.promise;
+  input(harness, 'textEnabled', true);
+  harness.window.runTimers();
+  assert.equal(harness.commits.length, 2);
+  first.resolve({ saved: true });
+  await settle();
+  harness.panel.sync({ ...DEFAULTS, enabled: false });
+  assert.equal(
+    control(harness, 'textEnabled').checked,
+    true,
+    'an earlier save cannot release the guard while a later commit is in flight'
+  );
+
+  second.resolve({ saved: true });
+  await settle();
+  harness.panel.sync({ ...DEFAULTS, enabled: true, textEnabled: true, textSizePx: 19 });
+  assert.equal(control(harness, 'textSizePx').value, '19', 'a settled save adopts storage again');
+});
+
 test('reset previews and commits a cloned default object, and dispose cancels stale work', () => {
   const harness = createHarness(createWebsiteAppearancePanel, {
     ...DEFAULTS,
@@ -1213,6 +1212,37 @@ test('the share string is rebuilt on render, copy and commit, never per input', 
   assert.equal(shareValue.selected, true, 'the blocked path selects the string for a manual copy');
   assert.equal(harness.document.activeElement, shareValue);
   assert.equal(themeStatus.classList.contains('invalid'), true);
+});
+
+test('the share string follows settings adopted by open and sync', async () => {
+  const { encodeWebsiteAppearanceShare } = await importEntry('src/core/settings.ts');
+  const document = new FakeDocument();
+  const window = new FakeWindow();
+  document.defaultView = window;
+  let stored = structuredClone(DEFAULTS);
+  const panel = createWebsiteAppearancePanel({
+    targetDocument: document,
+    targetWindow: window,
+    getSettings: () => structuredClone(stored),
+    getShortcuts: () => ({}),
+    onPreview() {},
+    async onCommit() {
+      return { saved: true };
+    }
+  });
+  const shareValue = document
+    .querySelector('[data-babel-helper-appearance-panel]')
+    .shadowRoot.querySelector('[data-share="value"]');
+  assert.equal(shareValue.value, encodeWebsiteAppearanceShare(DEFAULTS));
+
+  stored = { ...DEFAULTS, enabled: true, themeEnabled: true, accentColor: '#ff0000' };
+  panel.open();
+  assert.equal(shareValue.value, encodeWebsiteAppearanceShare(stored), 'open re-encodes the adopted draft');
+
+  const synced = { ...DEFAULTS, enabled: true, themeEnabled: true, accentColor: '#00ff00' };
+  panel.sync(synced);
+  assert.equal(shareValue.value, encodeWebsiteAppearanceShare(synced), 'sync re-encodes the adopted draft');
+  panel.dispose();
 });
 
 test('importing a share string round-trips a theme, and an invalid string changes nothing', async () => {

@@ -205,9 +205,13 @@ const CONTROLLED_VARIABLES = [
 type ControlledAttribute = (typeof CONTROLLED_ATTRIBUTES)[number];
 type ControlledVariable = (typeof CONTROLLED_VARIABLES)[number];
 
-type VariableState = {
-  value: string;
-  priority: string;
+/**
+ * One variable this controller has written on the root: the declaration the page carried
+ * before that write, and the value written. Written values never carry a priority.
+ */
+type OwnedVariable = {
+  original: { value: string; priority: string };
+  written: string;
 };
 
 /**
@@ -227,8 +231,7 @@ type ScopeOwnership = AttributeOwnership<typeof SCOPE_ATTRIBUTE>;
 type RootState = {
   root: HTMLElement;
   attributes: AttributeOwnership<ControlledAttribute>;
-  originalVariables: Record<ControlledVariable, VariableState>;
-  writtenVariables: Partial<Record<ControlledVariable, VariableState>>;
+  variables: Partial<Record<ControlledVariable, OwnedVariable>>;
 };
 
 type DesiredState = {
@@ -262,13 +265,6 @@ type WaveformConfigSnapshot = {
   textColor: string;
   speakerColors: string[];
 };
-
-function readVariable(root: HTMLElement, name: ControlledVariable): VariableState {
-  return {
-    value: root.style.getPropertyValue(name),
-    priority: root.style.getPropertyPriority(name)
-  };
-}
 
 /**
  * Both writers read the element before they touch it. A read of an attribute is free, a
@@ -478,20 +474,20 @@ export function createWebsiteAppearanceController(targetDocument?: Document) {
   let validatedCustomCssValid = false;
 
   function restoreVariable(state: RootState, name: ControlledVariable) {
-    const written = state.writtenVariables[name];
-    if (!written) {
+    const owned = state.variables[name];
+    if (!owned) {
       return;
     }
-    delete state.writtenVariables[name];
-    const current = readVariable(state.root, name);
-    if (current.value !== written.value || current.priority !== written.priority) {
+    delete state.variables[name];
+    const style = state.root.style;
+    if (style.getPropertyValue(name) !== owned.written || style.getPropertyPriority(name) !== '') {
       return;
     }
-    const original = state.originalVariables[name];
-    if (original.value === '' && original.priority === '') {
-      state.root.style.removeProperty(name);
+    const { value, priority } = owned.original;
+    if (value === '' && priority === '') {
+      style.removeProperty(name);
     } else {
-      state.root.style.setProperty(name, original.value, original.priority);
+      style.setProperty(name, value, priority);
     }
   }
 
@@ -510,52 +506,45 @@ export function createWebsiteAppearanceController(targetDocument?: Document) {
     }
   }
 
+  // Nothing is captured up front: each writer records what the page had right before its
+  // own first write, and a restore only ever touches what was written.
   function prepareRoot(root: HTMLElement): RootState {
-    if (rootState?.root !== root) {
-      restoreRootState();
+    if (rootState?.root === root) {
+      return rootState;
     }
-    if (!rootState) {
-      const original = {} as Record<ControlledAttribute, string | null>;
-      const originalVariables = {} as Record<ControlledVariable, VariableState>;
-      for (const attribute of CONTROLLED_ATTRIBUTES) {
-        original[attribute] = root.getAttribute(attribute);
-      }
-      for (const variable of CONTROLLED_VARIABLES) {
-        originalVariables[variable] = readVariable(root, variable);
-      }
-      rootState = {
-        root,
-        attributes: { element: root, original, written: {} },
-        originalVariables,
-        writtenVariables: {}
-      };
-    }
-    return rootState;
+    restoreRootState();
+    const state: RootState = {
+      root,
+      attributes: { element: root, original: {}, written: {} },
+      variables: {}
+    };
+    rootState = state;
+    return state;
   }
 
   // A variable write follows the same read-first rule as an attribute write; only the
   // priority makes it its own function.
   function writeVariable(state: RootState, name: ControlledVariable, value: string) {
-    const currentValue = state.root.style.getPropertyValue(name);
-    const currentPriority = state.root.style.getPropertyPriority(name);
-    const previous = state.writtenVariables[name];
-    if (
-      previous &&
-      previous.value === currentValue &&
-      previous.priority === currentPriority
-    ) {
-      if (previous.value === value) {
+    const style = state.root.style;
+    const currentValue = style.getPropertyValue(name);
+    const currentPriority = style.getPropertyPriority(name);
+    const owned = state.variables[name];
+    if (owned && owned.written === currentValue && currentPriority === '') {
+      if (currentValue === value) {
         return;
       }
+      owned.written = value;
     } else {
-      state.originalVariables[name] = { value: currentValue, priority: currentPriority };
+      state.variables[name] = {
+        original: { value: currentValue, priority: currentPriority },
+        written: value
+      };
     }
     // An equal value still has to be rewritten when the root carries it as important:
     // this controller never owns a priority, so the declaration itself must change.
     if (currentValue !== value || currentPriority !== '') {
-      state.root.style.setProperty(name, value);
+      style.setProperty(name, value);
     }
-    state.writtenVariables[name] = { value, priority: '' };
   }
 
   function removeOwnedCustomStyle() {
@@ -571,33 +560,21 @@ export function createWebsiteAppearanceController(targetDocument?: Document) {
       return;
     }
 
-    if (ownedCustomStyle) {
-      if (ownedCustomStyle.getAttribute(OWNER_ATTRIBUTE) !== OWNER_VALUE) {
-        ownedCustomStyle = null;
-      } else {
-        const idWinner = resolvedDocument.getElementById(CUSTOM_STYLE_ID);
-        if (idWinner && idWinner !== ownedCustomStyle) {
-          removeOwnedCustomStyle();
-          return;
-        }
-        if (idWinner === ownedCustomStyle) {
-          if (ownedCustomStyle.textContent !== css) {
-            ownedCustomStyle.textContent = css;
-          }
-          return;
-        }
-        // The element lost our id to someone else, so it can never be found again.
-        removeOwnedCustomStyle();
+    const existing = resolvedDocument.getElementById(CUSTOM_STYLE_ID);
+    if (ownedCustomStyle !== existing) {
+      // Ours no longer holds the id. When another node took it, that node keeps it; when
+      // nobody did, ours can never be found again, so it is dropped and replaced below.
+      const displaced =
+        existing !== null && ownedCustomStyle?.getAttribute(OWNER_ATTRIBUTE) === OWNER_VALUE;
+      removeOwnedCustomStyle();
+      if (displaced) {
+        return;
       }
     }
-
-    const existing = resolvedDocument.getElementById(CUSTOM_STYLE_ID);
     if (existing) {
-      if (existing.getAttribute(OWNER_ATTRIBUTE) === OWNER_VALUE) {
-        ownedCustomStyle = existing;
-        if (ownedCustomStyle.textContent !== css) {
-          ownedCustomStyle.textContent = css;
-        }
+      ownedCustomStyle = existing.getAttribute(OWNER_ATTRIBUTE) === OWNER_VALUE ? existing : null;
+      if (ownedCustomStyle && ownedCustomStyle.textContent !== css) {
+        ownedCustomStyle.textContent = css;
       }
       return;
     }
@@ -764,13 +741,13 @@ export function createWebsiteAppearanceController(targetDocument?: Document) {
     const mains = searchRoot.querySelectorAll<HTMLElement>(TRANSCRIPT_MAIN_SELECTOR);
     for (let index = 0; index < mains.length; index += 1) {
       const main = mains[index];
-      if (!main.querySelector(TRANSCRIPT_TURNS_SELECTOR)) {
+      const panels = main.querySelectorAll<HTMLElement>(TRANSCRIPT_TURNS_SELECTOR);
+      if (!panels.length) {
         continue;
       }
       if (!targets.has(main)) {
         targets.set(main, TRANSCRIPT_SCOPE_VALUE);
       }
-      const panels = main.querySelectorAll<HTMLElement>(TRANSCRIPT_TURNS_SELECTOR);
       for (let index = 0; index < panels.length; index += 1) {
         const panel = panels[index];
         if (!targets.has(panel)) targets.set(panel, TRANSCRIPT_TURNS_SCOPE_VALUE);
@@ -804,16 +781,6 @@ export function createWebsiteAppearanceController(targetDocument?: Document) {
     }
   }
 
-  function restoreScopeStamps() {
-    if (!scopeStamps.size) {
-      return;
-    }
-    for (const owned of scopeStamps.values()) {
-      restoreOwnedAttribute(owned, SCOPE_ATTRIBUTE);
-    }
-    scopeStamps.clear();
-  }
-
   function cancelScopeSync() {
     if (!scopeSyncTimer) {
       return;
@@ -829,12 +796,12 @@ export function createWebsiteAppearanceController(targetDocument?: Document) {
 
   /** One pass per burst: a route change is hundreds of mutations and one reconciliation. */
   function scheduleScopeSync() {
-    if (disposed || scopeSyncTimer || !scopeObserver) {
+    if (scopeSyncTimer || !scopeObserver) {
       return;
     }
     const run = () => {
       scopeSyncTimer = 0;
-      if (disposed || !scopeObserver) {
+      if (!scopeObserver) {
         return;
       }
       syncScopeStamps();
@@ -879,30 +846,6 @@ export function createWebsiteAppearanceController(targetDocument?: Document) {
     return false;
   }
 
-  function startScopeObserver() {
-    if (disposed || scopeObserver || !resolvedDocument) {
-      return;
-    }
-    const MutationObserverConstructor =
-      resolvedDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
-    const target = resolvedDocument.body ?? resolvedDocument.documentElement;
-    if (!MutationObserverConstructor || !target) {
-      return;
-    }
-    const observer = new MutationObserverConstructor((mutations) => {
-      if (scopeMutationsMatter(mutations)) {
-        scheduleScopeSync();
-      }
-    });
-    scopeObserver = observer;
-    observer.observe(target, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: [SCOPE_ATTRIBUTE]
-    });
-  }
-
   function stopScopeObserver() {
     cancelScopeSync();
     scopeObserver?.disconnect();
@@ -911,14 +854,40 @@ export function createWebsiteAppearanceController(targetDocument?: Document) {
 
   // A live observer is the whole apply-time check: while it is attached nothing can move
   // the transcript without scheduling its own pass, so a palette drag never touches the
-  // DOM to find out that the marks are still right. Without a MutationObserver there is
-  // nothing to trust, so the pass runs per apply rather than on a timer.
-  function ensureTranscriptScope() {
+  // DOM to find out that the marks are still right. It watches the root rather than the
+  // body, so a page that swaps its whole body is still seen. Without a MutationObserver
+  // there is nothing to trust, so the pass runs per apply rather than on a timer.
+  function ensureTranscriptScope(root: HTMLElement) {
     if (scopeObserver) {
       return;
     }
-    startScopeObserver();
+    const MutationObserverConstructor =
+      resolvedDocument?.defaultView?.MutationObserver ?? globalThis.MutationObserver;
+    if (MutationObserverConstructor) {
+      scopeObserver = new MutationObserverConstructor((mutations) => {
+        if (scopeMutationsMatter(mutations)) {
+          scheduleScopeSync();
+        }
+      });
+      scopeObserver.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: [SCOPE_ATTRIBUTE]
+      });
+    }
     syncScopeStamps();
+  }
+
+  /** Puts every mark, declaration and stylesheet this controller wrote back as the page had it. */
+  function restorePage() {
+    stopScopeObserver();
+    for (const owned of scopeStamps.values()) {
+      restoreOwnedAttribute(owned, SCOPE_ATTRIBUTE);
+    }
+    scopeStamps.clear();
+    restoreRootState();
+    removeOwnedCustomStyle();
   }
 
   function applyNormalizedSettings(settings: WebsiteAppearanceSettings) {
@@ -926,24 +895,18 @@ export function createWebsiteAppearanceController(targetDocument?: Document) {
 
     if (!settings.enabled) {
       stopWaitingForRoot();
-      stopScopeObserver();
-      restoreScopeStamps();
-      restoreRootState();
-      removeOwnedCustomStyle();
+      restorePage();
       return;
     }
 
     const root = resolvedDocument?.documentElement;
     if (!root) {
-      stopScopeObserver();
-      restoreScopeStamps();
-      restoreRootState();
-      removeOwnedCustomStyle();
+      restorePage();
       waitForRoot();
       return;
     }
     stopWaitingForRoot();
-    ensureTranscriptScope();
+    ensureTranscriptScope(root);
 
     const state = prepareRoot(root);
     const desired = computeDesiredState(settings);
@@ -993,10 +956,7 @@ export function createWebsiteAppearanceController(targetDocument?: Document) {
     const finalSettings = latestSettings;
     latestSettings = null;
     stopWaitingForRoot();
-    stopScopeObserver();
-    restoreScopeStamps();
-    restoreRootState();
-    removeOwnedCustomStyle();
+    restorePage();
     removeWaveformBridgeScript();
     if (finalSettings) {
       dispatchWaveformConfig(finalSettings, false);

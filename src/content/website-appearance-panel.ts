@@ -17,7 +17,6 @@ const COMMIT_DELAY_MS = 250;
 // Only used where the target window has no animation frames at all.
 const PREVIEW_FRAME_FALLBACK_MS = 16;
 const LAUNCHER_ATTRIBUTE = 'data-babel-helper-appearance-button';
-const LAUNCHER_STYLE_ATTRIBUTE = 'data-babel-helper-appearance-button-style';
 const DRAFTING_BUTTON_SELECTOR = '#babel-gold-drafting-magic-button';
 const PLAY_ALL_BUTTON_SELECTOR = '[aria-label="Play all tracks"]';
 
@@ -236,9 +235,6 @@ export function createWebsiteAppearancePanel(
   host.hidden = true;
   const shadow = host.attachShadow({ mode: 'open' });
   const launcher = targetDocument.createElement('button');
-  const launcherStyle = targetDocument.createElement('style');
-  launcherStyle.setAttribute(LAUNCHER_STYLE_ATTRIBUTE, '');
-  launcherStyle.textContent = '';
   themeRoot(launcher, '#d4b85b');
   applyComponent(launcher, 'icon-button', { variant: 'soft' });
   launcher.style.setProperty('--bui-accent-soft', '#fffcf0');
@@ -360,7 +356,7 @@ export function createWebsiteAppearancePanel(
     bindings.push({
       element,
       apply(next) {
-        (next as unknown as Record<string, unknown>)[field] = element.checked;
+        next[field] = element.checked;
       },
       render(settings) {
         element.checked = settings[field];
@@ -482,36 +478,28 @@ export function createWebsiteAppearancePanel(
   const copyShareButton = query<HTMLButtonElement>('[data-action="copy-share"]');
   const importShareButton = query<HTMLButtonElement>('[data-action="import-share"]');
 
-  let draft = cloneSettings(normalizeWebsiteAppearanceSettings(options.getSettings()));
+  let draft = normalizeWebsiteAppearanceSettings(options.getSettings());
   let disposed = false;
   let commitTimer: number | null = null;
   let pendingCommit: WebsiteAppearanceSettings | null = null;
+  // From the first edit until the latest commit, with nothing queued behind it, reports a
+  // save: while it is set, a storage echo must never clobber the draft.
   let unsavedDraft = false;
+  let commitSequence = 0;
   let previouslyFocused: Element | null = null;
   let mountWaitBound = false;
   let mountObserver: MutationObserver | null = null;
   let previewFrame: number | null = null;
   let previewQueued = false;
-  let shareStale = true;
+  // The draft is always replaced, never mutated, so identity says whether it is encoded.
+  let sharedDraft: WebsiteAppearanceSettings | null = null;
   let launcherReadyBound = false;
   let launcherObserver: MutationObserver | null = null;
-
-  function mountLauncherStyle() {
-    if (launcherStyle.isConnected) {
-      return;
-    }
-    const existing = targetDocument.querySelector(`style[${LAUNCHER_STYLE_ATTRIBUTE}]`);
-    if (existing && existing !== launcherStyle) {
-      return;
-    }
-    (targetDocument.head ?? targetDocument.documentElement)?.appendChild(launcherStyle);
-  }
 
   function mountLauncher() {
     if (disposed) {
       return;
     }
-    mountLauncherStyle();
     const anchor =
       targetDocument.querySelector(DRAFTING_BUTTON_SELECTOR) ??
       targetDocument.querySelector(PLAY_ALL_BUTTON_SELECTOR);
@@ -566,7 +554,7 @@ export function createWebsiteAppearancePanel(
   }
 
   function waitForMount() {
-    if (disposed || mountWaitBound) {
+    if (mountWaitBound) {
       return;
     }
     mountWaitBound = true;
@@ -584,19 +572,14 @@ export function createWebsiteAppearancePanel(
     if (disposed) {
       return;
     }
-    if (host.isConnected) {
-      stopWaitingForMount();
-      if (!host.hidden) {
-        enabledInput.focus();
+    if (!host.isConnected) {
+      const parent = targetDocument.body ?? targetDocument.documentElement;
+      if (!parent) {
+        waitForMount();
+        return;
       }
-      return;
+      parent.appendChild(host);
     }
-    const parent = targetDocument.body ?? targetDocument.documentElement;
-    if (!parent) {
-      waitForMount();
-      return;
-    }
-    parent.appendChild(host);
     stopWaitingForMount();
     if (!host.hidden) {
       enabledInput.focus();
@@ -650,10 +633,10 @@ export function createWebsiteAppearancePanel(
    * where it is about to be read: a render, a copy, or a commit.
    */
   function refreshShareValue() {
-    if (!shareStale) {
+    if (sharedDraft === draft) {
       return;
     }
-    shareStale = false;
+    sharedDraft = draft;
     shareValueInput.value = encodeWebsiteAppearanceShare(draft);
   }
 
@@ -687,7 +670,7 @@ export function createWebsiteAppearancePanel(
   }
 
   function emitPreview() {
-    if (disposed || !previewQueued) {
+    if (!previewQueued) {
       return;
     }
     previewQueued = false;
@@ -722,26 +705,27 @@ export function createWebsiteAppearancePanel(
     }
   }
 
-  function reportCommitResult(result: WebsiteAppearanceCommitResult) {
+  async function runCommit(next: WebsiteAppearanceSettings) {
+    const sequence = (commitSequence += 1);
+    let result: WebsiteAppearanceCommitResult;
+    try {
+      result = await options.onCommit(next);
+    } catch (error) {
+      result = { saved: false, error: error instanceof Error ? error.message : String(error) };
+    }
     if (disposed) {
       return;
     }
-    unsavedDraft = !result.saved;
+    if (sequence === commitSequence && pendingCommit === null) {
+      unsavedDraft = !result.saved;
+    }
     commitStatus.textContent = result.saved ? '' : `Not saved: ${result.error ?? 'unknown error'}`;
     commitStatus.hidden = result.saved;
   }
 
-  async function runCommit(next: WebsiteAppearanceSettings) {
-    try {
-      reportCommitResult(await options.onCommit(next));
-    } catch (error) {
-      reportCommitResult({ saved: false, error: error instanceof Error ? error.message : String(error) });
-    }
-  }
-
   function flushCommit() {
     cancelCommitTimer();
-    if (disposed || !pendingCommit) {
+    if (!pendingCommit) {
       return;
     }
     const next = pendingCommit;
@@ -750,20 +734,20 @@ export function createWebsiteAppearancePanel(
     // and the share string catches up before the write.
     flushPreview();
     refreshShareValue();
-    void runCommit(cloneSettings(next));
+    void runCommit(next);
   }
 
-  function scheduleCommit(next: WebsiteAppearanceSettings) {
-    pendingCommit = cloneSettings(next);
+  function scheduleCommit() {
+    pendingCommit = cloneSettings(draft);
     cancelCommitTimer();
     commitTimer = targetWindow.setTimeout(flushCommit, COMMIT_DELAY_MS);
   }
 
   function preview(next: WebsiteAppearanceSettings, immediateCommit = false) {
-    draft = cloneSettings(normalizeWebsiteAppearanceSettings(next));
-    shareStale = true;
+    draft = normalizeWebsiteAppearanceSettings(next);
+    unsavedDraft = true;
     schedulePreview();
-    scheduleCommit(draft);
+    scheduleCommit();
     if (immediateCommit) {
       flushCommit();
     }
@@ -823,7 +807,7 @@ export function createWebsiteAppearancePanel(
       return;
     }
     refreshShortcutLabel();
-    draft = cloneSettings(normalizeWebsiteAppearanceSettings(options.getSettings()));
+    draft = normalizeWebsiteAppearanceSettings(options.getSettings());
     renderDraft();
     previouslyFocused = targetDocument.activeElement;
     host.hidden = false;
@@ -831,7 +815,8 @@ export function createWebsiteAppearancePanel(
   }
 
   function close() {
-    if (disposed || host.hidden) {
+    // Disposal hides the editor for good, so a hidden check covers it too.
+    if (host.hidden) {
       return;
     }
     flushCommit();
@@ -846,10 +831,6 @@ export function createWebsiteAppearancePanel(
     } else {
       close();
     }
-  }
-
-  function handleLauncherClick() {
-    toggle();
   }
 
   function handleDocumentKeydown(event: KeyboardEvent) {
@@ -882,11 +863,14 @@ export function createWebsiteAppearancePanel(
   }
 
   function sync(next: WebsiteAppearanceSettings) {
-    if (!disposed) refreshShortcutLabel();
-    if (disposed || unsavedDraft || pendingCommit !== null || commitTimer !== null) {
+    if (disposed) {
       return;
     }
-    draft = cloneSettings(normalizeWebsiteAppearanceSettings(next));
+    refreshShortcutLabel();
+    if (unsavedDraft) {
+      return;
+    }
+    draft = normalizeWebsiteAppearanceSettings(next);
     renderDraft();
   }
 
@@ -894,8 +878,7 @@ export function createWebsiteAppearancePanel(
     if (disposed) {
       return;
     }
-    const defaults = cloneSettings(DEFAULT_WEBSITE_APPEARANCE_SETTINGS);
-    preview(defaults, true);
+    preview(DEFAULT_WEBSITE_APPEARANCE_SETTINGS, true);
     renderDraft();
     setThemeStatus('', false);
   }
@@ -957,7 +940,7 @@ export function createWebsiteAppearancePanel(
   targetDocument.addEventListener('keyup', handleDocumentKeyup, true);
   targetWindow.addEventListener('blur', handleWindowBlur);
   refreshShortcutLabel();
-  launcher.addEventListener('click', handleLauncherClick);
+  launcher.addEventListener('click', toggle);
   startLauncherMounting();
   mountHost();
   renderDraft();
@@ -984,14 +967,13 @@ export function createWebsiteAppearancePanel(
       resetButton.removeEventListener('click', handleReset);
       copyShareButton.removeEventListener('click', handleCopyShare);
       importShareButton.removeEventListener('click', handleImportShare);
-      launcher.removeEventListener('click', handleLauncherClick);
+      launcher.removeEventListener('click', toggle);
       host.hidden = true;
       if (wasOpen) {
         restorePreviousFocus();
       }
       host.remove();
       launcher.remove();
-      launcherStyle.remove();
     },
     open,
     close,
