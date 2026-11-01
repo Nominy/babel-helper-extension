@@ -414,6 +414,25 @@ test('accessor patch and replace layers preserve accessors and restore getter/se
   assert.equal(target.value, 7);
 });
 
+test('a patch whose removal rebuild fails still leaves the stack, since its handle cannot be disposed again', async () => {
+  const { createPatchStack } = await importBundledTs('src/mod-platform/patch-stack.ts');
+  const patches = createPatchStack();
+  const target = { value: 'original' };
+  let failRebuild = false;
+  const failing = patches.patch(target, 'value', (value) => {
+    if (failRebuild) throw new Error('rebuild failed');
+    return `${value}+failing`;
+  }, { owner: 'failing' });
+  const removed = patches.patch(target, 'value', (value) => `${value}+removed`, { owner: 'removed' });
+  assert.equal(target.value, 'original+failing+removed');
+
+  failRebuild = true;
+  assert.throws(() => removed.dispose(), /rebuild failed/);
+  failing.dispose();
+  assert.equal(target.value, 'original', 'a disposed patch must not stay installed without an owner');
+  assert.equal(patches.layerCount(), 0);
+});
+
 test('controller protocol accepts only complete current-version data transitions', async () => {
   const {
     CONTROLLER_PROTOCOL_VERSION,

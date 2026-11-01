@@ -47,14 +47,10 @@ export class PatchStack {
 
     const record = this.record(target, key);
     const handle = createDisposableHandle(() => {
-      const index = record.layers.indexOf(layer);
-      record.layers.splice(index, 1);
-      try {
-        this.apply(record);
-      } catch (error) {
-        record.layers.splice(index, 0, layer);
-        throw error;
-      }
+      // The layer leaves even when the rebuild fails: this handle cannot be disposed again. The record
+      // stays until a rebuild succeeds, so a later change still rebuilds from the original descriptor.
+      record.layers.splice(record.layers.indexOf(layer), 1);
+      this.apply(record);
       this.releaseEmptyRecord(record);
     });
     const layer: PatchLayer = {
