@@ -525,8 +525,10 @@ const consume = (event: Event) => {
       triggerIndex,
       cursorPosition,
       fullText: textarea.value,
+      // The pending wrap snapshot is reused only while the text around the trigger is unchanged.
       wrapSelection: isStyle && pending && sameControl(pending.textarea, textarea) &&
-        pending.selectionStart === triggerIndex ? pending : null
+        pending.selectionStart === triggerIndex &&
+        textarea.value.slice(0, triggerIndex) + textarea.value.slice(cursorPosition) === pending.fullText ? pending : null
     });
     if (!isStyle) {
       pendingWrapSelection.current = null;

@@ -579,6 +579,45 @@ test('quick autocomplete refuses a stale suggestion after text, task, ownership,
   }
 });
 
+test('a cancelled style wrap cannot replace text typed after it when a later "<" reopens style tags', async (t) => {
+  const { window, document } = installPageEnvironment();
+  Object.assign(window, { innerHeight: 800, innerWidth: 1200, getComputedStyle: () => ({}) });
+  document.createTextNode = text => ({ text });
+  const createElement = document.createElement.bind(document);
+  document.createElement = tag => Object.assign(createElement(tag), { getBoundingClientRect: () => ({ top: 0, bottom: 10, left: 0 }) });
+  await importBundleFile({
+    entryPoints: [path.resolve('src/content/quick-region-autocomplete-bridge.ts')], bundle: true, format: 'esm',
+    platform: 'browser', target: 'es2020', logLevel: 'silent',
+    plugins: [{ name: 'style-vocabulary', setup(build) {
+      build.onLoad({ filter: /quick-region-autocomplete[\\/]vocabulary\.ts$/ }, () => ({ loader: 'ts', contents: `
+        export const QUICK_REGION_TEXTAREA_SELECTOR = 'textarea';
+        export const STYLE_TAG_CONTEXT = { type: 'style', open: '<', close: '>' };
+        export const readQuickRegionVocabulary = () => ({ bracketTags: [], styleTags: ['emphasis'], curlyTags: [],
+          openMap: new Map([['<', STYLE_TAG_CONTEXT]]), stopSet: new Set(['>']) });` }));
+    } }]
+  }, { fresh: true, key: 'quick-region-style-vocabulary' });
+  const bridge = window.__babelHelperQuickRegionAutocompleteBridge;
+  t.after(() => bridge.dispose());
+  const raw = bridge.implementation;
+  const textarea = document.createElement('textarea');
+  document.body.appendChild(textarea);
+  textarea.isConnected = true;
+  textarea.getBoundingClientRect = () => ({ top: 0, bottom: 10, left: 0 });
+  for (const typedAfterCancel of ['', 'X']) {
+    // "<" over the selection "word" opened a style wrap; Escape cancelled it.
+    textarea.value = 'word tail';
+    raw.pendingWrapSelection.current = { textarea, fullText: 'word tail', selectionStart: 0, selectionEnd: 4, selectedText: 'word' };
+    raw.dismiss();
+    textarea.value = `<${typedAfterCancel}word tail`;
+    textarea.setSelectionRange(1, 1);
+    raw.openForTextarea(textarea);
+    assert.equal(raw.insertSuggestion(textarea, 0), true, typedAfterCancel);
+    assert.equal(textarea.value, typedAfterCancel
+      ? '<emphasis> </emphasis>Xword tail'
+      : '<emphasis> word </emphasis> tail', typedAfterCancel || 'unchanged text still wraps');
+  }
+});
+
 test('extended diff reads the native comparison switch, never reviewer visibility or stale body text', async () => {
   const { document } = installPageEnvironment();
   const { isDiffViewEnabled } = await importBundledBridge('src/features/extended-diff-view-feature.ts');
