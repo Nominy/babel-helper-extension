@@ -22,12 +22,11 @@ export function createClassicScrollPolicy({ independent = false } = {}): Classic
     if (playing) manual = true;
   };
   const onIntent = () => { cancelTranscriptScroll(container); if (playing) manual = true; };
+  const listeners = [['scroll', onScroll], ['wheel', onIntent], ['touchmove', onIntent]];
   function detach() {
     if (!container) return;
     cancelTranscriptScroll(container);
-    container.removeEventListener('scroll', onScroll);
-    container.removeEventListener('wheel', onIntent);
-    container.removeEventListener('touchmove', onIntent);
+    for (const [type, listener] of listeners) container.removeEventListener(type, listener);
     container = null;
     expectedTop = null;
   }
@@ -36,9 +35,7 @@ export function createClassicScrollPolicy({ independent = false } = {}): Classic
     detach();
     container = value;
     if (!container) return;
-    container.addEventListener('scroll', onScroll, { passive: true });
-    container.addEventListener('wheel', onIntent, { passive: true });
-    container.addEventListener('touchmove', onIntent, { passive: true });
+    for (const [type, listener] of listeners) container.addEventListener(type, listener, { passive: true });
   }
   return {
     setSurface(value) { surface = value; if (!value) detach(); },
