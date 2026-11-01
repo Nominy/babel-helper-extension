@@ -31,7 +31,7 @@ function globals(t, values) {
 
 const adapters = [
   'installHotkeysHelpServiceProvider', 'installMagnifierServiceProvider', 'installMinimapServiceProvider',
-  'installRowServiceProviders', 'installTimelineSelectionServiceProviders', 'installTimestampEditServiceProvider',
+  'installRowServiceProvider', 'installTimelineSelectionServiceProvider', 'installTimestampEditServiceProvider',
   'installWaveformScaleServiceProvider'
 ];
 const sessionModule = await load(`
@@ -133,7 +133,7 @@ test('all visual registry features enable from disabled boot and remove surfaces
 });
 
 test('the timeline service registers for each feature built on it, including Remember zoom on its own', async () => {
-  const timelineService = 'installTimelineSelectionServiceProviders';
+  const timelineService = 'installTimelineSelectionServiceProvider';
   for (const key of ['timelineSelection', 'disableNativeTimelineDoubleClick', 'timelineZoomDefaults']) {
     const features = { [key]: true };
     const installedServices = [];

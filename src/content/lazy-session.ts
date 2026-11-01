@@ -8,8 +8,8 @@ import {
   installHotkeysHelpServiceProvider,
   installMagnifierServiceProvider,
   installMinimapServiceProvider,
-  installRowServiceProviders,
-  installTimelineSelectionServiceProviders,
+  installRowServiceProvider,
+  installTimelineSelectionServiceProvider,
   installTimestampEditServiceProvider,
   installWaveformScaleServiceProvider,
   type SessionServiceScopes
@@ -83,15 +83,11 @@ async function registerSessionServices(ctx: FeatureContext): Promise<boolean> {
   let failures = 0;
   const firstNewScope = runtime.serviceScopes.length;
   const addedServices: string[] = [];
-  const register = (id: string, fn: () => Scope | SessionServiceScopes | void) => {
+  const register = (id: string, fn: () => Scope | void) => {
     if (runtime.registeredServices.has(id)) return;
     try {
       const owned = fn();
-      if (Array.isArray(owned)) {
-        runtime.serviceScopes.push(...owned);
-      } else if (owned) {
-        runtime.serviceScopes.push(owned as Scope);
-      }
+      if (owned) runtime.serviceScopes.push(owned);
       runtime.registeredServices.add(id);
       addedServices.push(id);
     } catch (error: unknown) {
@@ -101,14 +97,14 @@ async function registerSessionServices(ctx: FeatureContext): Promise<boolean> {
   };
 
   register('recovered-editor-snapshot', () => registerRecoveredEditorSnapshotService(helper));
-  register('row', () => installRowServiceProviders(ctx));
+  register('row', () => installRowServiceProvider(ctx));
   register('timestamp-edit', () => installTimestampEditServiceProvider(ctx));
 
   if (isFeatureEnabled(ctx, 'hotkeysHelp')) {
     register('hotkeys-help', () => installHotkeysHelpServiceProvider(ctx));
   }
   if (TIMELINE_SERVICE_FEATURES.some(key => isFeatureEnabled(ctx, key))) {
-    register('timeline-selection', () => installTimelineSelectionServiceProviders(ctx));
+    register('timeline-selection', () => installTimelineSelectionServiceProvider(ctx));
   }
   if (isFeatureEnabled(ctx, 'waveformScaleUnlock')) {
     register('waveform-scale', () => installWaveformScaleServiceProvider(ctx));

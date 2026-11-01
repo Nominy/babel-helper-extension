@@ -1,21 +1,5 @@
-﻿﻿import type { BridgeClientService } from '../core/service-contracts';
-import { MAGNIFIER_BRIDGE_EVENTS, requestWindowBridge } from '../core/window-bridge';
+﻿import { MAGNIFIER_BRIDGE_EVENTS, requestWindowBridge } from '../core/window-bridge';
 import { createBridgeScriptLoader } from './bridge-script-loader';
-
-type BridgeClientServiceHelper = {
-  callBridge?: (operation: string, payload?: unknown) => unknown;
-};
-
-export function createBridgeClientService(helper: BridgeClientServiceHelper): BridgeClientService {
-  return {
-    call(operation: string, payload?: unknown) {
-      if (typeof helper.callBridge === 'function') {
-        return helper.callBridge(operation, payload);
-      }
-      return null;
-    }
-  };
-}
 
 const MAGNIFIER_TIMEOUT_MS = 700;
 

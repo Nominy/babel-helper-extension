@@ -22,7 +22,6 @@ import { createAnalyticsStore } from './analytics-store';
 import { createPerfRuntime } from './perf';
 import { registerExtendedDiffViewService } from '../features/extended-diff-view-feature';
 import { registerRecoveredEditorSnapshotService } from '../services/recovered-editor-snapshot-service';
-import { createSessionService } from '../services/session-service';
 import type * as SessionRuntimeModule from '../content/lazy-session';
 import { createModController } from '../content/mod-controller';
 import { createWebsiteAppearanceController } from '../content/website-appearance';
@@ -295,7 +294,6 @@ export function createHelperKernel() {
   }
 
   const services = createBuiltinServiceRegistry();
-  services.provide('session', createSessionService(helper), { scope: kernelScope });
 
   const logger = createLogger('kernel');
   const featureContext: FeatureContext = {

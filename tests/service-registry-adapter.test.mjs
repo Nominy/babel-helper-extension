@@ -13,7 +13,7 @@ async function importServiceRuntime() {
     stdin: {
       contents: [
         "export { createBuiltinServiceRegistry } from './src/core/service-registry.ts';",
-        "export { installLegacyServiceProvider } from './src/core/legacy-service-provider.ts';",
+        "export { installLegacyRegistration, installLegacyServiceProvider } from './src/core/legacy-service-provider.ts';",
         "export { createScope } from './src/mod-platform/scope.ts';",
         "export { createRowServiceFacade } from './src/services/row-service-facade.ts';"
       ].join('\n'),
@@ -54,64 +54,52 @@ test('row facade resolves native identity through the current helper implementat
 
 test('built-in property handles remain late-bound through replace, decorate, and intercept', () => {
   const services = runtime.createBuiltinServiceRegistry();
-  const capturedSession = services.session;
+  const capturedRows = services.rows;
 
-  const disposeBase = services.provide('session', { isInteractive: () => false }, { owner: 'base' });
-  assert.equal(capturedSession.isInteractive(), false);
+  const disposeBase = services.provide('rows', { getRowTextValue: () => 'base' }, { owner: 'base' });
+  assert.equal(capturedRows.getRowTextValue(), 'base');
 
   const disposeReplacement = services.replace(
-    'session',
-    { isInteractive: () => true },
+    'rows',
+    { getRowTextValue: () => 'replacement' },
     { owner: 'replacement' }
   );
-  assert.equal(capturedSession.isInteractive(), true);
+  assert.equal(capturedRows.getRowTextValue(), 'replacement');
 
   const disposeDecorator = services.decorate(
-    'session',
-    (next) => ({ isInteractive: () => !next.isInteractive() }),
+    'rows',
+    (next) => ({ getRowTextValue: () => `${next.getRowTextValue()} decorated` }),
     { owner: 'decorator' }
   );
-  assert.equal(capturedSession.isInteractive(), false);
+  assert.equal(capturedRows.getRowTextValue(), 'replacement decorated');
 
   let intercepted = 0;
   const disposeInterceptor = services.intercept(
-    'session',
-    'isInteractive',
+    'rows',
+    'getRowTextValue',
     ({ next }) => {
       intercepted += 1;
       return next();
     },
     { owner: 'interceptor' }
   );
-  assert.equal(capturedSession.isInteractive(), false);
+  assert.equal(capturedRows.getRowTextValue(), 'replacement decorated');
   assert.equal(intercepted, 1);
 
   disposeInterceptor.dispose();
   disposeInterceptor.dispose();
   disposeDecorator.dispose();
   disposeReplacement.dispose();
-  assert.equal(capturedSession.isInteractive(), false);
+  assert.equal(capturedRows.getRowTextValue(), 'base');
   disposeBase.dispose();
-  assert.throws(() => capturedSession.isInteractive(), /service|provider/i);
+  assert.throws(() => capturedRows.getRowTextValue(), /service|provider/i);
 });
 
-test('legacy providers and unbind cleanup are owned and disposed idempotently', async () => {
-  const rootScope = runtime.createScope('test:kernel');
-  const services = runtime.createBuiltinServiceRegistry();
-  const capturedSession = services.session;
-  let registrations = 0;
-  let cleanups = 0;
-  let interactive = true;
-  const helper = {
-    unbindSession() {
-      cleanups += 1;
-      interactive = false;
-    }
-  };
-  const context = {
+function legacyContext(helper) {
+  return {
     helper,
-    services,
-    scope: rootScope,
+    services: runtime.createBuiltinServiceRegistry(),
+    scope: runtime.createScope('test:kernel'),
     state: {},
     config: {},
     runtime: {},
@@ -123,24 +111,54 @@ test('legacy providers and unbind cleanup are owned and disposed idempotently', 
       error() {}
     }
   };
+}
+
+test('legacy providers and unbind cleanup are owned and disposed idempotently', async () => {
+  let registrations = 0;
+  let cleanups = 0;
+  let bound = true;
+  const context = legacyContext({
+    unbindRowTracking() {
+      cleanups += 1;
+      bound = false;
+    }
+  });
+  const capturedRows = context.services.rows;
 
   const providerScope = runtime.installLegacyServiceProvider(
     context,
-    'session',
+    'rows',
     () => {
       registrations += 1;
     },
-    () => ({ isInteractive: () => interactive }),
-    ['unbindSession']
+    () => ({ getRowTextValue: () => (bound ? 'bound' : 'unbound') }),
+    ['unbindRowTracking']
   );
 
   assert.equal(registrations, 1);
-  assert.equal(capturedSession.isInteractive(), true);
+  assert.equal(capturedRows.getRowTextValue(), 'bound');
   await providerScope.dispose('test-stop');
   await providerScope.dispose('test-stop-again');
   assert.equal(cleanups, 1);
-  assert.throws(() => capturedSession.isInteractive(), /service|provider/i);
+  assert.throws(() => capturedRows.getRowTextValue(), /service|provider/i);
 
-  await rootScope.dispose('kernel-stop');
+  await context.scope.dispose('kernel-stop');
+  assert.equal(cleanups, 1);
+});
+
+test('legacy registrations without a service own their cleanup and dispose idempotently', async () => {
+  let registrations = 0;
+  let cleanups = 0;
+  const context = legacyContext({ unbindCutPreview() { cleanups += 1; } });
+
+  const scope = runtime.installLegacyRegistration(context, 'timelineSelection', () => {
+    registrations += 1;
+  }, ['unbindCutPreview', 'unbindMissing']);
+
+  assert.equal(registrations, 1);
+  await scope.dispose('test-stop');
+  await scope.dispose('test-stop-again');
+  assert.equal(cleanups, 1);
+  await context.scope.dispose('kernel-stop');
   assert.equal(cleanups, 1);
 });

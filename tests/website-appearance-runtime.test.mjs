@@ -77,7 +77,6 @@ async function importKernelHarness({ realController = false } = {}) {
       '../content/startup-gate',
       `export const createStartupGate = () => ({ start() {}, refresh() {}, dispose() {} });`
     ],
-    ['../services/session-service', `export const createSessionService = () => ({});`],
     [
       '../content/mod-controller',
       `export const createModController = () => ({
