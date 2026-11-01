@@ -1,6 +1,7 @@
 import { test, expect } from '@nominy/babel-extension-e2e/test';
 import { saved, rows as nativeRows } from '@nominy/babel-extension-e2e/native-helpers';
 import { editors, ready, fillText, readText, selectText, row, readRows, caret } from './helper-editing-utils.mjs';
+import { selectedAudioReady } from './native-audio-utils.mjs';
 
 const MENU = '[data-babel-helper-quick-region-listbox]';
 const MAP = '[data-babel-helper-minimap]';
@@ -170,8 +171,9 @@ test(featureScenarios.minimap[0], async ({ page, babel }) => {
     const regions = [...canvas.parentElement.children].find((child) => child.style.zIndex === '2');
     return count + (regions?.childElementCount || 0);
   }, 0))).toBe(0);
-  // Empty region layers can render while automatic enhancement is still replacing
-  // native buffers. Navigate only after that genuine source commit is complete.
+  // Empty region layers can render while Generate's enhanced pair is still
+  // replacing native buffers. Navigate only after that genuine source commit is complete.
+  await selectedAudioReady(page);
   const enhancement = page.locator('[data-babel-helper-audio-enhancement]');
   await expect(enhancement.locator('[data-selection]')).toHaveText('90%');
   await expect(enhancement).toHaveAttribute('aria-busy', 'false');

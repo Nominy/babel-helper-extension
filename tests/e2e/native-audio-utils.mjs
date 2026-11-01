@@ -2,9 +2,26 @@ import { expect } from '@nominy/babel-extension-e2e/test';
 
 const ZOOM = '[role="slider"][data-orientation="horizontal"][aria-valuemin="10"][aria-valuemax="2000"]';
 
-// Success-path setup: duration alone is also true before the automatic selected
-// pair replaces the native decoded buffers. Pending/rejection tests do not use this.
+// Success-path setup: commit the selected 90% enhanced pair before a journey
+// touches audio. Since Helper 1.0.290 (1550e5d) a loaded task stays on
+// Original until the user presses Generate (zipEnhancer.autoGenerate is an
+// opt-in, default off), so press it as a user would; duration alone is true
+// before the pair replaces the native decoded buffers. Pending/rejection tests
+// do not use this.
 export async function selectedAudioReady(page) {
+  const panel = page.locator('[data-babel-helper-audio-enhancement]');
+  const generate = panel.locator('[data-details-button]');
+  // The bridge publishes the current task's Original session before Generate can request it.
+  await expect.poll(() => page.evaluate(() => {
+    const raw = document.documentElement.getAttribute('data-babel-audio-enhancement');
+    return raw ? JSON.parse(raw).taskId === window.__BABEL_E2E__.snapshot().reviewActionId : false;
+  }), { timeout: 30000 }).toBe(true);
+  const requested = await page.evaluate(() =>
+    JSON.parse(document.documentElement.getAttribute('data-babel-audio-enhancement')).desiredStrength === 90);
+  if (!requested) {
+    await expect(generate).toHaveText('Generate');
+    await generate.click();
+  }
   await expect.poll(() => page.evaluate(() => {
     const native = window.__BABEL_E2E__.snapshot();
     const raw = document.documentElement.getAttribute('data-babel-audio-enhancement');

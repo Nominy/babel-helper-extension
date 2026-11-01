@@ -499,7 +499,7 @@ test('Nano audio review consumes actual local inference through the selected Hel
   if (babel.nano === 'placeholder') expect(observedMove, 'Marked Nano inference must change an allocation so ignoring its result cannot pass').toBe(true);
   const state = await babel.state();
   expect(state.calls.filter((call) => call.path.startsWith('/api/broker/') || call.path.startsWith('/api/draft/'))).toEqual([]);
-  // Automatic paired enhancement is independent audio transport, not Nano text
+  // Generated paired enhancement is independent audio transport, not Nano text
   // redistribution. Its committed decoded pair is required by ready() above.
   const upstream = state.calls.filter((call) => call.path.startsWith('/v1/') &&
     call.path !== '/v1/enhance' &&
