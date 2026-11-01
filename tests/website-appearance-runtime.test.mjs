@@ -78,7 +78,10 @@ async function importKernelHarness({ realController = false } = {}) {
     ],
     [
       '../content/startup-gate',
-      `export const createStartupGate = () => ({ start() {}, refresh() {}, dispose() {} });`
+      `export const createStartupGate = (options) => {
+         globalThis.${harnessKey}.startupGateOptions = options;
+         return { start() {}, refresh() {}, dispose() {} };
+       };`
     ],
     [
       '../content/mod-controller',
@@ -1980,6 +1983,47 @@ for (const interruption of ['navigation', 'stop']) {
     }
   });
 }
+
+test('the startup check sees Helper attached to a reopened task only once its features activate for that entry', async () => {
+  installFakeStorage();
+  const { createHelperKernel } = await importKernelHarness({ realController: true });
+  const harness = globalThis.__babelHelperAppearanceKernelHarness;
+  const teardown = Promise.withResolvers();
+  harness.activateFeatures = () => true;
+  harness.deactivateFeatures = () => teardown.promise.then(() => true);
+  const moduleSource = `
+    const harness = globalThis.__babelHelperAppearanceKernelHarness;
+    export const activateSessionFeatures = harness.activateFeatures;
+    export const deactivateSessionFeatures = harness.deactivateFeatures;
+    export const stopSessionRuntime = harness.deactivateFeatures;
+    // ${crypto.randomUUID()}
+  `;
+  chrome.runtime.getURL = () => `data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`;
+  const kernel = createHelperKernel();
+  try {
+    await kernel.start();
+    const { state, runtime } = kernel.helper;
+    const helperSession = harness.startupGateOptions.readHelperSessionReviewActionId;
+    state.nativeSessionAdmission = { reviewActionId: 'task-a' };
+    assert.equal(await kernel.onLoaded('first-entry'), true);
+    assert.equal(helperSession(), 'task-a');
+    // Babel closes the editor: the lifecycle retires the admission while feature teardown still runs.
+    state.nativeSessionAdmission = null;
+    const closing = runtime.deactivateFeature('session', 'native-session-unavailable');
+    // The same task reopens and is admitted again before that teardown finishes.
+    state.nativeSessionAdmission = { reviewActionId: 'task-a' };
+    const reopening = kernel.onLoaded('second-entry');
+    assert.equal(helperSession(), '', 'features still tearing down from the closed entry are not attached to the reopened one');
+    teardown.resolve();
+    await closing;
+    assert.equal(await reopening, true);
+    assert.equal(helperSession(), 'task-a', 'the reopened entry is attached once its own activation commits');
+  } finally {
+    teardown.resolve();
+    await kernel.stop('test-cleanup');
+    releaseKernelHarness();
+  }
+});
 
 test('a kernel stopped during its initial settings read applies nothing and never follows storage changes', async () => {
   const storage = installFakeStorage();

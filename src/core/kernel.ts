@@ -106,6 +106,8 @@ export function createHelperKernel() {
   let startPromise: Promise<void> | null = null;
   let kernelViewServicesReady = false;
   let startupGate: StartupGate | null = null;
+  /** The lifecycle admission whose session features the latest committed activation attached. */
+  let activatedAdmission: { reviewActionId?: string } | null = null;
 
   const helper: any = {
     config,
@@ -389,6 +391,9 @@ export function createHelperKernel() {
   }
 
   function activateSessionRuntime(reason: string) {
+    // The lifecycle admits a reopened task before the closed entry's teardown finishes;
+    // Helper is attached to an admission only once this activation commits for it.
+    const admission = helper.state.nativeSessionAdmission;
     return modController.activateSession(reason, async (isCurrent) => {
       perf.setPhase('session-ready', { reason });
       const module = await loadSessionRuntimeModule();
@@ -399,6 +404,7 @@ export function createHelperKernel() {
           return false;
         }
       }
+      activatedAdmission = admission;
       perf.setPhase('active', { reason });
       return true;
     });
@@ -430,8 +436,8 @@ export function createHelperKernel() {
         const gate = createStartupGate({
           getSettings: () => settings,
           timingState: helper.state,
-          readHelperSessionReviewActionId: () => modController.phase === 'active'
-            ? helper.state.nativeSessionAdmission?.reviewActionId ?? '' : '',
+          readHelperSessionReviewActionId: () => modController.phase === 'active' && activatedAdmission &&
+            activatedAdmission === helper.state.nativeSessionAdmission ? activatedAdmission.reviewActionId ?? '' : '',
           preparePlayback: async () => {
             if (typeof helper.getPlaybackState !== 'function') {
               throw new Error('Helper\'s playback service is not attached to this task.');
