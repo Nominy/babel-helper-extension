@@ -876,6 +876,9 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       const key = nativeSnapshot()?.key;
       await dispose();
       if (!disposed || nativeSnapshot()?.key !== key) return;
+      // The still-active isolated UI ignores states that do not advance its last revision;
+      // disposal cleared the shared counter, so hand this owner's on to the replacement.
+      if (!page.__babelHelperAudioEnhancementBridge) page.__babelHelperAudioEnhancementRevision = revision;
       initAudioEnhancementBridge(workerUrl);
       const next = page.__babelHelperAudioEnhancementBridge;
       if (next && next !== facade) await next.setEnabled(true);

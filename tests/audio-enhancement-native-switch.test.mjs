@@ -1008,11 +1008,16 @@ test(`real native split and paired selection remain correct with ${scenario.name
       const retrySources = Promise.withResolvers();
       onSources = retrySources.resolve;
       waves[1].failAllOriginal = false;
+      const beforeRetry = publications.length;
       await facade.setEnabled(true);
       facade = window.__babelHelperAudioEnhancementBridge;
       assert.equal(facade.getState().status, 'idle');
       await facade.generate();
       await retrySources.promise;
+      // The isolated UI ignores any state whose revision does not advance past the last one it saw.
+      const retryRevisions = publications.slice(beforeRetry - 1).map(state => state.revision);
+      assert.ok(retryRevisions.length > 2 && retryRevisions.every((value, index) => index === 0 || value > retryRevisions[index - 1]),
+        `The replacement owner continues the failed owner's state revisions: ${retryRevisions.join(', ')}`);
       assert.notEqual(facade, failedOwner);
       assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [100, 100]);
       const newState = attributes.get('data-babel-audio-enhancement');
