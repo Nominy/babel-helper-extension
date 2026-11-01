@@ -94,15 +94,13 @@ export function isRegionsPlugin(value: unknown): value is NativeRegionsPlugin {
 /** Why denoising cannot bind this page's tracks; '' when it can. */
 export type NativeTracksIssue = '' | 'route' | 'editor' | 'read-only' | 'track-count' | 'task' | 'track-source';
 
-/** The parts of Babel's route and editor state that decide denoising's track binding. */
-interface TracksRoute { isTranscriptionRoute: boolean; reviewActionId: string }
+/** The parts of Babel's editor state that decide denoising's track binding on a transcription route. */
 interface TracksEditorState { reviewActionId: string; tracks: { id: string; audioUrl: string }[] }
 
 function nativeTracksIssue(
-  route: TracksRoute, state: TracksEditorState | null,
+  routeTaskId: string, state: TracksEditorState | null,
   bindings: BabelNativeSessionState | null, restoringOriginal: boolean
 ): NativeTracksIssue {
-  if (!route.isTranscriptionRoute) return 'route';
   // New audio work requires known native editability. Owned Original cleanup
   // remains safe on the same workbench even while its transcript is unmounted.
   if (!restoringOriginal && !bindings) return 'editor';
@@ -110,7 +108,7 @@ function nativeTracksIssue(
   if (!state?.reviewActionId) return 'editor';
   if (state.tracks.length !== 2) return 'track-count';
   if ((bindings && bindings.reviewActionId !== state.reviewActionId) ||
-      (route.reviewActionId && route.reviewActionId !== state.reviewActionId)) return 'task';
+      (routeTaskId && routeTaskId !== state.reviewActionId)) return 'task';
   if (state.tracks.some(track => !track.id || !track.audioUrl) ||
       new Set(state.tracks.map(track => track.id)).size !== 2) return 'track-source';
   return '';
@@ -120,7 +118,7 @@ function nativeTracksIssue(
 export function readNativeTracksIssue(restoringOriginal = false): NativeTracksIssue {
   const route = parseBabelRoute();
   if (!route.isTranscriptionRoute) return 'route';
-  return nativeTracksIssue(route, readBabelEditorState(), readBabelSessionState(), restoringOriginal);
+  return nativeTracksIssue(route.reviewActionId, readBabelEditorState(), readBabelSessionState(), restoringOriginal);
 }
 
 export function nativeSnapshot(restoringOriginal = false, includeSelection = false): NativeSnapshot | null {
@@ -128,7 +126,7 @@ export function nativeSnapshot(restoringOriginal = false, includeSelection = fal
   if (!route.isTranscriptionRoute) return null;
   const state = readBabelEditorState();
   const bindings = readBabelSessionState();
-  if (!state || nativeTracksIssue(route, state, bindings, restoringOriginal)) return null;
+  if (!state || nativeTracksIssue(route.reviewActionId, state, bindings, restoringOriginal)) return null;
   const fiber = findBabelEditorFiber() as NativeEditorFiber | null;
   const waves = new Map<string, NativeWave>();
   let selection: NativeSnapshot['selection'];
@@ -144,14 +142,13 @@ export function nativeSnapshot(restoringOriginal = false, includeSelection = fal
         if (isNativeWave(entry.wavesurfer)) waves.set(track.id, entry.wavesurfer);
       }
     }
-    const selected = hook.memoizedState;
-    if (includeSelection && typeof selected === 'object' && selected !== null && typeof hook.queue?.dispatch === 'function' &&
+    if (includeSelection && typeof hookState === 'object' && hookState !== null && typeof hook.queue?.dispatch === 'function' &&
         state.tracks.every(track => {
-          const entry: unknown = Reflect.get(selected, track.id);
+          const entry: unknown = Reflect.get(hookState, track.id);
           return typeof entry === 'object' && entry !== null && 'activeRegionId' in entry &&
             (entry.activeRegionId === null || typeof entry.activeRegionId === 'string');
         })) {
-      selection = selected as NativeSelectionState;
+      selection = hookState as NativeSelectionState;
     }
     if (!includeSelection && waves.size === state.tracks.length) break;
     value = hook.next;
