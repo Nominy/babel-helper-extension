@@ -4,6 +4,7 @@ import { themeRoot, applyComponent } from '@nominy/babel-extension-frontend';
 import { createMagnifierBridgeClient } from '../services/bridge-client-service';
 import { isMagnifierScope } from '../site/waveform-resolvers';
 import type { FeatureModule } from '../core/types';
+import { createSwitchFeature } from './page-switch-features';
 
 export function registerMagnifierService(helper: any) {
   if (!helper || helper.__magnifierRegistered) {
@@ -443,17 +444,8 @@ export function registerMagnifierService(helper: any) {
 }
 
 export function createMagnifierFeature(): FeatureModule {
-  const bind = (context) => {
-    context.helper.bindMagnifier();
-  };
-  const unbind = (context) => {
-    context.helper.unbindMagnifier();
-  };
-  return {
-    id: 'magnifier',
-    activate: bind,
-    onLoaded: bind,
-    deactivate: unbind,
-    stop: unbind,
-  };
+  return createSwitchFeature('magnifier', (enabled, ctx) => {
+    if (enabled) ctx.helper.bindMagnifier();
+    else ctx.helper.unbindMagnifier();
+  });
 }

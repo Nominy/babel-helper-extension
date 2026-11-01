@@ -19,12 +19,16 @@ const WAVESURFER_TOOLTIP_ELLIPSIS_CSS = `.wavesurfer-region-label-tooltip > span
   }`;
 
 /**
- * A feature whose whole effect is one idempotent page switch, on while the feature is active in a
+ * A feature whose whole effect is one idempotent switch, on while the feature is active in a
  * session; `fromStart` also turns it on at runtime start, before any session is active.
  */
-function createSwitchFeature(id: string, set: (enabled: boolean) => void, fromStart = false): FeatureModule {
-  const enable = () => set(true);
-  const disable = () => set(false);
+export function createSwitchFeature(
+  id: string,
+  set: (enabled: boolean, ctx: FeatureContext) => void,
+  fromStart = false
+): FeatureModule {
+  const enable = (ctx: FeatureContext) => set(true, ctx);
+  const disable = (ctx: FeatureContext) => set(false, ctx);
   return { id, ...(fromStart && { start: enable }), activate: enable, onLoaded: enable, deactivate: disable, stop: disable };
 }
 

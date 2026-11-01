@@ -3,6 +3,7 @@ import { applyComponent } from '@nominy/babel-extension-frontend';
 import { createMagnifierBridgeClient } from '../services/bridge-client-service';
 import { getZoomToolbarElement } from '../site/waveform-resolvers';
 import type { FeatureModule } from '../core/types';
+import { createSwitchFeature } from './page-switch-features';
 
 export function registerMinimapService(helper: any) {
   if (!helper || helper.__minimapRegistered) {
@@ -611,19 +612,10 @@ export function registerMinimapService(helper: any) {
   };
 }
 
+/** Session stop clears like deactivation: `unbindMinimap` only forwards to `clearMinimap`. */
 export function createMinimapFeature(): FeatureModule {
-  const bind = async (context) => {
-    context.services.minimap.bindMinimap();
-  };
-  return {
-    id: 'minimap',
-    activate: bind,
-    onLoaded: bind,
-    deactivate: async (context) => {
-      context.services.minimap.clearMinimap();
-    },
-    stop: async (context) => {
-      context.services.minimap.unbindMinimap();
-    }
-  };
+  return createSwitchFeature('minimap', (enabled, ctx) => {
+    if (enabled) ctx.services.minimap.bindMinimap();
+    else ctx.services.minimap.clearMinimap();
+  });
 }
