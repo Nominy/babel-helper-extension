@@ -376,18 +376,18 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
         nativeJsx = adapted;
         const override = {};
         for (const name of ['jsx', 'jsxs']) override[name] = function(type, props, key) {
-          if (!released && split && Array.isArray(props?.diffResult?.speakerDiffs) &&
-              !indexedComparisons.has(props.diffResult)) {
+          if (released) return adapted[name](type, props, key);
+          if (split && Array.isArray(props?.diffResult?.speakerDiffs) && !indexedComparisons.has(props.diffResult)) {
             indexSplitComparison(props.diffResult, ghostTracks);
             indexedComparisons.add(props.diffResult);
           }
           const scope = panelScope;
-          if (!released && scope?.splitFilter && typeof props?.onValueChange === 'function' &&
+          if (scope?.splitFilter && typeof props?.onValueChange === 'function' &&
               Array.isArray(props.children) && props.children.some(child => Array.isArray(child?.props?.children) &&
                 child.props.children.some(option => option?.props?.value === 'all'))) {
             return adapted[name](type, { ...props, ...scope.splitFilter }, key);
           }
-          if (!released && props && typeof type === 'function') {
+          if (props && typeof type === 'function') {
             if (typeof props.reviewActionId === 'string' && Array.isArray(props.annotations) && Array.isArray(props.transcriptionChunkProcessedRecordings) && Object.hasOwn(props, 'projectId')) {
               return adapted[name](workbenchFor(type), { nativeType: type, nativeProps: props }, key);
             }

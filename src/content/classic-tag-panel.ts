@@ -67,7 +67,7 @@ export function createClassicTagPanel(React: PanelReact, options: {
         if (disposed || dismissed) return;
         dismissed = true;
         menu.style.visibility = 'hidden';
-        if (frame !== null && view) view.cancelAnimationFrame(frame);
+        if (frame !== null) view.cancelAnimationFrame(frame);
         frame = null;
         (latest.current.annotationId === annotationId && latest.current.reviewActionId === reviewActionId
           ? latest.current.props.onDismiss : openingDismiss)();
@@ -83,10 +83,7 @@ export function createClassicTagPanel(React: PanelReact, options: {
         const element = input ?? readBabelClassicInput(annotationId!, doc)?.input.element;
         return !!node && (menu.contains(node) || !!element?.contains(node));
       };
-      const outsidePointer = (event: PointerEvent) => {
-        if (!inside(event.target)) dismiss();
-      };
-      const outsideFocus = (event: FocusEvent) => {
+      const outside = (event: Event) => {
         if (!inside(event.target)) dismiss();
       };
       const lostFocus = (event: FocusEvent) => {
@@ -171,15 +168,19 @@ export function createClassicTagPanel(React: PanelReact, options: {
         }
       }
 
-      doc.addEventListener('pointerdown', outsidePointer, true);
-      doc.addEventListener('focusin', outsideFocus, true);
-      doc.addEventListener('focusout', lostFocus, true);
-      doc.addEventListener('selectionchange', schedule);
-      view.addEventListener('resize', schedule, { passive: true });
-      view.addEventListener('scroll', schedule, { passive: true });
-      view.addEventListener('blur', dismiss);
-      view.visualViewport?.addEventListener('resize', schedule, { passive: true });
-      view.visualViewport?.addEventListener('scroll', schedule, { passive: true });
+      const passive = { passive: true };
+      const listeners: [EventTarget | null | undefined, string, EventListener, boolean | AddEventListenerOptions | undefined][] = [
+        [doc, 'pointerdown', outside, true],
+        [doc, 'focusin', outside, true],
+        [doc, 'focusout', lostFocus as EventListener, true],
+        [doc, 'selectionchange', schedule, undefined],
+        [view, 'resize', schedule, passive],
+        [view, 'scroll', schedule, passive],
+        [view, 'blur', dismiss, undefined],
+        [view.visualViewport, 'resize', schedule, passive],
+        [view.visualViewport, 'scroll', schedule, passive]
+      ];
+      for (const [target, type, listener, listenerOptions] of listeners) target?.addEventListener(type, listener, listenerOptions);
       // The parent registers/refreshes its input lease in layout effects. Resolve
       // it in the coalesced pre-paint frame, not this child's layout effect.
       schedule();
@@ -190,15 +191,7 @@ export function createClassicTagPanel(React: PanelReact, options: {
         if (scheduleRef.current === schedule) scheduleRef.current = null;
         unobserveInput();
         resize.disconnect();
-        doc.removeEventListener('pointerdown', outsidePointer, true);
-        doc.removeEventListener('focusin', outsideFocus, true);
-        doc.removeEventListener('focusout', lostFocus, true);
-        doc.removeEventListener('selectionchange', schedule);
-        view.removeEventListener('resize', schedule);
-        view.removeEventListener('scroll', schedule);
-        view.removeEventListener('blur', dismiss);
-        view.visualViewport?.removeEventListener('resize', schedule);
-        view.visualViewport?.removeEventListener('scroll', schedule);
+        for (const [target, type, listener, listenerOptions] of listeners) target?.removeEventListener(type, listener, listenerOptions);
       };
     }, [open, annotationId, reviewActionId]);
 

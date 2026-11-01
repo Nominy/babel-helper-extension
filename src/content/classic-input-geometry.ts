@@ -49,13 +49,16 @@ function createOwner(document: Document): Owner {
     target.addEventListener(event, callback, capture);
     cleanups.push(() => target.removeEventListener(event, callback, capture));
   }
-  function index(state: Geometry) {
+  function unindex(state: Geometry) {
     for (const element of state.ancestors) {
       const entries = ancestors.get(element)!;
       entries.delete(state);
       if (!entries.size) ancestors.delete(element);
     }
     state.ancestors = [];
+  }
+  function index(state: Geometry) {
+    unindex(state);
     for (let element: Element | null = state.input; element; element = element.parentElement) {
       state.ancestors.push(element);
       let entries = ancestors.get(element);
@@ -92,15 +95,7 @@ function createOwner(document: Document): Owner {
       if (record.type === 'attributes' && (record.attributeName === 'data-babel-helper-editor-result' ||
         record.attributeName === 'data-babel-helper-native-session')) continue;
       if (record.type === 'childList') {
-        const changed: Node[] = [];
-        for (let index = 0; index < record.addedNodes.length; index++) {
-          const node = record.addedNodes[index];
-          if (!own(node)) changed.push(node);
-        }
-        for (let index = 0; index < record.removedNodes.length; index++) {
-          const node = record.removedNodes[index];
-          if (!own(node)) changed.push(node);
-        }
+        const changed = [...Array.from(record.addedNodes), ...Array.from(record.removedNodes)].filter(node => !own(node));
         if (!changed.length) continue;
         structure = true;
         if (stylesheet(record.target) || changed.some(node => stylesheet(node) ||
@@ -132,12 +127,7 @@ function createOwner(document: Document): Owner {
     release(state) {
       if (!states.delete(state.input)) return;
       resize.unobserve(state.input);
-      for (const element of state.ancestors) {
-        const entries = ancestors.get(element)!;
-        entries.delete(state);
-        if (!entries.size) ancestors.delete(element);
-      }
-      state.ancestors = [];
+      unindex(state);
       state.rects.clear();
       state.points = null;
       state.root.remove();
@@ -150,8 +140,7 @@ function createOwner(document: Document): Owner {
     }
   };
   mutations.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
-  listen(document, 'input', event => dirtyTarget(event.target), true);
-  for (const event of ['focusin', 'focusout', 'transitionrun', 'transitionend', 'transitioncancel',
+  for (const event of ['input', 'focusin', 'focusout', 'transitionrun', 'transitionend', 'transitioncancel',
     'animationstart', 'animationend', 'animationcancel']) {
     listen(document, event, event => dirtyTarget(event.target), true);
   }

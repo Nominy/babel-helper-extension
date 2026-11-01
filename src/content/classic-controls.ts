@@ -164,8 +164,9 @@ export function createClassicControls(React, useContext) {
           if (!authorize(true) || typeof text !== 'string' || lease.read().composing) return false;
           // Separate pending user typing from the Helper command in native history.
           if (!lease.flush() || !authorize(true)) return false;
-          if (text === lease.read().text) return (!lease.element && !options.focus) ||
+          const restoreSelection = () => (!lease.element && !options.focus) ||
             select(options.start ?? text.length, options.end ?? options.start ?? text.length, options.direction || 'none', options.focus === true);
+          if (text === lease.read().text) return restoreSelection();
           const rich = slate();
           if (rich) {
             if (typeof rich.historyEditor?.withNewBatch !== 'function') throw new Error('classic-slate-history-unavailable');
@@ -184,9 +185,7 @@ export function createClassicControls(React, useContext) {
           }
           const applied = authorize(true);
           if (!applied || (applied.annotation.content ?? '') !== text || lease.read().text !== text) return false;
-          if (!lease.element && !options.focus) return true;
-          return select(options.start ?? text.length, options.end ?? options.start ?? text.length,
-            options.direction || 'none', options.focus === true);
+          return restoreSelection();
         },
         select,
         rects(start, end = start) {
@@ -266,11 +265,7 @@ export function createClassicControls(React, useContext) {
           ownGeometry(null);
           unregister();
           binding.cancel();
-          row.removeEventListener('compositionstart', onCompositionStart, true);
-          row.removeEventListener('compositionend', onCompositionEnd, true);
-          row.removeEventListener('focusin', onNativeFocus, true);
-          row.removeEventListener('focusout', onNativeBlur, true);
-          row.removeEventListener('keydown', onEmptyBackspace, true);
+          for (const [type, listener] of rowListeners) row.removeEventListener(type, listener, true);
           leases.delete(lease);
         }
       };
@@ -279,16 +274,17 @@ export function createClassicControls(React, useContext) {
         composing = false;
         queueMicrotask(() => { if (!disposed && authorize(true)) lease.flush(); });
       };
-      const onNativeFocus = event => {
+      const ownsFocusEvent = event => {
         const element = lease.element;
-        if (!element || !(event.target === element || element.contains(event.target)) || !authorize(true)) return;
+        return Boolean(element && (event.target === element || element.contains(event.target)) && authorize(true));
+      };
+      const onNativeFocus = event => {
+        if (!ownsFocusEvent(event)) return;
         const current = committed.current.context.transcriptProps;
         if (current.editingId !== id) currentHandler('onActivate')(id);
       };
       const onNativeBlur = event => {
-        const element = lease.element;
-        if (!element || !(event.target === element || element.contains(event.target)) || !authorize(true)) return;
-        if (lease.flush()) currentHandler('onDeactivate')(id);
+        if (ownsFocusEvent(event) && lease.flush()) currentHandler('onDeactivate')(id);
       };
       const onEmptyBackspace = event => {
         if (event.key !== 'Backspace' || event.defaultPrevented || event.isComposing || !authorize(true)) return;
@@ -308,11 +304,9 @@ export function createClassicControls(React, useContext) {
         committed.current.binding.cancel();
         sync(() => remove(id));
       };
-      row.addEventListener('compositionstart', onCompositionStart, true);
-      row.addEventListener('compositionend', onCompositionEnd, true);
-      row.addEventListener('focusin', onNativeFocus, true);
-      row.addEventListener('focusout', onNativeBlur, true);
-      row.addEventListener('keydown', onEmptyBackspace, true);
+      const rowListeners = [['compositionstart', onCompositionStart], ['compositionend', onCompositionEnd],
+        ['focusin', onNativeFocus], ['focusout', onNativeBlur], ['keydown', onEmptyBackspace]];
+      for (const [type, listener] of rowListeners) row.addEventListener(type, listener, true);
       const unregister = registerBabelClassicInput(row, lease);
       leaseRef.current = { lease, committed, ownGeometry };
       leases.add(lease);
@@ -395,15 +389,12 @@ export function createClassicControls(React, useContext) {
       owned.input.history(key === 'y' || event.shiftKey);
     }
   }
-  window.addEventListener('pointerdown', flushBeforeAction, true);
-  window.addEventListener('click', flushBeforeAction, true);
-  window.addEventListener('keydown', flushBeforeAction, true);
+  const actionEvents = ['pointerdown', 'click', 'keydown'];
+  for (const type of actionEvents) window.addEventListener(type, flushBeforeAction, true);
   return { useRow, useSlate, release() {
     released = true;
     for (const lease of [...leases]) lease.dispose();
     slateBindings.clear();
-    window.removeEventListener('pointerdown', flushBeforeAction, true);
-    window.removeEventListener('click', flushBeforeAction, true);
-    window.removeEventListener('keydown', flushBeforeAction, true);
+    for (const type of actionEvents) window.removeEventListener(type, flushBeforeAction, true);
   } };
 }
