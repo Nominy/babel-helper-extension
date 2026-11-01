@@ -44,6 +44,13 @@ const STARTUP_CHECK_ROLES: Record<keyof StartupCheckSettings, string> = {
   waitForDenoising: 'startup-check-wait-denoising'
 };
 
+/** Feature cards that open a settings subpage: [data-role, button label]. */
+const FEATURE_SUBPAGE_BUTTONS: Partial<Record<FeatureSettingKey, readonly [string, string]>> = {
+  customLinter: ['manage-custom-linter-rules', 'Rules'],
+  proportionalCursorRestore: ['customize-ghost-cursor', 'Customize'],
+  audioEnhancement: ['manage-zipenhancer', 'Denoise settings']
+};
+
 function requireElement<T extends HTMLElement>(selector: string): T {
   const element = document.querySelector(selector);
   if (!(element instanceof HTMLElement)) {
@@ -51,21 +58,6 @@ function requireElement<T extends HTMLElement>(selector: string): T {
   }
 
   return element as T;
-}
-
-function getFeatureInputs(): InputMap {
-  const inputs = {} as InputMap;
-
-  for (const key of FEATURE_KEYS) {
-    const input = document.querySelector<HTMLInputElement>(`input[name="${key}"]`);
-    if (!(input instanceof HTMLInputElement)) {
-      throw new Error('Missing feature checkbox: ' + key);
-    }
-
-    inputs[key] = input;
-  }
-
-  return inputs;
 }
 
 function getStartupCheckInputs(): StartupCheckInputMap {
@@ -117,16 +109,16 @@ function createShortcutEditor(onChange: () => void) {
     ));
   }
 
+  function effectiveBindings(action: (typeof SHORTCUT_ACTIONS)[number]): ShortcutBinding[] {
+    return settings[action.id] === undefined ? action.defaults : settings[action.id] ?? [];
+  }
+
   function refresh() {
     for (const action of SHORTCUT_ACTIONS) {
       const row = rows.get(action.id)!;
       row.value.textContent = formatShortcut(settings, action.id);
-      const bindings = settings[action.id] === undefined ? action.defaults : settings[action.id] ?? [];
-      const conflicts = SHORTCUT_ACTIONS.filter(other => {
-        if (other.id === action.id) return false;
-        const otherBindings = settings[other.id] === undefined ? other.defaults : settings[other.id] ?? [];
-        return overlaps(bindings, otherBindings);
-      });
+      const bindings = effectiveBindings(action);
+      const conflicts = SHORTCUT_ACTIONS.filter(other => other.id !== action.id && overlaps(bindings, effectiveBindings(other)));
       const original = conflicts.length > 0 && settings[action.id] === undefined &&
         conflicts.every(other => settings[other.id] === undefined);
       row.warning.textContent = conflicts.length
@@ -172,20 +164,19 @@ function createShortcutEditor(onChange: () => void) {
       ['record', 'Record'], ['add', 'Add'], ['clear', 'Clear'], ['reset', 'Reset']
     ]) {
       const button = document.createElement('button');
+      const accessibleLabel = `${label}: ${action.label}`;
       button.type = 'button';
       button.className = 'bui-button';
       button.textContent = label;
-      button.setAttribute('aria-label', `${label}: ${action.label}`);
+      button.setAttribute('aria-label', accessibleLabel);
       button.setAttribute('aria-describedby', `${value.id} ${warning.id} ${rowStatus.id} shortcuts-help`);
       if (operation === 'record' || operation === 'add') button.setAttribute('aria-pressed', 'false');
       button.addEventListener('click', () => {
-        if (recording?.button === button) {
-          stopRecording();
-          return;
-        }
+        const cancelsOwnRecording = recording?.button === button;
         stopRecording();
+        if (cancelsOwnRecording) return;
         if (operation === 'record' || operation === 'add') {
-          recording = { id: action.id, add: operation === 'add', button, label, accessibleLabel: `${label}: ${action.label}` };
+          recording = { id: action.id, add: operation === 'add', button, label, accessibleLabel };
           button.setAttribute('aria-pressed', 'true');
           button.textContent = 'Cancel';
           button.setAttribute('aria-label', `Cancel recording: ${action.label}`);
@@ -220,8 +211,7 @@ function createShortcutEditor(onChange: () => void) {
     const { id, add, button } = recording;
     recordedCode = event.code;
     const action = SHORTCUT_ACTIONS.find(item => item.id === id)!;
-    const previous = settings[id] === undefined ? action.defaults : settings[id] ?? [];
-    const next = add ? [...previous, binding] : [binding];
+    const next = add ? [...effectiveBindings(action), binding] : [binding];
     settings = normalizeShortcutSettings({ ...settings, [id]: next });
     stopRecording();
     refresh();
@@ -241,10 +231,7 @@ function createShortcutEditor(onChange: () => void) {
     }
   }, true);
   window.addEventListener('blur', () => {
-    if (!recording) return;
-    const rowStatus = rows.get(recording.id)!.status;
-    stopRecording();
-    rowStatus.textContent = 'Cancelled.';
+    if (recording) stopRecording();
   });
   resetAll.addEventListener('click', () => {
     stopRecording();
@@ -265,7 +252,8 @@ function createShortcutEditor(onChange: () => void) {
   };
 }
 
-function renderFeatureCards(list: HTMLElement) {
+function renderFeatureCards(list: HTMLElement): InputMap {
+  const inputs = {} as InputMap;
   const fragment = document.createDocumentFragment();
 
   for (const key of FEATURE_KEYS) {
@@ -291,16 +279,15 @@ function renderFeatureCards(list: HTMLElement) {
     details.appendChild(title);
     details.appendChild(description);
 
-    if (key === 'customLinter' || key === 'proportionalCursorRestore' || key === 'audioEnhancement') {
+    const subpageButton = FEATURE_SUBPAGE_BUTTONS[key];
+    if (subpageButton) {
       const actions = document.createElement('div');
       actions.className = 'feature-actions bui-row';
 
       const actionButton = document.createElement('button');
       actionButton.type = 'button';
       actionButton.className = 'link-btn bui-button';
-      actionButton.dataset.role =
-        key === 'customLinter' ? 'manage-custom-linter-rules' : key === 'audioEnhancement' ? 'manage-zipenhancer' : 'customize-ghost-cursor';
-      actionButton.textContent = key === 'customLinter' ? 'Rules' : key === 'audioEnhancement' ? 'Denoise settings' : 'Customize';
+      [actionButton.dataset.role, actionButton.textContent] = subpageButton;
       actions.appendChild(actionButton);
       details.appendChild(actions);
     }
@@ -308,9 +295,11 @@ function renderFeatureCards(list: HTMLElement) {
     card.appendChild(input);
     card.appendChild(details);
     fragment.appendChild(card);
+    inputs[key] = input;
   }
 
   list.prepend(fragment);
+  return inputs;
 }
 
 function renderCustomLinterRuleCards(list: HTMLElement): RuleInputMap {
@@ -360,95 +349,6 @@ function applyGhostCursorSettingsToInputs(
   inputs.thicknessValue.value = String(settings.thickness);
   inputs.thicknessValue.textContent = `${settings.thickness} px`;
   inputs.motion.value = settings.motion;
-}
-
-function readGhostCursorSettingsFromInputs(inputs: GhostCursorInputMap): GhostCursorSettings {
-  return {
-    gradientEnabled: inputs.gradientEnabled.checked,
-    color: inputs.color.value,
-    gradientColor: inputs.gradientColor.value,
-    thickness: Number.parseInt(inputs.thickness.value, 10),
-    motion: inputs.motion.value as GhostCursorSettings['motion']
-  };
-}
-
-function applySettingsToInputs(
-  settings: ExtensionSettings,
-  inputs: InputMap,
-  ruleInputs: RuleInputMap | undefined,
-  highlightedWordsInput: HTMLTextAreaElement | undefined,
-  highlightedWordsEnabledInput: HTMLInputElement | undefined,
-  ghostCursorInputs: GhostCursorInputMap,
-  editorModeInput: HTMLSelectElement,
-  autoGenerateInput: HTMLInputElement,
-  startupCheckInputs: StartupCheckInputMap
-) {
-  editorModeInput.value = settings.editorMode;
-  autoGenerateInput.checked = settings.zipEnhancer.autoGenerate;
-  for (const key of Object.keys(startupCheckInputs) as (keyof StartupCheckSettings)[]) {
-    startupCheckInputs[key].checked = settings.startupCheck[key];
-    if (key !== 'enabled') startupCheckInputs[key].disabled = !settings.startupCheck.enabled;
-  }
-  for (const key of FEATURE_KEYS) {
-    inputs[key].checked = Boolean(settings.features[key]);
-  }
-
-  if (ruleInputs) {
-    const disabledRuleIds = new Set(settings.disabledCustomLinterRuleIds);
-    for (const rule of CUSTOM_LINTER_RULE_SETTINGS) {
-      if (ruleInputs[rule.id]) {
-        ruleInputs[rule.id].checked = !disabledRuleIds.has(rule.id);
-      }
-    }
-  }
-
-  if (highlightedWordsEnabledInput) {
-    highlightedWordsEnabledInput.checked = settings.highlightedWordsEnabled !== false;
-  }
-
-  if (highlightedWordsInput) {
-    highlightedWordsInput.value = formatHighlightedWordsForTextarea(settings.highlightedWords);
-  }
-
-  applyGhostCursorSettingsToInputs(settings.ghostCursor, ghostCursorInputs);
-}
-
-function readSettingsFromInputs(
-  inputs: InputMap,
-  ruleInputs: RuleInputMap,
-  highlightedWordsInput: HTMLTextAreaElement,
-  highlightedWordsEnabledInput: HTMLInputElement,
-  ghostCursorInputs: GhostCursorInputMap,
-  websiteAppearance: ExtensionSettings['websiteAppearance'],
-  shortcuts: ShortcutSettings,
-  editorMode: EditorMode,
-  autoGenerate: boolean,
-  startupCheck: StartupCheckSettings
-): ExtensionSettings {
-  const features = {} as ExtensionSettings['features'];
-  for (const key of FEATURE_KEYS) {
-    features[key] = inputs[key].checked;
-  }
-
-  return {
-    editorMode,
-    zipEnhancer: { autoGenerate },
-    startupCheck,
-    features,
-    highlightedWordsEnabled: highlightedWordsEnabledInput.checked,
-    highlightedWords: normalizeHighlightedWords(highlightedWordsInput.value),
-    disabledCustomLinterRuleIds: CUSTOM_LINTER_RULE_SETTINGS
-      .filter((rule) => ruleInputs[rule.id] && !ruleInputs[rule.id].checked)
-      .map((rule) => rule.id),
-    customLinterDefaultsVersion: CUSTOM_LINTER_DEFAULTS_VERSION,
-    ghostCursor: readGhostCursorSettingsFromInputs(ghostCursorInputs),
-    websiteAppearance,
-    shortcuts
-  };
-}
-
-function setStatus(statusElement: HTMLElement, message: string) {
-  statusElement.textContent = message;
 }
 
 function downloadJson(data: unknown, filename: string) {
@@ -502,18 +402,38 @@ async function boot() {
   const importShareInput = requireElement<HTMLInputElement>('[data-role="ghost-cursor-import-share"]');
   const copyShareButton = requireElement<HTMLButtonElement>('[data-role="ghost-cursor-copy-share"]');
   const importShareButton = requireElement<HTMLButtonElement>('[data-role="ghost-cursor-import-share-button"]');
+  const backToSettingsButton = requireElement<HTMLButtonElement>('[data-role="back-to-settings"]');
+
+  const inputs = renderFeatureCards(featureList);
+  const customizeGhostCursorButton = requireElement<HTMLButtonElement>('[data-role="customize-ghost-cursor"]');
+  const manageZipEnhancerButton = requireElement<HTMLButtonElement>('[data-role="manage-zipenhancer"]');
+  const ruleInputs = renderCustomLinterRuleCards(customLinterRuleList);
+  const manageRulesButton = requireElement<HTMLButtonElement>('[data-role="manage-custom-linter-rules"]');
+
+  const setStatus = (message: string) => {
+    statusElement.textContent = message;
+  };
   const refreshGhostCursorShare = (settings: GhostCursorSettings) => {
     shareInput.value = encodeGhostCursorSettingsShare(settings);
   };
-  const shareStatus = statusElement;
-  const backToSettingsButton = requireElement<HTMLButtonElement>('[data-role="back-to-settings"]');
-
-  renderFeatureCards(featureList);
-  const customizeGhostCursorButton = requireElement<HTMLButtonElement>('[data-role="customize-ghost-cursor"]');
-  const manageZipEnhancerButton = requireElement<HTMLButtonElement>('[data-role="manage-zipenhancer"]');
-  const inputs = getFeatureInputs();
-  const ruleInputs = renderCustomLinterRuleCards(customLinterRuleList);
-  const manageRulesButton = requireElement<HTMLButtonElement>('[data-role="manage-custom-linter-rules"]');
+  const applySettingsToForm = (settings: ExtensionSettings) => {
+    editorModeInput.value = settings.editorMode;
+    autoGenerateInput.checked = settings.zipEnhancer.autoGenerate;
+    for (const key of Object.keys(startupCheckInputs) as (keyof StartupCheckSettings)[]) {
+      startupCheckInputs[key].checked = settings.startupCheck[key];
+      if (key !== 'enabled') startupCheckInputs[key].disabled = !settings.startupCheck.enabled;
+    }
+    for (const key of FEATURE_KEYS) {
+      inputs[key].checked = Boolean(settings.features[key]);
+    }
+    const disabledRuleIds = new Set(settings.disabledCustomLinterRuleIds);
+    for (const rule of CUSTOM_LINTER_RULE_SETTINGS) {
+      ruleInputs[rule.id].checked = !disabledRuleIds.has(rule.id);
+    }
+    highlightedWordsEnabledInput.checked = settings.highlightedWordsEnabled !== false;
+    highlightedWordsInput.value = formatHighlightedWordsForTextarea(settings.highlightedWords);
+    applyGhostCursorSettingsToInputs(settings.ghostCursor, ghostCursorInputs);
+  };
 
   let retainedWebsiteAppearance = DEFAULT_EXTENSION_SETTINGS.websiteAppearance;
   let initialShortcuts = DEFAULT_EXTENSION_SETTINGS.shortcuts;
@@ -522,46 +442,47 @@ async function boot() {
     const { loaded, settings } = await loadExtensionSettings();
     retainedWebsiteAppearance = settings.websiteAppearance;
     initialShortcuts = settings.shortcuts;
-    applySettingsToInputs(
-      settings,
-      inputs,
-      ruleInputs,
-      highlightedWordsInput,
-      highlightedWordsEnabledInput,
-      ghostCursorInputs,
-      editorModeInput,
-      autoGenerateInput,
-      startupCheckInputs
-    );
+    applySettingsToForm(settings);
     refreshGhostCursorShare(settings.ghostCursor);
     if (!loaded) throw new Error('Couldn\'t load settings. Reopen this page.');
     await confirmEditorModeRegistration(settings.editorMode);
-    setStatus(statusElement, 'Ready.');
+    setStatus('Ready.');
   } catch (error) {
-    setStatus(statusElement, error instanceof Error ? error.message : 'Couldn\'t load settings. Reopen this page.');
+    setStatus(error instanceof Error ? error.message : 'Couldn\'t load settings. Reopen this page.');
   }
 
   let saveQueue = Promise.resolve();
+  // Editor mode, automation and startup checks persist only when explicitly
+  // overridden; otherwise the latest stored values win over this form.
   const save = (
     websiteAppearanceOverride?: ExtensionSettings['websiteAppearance'],
     editorModeOverride?: EditorMode,
     zipEnhancerOverride?: ExtensionSettings['zipEnhancer'],
     startupCheckOverride?: StartupCheckSettings
   ) => {
-    const formSettings = readSettingsFromInputs(
-      inputs,
-      ruleInputs,
-      highlightedWordsInput,
-      highlightedWordsEnabledInput,
-      ghostCursorInputs,
-      retainedWebsiteAppearance,
-      shortcutEditor.getSettings(),
-      normalizeEditorMode(editorModeInput.value),
-      autoGenerateInput.checked,
-      readStartupCheckInputs(startupCheckInputs)
-    );
+    const features = {} as ExtensionSettings['features'];
+    for (const key of FEATURE_KEYS) {
+      features[key] = inputs[key].checked;
+    }
+    const formSettings = {
+      features,
+      highlightedWordsEnabled: highlightedWordsEnabledInput.checked,
+      highlightedWords: normalizeHighlightedWords(highlightedWordsInput.value),
+      disabledCustomLinterRuleIds: CUSTOM_LINTER_RULE_SETTINGS
+        .filter((rule) => !ruleInputs[rule.id].checked)
+        .map((rule) => rule.id),
+      customLinterDefaultsVersion: CUSTOM_LINTER_DEFAULTS_VERSION,
+      ghostCursor: {
+        gradientEnabled: ghostCursorInputs.gradientEnabled.checked,
+        color: ghostCursorInputs.color.value,
+        gradientColor: ghostCursorInputs.gradientColor.value,
+        thickness: Number.parseInt(ghostCursorInputs.thickness.value, 10),
+        motion: ghostCursorInputs.motion.value as GhostCursorSettings['motion']
+      },
+      shortcuts: shortcutEditor.getSettings()
+    };
     const run = async () => {
-      setStatus(statusElement, 'Saving…');
+      setStatus('Saving…');
       try {
         const latest = await loadExtensionSettings();
         if (!latest.loaded) {
@@ -576,26 +497,16 @@ async function boot() {
           websiteAppearance: retainedWebsiteAppearance
         });
         retainedWebsiteAppearance = persisted.websiteAppearance;
-        applySettingsToInputs(
-          persisted,
-          inputs,
-          ruleInputs,
-          highlightedWordsInput,
-          highlightedWordsEnabledInput,
-          ghostCursorInputs,
-          editorModeInput,
-          autoGenerateInput,
-          startupCheckInputs
-        );
+        applySettingsToForm(persisted);
         refreshGhostCursorShare(persisted.ghostCursor);
         if (editorModeOverride !== undefined) {
           await confirmEditorModeRegistration(persisted.editorMode);
-          setStatus(statusElement, 'Saved. Layout applies after you reload the page.');
+          setStatus('Saved. Layout applies after you reload the page.');
         } else {
-          setStatus(statusElement, 'Saved.');
+          setStatus('Saved.');
         }
       } catch (error) {
-        setStatus(statusElement, error instanceof Error ? error.message : 'Couldn\'t save. Try again.');
+        setStatus(error instanceof Error ? error.message : 'Couldn\'t save. Try again.');
       }
     };
 
@@ -617,31 +528,16 @@ async function boot() {
     });
   }
 
-  for (const key of FEATURE_KEYS) {
-    inputs[key].addEventListener('change', () => {
-      void save();
-    });
-  }
-
-  for (const rule of CUSTOM_LINTER_RULE_SETTINGS) {
-    ruleInputs[rule.id]?.addEventListener('change', () => {
-      void save();
-    });
-  }
-
-  highlightedWordsInput.addEventListener('change', () => {
-    void save();
-  });
-
-  highlightedWordsEnabledInput.addEventListener('change', () => {
-    void save();
-  });
-
   for (const input of [
+    ...FEATURE_KEYS.map((key) => inputs[key]),
+    ...CUSTOM_LINTER_RULE_SETTINGS.map((rule) => ruleInputs[rule.id]),
+    highlightedWordsInput,
+    highlightedWordsEnabledInput,
     ghostCursorInputs.gradientEnabled,
     ghostCursorInputs.color,
     ghostCursorInputs.gradientColor,
-    ghostCursorInputs.motion
+    ghostCursorInputs.motion,
+    ghostCursorInputs.thickness
   ]) {
     input.addEventListener('change', () => {
       void save();
@@ -650,73 +546,51 @@ async function boot() {
   ghostCursorInputs.thickness.addEventListener('input', () => {
     ghostCursorInputs.thicknessValue.textContent = `${ghostCursorInputs.thickness.value} px`;
   });
-  ghostCursorInputs.thickness.addEventListener('change', () => {
-    void save();
-  });
 
   resetButton.addEventListener('click', () => {
     retainedWebsiteAppearance = DEFAULT_EXTENSION_SETTINGS.websiteAppearance;
     shortcutEditor.setSettings(DEFAULT_EXTENSION_SETTINGS.shortcuts);
-    applySettingsToInputs(
-      DEFAULT_EXTENSION_SETTINGS,
-      inputs,
-      ruleInputs,
-      highlightedWordsInput,
-      highlightedWordsEnabledInput,
-      ghostCursorInputs,
-      editorModeInput,
-      autoGenerateInput,
-      startupCheckInputs
-    );
+    applySettingsToForm(DEFAULT_EXTENSION_SETTINGS);
     void save(DEFAULT_EXTENSION_SETTINGS.websiteAppearance, DEFAULT_EXTENSION_SETTINGS.editorMode,
       DEFAULT_EXTENSION_SETTINGS.zipEnhancer, DEFAULT_EXTENSION_SETTINGS.startupCheck);
   });
 
-  manageShortcutsButton.addEventListener('click', () => {
-    settingsHome.hidden = true;
-    shortcutsPage.hidden = false;
-    backFromShortcutsButton.focus();
-  });
-  backFromShortcutsButton.addEventListener('click', () => {
-    shortcutEditor.stopRecording();
-    shortcutsPage.hidden = true;
-    settingsHome.hidden = false;
-    manageShortcutsButton.focus();
-  });
-
-  manageRulesButton.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    settingsHome.hidden = true;
-    customLinterRulePage.hidden = false;
-  });
-
-  backToSettingsButton.addEventListener('click', () => {
-    customLinterRulePage.hidden = true;
-    settingsHome.hidden = false;
-  });
-  customizeGhostCursorButton.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    settingsHome.hidden = true;
-    ghostCursorPage.hidden = false;
-  });
-  backFromGhostCursorButton.addEventListener('click', () => {
-    ghostCursorPage.hidden = true;
-    settingsHome.hidden = false;
-  });
-  manageZipEnhancerButton.addEventListener('click', event => {
-    event.preventDefault();
-    event.stopPropagation();
-    settingsHome.hidden = true;
-    zipEnhancerPage.hidden = false;
-    autoGenerateInput.focus();
-  });
-  backFromZipEnhancerButton.addEventListener('click', () => {
-    zipEnhancerPage.hidden = true;
-    settingsHome.hidden = false;
-    manageZipEnhancerButton.focus();
-  });
+  // Subpage openers inside feature-card labels must not toggle the card's checkbox.
+  const subpages: readonly {
+    opener: HTMLButtonElement;
+    page: HTMLElement;
+    back: HTMLButtonElement;
+    insideLabel: boolean;
+    focusOnOpen?: HTMLElement;
+    refocusOpener: boolean;
+    onBack?: () => void;
+  }[] = [
+    { opener: manageShortcutsButton, page: shortcutsPage, back: backFromShortcutsButton, insideLabel: false,
+      focusOnOpen: backFromShortcutsButton, refocusOpener: true, onBack: () => shortcutEditor.stopRecording() },
+    { opener: manageRulesButton, page: customLinterRulePage, back: backToSettingsButton, insideLabel: true,
+      refocusOpener: false },
+    { opener: customizeGhostCursorButton, page: ghostCursorPage, back: backFromGhostCursorButton, insideLabel: true,
+      refocusOpener: false },
+    { opener: manageZipEnhancerButton, page: zipEnhancerPage, back: backFromZipEnhancerButton, insideLabel: true,
+      focusOnOpen: autoGenerateInput, refocusOpener: true }
+  ];
+  for (const { opener, page, back, insideLabel, focusOnOpen, refocusOpener, onBack } of subpages) {
+    opener.addEventListener('click', (event) => {
+      if (insideLabel) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      settingsHome.hidden = true;
+      page.hidden = false;
+      focusOnOpen?.focus();
+    });
+    back.addEventListener('click', () => {
+      onBack?.();
+      page.hidden = true;
+      settingsHome.hidden = false;
+      if (refocusOpener) opener.focus();
+    });
+  }
 
   copyShareButton.addEventListener('click', async () => {
     try {
@@ -727,34 +601,34 @@ async function boot() {
         shareInput.select();
         if (!document.execCommand('copy')) throw new Error('Copy unavailable');
       }
-      shareStatus.textContent = 'Copied.';
+      setStatus('Copied.');
     } catch {
-      shareStatus.textContent = 'Couldn\'t copy. Select the code and copy it.';
+      setStatus('Couldn\'t copy. Select the code and copy it.');
     }
   });
   importShareButton.addEventListener('click', () => {
     const decoded = decodeGhostCursorSettingsShare(importShareInput.value.trim());
     if (!decoded) {
-      shareStatus.textContent = 'That code isn\'t valid.';
+      setStatus('That code isn\'t valid.');
       return;
     }
     applyGhostCursorSettingsToInputs(decoded, ghostCursorInputs);
-    shareStatus.textContent = 'Imported.';
+    setStatus('Imported.');
     void save();
   });
 
   downloadButton.addEventListener('click', () => {
-    setStatus(statusElement, 'Preparing…');
+    setStatus('Preparing…');
     void loadAnalyticsData().then((data) => {
       if (!data) {
-        setStatus(statusElement, 'No logs yet.');
+        setStatus('No logs yet.');
         return;
       }
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       downloadJson(data, `babel-analytics-${timestamp}.json`);
-      setStatus(statusElement, 'Download started.');
+      setStatus('Download started.');
     }).catch(() => {
-      setStatus(statusElement, 'Couldn\'t read logs.');
+      setStatus('Couldn\'t read logs.');
     });
   });
 }
