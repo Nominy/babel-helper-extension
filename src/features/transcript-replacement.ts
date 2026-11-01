@@ -9,8 +9,6 @@ type ReplacementRow = {
 };
 
 type ReplacementRequest = {
-  type: 'babel-gold-drafting:l0-replace-request';
-  version: 1;
   requestId: string;
   rows: ReplacementRow[];
   expectedReviewActionId: string;
@@ -46,31 +44,21 @@ export type ReplacementResponse = {
 type SnapshotRow = {
   annotationId: string;
   processedRecordingId: string;
-  speakerKey: string;
-  lane: string;
-  trackLabel: string;
   startSeconds: number;
   endSeconds: number;
-  startText: string;
-  endText: string;
   text: string;
-  rowIdentity: Record<string, unknown>;
 };
 
-type LaneBinding = {
-  processedRecordingId: string;
-  speakerKey: string;
-};
-
-type SnapshotLane = LaneBinding & { lane: string; trackLabel: string };
 type TranscriptSnapshot = SnapshotRow[] & {
-  lanes: SnapshotLane[];
+  // Lane alias (track label or processed recording id) -> processed recording
+  // id, or null when the alias names more than one recording.
+  laneBindings: Map<string, string | null>;
   reviewActionId: string;
   historyRevision: number;
   historyToken: string;
 };
 
-type PreparedRow = ReplacementRow & LaneBinding & { requestIndex: number };
+type PreparedRow = ReplacementRow & { processedRecordingId: string; requestIndex: number };
 
 type MutationResult = {
   ok?: boolean;
@@ -110,40 +98,44 @@ function hasReplacementCapabilities(value: unknown): value is TranscriptReplacem
 }
 
 const REQUEST_TYPE = 'babel-gold-drafting:l0-replace-request';
-const RESPONSE_TYPE = 'babel-gold-drafting:l0-replace-response';
 
 function response(
   requestId: string,
   ok: boolean,
   details: Omit<ReplacementResponse, 'type' | 'version' | 'requestId' | 'ok'> = {}
 ): ReplacementResponse {
-  return {
-    type: RESPONSE_TYPE,
-    version: 1,
-    requestId,
-    ok,
-    ...details
-  };
+  return { type: 'babel-gold-drafting:l0-replace-response', version: 1, requestId, ok, ...details };
 }
 
-function failureMessage(prefix: string, result: MutationResult | null | undefined): string {
-  const detail = result?.reason || result?.message;
-  return detail ? `${prefix}: ${detail}` : prefix;
+function trimmed(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return Number.isFinite(value);
+}
+
+function isTimeRange<T extends { startSeconds?: unknown; endSeconds?: unknown }>(row: T):
+  row is T & { startSeconds: number; endSeconds: number } {
+  return isFiniteNumber(row.startSeconds) && isFiniteNumber(row.endSeconds) &&
+    row.startSeconds >= 0 && row.endSeconds > row.startSeconds;
 }
 
 function validateRequest(value: unknown):
   | { ok: true; request: ReplacementRequest }
-  | { ok: false; requestId: string; reason: string; message: string } {
+  | { ok: false; failure: ReplacementResponse } {
   const candidate = value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
   const requestId = typeof candidate?.requestId === 'string' ? candidate.requestId : '';
+  const invalid = (reason: string, message: string) =>
+    ({ ok: false as const, failure: response(requestId, false, { reason, message }) });
   if (!candidate || candidate.type !== REQUEST_TYPE || candidate.version !== 1) {
-    return { ok: false, requestId, reason: 'invalid-request', message: 'Unsupported request type or version.' };
+    return invalid('invalid-request', 'Unsupported request type or version.');
   }
   if (!requestId.trim()) {
-    return { ok: false, requestId, reason: 'invalid-request-id', message: 'requestId must be a nonempty string.' };
+    return invalid('invalid-request-id', 'requestId must be a nonempty string.');
   }
   if (!Array.isArray(candidate.rows) || candidate.rows.length === 0) {
-    return { ok: false, requestId, reason: 'invalid-rows', message: 'rows must be a nonempty array.' };
+    return invalid('invalid-rows', 'rows must be a nonempty array.');
   }
 
   const ids = new Set<string>();
@@ -151,62 +143,37 @@ function validateRequest(value: unknown):
   for (let index = 0; index < candidate.rows.length; index += 1) {
     const raw = candidate.rows[index];
     if (!raw || typeof raw !== 'object') {
-      return { ok: false, requestId, reason: 'invalid-row', message: `rows[${index}] must be an object.` };
+      return invalid('invalid-row', `rows[${index}] must be an object.`);
     }
     const row = raw as Record<string, unknown>;
-    const id = typeof row.id === 'string' ? row.id.trim() : '';
-    const lane = typeof row.lane === 'string' ? row.lane.trim() : '';
+    const id = trimmed(row.id);
+    const lane = trimmed(row.lane);
     const text = typeof row.text === 'string' ? row.text : '';
-    const startSeconds = row.startSeconds;
-    const endSeconds = row.endSeconds;
-    if (!id) {
-      return { ok: false, requestId, reason: 'invalid-row-id', message: `rows[${index}].id must be nonempty.` };
-    }
-    if (ids.has(id)) {
-      return { ok: false, requestId, reason: 'duplicate-row-id', message: `Duplicate row id: ${id}.` };
-    }
-    if (!lane) {
-      return { ok: false, requestId, reason: 'invalid-lane', message: `rows[${index}].lane must be nonempty.` };
-    }
-    if (!text.trim()) {
-      return { ok: false, requestId, reason: 'invalid-text', message: `rows[${index}].text must be nonempty.` };
-    }
-    if (
-      typeof startSeconds !== 'number' ||
-      typeof endSeconds !== 'number' ||
-      !Number.isFinite(startSeconds) ||
-      !Number.isFinite(endSeconds) ||
-      startSeconds < 0 ||
-      endSeconds <= startSeconds
-    ) {
-      return {
-        ok: false,
-        requestId,
-        reason: 'invalid-range',
-        message: `rows[${index}] must have a finite nonnegative start and a later end.`
-      };
+    if (!id) return invalid('invalid-row-id', `rows[${index}].id must be nonempty.`);
+    if (ids.has(id)) return invalid('duplicate-row-id', `Duplicate row id: ${id}.`);
+    if (!lane) return invalid('invalid-lane', `rows[${index}].lane must be nonempty.`);
+    if (!text.trim()) return invalid('invalid-text', `rows[${index}].text must be nonempty.`);
+    if (!isTimeRange(row)) {
+      return invalid('invalid-range', `rows[${index}] must have a finite nonnegative start and a later end.`);
     }
     ids.add(id);
-    rows.push({ id, lane, startSeconds, endSeconds, text });
+    rows.push({ id, lane, startSeconds: row.startSeconds, endSeconds: row.endSeconds, text });
   }
+  const isNullableFinite = (value: unknown) => value === null || isFiniteNumber(value);
   if (typeof candidate.expectedReviewActionId !== 'string' || !candidate.expectedReviewActionId.trim() ||
       !Array.isArray(candidate.expectedRows) || candidate.expectedRows.some((value) => {
         if (!value || typeof value !== 'object') return true;
         const row = value as Record<string, unknown>;
         return typeof row.rowId !== 'string' || !row.rowId ||
           typeof row.text !== 'string' || typeof row.speakerKey !== 'string' ||
-          typeof row.index !== 'number' || !Number.isInteger(row.index) ||
-          (row.startSeconds !== null && (typeof row.startSeconds !== 'number' || !Number.isFinite(row.startSeconds))) ||
-          (row.endSeconds !== null && (typeof row.endSeconds !== 'number' || !Number.isFinite(row.endSeconds)));
+          !Number.isInteger(row.index) || !isNullableFinite(row.startSeconds) || !isNullableFinite(row.endSeconds);
       })) {
-    return { ok: false, requestId, reason: 'invalid-expected-snapshot', message: 'The originating native task and complete transcript snapshot are required.' };
+    return invalid('invalid-expected-snapshot', 'The originating native task and complete transcript snapshot are required.');
   }
 
   return {
     ok: true,
     request: {
-      type: REQUEST_TYPE,
-      version: 1,
       requestId,
       rows,
       expectedReviewActionId: candidate.expectedReviewActionId,
@@ -220,65 +187,25 @@ function snapshotBridgeRow(value: unknown, index: number): SnapshotRow {
     throw new Error(`Current transcript row ${index} is not an object.`);
   }
   const row = value as Record<string, unknown>;
-  const annotationId = typeof row.annotationId === 'string' ? row.annotationId.trim() : '';
-  const processedRecordingId =
-    typeof row.processedRecordingId === 'string' ? row.processedRecordingId.trim() : '';
-  const speakerKey = typeof row.speakerKey === 'string' ? row.speakerKey.trim() : '';
-  const lane = typeof row.lane === 'string' ? row.lane.trim() : '';
-  const trackLabel =
-    (typeof row.trackLabel === 'string' ? row.trackLabel.trim() : '') || lane;
-  const startText = typeof row.startText === 'string' ? row.startText.trim() : '';
-  const endText = typeof row.endText === 'string' ? row.endText.trim() : '';
-  const startSeconds = row.startSeconds;
-  const endSeconds = row.endSeconds;
-  const text = typeof row.text === 'string' ? row.text : null;
-
-  if (!annotationId || !processedRecordingId || !speakerKey || !(lane || trackLabel)) {
+  const annotationId = trimmed(row.annotationId);
+  const processedRecordingId = trimmed(row.processedRecordingId);
+  if (!annotationId || !processedRecordingId || !trimmed(row.speakerKey) ||
+      !(trimmed(row.lane) || trimmed(row.trackLabel))) {
     throw new Error(`Current transcript row ${index} has incomplete annotation or speaker identity.`);
   }
-  if (!startText || !endText) {
+  if (!trimmed(row.startText) || !trimmed(row.endText)) {
     throw new Error(`Current transcript row ${index} has incomplete timestamp labels.`);
   }
-  if (
-    typeof startSeconds !== 'number' ||
-    typeof endSeconds !== 'number' ||
-    !Number.isFinite(startSeconds) ||
-    !Number.isFinite(endSeconds) ||
-    startSeconds < 0 ||
-    endSeconds <= startSeconds
-  ) {
+  if (!isTimeRange(row)) {
     throw new Error(`Current transcript row ${index} has an invalid timestamp range.`);
   }
-  if (text === null) {
+  if (typeof row.text !== 'string') {
     throw new Error(`Current transcript row ${index} has no editable transcript text.`);
   }
-
-  return {
-    annotationId,
-    processedRecordingId,
-    speakerKey,
-    lane: lane || trackLabel,
-    trackLabel,
-    startSeconds,
-    endSeconds,
-    startText,
-    endText,
-    text,
-    rowIdentity: {
-      annotationId,
-      processedRecordingId,
-      speakerKey,
-      trackLabel,
-      startText,
-      endText
-    }
-  };
+  return { annotationId, processedRecordingId, startSeconds: row.startSeconds, endSeconds: row.endSeconds, text: row.text };
 }
 
-async function snapshotTranscript(
-  helper: TranscriptReplacementHelper,
-  allowEmpty = false
-): Promise<TranscriptSnapshot> {
+async function snapshotTranscript(helper: TranscriptReplacementHelper): Promise<TranscriptSnapshot> {
   const result = await helper.snapshotTranscriptWithNativeBridge();
   if (!result || typeof result !== 'object') {
     throw new Error('The native transcript snapshot bridge did not respond.');
@@ -287,9 +214,6 @@ async function snapshotTranscript(
   if (candidate.ok !== true || !Array.isArray(candidate.rows)) {
     const message = typeof candidate.message === 'string' ? candidate.message : '';
     throw new Error(message || 'The native transcript snapshot bridge failed.');
-  }
-  if (!allowEmpty && candidate.rows.length === 0) {
-    throw new Error('The current Babel transcript has no rows.');
   }
   const rows = candidate.rows.map((row, index) => snapshotBridgeRow(row, index)) as TranscriptSnapshot;
   if (candidate.readOnly === true) throw new Error('The native transcript is read-only.');
@@ -301,60 +225,36 @@ async function snapshotTranscript(
   rows.reviewActionId = candidate.reviewActionId;
   rows.historyRevision = candidate.historyRevision as number;
   rows.historyToken = candidate.historyToken;
-  rows.lanes = [];
+  rows.laneBindings = new Map();
   for (const value of Array.isArray(candidate.lanes) ? candidate.lanes : []) {
     if (!value || typeof value !== 'object') continue;
     const lane = value as Record<string, unknown>;
-    const id = typeof lane.processedRecordingId === 'string' ? lane.processedRecordingId.trim() : '';
+    const id = trimmed(lane.processedRecordingId);
     if (!id) continue;
-    rows.lanes.push({
-      processedRecordingId: id,
-      speakerKey: id,
-      lane: typeof lane.lane === 'string' ? lane.lane.trim() : '',
-      trackLabel: typeof lane.trackLabel === 'string' ? lane.trackLabel.trim() : ''
-    });
-  }
-  return rows;
-}
-
-function laneBindings(snapshot: TranscriptSnapshot): Map<string, LaneBinding | null> {
-  const bindings = new Map<string, LaneBinding | null>();
-  for (const row of snapshot.lanes || []) {
-    const binding = {
-      processedRecordingId: row.processedRecordingId,
-      speakerKey: row.speakerKey
-    };
-    for (const alias of [row.trackLabel, row.processedRecordingId]) {
+    for (const alias of [trimmed(lane.trackLabel), id]) {
       if (!alias) continue;
-      const existing = bindings.get(alias);
-      if (
-        existing &&
-        (existing.processedRecordingId !== binding.processedRecordingId || existing.speakerKey !== binding.speakerKey)
-      ) {
-        bindings.set(alias, null);
-      } else if (!bindings.has(alias)) {
-        bindings.set(alias, binding);
-      }
+      const existing = rows.laneBindings.get(alias);
+      if (existing === undefined) rows.laneBindings.set(alias, id);
+      else if (existing !== id) rows.laneBindings.set(alias, null);
     }
   }
-  return bindings;
+  return rows;
 }
 
 function prepareRows(rows: ReplacementRow[], snapshot: TranscriptSnapshot):
   | { ok: true; rows: PreparedRow[] }
   | { ok: false; reason: string; message: string } {
-  const bindings = laneBindings(snapshot);
   const prepared: PreparedRow[] = [];
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
-    if (!bindings.has(row.lane)) {
+    const processedRecordingId = snapshot.laneBindings.get(row.lane);
+    if (processedRecordingId === undefined) {
       return { ok: false, reason: 'lane-not-found', message: `No current Babel speaker matches lane: ${row.lane}.` };
     }
-    const binding = bindings.get(row.lane);
-    if (!binding) {
+    if (processedRecordingId === null) {
       return { ok: false, reason: 'lane-ambiguous', message: `Lane maps to multiple Babel speakers: ${row.lane}.` };
     }
-    prepared.push({ ...row, ...binding, requestIndex: index });
+    prepared.push({ ...row, processedRecordingId, requestIndex: index });
   }
   prepared.sort(
     (left, right) =>
@@ -363,6 +263,24 @@ function prepareRows(rows: ReplacementRow[], snapshot: TranscriptSnapshot):
       left.requestIndex - right.requestIndex
   );
   return { ok: true, rows: prepared };
+}
+
+// A command receipt must chain exactly from the last accepted history state:
+// either an unchanged no-op (only allowed when no push was required) or a
+// single push to a new token.
+function nextHistory(receipt: MutationResult, revision: number, token: string, requirePush: boolean):
+  { revision: number; token: string; pushed: boolean } | null {
+  const { historyRevision: nextRevision, historyToken: nextToken } = receipt;
+  if (receipt.reason === 'history-conflict' || receipt.reason === 'stale-transcript' ||
+      receipt.previousHistoryRevision !== revision || receipt.previousHistoryToken !== token ||
+      typeof nextRevision !== 'number' || typeof nextToken !== 'string' || !nextToken) {
+    return null;
+  }
+  const pushed = nextRevision === revision + 1;
+  if (pushed ? nextToken === token : requirePush || nextRevision !== revision || nextToken !== token) {
+    return null;
+  }
+  return { revision: nextRevision, token: nextToken, pushed };
 }
 
 async function rollback(
@@ -402,40 +320,29 @@ export async function replaceTranscriptSegmentation(
   value: unknown
 ): Promise<ReplacementResponse> {
   const validation = validateRequest(value);
-  if (!validation.ok) {
-    return response(validation.requestId, false, {
-      reason: validation.reason,
-      message: validation.message
-    });
-  }
+  if (!validation.ok) return validation.failure;
   const { request } = validation;
+  const fail = (reason: string, message: string) => response(request.requestId, false, { reason, message });
   if (!hasReplacementCapabilities(helperValue)) {
-    return response(request.requestId, false, {
-      reason: 'service-unavailable',
-      message: 'Editing isn’t ready yet. Reload the page.'
-    });
+    return fail('service-unavailable', 'Editing isn’t ready yet. Reload the page.');
   }
   const helper = helperValue;
   const isCurrentTask = captureL0TaskGuard({ requireIdentity: true, includeAudioVariant: true });
   const isSameReviewTask = captureL0TaskGuard({ requireIdentity: true });
-  const untouchedStaleTaskResponse = () => response(request.requestId, false, {
-    reason: 'stale-task',
-    message: 'The task changed. Nothing was changed. Reload the task and try again.'
-  });
+  const untouchedStaleTaskResponse = () =>
+    fail('stale-task', 'The task changed. Nothing was changed. Reload the task and try again.');
 
+  if (!isCurrentTask()) return untouchedStaleTaskResponse();
   let original: TranscriptSnapshot;
   try {
-    if (!isCurrentTask()) return untouchedStaleTaskResponse();
-    original = await snapshotTranscript(helper, true);
+    original = await snapshotTranscript(helper);
   } catch (error) {
     if (!isCurrentTask()) return untouchedStaleTaskResponse();
-    return response(request.requestId, false, {
-      reason: 'snapshot-invalid',
-      message: error instanceof Error ? error.message : 'Couldn’t read the transcript.'
-    });
+    return fail('snapshot-invalid', error instanceof Error ? error.message : 'Couldn’t read the transcript.');
   }
-  if (!isCurrentTask()) return untouchedStaleTaskResponse();
-  if (original.reviewActionId !== request.expectedReviewActionId) return untouchedStaleTaskResponse();
+  if (!isCurrentTask() || original.reviewActionId !== request.expectedReviewActionId) {
+    return untouchedStaleTaskResponse();
+  }
   const expectedById = new Map(request.expectedRows.map(row => [row.rowId, row]));
   if (expectedById.size !== request.expectedRows.length || original.length !== expectedById.size ||
       original.some(row => {
@@ -444,48 +351,18 @@ export async function replaceTranscriptSegmentation(
           row.startSeconds !== expected.startSeconds || row.endSeconds !== expected.endSeconds ||
           row.text !== expected.text;
       })) {
-    return response(request.requestId, false, { reason: 'stale-transcript', message: 'The transcript changed. Nothing was changed. Try again.' });
+    return fail('stale-transcript', 'The transcript changed. Nothing was changed. Try again.');
   }
   const prepared = prepareRows(request.rows, original);
-  if (!prepared.ok) {
-    return response(request.requestId, false, {
-      reason: prepared.reason,
-      message: prepared.message
-    });
-  }
-
-  const created: Array<PreparedRow & { annotationId: string }> = [];
-  const deletedOriginalIds = new Set<string>();
-  let mutationReason = '';
-  let mutationMessage = '';
-  let staleTask = false;
-  let historyRevision = original.historyRevision;
-  let historyToken = original.historyToken;
-  let historyConflict = false;
-  const recordMutation = (receipt: ReplacementCommand, requirePush: boolean) => {
-    if (receipt.reason === 'history-conflict' || receipt.reason === 'stale-transcript' ||
-        receipt?.previousHistoryRevision !== historyRevision || receipt?.previousHistoryToken !== historyToken ||
-        !Number.isInteger(receipt?.historyRevision) ||
-        typeof receipt.historyToken !== 'string' || !receipt.historyToken ||
-        Number(receipt.historyRevision) < historyRevision ||
-        Number(receipt.historyRevision) > historyRevision + 1 ||
-        (receipt.historyRevision === historyRevision && receipt.historyToken !== historyToken) ||
-        (receipt.historyRevision === historyRevision + 1 && receipt.historyToken === historyToken) ||
-        (requirePush && receipt.historyRevision !== historyRevision + 1)) {
-      historyConflict = true;
-      return;
-    }
-    historyRevision = Number(receipt.historyRevision);
-    historyToken = receipt.historyToken;
-  };
+  if (!prepared.ok) return fail(prepared.reason, prepared.message);
 
   const deleteIds = original.map(row => row.annotationId).reverse();
   let result: BatchMutationResult;
   try {
     result = await helper.replaceTranscriptWithNativeBridge({
       expectedReviewActionId: original.reviewActionId,
-      expectedHistoryRevision: historyRevision,
-      expectedHistoryToken: historyToken,
+      expectedHistoryRevision: original.historyRevision,
+      expectedHistoryToken: original.historyToken,
       deleteAnnotationIds: deleteIds,
       creates: prepared.rows.map(row => ({
         processedRecordingId: row.processedRecordingId,
@@ -497,29 +374,38 @@ export async function replaceTranscriptSegmentation(
   } catch (error) {
     result = { ok: false, message: error instanceof Error ? error.message : String(error) };
   }
+
   const receipt = (result.verification || result) as BatchMutationResult;
   const commands = receipt.commands || [];
+  const created: Array<PreparedRow & { annotationId: string }> = [];
   const createdIds = new Set<string>();
+  const deletedOriginalIds = new Set<string>();
+  let historyRevision = original.historyRevision;
+  let historyToken = original.historyToken;
+  let historyConflict = false;
   for (let index = 0; index < commands.length; index++) {
     const command = commands[index];
     const deleting = index < deleteIds.length;
     const row = prepared.rows[index - deleteIds.length];
-    if (command.kind !== (deleting ? 'delete' : 'create') ||
-        (deleting ? command.annotationId !== deleteIds[index] : !row || !command.annotationId ||
-          createdIds.has(command.annotationId) || expectedById.has(command.annotationId))) {
+    // A final failed callback may reject without pushing a command, or throw
+    // after pushing one. Both receipts retain the exact rollback boundary.
+    const next = command.kind !== (deleting ? 'delete' : 'create') ||
+      (deleting ? command.annotationId !== deleteIds[index] : !row || !command.annotationId ||
+        createdIds.has(command.annotationId) || expectedById.has(command.annotationId))
+      ? null
+      : nextHistory(command, historyRevision, historyToken, result.ok === true || index < commands.length - 1);
+    if (!next) {
       historyConflict = true;
       break;
     }
-    // A final failed callback may reject without pushing a command, or throw
-    // after pushing one. Both receipts retain the exact rollback boundary.
-    recordMutation(command, result.ok === true || index < commands.length - 1);
-    if (historyConflict) break;
-    if (command.historyRevision === command.previousHistoryRevision! + 1) {
-      if (deleting) deletedOriginalIds.add(command.annotationId);
-      else {
-        createdIds.add(command.annotationId);
-        created.push({ ...row, annotationId: command.annotationId });
-      }
+    historyRevision = next.revision;
+    historyToken = next.token;
+    if (!next.pushed) continue;
+    if (deleting) {
+      deletedOriginalIds.add(command.annotationId);
+    } else {
+      createdIds.add(command.annotationId);
+      created.push({ ...row, annotationId: command.annotationId });
     }
   }
   if (receipt.previousHistoryRevision !== original.historyRevision ||
@@ -529,48 +415,34 @@ export async function replaceTranscriptSegmentation(
       (result.ok && commands.length !== deleteIds.length + prepared.rows.length)) {
     historyConflict = true;
   }
-  staleTask = !isCurrentTask();
-  if (!result.ok || historyConflict) {
-    const failedKind = commands[commands.length - 1]?.kind || (deleteIds.length ? 'delete' : 'create');
-    mutationReason = failedKind === 'delete' ? 'delete-failed' : 'create-failed';
-    mutationMessage = failureMessage('Couldn’t replace the segments', result);
-  }
+  const staleTask = !isCurrentTask();
 
   if (staleTask && !deletedOriginalIds.size && !created.length && !historyConflict && receipt.commandInvoked === false) {
     return untouchedStaleTaskResponse();
   }
 
-  if (mutationReason || staleTask) {
+  if (!result.ok || historyConflict || staleTask) {
     const report = historyConflict
       ? { errors: ['native history changed or its mutation receipt is unavailable; refusing to undo unrelated edits'], staleTask: !isSameReviewTask() }
       : await rollback(helper, original, historyRevision, historyToken, isSameReviewTask);
+    if (report.staleTask) {
+      return fail('stale-task',
+        `The task changed midway (${deletedOriginalIds.size} segment(s) removed, `
+        + `${created.length} added). Go back to the original task and check it.`);
+    }
     const outcome = report.errors.length
       ? `Couldn’t fully restore: ${report.errors.join('; ')}.`
       : 'Original transcript restored.';
-    if (report.staleTask) {
-      return response(request.requestId, false, {
-        reason: 'stale-task',
-        message:
-          `The task changed midway (${deletedOriginalIds.size} segment(s) removed, `
-          + `${created.length} added). Go back to the original task and check it.`
-      });
-    }
-    return response(request.requestId, false, {
-      reason: staleTask ? 'stale-task' : mutationReason,
-      message: `${staleTask ? 'The audio changed midway.' : mutationMessage} ${outcome}`
-    });
+    if (staleTask) return fail('stale-task', `The audio changed midway. ${outcome}`);
+    const failedKind = commands[commands.length - 1]?.kind || (deleteIds.length ? 'delete' : 'create');
+    const detail = result.reason || result.message;
+    return fail(failedKind === 'delete' ? 'delete-failed' : 'create-failed',
+      `Couldn’t replace the segments${detail ? `: ${detail}` : ''} ${outcome}`);
   }
 
-  const createdByRequestIndex = [...created].sort(
-    (left, right) => left.requestIndex - right.requestIndex
-  );
+  created.sort((left, right) => left.requestIndex - right.requestIndex);
   return response(request.requestId, true, {
-    created: createdByRequestIndex.map((row) => ({
-      id: row.id,
-      annotationId: row.annotationId,
-      lane: row.lane,
-      startSeconds: row.startSeconds,
-      endSeconds: row.endSeconds
-    }))
+    created: created.map(({ id, annotationId, lane, startSeconds, endSeconds }) =>
+      ({ id, annotationId, lane, startSeconds, endSeconds }))
   });
 }

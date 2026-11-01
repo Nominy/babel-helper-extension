@@ -7,13 +7,8 @@ import type { TimelineModules } from '../services/timeline-selection-service';
 import { replaceClassicEditorValues } from '../site/editor-control';
 
 export function registerSmartSplit(helper: any, api: Pick<TimelineModules, 'site' | 'segmentation' | 'selection' | 'edge'>) {
-  const CUT_PREVIEW_SMART_SPLIT_ROW_WAIT_MS = 1200;
-
-  const CUT_PREVIEW_DUPLICATE_ROW_POLL_MS = 40;
-
-  helper.state.smartSplitClickDraft = null;
-
-  helper.state.smartSplitClickContext = null;
+  const ROW_WAIT_MS = 1200;
+  const POLL_MS = 40;
 
   function captureSplitTaskGuard() {
     const reviewActionId = helper.state.nativeSessionAdmission?.reviewActionId;
@@ -24,176 +19,108 @@ export function registerSmartSplit(helper: any, api: Pick<TimelineModules, 'site
       helper.state.sessionLifecycleRevision === revision && currentAudio());
   }
 
-
   function isSmartSplitClickEvent(event) {
-    return Boolean(
-      event &&
-      event.button === 0 &&
-      !event.altKey &&
-      event.shiftKey &&
-      (event.ctrlKey || event.metaKey)
-    );
+    return Boolean(event && event.button === 0 && !event.altKey && event.shiftKey && (event.ctrlKey || event.metaKey));
   }
 
-
-
-
-
+  function createSplitPlan(sourceRow, speakerKey, sourceRange, splitSeconds) {
+    const rows = helper.getTranscriptRows();
+    const sourceRowIndex = rows.indexOf(sourceRow);
+    if (sourceRowIndex < 0) {
+      return null;
+    }
+    return {
+      isCurrentTask: captureSplitTaskGuard(),
+      sourceRow,
+      sourceRowIndex,
+      rowCount: rows.length,
+      speakerKey,
+      sourceText: helper.getRowTextValue(sourceRow),
+      timingLaneAliases: api.segmentation.getL0TimingLaneAliases(sourceRow, speakerKey),
+      sourceRange,
+      splitSeconds
+    };
+  }
 
   function buildSmartSplitPlanForRow(row, splitSeconds, speakerKey) {
     if (!(row instanceof HTMLElement) || !Number.isFinite(splitSeconds)) {
       return null;
     }
-
     const range = api.site.getRowTimeRange(row);
-    if (
-      !range ||
-      splitSeconds <= range.startSeconds + api.segmentation.AUTO_SEGMENT_SPLIT_EDGE_GUARD_SECONDS ||
-      splitSeconds >= range.endSeconds - api.segmentation.AUTO_SEGMENT_SPLIT_EDGE_GUARD_SECONDS
-    ) {
+    const guard = api.segmentation.AUTO_SEGMENT_SPLIT_EDGE_GUARD_SECONDS;
+    if (!range || splitSeconds <= range.startSeconds + guard || splitSeconds >= range.endSeconds - guard) {
+      return null;
+    }
+    const sourceSpeakerKey = (typeof speakerKey === 'string' && speakerKey) || helper.getRowSpeakerKey(row);
+    return createSplitPlan(row, sourceSpeakerKey, range, splitSeconds);
+  }
+
+  function buildSmartSplitPlanForRegion(entry, pivotPx, container, selectionTarget) {
+    const speakerKey = selectionTarget?.processedRecordingId || api.site.getSpeakerKeyForContainer(container);
+    let sourceRow;
+    if (selectionTarget) {
+      const matches = helper.getTranscriptRows().filter(row => {
+        const identity = helper.getRowIdentity(row);
+        return identity?.annotationId === entry.annotationId &&
+          identity.processedRecordingId === selectionTarget.processedRecordingId;
+      });
+      if (matches.length !== 1) return null;
+      sourceRow = matches[0];
+    } else {
+      sourceRow = api.site.findRowByTimeLabels(entry.startText, entry.endText, { speakerKey });
+      const scale = !(sourceRow instanceof HTMLElement) && container instanceof HTMLElement
+        ? api.site.getLaneTimeScale(container) : null;
+      if (scale && Number.isFinite(scale.secondsPerPx) && scale.secondsPerPx > 0) {
+        sourceRow = api.site.findRowByTimeRange(
+          scale.offsetSeconds + entry.leftPx * scale.secondsPerPx,
+          scale.offsetSeconds + entry.rightPx * scale.secondsPerPx,
+          { speakerKey }
+        );
+      }
+    }
+    if (!(sourceRow instanceof HTMLElement)) {
       return null;
     }
 
+    const sourceRange = api.site.getRowTimeRange(sourceRow);
+    if (!sourceRange || (selectionTarget &&
+        (sourceRange.startSeconds !== entry.startSeconds || sourceRange.endSeconds !== entry.endSeconds))) {
+      return null;
+    }
+    const width = entry.rightPx - entry.leftPx;
+    const ratio = width > 0 ? api.site.clamp((pivotPx - entry.leftPx) / width, 0, 1) : 0.5;
+    const splitSeconds = sourceRange.startSeconds + ratio * (sourceRange.endSeconds - sourceRange.startSeconds);
+    return createSplitPlan(sourceRow, speakerKey, sourceRange, splitSeconds);
+  }
+
+  // After the native split lands, the source index holds the left half and the
+  // next same-speaker row holds the right half.
+  function findCompletedSplitRows(plan) {
     const rows = helper.getTranscriptRows();
-    const sourceRowIndex = rows.indexOf(row);
-    if (sourceRowIndex < 0) {
+    if (rows.length < plan.rowCount + 1) {
       return null;
     }
-
-    const sourceSpeakerKey =
-      (typeof speakerKey === 'string' && speakerKey) || helper.getRowSpeakerKey(row);
-    const sourceText = helper.getRowTextValue(row);
-
-    return {
-      isCurrentTask: captureSplitTaskGuard(),
-      sourceRow: row,
-      sourceRowIndex,
-      rowCount: rows.length,
-      speakerKey: sourceSpeakerKey,
-      sourceText,
-      timingLaneAliases: api.segmentation.getL0TimingLaneAliases(row, sourceSpeakerKey),
-      sourceRange: range,
-      splitSeconds,
-      pivotPx: 0,
-      ratio: api.site.clamp(
-        (splitSeconds - range.startSeconds) / (range.endSeconds - range.startSeconds),
-        0,
-        1
-      )
-    };
+    const speakerKey = (typeof plan.speakerKey === 'string' && plan.speakerKey) ||
+      helper.getRowSpeakerKey(plan.sourceRow);
+    const matchesSpeaker = row =>
+      row instanceof HTMLElement && (!speakerKey || helper.getRowSpeakerKey(row) === speakerKey);
+    const leftRow = rows.slice(0, plan.sourceRowIndex + 1).reverse().find(matchesSpeaker);
+    const rightRow = rows.slice(plan.sourceRowIndex + 1).find(matchesSpeaker);
+    return leftRow && rightRow && helper.rowsShareSpeaker(leftRow, rightRow) ? { leftRow, rightRow } : null;
   }
 
-
-  function getRowsForCompletedSmartSplit(sourceRow, sourceRowIndex, options) {
-    const rows = helper.getTranscriptRows();
-    if (!rows.length || sourceRowIndex < 0 || sourceRowIndex >= rows.length) {
-      return null;
-    }
-
-    const settings = options || {};
-    const sourceSpeakerKey =
-      (typeof settings.speakerKey === 'string' && settings.speakerKey) ||
-      helper.getRowSpeakerKey(sourceRow);
-    const pairMatchesSpeaker = (leftRow, rightRow) => {
-      if (!(leftRow instanceof HTMLElement) || !(rightRow instanceof HTMLElement)) {
-        return false;
-      }
-
-      if (!helper.rowsShareSpeaker(leftRow, rightRow)) {
-        return false;
-      }
-
-      return !sourceSpeakerKey || helper.getRowSpeakerKey(leftRow) === sourceSpeakerKey;
-    };
-
-    let leftRow = null;
-    for (let index = Math.min(sourceRowIndex, rows.length - 1); index >= 0; index -= 1) {
-      const candidate = rows[index];
-      if (
-        candidate instanceof HTMLElement &&
-        (!sourceSpeakerKey || helper.getRowSpeakerKey(candidate) === sourceSpeakerKey)
-      ) {
-        leftRow = candidate;
-        break;
-      }
-    }
-
-    let rightRow = null;
-    for (let index = Math.max(0, sourceRowIndex + 1); index < rows.length; index += 1) {
-      const candidate = rows[index];
-      if (
-        candidate instanceof HTMLElement &&
-        (!sourceSpeakerKey || helper.getRowSpeakerKey(candidate) === sourceSpeakerKey)
-      ) {
-        rightRow = candidate;
-        break;
-      }
-    }
-
-    if (!pairMatchesSpeaker(leftRow, rightRow)) {
-      return null;
-    }
-
-    return {
-      leftRow,
-      rightRow
-    };
+  function rowSignature(row, speakerKey, text) {
+    const labels = api.site.getRowTimeLabels(row);
+    return [speakerKey || '', labels?.startText || '', labels?.endText || '', text].join('|');
   }
 
+  // Babel's own split duplicates the source text into two adjacent rows; find
+  // a duplicated pair that did not exist when the click was captured.
+  function findNewDuplicateSplitRows(previousSignatures, speakerKey) {
+    const allRows = helper.getTranscriptRows();
+    const rows = speakerKey ? allRows.filter(row => helper.getRowSpeakerKey(row) === speakerKey) : allRows;
 
-  async function waitForSmartSplitRows(sourceRow, sourceRowIndex, previousRowCount, options) {
-    if (sourceRowIndex < 0 || !Number.isFinite(previousRowCount)) {
-      return null;
-    }
-
-    return helper.waitFor(() => {
-      const rows = helper.getTranscriptRows();
-      if (rows.length < previousRowCount + 1) {
-        return null;
-      }
-
-      return getRowsForCompletedSmartSplit(sourceRow, sourceRowIndex, options);
-    }, 1200, 40);
-  }
-
-
-  function captureRowSnapshot() {
-    return helper.getTranscriptRows().map((row) => {
-      const labels = api.site.getRowTimeLabels(row) || {
-        startText: '',
-        endText: ''
-      };
-      return {
-        row,
-        speakerKey: helper.getRowSpeakerKey(row),
-        startText: labels.startText,
-        endText: labels.endText,
-        text: helper.getRowTextValue(row).trim()
-      };
-    });
-  }
-
-
-  function getRowSignature(entry) {
-    if (!entry) {
-      return '';
-    }
-
-    return [entry.speakerKey || '', entry.startText || '', entry.endText || '', entry.text || ''].join('|');
-  }
-
-
-  function findNewDuplicateSplitRows(previousRows, options) {
-    const previousList = Array.isArray(previousRows) ? previousRows : [];
-    const previousSignatures = new Set(previousList.map((entry) => getRowSignature(entry)));
-    const settings = options || {};
-    const speakerKey =
-      typeof settings.speakerKey === 'string' && settings.speakerKey ? settings.speakerKey : '';
-    const rows = speakerKey
-      ? helper.getTranscriptRows().filter((row) => helper.getRowSpeakerKey(row) === speakerKey)
-      : helper.getTranscriptRows();
-
-    for (let index = 0; index < rows.length - 1; index += 1) {
+    for (let index = 0; index + 1 < rows.length; index += 1) {
       const leftRow = rows[index];
       const rightRow = rows[index + 1];
       if (!helper.rowsShareSpeaker(leftRow, rightRow)) {
@@ -201,45 +128,21 @@ export function registerSmartSplit(helper: any, api: Pick<TimelineModules, 'site
       }
 
       const pairSpeakerKey = helper.getRowSpeakerKey(leftRow);
-      if (speakerKey && pairSpeakerKey !== speakerKey) {
-        continue;
-      }
-
       const leftText = helper.getRowTextValue(leftRow).trim();
       const rightText = helper.getRowTextValue(rightRow).trim();
       if (!leftText || leftText !== rightText) {
         continue;
       }
-
-      const leftLabels = api.site.getRowTimeLabels(leftRow);
-      const rightLabels = api.site.getRowTimeLabels(rightRow);
-      const leftSignature = getRowSignature({
-        speakerKey: pairSpeakerKey,
-        startText: leftLabels ? leftLabels.startText : '',
-        endText: leftLabels ? leftLabels.endText : '',
-        text: leftText
-      });
-      const rightSignature = getRowSignature({
-        speakerKey: pairSpeakerKey,
-        startText: rightLabels ? rightLabels.startText : '',
-        endText: rightLabels ? rightLabels.endText : '',
-        text: rightText
-      });
-
-      if (previousSignatures.has(leftSignature) && previousSignatures.has(rightSignature)) {
+      if (previousSignatures.has(rowSignature(leftRow, pairSpeakerKey, leftText)) &&
+          previousSignatures.has(rowSignature(rightRow, pairSpeakerKey, rightText))) {
         continue;
       }
 
       const leftRange = api.site.getRowTimeRange(leftRow);
       const rightRange = api.site.getRowTimeRange(rightRow);
-      if (!leftRange || !rightRange) {
-        continue;
-      }
-
-      const leftDuration = leftRange.endSeconds - leftRange.startSeconds;
-      const rightDuration = rightRange.endSeconds - rightRange.startSeconds;
-      const totalDuration = leftDuration + rightDuration;
-      if (!(leftDuration > 0) || !(rightDuration > 0) || !(totalDuration > 0)) {
+      if (!leftRange || !rightRange ||
+          !(leftRange.endSeconds - leftRange.startSeconds > 0) ||
+          !(rightRange.endSeconds - rightRange.startSeconds > 0)) {
         continue;
       }
 
@@ -249,81 +152,41 @@ export function registerSmartSplit(helper: any, api: Pick<TimelineModules, 'site
         speakerKey: pairSpeakerKey,
         sourceText: leftText,
         timingLaneAliases: api.segmentation.getL0TimingLaneAliases(leftRow, pairSpeakerKey),
-        sourceRange: {
-          startSeconds: leftRange.startSeconds,
-          endSeconds: rightRange.endSeconds
-        },
-        splitSeconds: leftRange.endSeconds,
-        ratio: leftDuration / totalDuration
+        sourceRange: { startSeconds: leftRange.startSeconds, endSeconds: rightRange.endSeconds },
+        splitSeconds: leftRange.endSeconds
       };
     }
 
     return null;
   }
 
-
-  async function waitForDuplicateSplitRows(previousRows, speakerKey, timeoutMs) {
-    if (!Array.isArray(previousRows) || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-      return null;
-    }
-
-    return helper.waitFor(
-      () =>
-        findNewDuplicateSplitRows(previousRows, {
-          speakerKey
-        }),
-      timeoutMs,
-      CUT_PREVIEW_DUPLICATE_ROW_POLL_MS
-    );
-  }
-
-
   function getSmartSplitTextParts(plan) {
     if (typeof plan?.sourceText !== 'string') return null;
     if (plan.isCurrentTask && !plan.isCurrentTask()) return null;
-    const range = plan.sourceRange;
+    const { sourceText, sourceRange: range, splitSeconds } = plan;
     if (!range || !Number.isFinite(range.startSeconds) || !Number.isFinite(range.endSeconds) ||
-        !Number.isFinite(plan.splitSeconds) || plan.splitSeconds <= range.startSeconds ||
-        plan.splitSeconds >= range.endSeconds) return null;
-    if (!plan.sourceText.trim()) {
+        !Number.isFinite(splitSeconds) || splitSeconds <= range.startSeconds ||
+        splitSeconds >= range.endSeconds) return null;
+    if (!sourceText.trim()) {
       return { firstText: '', secondText: '', splitCount: 0, wordCount: 0, source: 'empty' };
     }
-    const timingIndex = getCurrentL0PlaybackTimingIndex(helper.state, helper);
     const timingTrack = resolveL0TimingTrack(
-      timingIndex,
+      getCurrentL0PlaybackTimingIndex(helper.state, helper),
       plan.timingLaneAliases || buildL0TimingLaneAliases({ speakerKey: plan.speakerKey })
     );
-    if (
-      timingTrack &&
-      range &&
-      Number.isFinite(plan.splitSeconds) &&
-      plan.splitSeconds > range.startSeconds &&
-      plan.splitSeconds < range.endSeconds
-    ) {
-      const completedOffset = computeL0CutBoundaryCharacterOffset(
-        plan.sourceText,
-        timingTrack.tokens,
-        range,
-        plan.splitSeconds
-      );
+    if (timingTrack) {
+      const completedOffset = computeL0CutBoundaryCharacterOffset(sourceText, timingTrack.tokens, range, splitSeconds);
       if (completedOffset !== null) {
-        return {
-          ...splitAutoSegmentTextAtFloorOffset(
-            plan.sourceText,
-            completedOffset
-          ),
-          source: 'l0-completed-word'
-        };
+        return { ...splitAutoSegmentTextAtFloorOffset(sourceText, completedOffset), source: 'l0-completed-word' };
       }
-      const alignedOffset = computeL0TimedCharacterOffset(plan.sourceText, timingTrack.tokens, range, plan.splitSeconds);
+      const alignedOffset = computeL0TimedCharacterOffset(sourceText, timingTrack.tokens, range, splitSeconds);
       if (alignedOffset !== null) {
-        return { ...splitAutoSegmentTextAtFloorOffset(plan.sourceText, alignedOffset), source: 'l0-interpolated' };
+        return { ...splitAutoSegmentTextAtFloorOffset(sourceText, alignedOffset), source: 'l0-interpolated' };
       }
     }
-    return splitAutoSegmentTextByWordRatio(plan.sourceText,
-      (plan.splitSeconds - range.startSeconds) / (range.endSeconds - range.startSeconds));
+    return splitAutoSegmentTextByWordRatio(sourceText,
+      (splitSeconds - range.startSeconds) / (range.endSeconds - range.startSeconds));
   }
-
 
   function applySmartSplitTextParts(leftRow, rightRow, parts) {
     const leftEditor = helper.getRowEditor(leftRow);
@@ -340,338 +203,150 @@ export function registerSmartSplit(helper: any, api: Pick<TimelineModules, 'site
     return Boolean(wroteLeft && wroteRight);
   }
 
-
   async function applySmartSplitFromDuplicateRows(context) {
-    if (!context || !Number.isFinite(context.rowCount)) {
-      return false;
-    }
-
-    const isCurrentTask = context.isCurrentTask || captureSplitTaskGuard();
-    if (!isCurrentTask()) return false;
-    const detected = await waitForDuplicateSplitRows(
-      context.rows,
-      context.speakerKey,
-      CUT_PREVIEW_SMART_SPLIT_ROW_WAIT_MS
-    );
-
-    if (!detected || !isCurrentTask()) {
-      return false;
-    }
-
+    if (!context.isCurrentTask()) return;
+    const detected = await helper.waitFor(
+      () => findNewDuplicateSplitRows(context.rowSignatures, context.speakerKey), ROW_WAIT_MS, POLL_MS);
+    if (!detected || !context.isCurrentTask()) return;
     const parts = getSmartSplitTextParts(detected);
-    return parts?.wordCount
-      ? applySmartSplitTextParts(detected.leftRow, detected.rightRow, parts)
-      : false;
+    if (parts?.wordCount) applySmartSplitTextParts(detected.leftRow, detected.rightRow, parts);
   }
-
-
-  async function waitForSmartSplitTextReady(rows, sourceText) {
-    if (!rows || !sourceText) {
-      return null;
-    }
-
-    return helper.waitFor(() => {
-      const leftText = helper.getRowTextValue(rows.leftRow).trim();
-      const rightText = helper.getRowTextValue(rows.rightRow).trim();
-      if (!leftText && !rightText) {
-        return null;
-      }
-
-      // Let Babel finish its own duplicated-text write before we overwrite it.
-      if (leftText === sourceText || rightText === sourceText || leftText === rightText) {
-        return {
-          leftText,
-          rightText,
-          duplicated: true
-        };
-      }
-
-      return {
-        leftText,
-        rightText,
-        duplicated: false
-      };
-    }, 800, 40);
-  }
-
 
   async function applySmartSplit(plan) {
-    if (!plan || !plan.sourceText) {
-      return false;
-    }
-
-    const isCurrentTask = plan.isCurrentTask || captureSplitTaskGuard();
-    if (!isCurrentTask()) return false;
-    const rows = await waitForSmartSplitRows(plan.sourceRow, plan.sourceRowIndex, plan.rowCount, {
-      speakerKey: plan.speakerKey
-    });
-    if (!rows || !isCurrentTask()) {
-      return false;
-    }
-
+    const { isCurrentTask, sourceText } = plan;
+    if (!sourceText || !isCurrentTask()) return;
+    const rows = await helper.waitFor(() => findCompletedSplitRows(plan), ROW_WAIT_MS, POLL_MS);
+    if (!rows || !isCurrentTask()) return;
     const parts = getSmartSplitTextParts(plan);
-    if (!parts?.wordCount) {
-      return false;
-    }
+    if (!parts?.wordCount) return;
 
-    const readyState = await waitForSmartSplitTextReady(rows, plan.sourceText);
-    if (readyState && readyState.duplicated) {
+    const readyState = await helper.waitFor(() => {
+      const leftText = helper.getRowTextValue(rows.leftRow).trim();
+      const rightText = helper.getRowTextValue(rows.rightRow).trim();
+      if (!leftText && !rightText) return null;
+      // Let Babel finish its own duplicated-text write before we overwrite it.
+      return { duplicated: leftText === sourceText || rightText === sourceText || leftText === rightText };
+    }, 800, POLL_MS);
+    if (readyState?.duplicated) {
       await helper.sleep(80);
     }
 
-    const applyOnce = () =>
-      isCurrentTask() && applySmartSplitTextParts(rows.leftRow, rows.rightRow, parts);
-
-    if (!applyOnce()) {
-      return false;
-    }
-
+    const applyOnce = () => isCurrentTask() && applySmartSplitTextParts(rows.leftRow, rows.rightRow, parts);
+    if (!applyOnce()) return;
     await helper.sleep(140);
-    if (!isCurrentTask()) return false;
-
-    const leftCurrent = helper.getRowTextValue(rows.leftRow).trim();
-    const rightCurrent = helper.getRowTextValue(rows.rightRow).trim();
-    if (leftCurrent !== parts.firstText || rightCurrent !== parts.secondText) {
-      return applyOnce();
+    if (!isCurrentTask()) return;
+    if (helper.getRowTextValue(rows.leftRow).trim() !== parts.firstText ||
+        helper.getRowTextValue(rows.rightRow).trim() !== parts.secondText) {
+      applyOnce();
     }
-    return true;
   }
-
-
-  function buildSmartSplitPlanForRegion(entry, pivotPx, container, selectionTarget) {
-    if (!entry) {
-      return null;
-    }
-
-    const speakerKey = selectionTarget?.processedRecordingId || api.site.getSpeakerKeyForContainer(container);
-    let sourceRow;
-    if (selectionTarget) {
-      const matches = helper.getTranscriptRows().filter(row => {
-        const identity = helper.getRowIdentity(row);
-        return identity?.annotationId === entry.annotationId &&
-          identity.processedRecordingId === selectionTarget.processedRecordingId;
-      });
-      if (matches.length !== 1) return null;
-      sourceRow = matches[0];
-    } else {
-      sourceRow = api.site.findRowByTimeLabels(entry.startText, entry.endText, { speakerKey });
-    }
-
-    if (!selectionTarget && !(sourceRow instanceof HTMLElement) && container instanceof HTMLElement) {
-      const laneTimeScale = api.site.getLaneTimeScale(container);
-      if (laneTimeScale && Number.isFinite(laneTimeScale.secondsPerPx) && laneTimeScale.secondsPerPx > 0) {
-        const startSeconds = laneTimeScale.offsetSeconds + entry.leftPx * laneTimeScale.secondsPerPx;
-        const endSeconds = laneTimeScale.offsetSeconds + entry.rightPx * laneTimeScale.secondsPerPx;
-        sourceRow = api.site.findRowByTimeRange(startSeconds, endSeconds, {
-          speakerKey
-        });
-      }
-    }
-
-    if (!(sourceRow instanceof HTMLElement)) {
-      return null;
-    }
-
-    const rows = helper.getTranscriptRows();
-    const sourceRowIndex = rows.indexOf(sourceRow);
-    if (sourceRowIndex < 0) {
-      return null;
-    }
-
-    const sourceText = helper.getRowTextValue(sourceRow);
-
-    const width = entry.rightPx - entry.leftPx;
-    const ratio =
-      width > 0 ? api.site.clamp((pivotPx - entry.leftPx) / width, 0, 1) : 0.5;
-    const sourceRange = api.site.getRowTimeRange(sourceRow);
-    if (!sourceRange) {
-      return null;
-    }
-    if (selectionTarget && (sourceRange.startSeconds !== entry.startSeconds || sourceRange.endSeconds !== entry.endSeconds)) {
-      return null;
-    }
-    const splitSeconds =
-      sourceRange.startSeconds +
-      ratio * (sourceRange.endSeconds - sourceRange.startSeconds);
-
-
-    return {
-      isCurrentTask: captureSplitTaskGuard(),
-      sourceRow,
-      sourceRowIndex,
-      rowCount: rows.length,
-      speakerKey,
-      sourceText,
-      timingLaneAliases: api.segmentation.getL0TimingLaneAliases(sourceRow, speakerKey),
-      sourceRange,
-      splitSeconds,
-      pivotPx,
-      ratio
-    };
-  }
-
 
   function getSmartSplitClickDraft(event) {
-    if (
-      !isSmartSplitClickEvent(event)
-    ) {
+    if (!isSmartSplitClickEvent(event)) {
       return null;
     }
 
-    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
     let sourceRegion = null;
     let container = null;
-
-    for (const node of path) {
+    const adoptRegion = region => {
+      sourceRegion = region;
+      if (region.parentElement instanceof HTMLElement) container = region.parentElement;
+    };
+    for (const node of typeof event.composedPath === 'function' ? event.composedPath() : []) {
       if (!(node instanceof HTMLElement)) {
         continue;
       }
-
       if (node.hasAttribute(api.selection.CUT_PREVIEW_ATTR)) {
         return null;
       }
-
       if (!sourceRegion && api.site.isRegionHandle(node)) {
         const owningRegion = api.site.getOwningRegionBody(node);
-        if (owningRegion) {
-          sourceRegion = owningRegion;
-          if (owningRegion.parentElement instanceof HTMLElement) {
-            container = owningRegion.parentElement;
-          }
-        }
+        if (owningRegion) adoptRegion(owningRegion);
         continue;
       }
-
       if (!sourceRegion && api.site.isRegionBody(node)) {
-        sourceRegion = node;
-        if (node.parentElement instanceof HTMLElement) {
-          container = node.parentElement;
-        }
+        adoptRegion(node);
       }
-
       if (!container && api.site.getRegionElements(node).length) {
         container = node;
       }
-
-      if (
-        !container &&
-        node instanceof HTMLElement &&
-        node.parentElement instanceof HTMLElement &&
-        api.site.getRegionElements(node.parentElement).length
-      ) {
+      if (!container && node.parentElement instanceof HTMLElement &&
+          api.site.getRegionElements(node.parentElement).length) {
         container = node.parentElement;
       }
     }
 
-    if (
-      !(container instanceof HTMLElement) &&
-      helper.state.cutLastContainer instanceof HTMLElement &&
-      helper.state.cutLastContainer.isConnected
-    ) {
-      container = helper.state.cutLastContainer;
+    const lastContainer = helper.state.cutLastContainer;
+    if (!container && lastContainer instanceof HTMLElement && lastContainer.isConnected) {
+      container = lastContainer;
     }
-
-    if (!(container instanceof HTMLElement)) {
-      return null;
-    }
-
-    const snapshot = api.site.collectRegionSnapshot(container);
+    const snapshot = container ? api.site.collectRegionSnapshot(container) : null;
     if (!snapshot) {
       return null;
     }
 
     const localX = api.site.clamp(event.clientX - snapshot.containerRect.left, 0, snapshot.containerRect.width);
-    let entry =
-      sourceRegion instanceof HTMLElement
-        ? snapshot.bounds.find((candidate) => candidate.region === sourceRegion) || null
-        : null;
-
+    const tolerance = 2;
+    let entry = (sourceRegion && snapshot.bounds.find(candidate => candidate.region === sourceRegion)) ||
+      snapshot.bounds.find(candidate => localX >= candidate.leftPx - tolerance && localX <= candidate.rightPx + tolerance);
     if (!entry) {
-      const tolerance = 2;
-      entry =
-        snapshot.bounds.find(
-          (candidate) =>
-            localX >= candidate.leftPx - tolerance && localX <= candidate.rightPx + tolerance
-        ) || null;
-    }
-
-    if (!entry) {
-      let bestEntry = null;
       let bestDistance = Infinity;
       for (const candidate of snapshot.bounds) {
-        const center = (candidate.leftPx + candidate.rightPx) / 2;
-        const distance = Math.abs(center - localX);
+        const distance = Math.abs((candidate.leftPx + candidate.rightPx) / 2 - localX);
         if (distance < bestDistance) {
           bestDistance = distance;
-          bestEntry = candidate;
+          entry = candidate;
         }
       }
-      entry = bestEntry;
     }
-
     if (!entry) {
       return null;
     }
 
-    const pivotPx = api.site.clamp(localX, entry.leftPx, entry.rightPx);
-    return buildSmartSplitPlanForRegion(entry, pivotPx, container);
+    return buildSmartSplitPlanForRegion(entry, api.site.clamp(localX, entry.leftPx, entry.rightPx), container);
   }
-
 
   function captureSmartSplitClickDraft(event) {
     if (!isSmartSplitClickEvent(event)) {
       helper.state.smartSplitClickDraft = null;
       helper.state.smartSplitClickContext = null;
-      return null;
+      return;
     }
 
     const draft = getSmartSplitClickDraft(event);
     helper.state.smartSplitClickContext = {
       isCurrentTask: captureSplitTaskGuard(),
-      rowCount: helper.getTranscriptRows().length,
-      speakerKey:
-        (draft && typeof draft.speakerKey === 'string' && draft.speakerKey) ||
+      speakerKey: (typeof draft?.speakerKey === 'string' && draft.speakerKey) ||
         api.site.getSpeakerKeyForContainer(helper.state.cutLastContainer),
-      rows: captureRowSnapshot()
+      rowSignatures: new Set(helper.getTranscriptRows().map(row =>
+        rowSignature(row, helper.getRowSpeakerKey(row), helper.getRowTextValue(row).trim())))
     };
-
-    helper.state.smartSplitClickDraft = draft || null;
-    return draft;
+    helper.state.smartSplitClickDraft = draft;
   }
 
-
   function handleSmartSplitClick(event) {
-    if (helper.runtime && typeof helper.runtime.isSessionInteractive === 'function') {
-      if (!helper.runtime.isSessionInteractive()) {
-        return;
-      }
+    if (typeof helper.runtime?.isSessionInteractive === 'function' && !helper.runtime.isSessionInteractive()) {
+      return;
     }
-
     if (helper.state.cutCommitPending) {
       return;
     }
-
     if (api.edge.isAltTimelineEdgeClickEvent(event) && api.selection.getTimelineLaneFromEvent(event)) {
       api.edge.suppressAltTimelineEdgeEvent(event);
       return;
     }
 
+    const isSplitClick = isSmartSplitClickEvent(event);
     const context = helper.state.smartSplitClickContext;
-    const draft =
-      (isSmartSplitClickEvent(event) ? helper.state.smartSplitClickDraft : null) ||
-      getSmartSplitClickDraft(event);
+    const draft = isSplitClick ? helper.state.smartSplitClickDraft || getSmartSplitClickDraft(event) : null;
     helper.state.smartSplitClickDraft = null;
     helper.state.smartSplitClickContext = null;
-    if (!draft) {
-      if (isSmartSplitClickEvent(event)) {
-        if (context) {
-          void applySmartSplitFromDuplicateRows(context);
-        }
-      }
-      return;
+    if (draft) {
+      void applySmartSplit(draft);
+    } else if (isSplitClick && context) {
+      void applySmartSplitFromDuplicateRows(context);
     }
-    void applySmartSplit(draft);
   }
 
-  return { buildSmartSplitPlanForRow, getSmartSplitTextParts, applySmartSplit, captureRowSnapshot, buildSmartSplitPlanForRegion, captureSmartSplitClickDraft, handleSmartSplitClick };
+  return { buildSmartSplitPlanForRow, getSmartSplitTextParts, buildSmartSplitPlanForRegion, captureSmartSplitClickDraft, handleSmartSplitClick };
 }
