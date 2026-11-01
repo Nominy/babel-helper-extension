@@ -24,9 +24,9 @@
       // and thrown errors through call.next().
       unsafe.services.intercept(
         'page.playback',
-        'setPaused',
+        'setPlaybackPaused',
         (call) => {
-          logger.info('setPaused', call.args[0]);
+          logger.info('setPlaybackPaused', call.args[0]);
           return call.next(...call.args);
         }
       );
