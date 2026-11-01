@@ -426,7 +426,7 @@ export function attachNativeCoverage(binding, environment = window) {
     });
     const originalNextGap = store.nextGapStart;
     patch('nextGapStart', function(...args) { flush(true, false); return originalNextGap.apply(this, args); });
-    recordTimePatch = function(trackId, time, duration, audible) {
+    recordTimePatch = function(trackId, time, duration) {
       if (!owner.isCurrent() || !Number.isFinite(time) || !(duration > 0)) return;
       const track = tracks.get(trackId);
       if (!track) return; // A callback from a replaced native source cannot authorize this source.
