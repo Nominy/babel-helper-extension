@@ -13,7 +13,7 @@ function importBundledTs(entryPoint) {
   }, { fresh: true });
 }
 
-test('native review hooks read Babel’s numeric segment content as text, only under content', async () => {
+test('contract C-TEXT-1: native review hooks read Babel’s numeric segment content as text, only under content', async () => {
   const { readAnnotationText, hasAnnotationText } = await importBundledTs(
     'src/features/custom-linter/native-review-hooks.ts'
   );

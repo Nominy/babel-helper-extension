@@ -336,7 +336,7 @@ test('native rate changes preserve source position and loop boundaries without o
   speedFix.dispose();
 });
 
-test('a Helper speed command keeps the loop through the native pitch-preserving pause, same-position seek and resume', async () => {
+test('contract C-LOOP-1: a Helper speed command keeps the loop through the native pitch-preserving pause, same-position seek and resume', async () => {
   const h = harness();
   const rateChange = (phase, reviewActionId = 'one') =>
     h.window.dispatchEvent(new DetailEvent('rate-change', { detail: { phase, reviewActionId } }));
@@ -362,7 +362,7 @@ test('a Helper speed command keeps the loop through the native pitch-preserving 
   assert.equal(h.states.at(-1).reason, 'user-pause', 'outside a speed command a pause still ends the loop');
 });
 
-test('a seek or pause outside a Helper speed command still cancels the loop', async () => {
+test('contract C-LOOP-1: a seek or pause outside a Helper speed command still cancels the loop', async () => {
   const h = harness();
   await h.startLoop('host', 0.8, 2.2);
   h.waves[0].tick(1.5);

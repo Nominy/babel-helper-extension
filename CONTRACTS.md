@@ -1,0 +1,104 @@
+# Contracts — Babel Workflow Helper
+
+User-facing rules this repo guarantees. Every rule names the tests that guard it; those tests are named `contract <ID>: …` and fail if the rule breaks.
+Changing, weakening or deleting a rule or its contract tests needs the user's explicit approval in the conversation (see AGENTS.md).
+
+## C-ESC-1 — Escape always pauses and returns the caret
+While audio plays, Escape always pauses. The caret returns to the ghost cursor; between segments (no ghost) to the end of the segment where speech stopped, or before the first segment to the start of the next one; while lanes remount (nothing to return to) the caret stays where it is and no other row is focused.
+Why: Helper 1.0.310 made a narrow fix the tested behaviour and Escape stopped pausing between segments; restored in 1.0.319 (26b624c).
+Guarded by:
+- `tests/ghost-cursor-lifetime.test.mjs` — `contract C-ESC-1: Escape waits for pause and restores the captured ghost after pause removes it`
+- `tests/ghost-cursor-lifetime.test.mjs` — `contract C-ESC-1: Escape without a rendered ghost restores the playback segment, not a stale first-row blur`
+- `tests/ghost-cursor-lifetime.test.mjs` — `contract C-ESC-1: Escape between segments pauses and returns to the end of the segment where speech stopped`
+- `tests/ghost-cursor-lifetime.test.mjs` — `contract C-ESC-1: Escape before the first segment pauses and returns to the start of the next one`
+- `tests/ghost-cursor-lifetime.test.mjs` — `contract C-ESC-1: Escape during the selected speaker remount pauses without focusing another row`
+
+## C-ESC-2 — Rewinding forgets the old Escape position
+After seeking back before the first segment, Escape does not jump the caret back to the position from before the seek.
+Why: c255475 (Escape restored the caret to the pre-seek position).
+Guarded by:
+- `tests/ghost-cursor-lifetime.test.mjs` — `contract C-ESC-2: rewinding before every segment retires the pre-seek ghost target instead of restoring it on Escape`
+
+## C-TEXT-1 — Annotation text may be a string, a number or missing; numbers read as their digits
+Everywhere Helper reads segment text (Classic editor, find and replace, merge, reset to earlier version, linter, transcript replacement, timestamps, startup checks), Babel's `content: 11` reads as "11" and missing or non-text content reads as "".
+Why: Babel started delivering digit-only segment text as JSON numbers; fixed in Helper 1.0.318 (1cac7f2).
+Guarded by:
+- `tests/classic-input-geometry.test.mjs` — `contract C-TEXT-1: Classic row whose Babel content is the number 11 reads "11" and flush writes nothing`
+- `tests/compat-editor-probes.test.mjs` — `contract C-TEXT-1: find and replace: a segment whose content is the number 11 reads as text`
+- `tests/compat-editor-probes.test.mjs` — `contract C-TEXT-1: reset to earlier version: numeric segment content in the current task and baseline passes`
+- `tests/compat-review-probes.test.mjs` — `contract C-TEXT-1: linter state reads Babel’s numeric segment content as text`
+- `tests/l0-transcript-replacement.test.mjs` — `contract C-TEXT-1: numeric Babel segment content reads as its digit text and replacement proceeds`
+- `tests/l0-transcript-replacement.test.mjs` — `contract C-TEXT-1: non-string non-numeric bridge text reads as empty text instead of an invalid snapshot`
+- `tests/linter-rules.test.mjs` — `contract C-TEXT-1: native review hooks read Babel’s numeric segment content as text, only under content`
+- `tests/native-baseline-reset.test.mjs` — `contract C-TEXT-1: current numeric content 11 is a valid committed source and is not pending`
+- `tests/native-baseline-reset.test.mjs` — `contract C-TEXT-1: baseline numeric content 11 is accepted and its region label 11 verifies`
+- `tests/native-find-replace.test.mjs` — `contract C-TEXT-1: numeric content 11 is read as text 11, replaced, and recovered to the number`
+- `tests/native-merge-policy.test.mjs` — `contract C-TEXT-1: menu merge request treats numeric content 11 as unchanged text 11`
+- `tests/page-timestamp-playback-services.test.mjs` — `contract C-TEXT-1: numeric native content snapshots as digit text, yields to a pending draft, and splits without staleness`
+
+## C-STARTUP-1 — A failing startup check is shown to the user
+When a startup check fails, the check screen stays open and says why and what is lost, checks for a Helper update once and offers update guidance.
+Why: Babel's numeric content change (1.0.318) was caught by the startup check; the user must always see such failures.
+Guarded by:
+- `tests/startup-gate.test.mjs` — `failures explain why and what is lost, check for updates once, and offer update guidance`
+
+## C-STARTUP-2 — The startup check never locks the user out
+Continue is always available and closes only the current editor entry; every new editor entry is checked again.
+Why: 8ab1c66 / cc7105c (re-check every editor entry).
+Guarded by:
+- `tests/startup-gate.test.mjs` — `continue is always available and closes this entry only; every editor entry is checked again`
+
+## C-STARTUP-3 — Missing Gold is reported, not waited on forever
+Without Gold Drafting, the timestamp and denoising checks fail once the page has finished loading instead of waiting.
+Why: cc7105c (startup check fails at once without Gold).
+Guarded by:
+- `tests/startup-gate.test.mjs` — `missing Gold Drafting fails timestamps and denoising only once the page has finished loading`
+
+## C-KEYS-1 — Custom hotkeys persist
+Hotkeys the user reassigns or disables stay that way after reload, and Reset restores the defaults.
+Why: user-configurable shortcuts are a core Helper feature (README "Shortcuts").
+Guarded by:
+- `tests/shortcuts.test.mjs` — `contract C-KEYS-1: persisted overrides replace defaults, disable actions, and reset without losing legacy behavior`
+
+## C-KEYS-2 — Speed hotkeys change speed only when meant
+Speed shortcuts slow down / speed up playback; while typing, with the feature disabled or with unrelated modifiers, keys are left to Babel and speed is unchanged.
+Why: speed keys must never eat typed characters.
+Guarded by:
+- `tests/playback-speed-input.test.mjs` — `contract C-KEYS-2: speed shortcuts request opposite adjustments and consume handled keys`
+- `tests/playback-speed-input.test.mjs` — `contract C-KEYS-2: typing, disabled features and unrelated modifiers leave speed and keyboard events untouched`
+
+## C-LOOP-1 — Selection loop survives speed changes
+A Helper speed change keeps the selection loop playing; a user seek or pause still stops it.
+Why: e9ad12b (Babel's pitch-preserving rate change was taken for a user seek and cancelled the loop).
+Guarded by:
+- `tests/selection-loop-events.test.mjs` — `contract C-LOOP-1: a Helper speed command keeps the loop through the native pitch-preserving pause, same-position seek and resume`
+- `tests/selection-loop-events.test.mjs` — `contract C-LOOP-1: a seek or pause outside a Helper speed command still cancels the loop`
+
+## C-COMM-1 — Community Center news always shows
+The Community Center shows the online feed when it is valid (fetched without credentials), otherwise the bundled feed; a broken bundled feed is reported, never shown as empty news.
+Why: community feed fallback (293af21, a2f1b2e).
+Guarded by:
+- `tests/community-feed.test.mjs` — `contract C-COMM-1: the online feed wins when it arrives valid; the request carries no credentials`
+- `tests/community-feed.test.mjs` — `contract C-COMM-1: offline, HTTP errors, invalid feeds and timeouts show the bundled feed`
+- `tests/community-feed.test.mjs` — `contract C-COMM-1: a damaged bundled feed is reported, never shown as empty news`
+
+## C-MODE-1 — The chosen editor mode sticks
+Classic or Split, once chosen, survives browser/extension restarts and unrelated settings changes; if switching fails the user is told and Helper does not silently fall back to the native editor.
+Why: editor mode registration regressions (Classic/Split lost after restart).
+Guarded by:
+- `tests/editor-mode.test.mjs` — `contract C-MODE-1: both Split registrations persist across restart without duplicate scripts or unnecessary updates`
+- `tests/editor-mode.test.mjs` — `contract C-MODE-1: persistent Classic registration survives a worker restart and unrelated settings writes`
+- `tests/editor-mode.test.mjs` — `contract C-MODE-1: registration failure is explicit and never substitutes native or retries`
+
+## C-PREFS-1 — Settings are never reset behind the user's back
+Saving one preference after a failed settings read writes nothing rather than resetting everything to defaults; unset preferences stay unset instead of becoming minimum values.
+Why: workflow preferences were overwritten with defaults/minimums.
+Guarded by:
+- `tests/workflow-defaults.test.mjs` — `contract C-PREFS-1: an update after a failed read writes nothing instead of replacing the record with defaults`
+- `tests/workflow-defaults.test.mjs` — `contract C-PREFS-1: unset workflow preferences survive normalization and storage round trips without becoming minimum values`
+
+## C-ZOOM-1 — Remember zoom keeps the latest zoom
+With Remember zoom on, the waveform zoom is restored and saved against the latest stored value, including another tab's save.
+Why: zoom persistence lost saves made in other tabs.
+Guarded by:
+- `tests/zoom-persistence.test.mjs` — `contract C-ZOOM-1: Remember zoom applies and saves against the record as stored now, including another tab’s save`

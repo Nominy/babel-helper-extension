@@ -283,7 +283,7 @@ for (const transition of ['root', 'read-only', 'panel-read-only', 'transcript-re
   });
 }
 
-test('current numeric content 11 is a valid committed source and is not pending', async t => {
+test('contract C-TEXT-1: current numeric content 11 is a valid committed source and is not pending', async t => {
   const f = fixture(t); f.binding.annotations[0].content = 11;
   const before = structuredClone(f.binding.annotations), plan = await prepare();
   assert.equal(plan.ok, true, plan.reason);
@@ -298,7 +298,7 @@ test('a mounted empty Slate for current numeric content 11 is committed, not a d
   const result = await apply(plan); assert.equal(result.ok, true, result.reason); assert.equal(f.flushes, 0);
 });
 
-test('baseline numeric content 11 is accepted and its region label 11 verifies', async t => {
+test('contract C-TEXT-1: baseline numeric content 11 is accepted and its region label 11 verifies', async t => {
   const f = fixture(t); f.response.annotations[0].content = 11;
   const plan = await prepare(); assert.equal(plan.ok, true, plan.reason);
   const result = await apply(plan); assert.equal(result.ok, true, result.reason);

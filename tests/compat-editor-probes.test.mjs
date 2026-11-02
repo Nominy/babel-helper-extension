@@ -285,7 +285,7 @@ test('find and replace: reads every segment and answers the popup’s status req
   }
 });
 
-test('find and replace: a segment whose content is the number 11 reads as text', async () => {
+test('contract C-TEXT-1: find and replace: a segment whose content is the number 11 reads as text', async () => {
   const task = nativeTask();
   task.binding.annotations[0].content = 11;
   const ctx = context(task);
@@ -447,7 +447,7 @@ test('reset to earlier version: unreachable Babel skips; a changed endpoint or r
   assert.deepEqual((await probe('baseline-reset', context(regionless))).debug, 'baseline-regions-unavailable');
 });
 
-test('reset to earlier version: numeric segment content in the current task and baseline passes', async () => {
+test('contract C-TEXT-1: reset to earlier version: numeric segment content in the current task and baseline passes', async () => {
   const task = baselineTask(async path => path === 'transcriptions.getAnnotationsByReviewActionId'
     ? { ...baselineRows[path], annotations: baselineRows[path].annotations.map(row => ({ ...row, content: 11 })) } : baselineRows[path]);
   task.binding.annotations[0].content = 11;

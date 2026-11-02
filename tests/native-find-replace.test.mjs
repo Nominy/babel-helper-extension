@@ -455,7 +455,7 @@ test('Classic pending text and composition cannot be silently replaced by commit
   assert.equal(f.commands.length, 1);
 });
 
-test('numeric content 11 is read as text 11, replaced, and recovered to the number', t => {
+test('contract C-TEXT-1: numeric content 11 is read as text 11, replaced, and recovered to the number', t => {
   const f = fixture(t), id = sessionId();
   f.binding.annotations[1].content = 11;
   assert.equal(api.getNativeReplacementStatus().ok, true);

@@ -13,7 +13,7 @@ const bundled = await build({
 });
 const defaults = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
 
-test('unset workflow preferences survive normalization and storage round trips without becoming minimum values', async () => {
+test('contract C-PREFS-1: unset workflow preferences survive normalization and storage round trips without becoming minimum values', async () => {
   const originalChrome = globalThis.chrome;
   let stored;
   globalThis.chrome = {
@@ -39,7 +39,7 @@ test('unset workflow preferences survive normalization and storage round trips w
   }
 });
 
-test('an update after a failed read writes nothing instead of replacing the record with defaults', async () => {
+test('contract C-PREFS-1: an update after a failed read writes nothing instead of replacing the record with defaults', async () => {
   const originalChrome = globalThis.chrome;
   let stored = { workflowDefaults: { lastZoomValue: 100, waveformScales: { saved: 4 } } };
   globalThis.chrome = {

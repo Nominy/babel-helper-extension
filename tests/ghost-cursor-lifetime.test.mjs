@@ -1371,7 +1371,7 @@ test('Classic caret restoration centers when reachable and preserves visible con
   assert.equal(h.body.scrollTop, 248, 'an oversized row centers the requested caret instead');
 });
 
-test('Escape without a rendered ghost restores the playback segment, not a stale first-row blur', async t => {
+test('contract C-ESC-1: Escape without a rendered ghost restores the playback segment, not a stale first-row blur', async t => {
   const h = createHarness(t), split = h.split();
   const later = new RowFixture('later-second', 2);
   Object.assign(later.identity, { startSeconds: 40, endSeconds: 60 });
@@ -1387,7 +1387,7 @@ test('Escape without a rendered ghost restores the playback segment, not a stale
   assert.equal(h.focusedEditor?.row, later);
 });
 
-test('Escape during the selected speaker remount pauses without focusing another row', async t => {
+test('contract C-ESC-1: Escape during the selected speaker remount pauses without focusing another row', async t => {
   const h = createHarness(t);
   const skillEvents = [];
   h.helper.skillEvents = { listening: true, emit: (name, data) => skillEvents.push([name, data]) };
@@ -1406,7 +1406,7 @@ test('Escape during the selected speaker remount pauses without focusing another
   assert.deepEqual(skillEvents.at(-1), ['focus:paused', { state: 2, rowId: null }]);
 });
 
-test('Escape between segments pauses and returns to the end of the segment where speech stopped', async t => {
+test('contract C-ESC-1: Escape between segments pauses and returns to the end of the segment where speech stopped', async t => {
   const h = createHarness(t);
   h.rows[1].remove();
   h.rows.splice(1, 1);
@@ -1425,7 +1425,7 @@ test('Escape between segments pauses and returns to the end of the segment where
   assert.equal(h.focusedEditor.selectionStart, h.rows[0].editor.value.length);
 });
 
-test('Escape before the first segment pauses and returns to the start of the next one', async t => {
+test('contract C-ESC-1: Escape before the first segment pauses and returns to the start of the next one', async t => {
   const h = createHarness(t);
   h.rows[1].remove();
   h.rows.splice(1, 1);
@@ -1442,7 +1442,7 @@ test('Escape before the first segment pauses and returns to the start of the nex
 });
 
 
-test('Escape waits for pause and restores the captured ghost after pause removes it', async t => {
+test('contract C-ESC-1: Escape waits for pause and restores the captured ghost after pause removes it', async t => {
   const h = createHarness(t);
   h.playback.currentTime = 8;
   await h.start();
@@ -1575,7 +1575,7 @@ test('ghost follows authoritative speed samples, rewinds within a row, and stops
   assert.equal(h.intervals.size, 0);
 });
 
-test('rewinding before every segment retires the pre-seek ghost target instead of restoring it on Escape', async t => {
+test('contract C-ESC-2: rewinding before every segment retires the pre-seek ghost target instead of restoring it on Escape', async t => {
   const h = createHarness(t);
   for (const row of h.rows) Object.assign(row.identity, { startSeconds: 5, endSeconds: 20 });
   h.helper.invalidateRowTimeCache();

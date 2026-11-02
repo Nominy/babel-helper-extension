@@ -79,7 +79,7 @@ function fetchReturning(respond) {
   return { fetch, calls };
 }
 
-test('the online feed wins when it arrives valid; the request carries no credentials', async () => {
+test('contract C-COMM-1: the online feed wins when it arrives valid; the request carries no credentials', async () => {
   const online = minimal({ updatedAt: '2026-11-03T00:00:00Z' });
   const { fetch, calls } = fetchReturning(async () => ({ ok: true, json: async () => online }));
   const loaded = await loadCommunityFeed({ fetch, bundled: BUNDLED });
@@ -89,7 +89,7 @@ test('the online feed wins when it arrives valid; the request carries no credent
   assert.equal(calls[0].init.credentials, 'omit');
 });
 
-test('offline, HTTP errors, invalid feeds and timeouts show the bundled feed', async () => {
+test('contract C-COMM-1: offline, HTTP errors, invalid feeds and timeouts show the bundled feed', async () => {
   const cases = {
     offline: async () => { throw new TypeError('Failed to fetch'); },
     'not found': async () => ({ ok: false, json: async () => ({}) }),
@@ -105,7 +105,7 @@ test('offline, HTTP errors, invalid feeds and timeouts show the bundled feed', a
   }
 });
 
-test('a damaged bundled feed is reported, never shown as empty news', async () => {
+test('contract C-COMM-1: a damaged bundled feed is reported, never shown as empty news', async () => {
   const { fetch } = fetchReturning(async () => { throw new TypeError('Failed to fetch'); });
   await assert.rejects(loadCommunityFeed({ fetch, bundled: { schema: 'babel-community-feed-v1' } }), /повреждены/);
 });

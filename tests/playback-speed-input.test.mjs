@@ -28,7 +28,7 @@ function setup({ disabled = [], typing = false } = {}) {
   } };
 }
 
-test('speed shortcuts request opposite adjustments and consume handled keys', () => {
+test('contract C-KEYS-2: speed shortcuts request opposite adjustments and consume handled keys', () => {
   const harness = setup();
   for (const code of ['Digit1', 'Digit2']) {
     const { claimed, event } = harness.press({ code });
@@ -39,7 +39,7 @@ test('speed shortcuts request opposite adjustments and consume handled keys', ()
   assert.deepEqual(harness.changes, [1, -1]);
 });
 
-test('typing, disabled features and unrelated modifiers leave speed and keyboard events untouched', () => {
+test('contract C-KEYS-2: typing, disabled features and unrelated modifiers leave speed and keyboard events untouched', () => {
   for (const options of [{ typing: true }, { disabled: ['playbackSpeedHotkeys'] }, { disabled: ['rowActions'] }]) {
     const harness = setup(options);
     const { claimed, event } = harness.press();

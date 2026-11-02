@@ -35,7 +35,7 @@ function globals(t, values) {
   }
 }
 
-test('Remember zoom applies and saves against the record as stored now, including another tab’s save', async t => {
+test('contract C-ZOOM-1: Remember zoom applies and saves against the record as stored now, including another tab’s save', async t => {
   class Slider {
     isConnected = true;
     attributes = new Map([['aria-valuemin', '10'], ['aria-valuemax', '2000'], ['aria-valuenow', '50']]);

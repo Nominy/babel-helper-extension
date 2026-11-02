@@ -559,7 +559,7 @@ test('Classic textarea undo and redo reach native history from non-Latin keyboar
   assert.deepEqual(calls, ['undo', 'undo', 'redo', 'redo']);
 });
 
-test('Classic row whose Babel content is the number 11 reads "11" and flush writes nothing', t => {
+test('contract C-TEXT-1: Classic row whose Babel content is the number 11 reads "11" and flush writes nothing', t => {
   const f = fixture(t), react = hooks(), input = f.input('11'), row = f.doc.createElement('tr'), calls = [];
   f.doc.body.appendChild(row); row.appendChild(input);
   const binding = { annotation: { id: 'turn', content: 11 }, text: '11', readOnly: false,

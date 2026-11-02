@@ -583,7 +583,7 @@ for (const direction of ['above', 'below']) {
   });
 }
 
-test('menu merge request treats numeric content 11 as unchanged text 11', () => {
+test('contract C-TEXT-1: menu merge request treats numeric content 11 as unchanged text 11', () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };

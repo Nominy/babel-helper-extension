@@ -15,7 +15,7 @@ test('legacy modifier exceptions and right Shift retain their distinct behavior'
   assert.equal(matchesShortcut({}, 'row.previous', key('ArrowLeft', { shiftKey: true }), true), true);
 });
 
-test('persisted overrides replace defaults, disable actions, and reset without losing legacy behavior', () => {
+test('contract C-KEYS-1: persisted overrides replace defaults, disable actions, and reset without losing legacy behavior', () => {
   const settings = normalizeShortcutSettings(JSON.parse(JSON.stringify({
     'speaker.reset': [key('KeyZ', { ctrlKey: true })],
     'playback.faster': null,

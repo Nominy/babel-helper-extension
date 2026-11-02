@@ -50,3 +50,11 @@ These are requirements for every task, not optional style preferences.
 - Document non-obvious Babel internals and native integration contracts, not ordinary extension features or implementation details. Do not add routine feature write-ups to the README. Remove obsolete paths and diagnostic scaffolding.
 - Report what was actually exercised and any verification limits. Do not claim “fixed” or “everything works” based only on compilation, a simulated callback, or an older editor fixture.
 - Do not commit, push, publish, or replace a Store submission unless requested.
+
+## Contracts (CONTRACTS.md)
+
+- CONTRACTS.md lists this repo's numbered user-facing rules (`C-…`); each names the tests that guard it, named `contract <ID>: …`.
+- Never change, weaken, skip, or delete a `contract` test or a CONTRACTS.md rule without the user's explicit approval in the conversation. A failing contract test means the code is wrong until the user says otherwise; "make the tests pass" is not approval.
+- If a bug fix or feature conflicts with a rule, stop and ask the user before changing behaviour. Do not narrow a rule or its test to fit a fix.
+- Every behaviour change lists the affected rules in its commit message (`Contracts: C-ESC-1, C-TEXT-1`, or `Contracts: none`).
+- A new user-facing guarantee is added as a rule plus a `contract` test in the same commit.

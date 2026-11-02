@@ -282,7 +282,7 @@ test('linter state fails when Babel changes the lint hooks, issue shape, segment
   assert.match(outcome.debug, /queue\.dispatch is not assignable/);
 });
 
-test('linter state reads Babel’s numeric segment content as text', async () => {
+test('contract C-TEXT-1: linter state reads Babel’s numeric segment content as text', async () => {
   const task = babelTask();
   task.annotations[0].content = 11;
   const outcome = await run('linter-state', task);

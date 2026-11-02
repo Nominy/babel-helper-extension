@@ -189,7 +189,7 @@ test('Classic and both Split orientations transition through one registration wi
     ['register', 'update', 'update', 'update', 'update', 'update', 'unregister']);
 });
 
-test('both Split registrations persist across restart without duplicate scripts or unnecessary updates', async () => {
+test('contract C-MODE-1: both Split registrations persist across restart without duplicate scripts or unnecessary updates', async () => {
   for (const mode of ['split-horizontal', 'split-vertical']) {
     const first = await workerFixture({ settings: { editorMode: mode } });
     await first.send(mode);
@@ -268,7 +268,7 @@ test('Classic to Split acknowledgement waits for the update and reports failure 
   }
 });
 
-test('persistent Classic registration survives a worker restart and unrelated settings writes', async () => {
+test('contract C-MODE-1: persistent Classic registration survives a worker restart and unrelated settings writes', async () => {
   const first = await workerFixture({ settings: { editorMode: 'classic' } });
   await first.send('classic');
   const restarted = await workerFixture({ settings: { editorMode: 'classic' }, initialScripts: first.scripts });
@@ -304,7 +304,7 @@ test('mode acknowledgement waits for scripting registration, not just storage', 
   assert.deepEqual(await request, { ok: true, mode: 'classic' });
 });
 
-test('registration failure is explicit and never substitutes native or retries', async () => {
+test('contract C-MODE-1: registration failure is explicit and never substitutes native or retries', async () => {
   const worker = await workerFixture({ settings: { editorMode: 'classic' }, beforeWrite: () => { throw new Error('Host permission denied'); } });
   const response = await worker.send('classic');
   assert.equal(response.ok, false);

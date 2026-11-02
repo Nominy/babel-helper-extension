@@ -1125,7 +1125,7 @@ test('native split refuses malformed text parts and stale raw plans before nativ
   assert.equal(model.state.annotations[0].content, 'Newer user text');
 });
 
-test('numeric native content snapshots as digit text, yields to a pending draft, and splits without staleness', async t => {
+test('contract C-TEXT-1: numeric native content snapshots as digit text, yields to a pending draft, and splits without staleness', async t => {
   const pageWindow = await loadTimestampBridge(t);
   const original = { id: 'numeric', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 5, content: 11 };

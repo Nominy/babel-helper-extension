@@ -392,7 +392,7 @@ function requestWithExpectedTexts(rows, helper, texts) {
   return built;
 }
 
-test('numeric Babel segment content reads as its digit text and replacement proceeds', async () => {
+test('contract C-TEXT-1: numeric Babel segment content reads as its digit text and replacement proceeds', async () => {
   const helper = createHelper();
   helper.rows[1].editor.value = 11;
   const snapshot = await helper.snapshotTranscriptWithNativeBridge();
@@ -413,7 +413,7 @@ test('numeric Babel segment content reads as its digit text and replacement proc
   assert.deepEqual(helper.rows.map((row) => row.identity.annotationId), ['created-1', 'created-2']);
 });
 
-test('non-string non-numeric bridge text reads as empty text instead of an invalid snapshot', async () => {
+test('contract C-TEXT-1: non-string non-numeric bridge text reads as empty text instead of an invalid snapshot', async () => {
   const helper = createHelper();
   helper.rows[1].editor.value = { unexpected: true };
   const result = await runtime.replaceTranscriptSegmentation(
