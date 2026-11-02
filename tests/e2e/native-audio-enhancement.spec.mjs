@@ -227,6 +227,6 @@ test(featureScenarios.audioEnhancement[0], async ({ page, babel }) => {
   await expect(panel.locator('[data-status]')).toContainText('Using saved audio.');
   const calls = (await babel.state()).calls;
   expect(calls.filter((call) => call.path === '/v1/enhance')).toHaveLength(enhanceCalls.length);
-  expect(calls.filter((call) => /\/api\/draft|\/v1\/transcribe|openrouter|chat\/completions/.test(call.path || ''))).toEqual([]);
+  expect(calls.filter((call) => /\/api\/draft|\/v1\/e2e\/(transcribe|draft)|openrouter|chat\/completions/.test(call.path || ''))).toEqual([]);
   expect(await readRows(page)).toEqual(before);
 });

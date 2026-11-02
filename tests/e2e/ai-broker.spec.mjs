@@ -3,8 +3,12 @@ import { test, expect } from '@nominy/babel-extension-e2e/test';
 import { transcriptSelector as TEXT, fillText, readText, readRows, selectText, textSelection } from './helper-editing-utils.mjs';
 import { selectedAudioReady } from './native-audio-utils.mjs';
 const PROGRESS = '#babel-helper-long-task-progress';
-const DRAFT = '/v1/draft';
-const TIMING = '/v1/transcribe';
+// Gold 0.4 Remote GPU (shared E2E): Original-audio CTC timing, then LLM-only drafting. A task's first JSON draft is
+// answered 428 original-audio-required; Gold re-sends it once as multipart with the Original audio.
+const DRAFT = '/v1/e2e/draft';
+const TIMING = '/v1/e2e/transcribe';
+const LOOKUP = '/v1/e2e/timing/lookup';
+const AUDIO_REQUIRED = (call) => call.outcome === 'error' && call.error?.status === 428 && call.error?.code === 'original-audio-required';
 const REDISTRIBUTE = '/api/broker/redistribute-text';
 const ZOOM = '[role="slider"][data-orientation="horizontal"][aria-valuemin="10"][aria-valuemax="2000"]';
 
@@ -20,9 +24,9 @@ async function captureTiming(page) {
 }
 
 async function ready(page, babel, count) {
-  // These cases exercise the configured HTTP L0 engine. Gold's Local mode is
-  // the separately tested downloaded WebGPU engine, not a custom-URL alias.
-  await babel.setExtensionSettings('gold', { mode: 'advanced', localModelsEnabled: false });
+  // These cases exercise Gold's Remote GPU (shared E2E on the scenario server). Gold's Local mode is the
+  // separately tested downloaded WebGPU engine, not a custom-URL alias.
+  await babel.setExtensionSettings('gold', { mode: 'advanced', executionLocation: 'remote', backendBaseUrl: babel.apiURL, l0CustomBaseUrl: babel.apiURL, audioEnhancementBaseUrl: babel.apiURL, localModelsEnabled: false });
   await expect(page.locator(TEXT)).toHaveCount(count ?? (await babel.state()).action.annotations.length);
   await expect(page.locator('html')).toHaveAttribute('data-babel-gold-drafting-extension-id', babel.extensionIds.gold);
   await expect.poll(() => page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks.filter((track) => track.duration > 0).length)).toBe(2);
@@ -30,7 +34,8 @@ async function ready(page, babel, count) {
 }
 
 async function calls(babel, path) {
-  return (await babel.state()).calls.filter((call) => call.path === path);
+  // The 428 Original-audio handshake is protocol, not a draft attempt.
+  return (await babel.state()).calls.filter((call) => call.path === path && !(path === DRAFT && AUDIO_REQUIRED(call)));
 }
 
 async function completedCall(babel, path, count = 1) {
@@ -75,9 +80,9 @@ async function assertGeneratedRow(page, babel, call) {
     element.closest('section[data-annotation-id]').dataset.annotationId);
   await expect.poll(() => page.evaluate(id => window.__BABEL_E2E__.snapshot().annotations
     .find(annotation => annotation.id === id)?.content, annotationId)).toBe(normalized);
+  expect(response.models.e2e).toMatchObject({ llm: true, audio: 'original' });
   if (babel.ai === 'placeholder') {
-    expect(generated).toBe('[E2E placeholder] Проверенная тестовая запись.');
-    expect(response.models.asr.name).toBe('e2e-placeholder-v1');
+    expect(response.models.execution.inference).toBe('placeholder');
   } else {
     expect(generated).not.toContain('[E2E placeholder]');
   }
@@ -191,8 +196,8 @@ test('empty segment transcribes through Helper, the authorized Gold port and mul
   expect(call.body.options.preserveRows).toEqual([expect.objectContaining({ startSeconds: annotations[0].startTimeInSeconds, endSeconds: annotations[0].endTimeInSeconds, text: '' })]);
   const visibleSpeaker = (await readRows(page))[0].speaker;
   expect([annotations[0].processedRecordingId, visibleSpeaker]).toContain(call.body.options.preserveRows[0].speakerKey);
-  // /v1/draft reuses the completed transcription; binary audio belongs to the
-  // actual /v1/transcribe multipart request with this exact selected-pair key.
+  // The LLM draft reuses the task's completed Original-audio timing (same owner and task); binary audio belongs to
+  // the actual /v1/e2e/transcribe multipart request with this exact selected-pair key.
   const timingCall = (await calls(babel, TIMING)).find(request =>
     request.outcome === 'success' && request.body.taskId === call.body.taskId);
   expect(timingCall, 'Draft must reuse a genuine same-source multipart transcription').toBeTruthy();
@@ -205,7 +210,10 @@ test('empty segment transcribes through Helper, the authorized Gold port and mul
   ]));
   expect(timingCall.files.every(file => file.size > 44)).toBe(true);
   expect(timingCall.response.taskId).toBe(call.body.taskId);
-  expect(call.files).toEqual([]);
+  // Original audio rides on the draft only when the server asked for it (428 then one multipart re-send).
+  expect(call.body.text).toBe('llm');
+  expect(call.files.length === 0 || call.files.length === 2).toBe(true);
+  if (call.files.length) expect((await babel.state()).calls.some((request) => request.path === DRAFT && AUDIO_REQUIRED(request))).toBe(true);
   expect(call.body.taskId).toContain((await babel.state()).action.actionId);
   const applied = await assertGeneratedRow(page, babel, call);
   if (applied) await expect(page.locator(PROGRESS)).toHaveCount(0);
@@ -503,13 +511,13 @@ test('Nano audio review consumes actual local inference through the selected Hel
   // redistribution. Its committed decoded pair is required by ready() above.
   const upstream = state.calls.filter((call) => call.path.startsWith('/v1/') &&
     call.path !== '/v1/enhance' &&
-    !(call.method === 'GET' && /^\/v1\/queue\/[^/]+$/.test(call.path)));
+    !(call.method === 'GET' && (call.path === '/v1/e2e/capabilities' || /^\/v1\/(e2e\/)?queue\/[^/]+$/.test(call.path))));
   expect(upstream).toContainEqual(expect.objectContaining({
     path: TIMING, outcome: 'error', error: expect.objectContaining({ status: 503 }),
   }));
   for (const call of upstream) {
     expect(call.outcome).toBe('error');
-    if (call.path === '/v1/timing/lookup') {
+    if (call.path === LOOKUP) {
       expect(call.error.status).toBe(404);
     } else {
       expect(call.path).toBe(TIMING);
