@@ -679,6 +679,8 @@ npm run test:e2e:native
 
 The browser command requires the [shared browser setup](../shared/babel-extension-platform/README.md#browser-checks).
 
+User-facing rules and the `contract` tests that guard them are listed in [CONTRACTS.md](CONTRACTS.md).
+
 ## Package and publish
 
 ```sh
