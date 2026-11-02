@@ -170,7 +170,11 @@ export function createPlaybackSiteApi(helper: any) {
   };
 
 
-  helper.seekPlaybackBySeconds = function seekPlaybackBySeconds(deltaSeconds) {
+  /**
+   * Seeks by `deltaSeconds` in MAIN; resolves `from`/`to`, the native clock right before and
+   * after the seek (null when MAIN could not read it). `false` for an invalid delta.
+   */
+  helper.seekPlayback = function seekPlayback(deltaSeconds) {
     const delta = Number(deltaSeconds);
     if (!Number.isFinite(delta) || delta === 0) {
       return false;
@@ -178,7 +182,16 @@ export function createPlaybackSiteApi(helper: any) {
 
     helper.analytics?.record('playback:seek', { deltaSeconds: delta });
 
-    return callPlaybackBridge('seek', { deltaSeconds: delta }).then(result => Boolean(result?.ok));
+    return callPlaybackBridge('seek', { deltaSeconds: delta }).then(result => ({
+      ok: Boolean(result?.ok),
+      from: Number.isFinite(result?.previousTime) ? result.previousTime : null,
+      to: Number.isFinite(result?.currentTime) ? result.currentTime : null
+    }));
+  };
+
+  helper.seekPlaybackBySeconds = function seekPlaybackBySeconds(deltaSeconds) {
+    const seek = helper.seekPlayback(deltaSeconds);
+    return seek && seek.then(result => result.ok);
   };
 
   return { unavailablePlaybackState, callPlaybackBridge };

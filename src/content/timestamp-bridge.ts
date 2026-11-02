@@ -27,6 +27,16 @@ export function initTimestampBridge() {
     for (const annotation of annotations) if (!byId.has(annotation.id)) byId.set(annotation.id, annotation);
     return byId;
   };
+  // The rows a command changed or removed, exactly as they were right before it (skill quests
+  // verify undo against these). Commands run only without pending text: `content` is the text.
+  const rowsBeforeCommand = (command, ids) => {
+    const byId = firstById(command.annotationsBefore);
+    return ids.flatMap(id => {
+      const annotation = byId.get(id);
+      return annotation ? [{ id, text: annotation.content ?? '', start: annotation.startTimeInSeconds,
+        end: annotation.endTimeInSeconds }] : [];
+    });
+  };
   const failure = (backend, reason) => ({ ok: false, backend, reason });
   const isLocked = binding => binding.transcript?.lockSegments || binding.panel?.lockSegments;
   const isReadOnly = binding => binding.readOnly || binding.panel?.readOnly || binding.transcript?.readOnly;
@@ -356,7 +366,8 @@ export function initTimestampBridge() {
     if (command.error) return command.error;
     const result = await settle(context, latest => !latest.annotations.some(item => item.id === turn.id), command);
     if (result.error) return result.error;
-    return { ok: true, backend, annotationId: turn.id, rowCountBefore, rowCountAfter: countTurns(result.binding) };
+    return { ok: true, backend, annotationId: turn.id, rowCountBefore, rowCountAfter: countTurns(result.binding),
+      rowsBefore: rowsBeforeCommand(command, [turn.id]) };
   }
 
   // Gold L0 replacement: one guarded flush, every native delete then create in
@@ -489,7 +500,8 @@ export function initTimestampBridge() {
     if (command.error) return command.error;
     const result = await settle(context, latest => !latest.annotations.some(item => item.id === adjacent.id), command);
     if (result.error) return result.error;
-    return { ok: true, backend, annotationId: turn.id, direction, rowCountBefore, rowCountAfter: countTurns(result.binding) };
+    return { ok: true, backend, annotationId: turn.id, direction, rowCountBefore, rowCountAfter: countTurns(result.binding),
+      rowsBefore: rowsBeforeCommand(command, [turn.id, adjacent.id]) };
   }
 
   async function setBoundaryTime(payload, execution) {
@@ -516,7 +528,8 @@ export function initTimestampBridge() {
       return updated && Math.abs((side === 'left' ? updated.startTimeInSeconds : updated.endTimeInSeconds) - target) < 0.001 && updated;
     }, command);
     if (result.error) return result.error;
-    return { ok: true, backend, ...snapshotRow(result.value, 0, result.binding), side, targetSeconds: target };
+    return { ok: true, backend, ...snapshotRow(result.value, 0, result.binding), side, targetSeconds: target,
+      rowsBefore: rowsBeforeCommand(command, [turn.id]) };
   }
 
   async function splitSegmentAtTime(payload, execution) {
@@ -595,7 +608,8 @@ export function initTimestampBridge() {
     return { ok: true, backend, annotationId: turn.id, splitSeconds: time,
       leftAnnotationId: ids[0], rightAnnotationId: ids[1], leftStartText: left.startText, leftEndText: left.endText,
       rightStartText: right.startText, rightEndText: right.endText, leftStartSeconds: left.startSeconds,
-      leftEndSeconds: left.endSeconds, rightStartSeconds: right.startSeconds, rightEndSeconds: right.endSeconds };
+      leftEndSeconds: left.endSeconds, rightStartSeconds: right.startSeconds, rightEndSeconds: right.endSeconds,
+      rowsBefore: rowsBeforeCommand(command, [turn.id]) };
   }
 
   async function undoTranscript(payload, execution) {

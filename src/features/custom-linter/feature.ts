@@ -200,6 +200,11 @@ export function createCustomLinterFeature(): FeatureModule {
   };
 }
 
+function isTextFacts(value: unknown): value is { id: string; text: string } {
+  return typeof value === 'object' && value !== null &&
+    'id' in value && typeof value.id === 'string' && 'text' in value && typeof value.text === 'string';
+}
+
 export function registerLinterInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled } = input;
 
@@ -221,8 +226,24 @@ export function registerLinterInput(helper: any, hooks: EditorHooks, input: Edit
         ? requestAutoFix(scope)
         : Promise.resolve({ ok: false, reason: 'linter-not-ready' })
       ).then((result: Record<string, unknown>) => {
+        // Change facts are for the skill guide only, not analytics.
+        const { rowsBefore, ...details } = result;
         if (helper.analytics) {
-          helper.analytics.record('hotkey:lint-autofix', { scope, ...result });
+          helper.analytics.record('hotkey:lint-autofix', { scope, ...details });
+        }
+        const skillEvents = helper.skillEvents;
+        if (result?.ok !== true || !skillEvents?.listening) return;
+        // ok alone is also a no-op; only changed text counts.
+        const fixed = scope === 'current'
+          ? result.fixed === true
+          : typeof result.fixedCount === 'number' && result.fixedCount > 0;
+        if (!fixed) {
+          skillEvents.emit('skill:noop', { action: 'lint', reason: 'nothing-to-fix' });
+          return;
+        }
+        // MAIN reports each fixed row's text right before its fix; without them there are no exact facts.
+        if (Array.isArray(rowsBefore) && rowsBefore.length > 0 && rowsBefore.every(isTextFacts)) {
+          skillEvents.emit('lint:fixed', { scope, change: { before: rowsBefore, created: [] } });
         }
       });
     }

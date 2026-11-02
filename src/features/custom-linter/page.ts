@@ -3502,17 +3502,23 @@ export function initLinterBridge() {
     if (!replaceNativeTurn(annotationId, fixed, {
       start: Math.min(state.start, fixed.length), end: Math.min(state.end, fixed.length), direction: state.direction
     })) return { fixed: false, reason: 'native-edit-rejected' };
-    return { fixed: true, reason: 'applied', original, result: fixed };
+    // `rowsBefore`: the row as it was right before the fix, for the skill quests' undo check.
+    return { fixed: true, reason: 'applied', original, result: fixed, rowsBefore: [{ id: annotationId, text: original }] };
   }
 
   function autoFixAllBuiltIn() {
     if (!isPageLinterEnabled()) return { fixedCount: 0, totalCount: 0, reason: 'disabled' };
     let fixedCount = 0, totalCount = 0;
+    const rowsBefore = [];
     for (const row of document.querySelectorAll(TRANSCRIPT_ROW_SELECTOR)) {
       totalCount += 1;
-      if (autoFixRow(row).fixed) fixedCount += 1;
+      const result = autoFixRow(row);
+      if (result.fixed) {
+        fixedCount += 1;
+        rowsBefore.push(...result.rowsBefore);
+      }
     }
-    return { fixedCount, totalCount };
+    return { fixedCount, totalCount, rowsBefore };
   }
 
   function autoFixCurrentBuiltIn() {

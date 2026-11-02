@@ -341,9 +341,9 @@ test('Split conversation rows are chronological while row moves and same-speaker
   assert.deepEqual(helper.getTranscriptRows(), [first, other, later, last], 'pane DOM order is not conversation order');
   assert.equal(helper.findAdjacentRowBySpeaker(first, 1), later);
   assert.equal(helper.findAdjacentRowBySpeaker(other, 1), last);
-  assert.equal(helper.moveFocus(1), true);
+  assert.deepEqual(helper.moveFocus(1), { moved: true, edge: false });
   assert.equal(h.doc.activeElement, later.nativeElement);
-  assert.equal(helper.moveFocus(1), false, 'the pane boundary cannot move focus into the other speaker');
+  assert.deepEqual(helper.moveFocus(1), { moved: false, edge: true }, 'the pane boundary cannot move focus into the other speaker');
 
   later.state.startSeconds = 3;
   h.commit();

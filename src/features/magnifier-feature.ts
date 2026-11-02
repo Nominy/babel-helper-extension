@@ -328,6 +328,13 @@ export function registerMagnifierService(helper: any) {
 
       magnifier.badge.textContent = `${SCALE}x @ ${updateResult.time.toFixed(3)}s`;
       renderRegions(magnifier, updateResult, width, height);
+      if (!drag.lensShown) {
+        drag.lensShown = true;
+        if (drag.skillFacts && helper.skillEvents?.listening) {
+          drag.skillShown = true;
+          helper.skillEvents.emit("magnifier:shown", drag.skillFacts);
+        }
+      }
     } finally {
       if (helper.state.magnifier === magnifier) {
         magnifier.syncPending = false;
@@ -368,8 +375,22 @@ export function registerMagnifierService(helper: any) {
   }
 
   function endDrag() {
+    const drag = helper.state.magnifierDrag;
     helper.state.magnifierDrag = null;
     helper.clearMagnifier();
+    if (drag?.skillShown) {
+      // This capture listener runs before Babel's own release handling of the same event.
+      const { annotationId } = drag.skillFacts;
+      window.setTimeout(() => helper.skillEvents?.emit("magnifier:released", { annotationId }), 0);
+    }
+  }
+
+  /** The dragged annotation's committed bounds, before the drag moves its edge. */
+  function readCommittedBounds(annotationId) {
+    const identity = helper.getRowIdentity?.(helper.findRowByIdentity?.({ annotationId }));
+    return identity && Number.isFinite(identity.startSeconds) && Number.isFinite(identity.endSeconds)
+      ? { annotationId, start: identity.startSeconds, end: identity.endSeconds }
+      : null;
   }
 
   function handlePointerDown(event) {
@@ -382,6 +403,8 @@ export function registerMagnifierService(helper: any) {
     const drag = getDragContextFromEvent(event);
     helper.state.magnifierDrag = drag;
     if (drag) {
+      // Native regions are keyed by annotation id.
+      if (helper.skillEvents?.listening) drag.skillFacts = readCommittedBounds(drag.regionId);
       showMagnifier(drag);
     }
   }

@@ -404,6 +404,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
   };
 
 
+  /** Focuses the row `offset` rows away in the current pane; `edge` when there is no such row. */
   helper.moveFocus = function moveFocus(offset) {
     const currentRow = helper.getCurrentRow();
     const pane = currentRow?.closest('[data-babel-split-pane]');
@@ -411,19 +412,17 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
       ? helper.getTranscriptRows().filter(row => row.closest('[data-babel-split-pane]') === pane)
       : helper.getTranscriptRows().filter(isVisibleRow);
     if (!rows.length) {
-      return false;
+      return { moved: false, edge: false };
     }
 
     const currentIndex = rows.indexOf(currentRow);
     const baseIndex = currentIndex >= 0 ? currentIndex : 0;
     const nextIndex = Math.max(0, Math.min(rows.length - 1, baseIndex + offset));
     if (nextIndex === baseIndex && currentIndex >= 0) {
-      return false;
+      return { moved: false, edge: true };
     }
 
-    return helper.focusRow(rows[nextIndex], {
-      cursor: 'start'
-    });
+    return { moved: helper.focusRow(rows[nextIndex], { cursor: 'start' }), edge: false };
   };
 
   return { dispose: helper.disposeRowIndex };

@@ -818,8 +818,13 @@ test('native merge flushes Slate text and refuses an uncommitted edit instead of
       turn.id === below.id ? { ...turn, content: 'Edited below' } : turn);
     model.commit();
   }, 20);
-  assert.equal((await bridge.mergeSegment({ annotationId: above.id, direction: 'below' })).ok, true);
+  const merged = await bridge.mergeSegment({ annotationId: above.id, direction: 'below' });
+  assert.equal(merged.ok, true);
   assert.equal(model.state.annotations[0].content, 'Saved above Edited below');
+  assert.deepEqual(merged.rowsBefore, [
+    { id: 'above', text: 'Saved above', start: 1, end: 2 },
+    { id: 'below', text: 'Edited below', start: 3, end: 4 }
+  ], 'the merged rows as the native command found them, after the flushed typing');
   model.state.annotations = [above, below]; model.commit();
   const result = await bridge.mergeSegment({ annotationId: above.id, direction: 'below' });
   assert.equal(result.ok, false);
@@ -1597,6 +1602,40 @@ test('Shift+S retains native duplication without requiring smart timing allocati
     assert.equal(h.calls[index].payload.expectedHistoryRevision, h.calls[index - 1].result.historyRevision);
     assert.equal(h.calls[index].payload.expectedHistoryToken, h.calls[index - 1].result.historyToken);
   }
+});
+
+test('a committed cut reports every row it changed or deleted as it was before, and the rows its split created', async t => {
+  await t.test('smart split', async t => {
+    const h = await nativeCutHarness(t);
+    const seen = [];
+    h.helper.skillEvents = { listening: true, emit: (name, data) => seen.push([name, data]) };
+    assert.equal(await h.helper.commitCutPreview({ smartSplit: true }), true);
+    const split = h.calls[0].result;
+    assert.deepEqual(seen, [
+      ['timeline:preview-cleared', {}],
+      ['timeline:cut-committed', { smartSplit: true, change: {
+        before: [{ id: 'cut-source', text: 'alpha beta gamma', start: 1, end: 8 }],
+        created: [split.leftAnnotationId, split.rightAnnotationId]
+      } }]
+    ], 'the trims after the split only change the rows it created');
+    assert.deepEqual(h.model.state.annotations.map(turn => turn.id), [split.leftAnnotationId, split.rightAnnotationId]);
+  });
+  await t.test('trims and deletes', async t => {
+    const h = await nativeCutHarness(t);
+    const turn = (id, start, end) => ({ ...h.original, id, content: `${id} text`, startTimeInSeconds: start, endTimeInSeconds: end });
+    h.model.state.annotations = [turn('left', 1, 3), turn('inside', 2.5, 3.5), turn('right', 3.8, 8)];
+    h.model.commit();
+    const seen = [];
+    h.helper.skillEvents = { listening: true, emit: (name, data) => seen.push([name, data]) };
+    assert.equal(await h.helper.commitCutPreview(), true);
+    assert.deepEqual(h.model.state.annotations.map(row => [row.id, row.startTimeInSeconds, row.endTimeInSeconds]),
+      [['left', 1, 2], ['right', 4, 8]]);
+    assert.deepEqual(seen.at(-1), ['timeline:cut-committed', { smartSplit: false, change: { before: [
+      { id: 'inside', text: 'inside text', start: 2.5, end: 3.5 },
+      { id: 'left', text: 'left text', start: 1, end: 3 },
+      { id: 'right', text: 'right text', start: 3.8, end: 8 }
+    ], created: [] } }]);
+  });
 });
 
 test('native cut rolls back the exact owned suffix when either trim fails after mutation', async t => {

@@ -19,17 +19,29 @@ export function registerPlaybackSpeedInput(helper: any, hooks: EditorHooks, inpu
     const direction = SPEED_SHORTCUTS.find(([shortcut]) =>
       matchesHelperShortcut(helper, shortcut, event)
     )?.[1];
-    if (!direction || isTypingInTextControl(event)) return;
+    if (!direction) return;
+    if (isTypingInTextControl(event)) {
+      // The key belongs to the text control; only tell a listening guide why the speed stayed.
+      if (helper.skillEvents?.listening) helper.skillEvents.emit('skill:noop', { action: 'speed', reason: 'in-text' });
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
-    void helper.adjustPlaybackSpeed(direction).then((result) =>
+    void helper.adjustPlaybackSpeed(direction).then((result) => {
       helper.analytics?.record('hotkey:playback-speed', {
         key: event.key,
         code: event.code,
         direction,
         ...(result && typeof result === 'object' ? result : {})
-      })
-    );
+      });
+      // A speed limit answers ok without a change; only an actual change counts.
+      if (result?.ok !== true || !helper.skillEvents?.listening) return;
+      if (result.changed === true) {
+        helper.skillEvents.emit('playback:speed-changed', { direction, speed: result.nextSpeed });
+      } else {
+        helper.skillEvents.emit('skill:noop', { action: 'speed', reason: 'limit' });
+      }
+    });
     return true;
   }, 30);
 }

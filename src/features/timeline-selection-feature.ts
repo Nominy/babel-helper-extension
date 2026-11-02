@@ -270,6 +270,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     helper.state.cutCommitPending = false;
     helper.state.timelineEdgeClickDraft = null;
     helper.state.cutDraft = null;
+    if (preview) helper.skillEvents?.emit('timeline:preview-cleared', {});
   };
 
 
@@ -396,6 +397,7 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     // Rendering eagerly requests the bridge time conversion, so it is ready
     // when the drag ends.
     updatePreviewElement();
+    helper.skillEvents?.emit('timeline:preview-created', {});
   }
 
 
@@ -731,6 +733,9 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     helper.state.cutCommitPending = true;
     helper.state.cutCommitFailure = null;
     const ownedReceipts = [];
+    // Rows the cut changed or deleted, as each command's MAIN result saw them right before it
+    // (history-guarded, so nothing else runs in between); null when not gathering or incomplete.
+    let skillRowsBefore = helper.skillEvents?.listening ? [] : null;
     let targetOptions = null;
     let uncertainMutation = false;
     const fail = async reason => {
@@ -795,6 +800,9 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
           // The first receipt starts after any pending user typing was flushed.
           // Failed verification still owns this exact native history command.
           ownedReceipts.push(receipt);
+          if (skillRowsBefore && result?.ok) {
+            skillRowsBefore = Array.isArray(result.rowsBefore) ? [...skillRowsBefore, ...result.rowsBefore] : null;
+          }
           return result;
         }
       }
@@ -891,6 +899,18 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
       }
       if (!isCurrentTarget()) return await fail('stale-selection-source');
       helper.clearCutPreview();
+      if (skillRowsBefore && helper.skillEvents?.listening) {
+        // The split's halves are new rows; the boundary moves that follow only change them.
+        const created = nativeSplit ? [nativeSplit.leftAnnotationId, nativeSplit.rightAnnotationId] : [];
+        const before = new Map();
+        for (const row of skillRowsBefore) {
+          if (!created.includes(row.id) && !before.has(row.id)) before.set(row.id, row);
+        }
+        helper.skillEvents.emit('timeline:cut-committed', {
+          smartSplit: Boolean(options?.smartSplit),
+          change: { before: [...before.values()], created }
+        });
+      }
       return true;
     } catch {
       return await fail('native-cut-failed');
@@ -925,7 +945,35 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
     if (method === 'autoInsertSegmentAtCaret') {
       helper.state.autoInsertSegmentHotkeyHandledAt = Date.now();
     }
-    void helper[method]();
+    const trim = method === 'trimCurrentSegmentToAudio' || method === 'trimAllSegmentsToAudio';
+    // Each moved edge's native result holds its row as it was right before that move: the first
+    // one per row is the row before the trim. Null when not gathering or a result lacked facts.
+    let trimmedBefore = trim && helper.skillEvents?.listening ? new Map() : null;
+    const run = trimmedBefore ? helper[method]({
+      onBoundaryMoved(moved) {
+        if (!trimmedBefore) return;
+        if (!Array.isArray(moved?.rowsBefore)) {
+          trimmedBefore = null;
+          return;
+        }
+        for (const row of moved.rowsBefore) {
+          if (!trimmedBefore.has(row.id)) trimmedBefore.set(row.id, { id: row.id, start: row.start, end: row.end });
+        }
+      }
+    }) : helper[method]();
+    if (trim) {
+      void Promise.resolve(run).then((result) => {
+        if (result?.ok !== true || !trimmedBefore || !helper.skillEvents?.listening) return;
+        // ok without a moved edge (no audio, already tight) is not a trim.
+        if (result.changed === true || result.changedCount > 0) {
+          if (trimmedBefore.size) {
+            helper.skillEvents.emit('timeline:trimmed', { scope, change: { before: [...trimmedBefore.values()], created: [] } });
+          }
+        } else {
+          helper.skillEvents.emit('skill:noop', { action: 'trim', reason: 'unchanged' });
+        }
+      });
+    }
     return {
       handled: true,
       analyticsType: 'hotkey:trim',
@@ -1012,8 +1060,14 @@ export function registerTimelineSelection(helper: any, api: Pick<TimelineModules
 
     if (smartSplit || split) {
       consumeEvent(event);
-      if (smartSplit) void helper.commitCutPreview({ smartSplit: true });
-      else void helper.commitCutPreview();
+      const preview = helper.state.cutPreview;
+      const range = preview.timeRange;
+      void Promise.resolve(helper.commitCutPreview(smartSplit ? { smartSplit: true } : undefined)).then(committed => {
+        if (committed !== false || !helper.skillEvents?.listening) return;
+        // A refused cut leaves the selection marked red; the guide says why in words.
+        const short = range && range.endSeconds - range.startSeconds < CUT_PREVIEW_MIN_SECONDS + getPreviewCommitSafetySeconds(preview);
+        helper.skillEvents.emit('skill:noop', { action: 'cut', reason: short ? 'too-short' : 'rejected' });
+      });
       return true;
     }
 

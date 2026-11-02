@@ -38,6 +38,10 @@ export function registerTextMove(helper: any) {
     const nextTargetValue = backward ? helper.joinSegmentText(targetValue, movedText) : helper.joinSegmentText(movedText, targetValue);
     const current = { control: textarea, text: nextCurrentValue };
     const target = { control: targetTextarea, text: nextTargetValue };
+    const before = helper.skillEvents?.listening
+      ? [{ id: helper.getRowIdentity(row)?.annotationId, text: currentValue },
+        { id: helper.getRowIdentity(targetRow)?.annotationId, text: targetValue }]
+      : null;
     // Write in document order so the earlier segment always commits first.
     const writes = backward ? [target, current] : [current, target];
     const classic = replaceClassicEditorValues(writes);
@@ -53,6 +57,9 @@ export function registerTextMove(helper: any) {
       remainingLength: nextCurrentValue.length,
       targetLength: nextTargetValue.length
     });
+    if (before?.every(fact => fact.id) && helper.skillEvents?.listening) {
+      helper.skillEvents.emit('text:moved', { direction: backward ? 'previous' : 'next', change: { before, created: [] } });
+    }
     return true;
   };
 }

@@ -32,7 +32,10 @@ import {
 import { registerL0ReplaceListener } from '../content/l0-replace-listener';
 import { registerL0TimingListener } from '../content/l0-timing-listener';
 import { createStartupGate, type StartupGate } from '../content/startup-gate';
+import { createCommunityCenterLauncher, type CommunityCenterLauncher } from '../content/community-center-launcher';
 import { registerCustomLinterSettingsForwarding } from '../features/custom-linter/feature';
+import { createSkillEventBus } from './skill-events';
+import { createQuestGuide, type QuestGuide } from '../content/quest-guide';
 
 type LoadedSessionRuntimeModule = typeof SessionRuntimeModule;
 
@@ -52,6 +55,7 @@ type ChromeStorageChange = {
 type ChromeRuntimeHost = {
   runtime: {
     getURL: (path: string) => string;
+    getManifest?: () => { version?: string };
   };
   storage?: {
     onChanged?: {
@@ -89,6 +93,7 @@ export function createHelperKernel() {
   let settings = normalizeExtensionSettings(DEFAULT_EXTENSION_SETTINGS);
   const config = createConfig(settings.features, settings.shortcuts);
   const analytics = createAnalyticsStore();
+  const skillEvents = createSkillEventBus();
   const perf = createPerfRuntime();
   let sessionRuntimeModule: LoadedSessionRuntimeModule | null = null;
   let sessionRuntimeLoadPromise: Promise<LoadedSessionRuntimeModule> | null = null;
@@ -104,6 +109,8 @@ export function createHelperKernel() {
   let startPromise: Promise<void> | null = null;
   let kernelViewServicesReady = false;
   let startupGate: StartupGate | null = null;
+  let communityCenter: CommunityCenterLauncher | null = null;
+  let questGuide: QuestGuide | null = null;
   /** The lifecycle admission whose session features the latest committed activation attached. */
   let activatedAdmission: { reviewActionId?: string } | null = null;
 
@@ -112,6 +119,7 @@ export function createHelperKernel() {
     settings,
     state,
     analytics,
+    skillEvents,
     perf,
     isFeatureEnabled(featureKey: FeatureSettingKey) {
       return Boolean(helper.settings?.features?.[featureKey]);
@@ -266,6 +274,8 @@ export function createHelperKernel() {
     Object.assign(helper.config, createConfig(settings.features, settings.shortcuts));
     reconcileKernelViewServices();
     startupGate?.refresh();
+    communityCenter?.refresh();
+    questGuide?.refresh();
     modController.updateSettings(helper.settings, reason);
     reconcileFeatureAccess(reason);
   }
@@ -403,6 +413,7 @@ export function createHelperKernel() {
         }
       }
       activatedAdmission = admission;
+      questGuide?.setSessionActive(true);
       perf.setPhase('active', { reason });
       return true;
     });
@@ -410,6 +421,7 @@ export function createHelperKernel() {
 
   function deactivateSessionRuntime(reason: string) {
     return modController.deactivateSession(reason, async () => {
+      questGuide?.setSessionActive(false);
       if (
         sessionRuntimeModule &&
         typeof sessionRuntimeModule.deactivateSessionFeatures === 'function'
@@ -430,6 +442,17 @@ export function createHelperKernel() {
     startPromise = (async () => {
       try {
         kernelScope.defer(registerCustomLinterSettingsForwarding({ helper }));
+        const guide = createQuestGuide({
+          helper,
+          events: skillEvents,
+          getSettings: () => settings,
+          helperVersion: getChromeApi()?.runtime.getManifest?.().version ?? ''
+        });
+        questGuide = guide;
+        kernelScope.defer(() => {
+          if (questGuide === guide) questGuide = null;
+          guide.dispose();
+        });
         // Created before the settings read so its key guard precedes page listeners.
         const gate = createStartupGate({
           getSettings: () => settings,
@@ -441,7 +464,8 @@ export function createHelperKernel() {
               throw new Error('Helper\'s playback service is not attached to this task.');
             }
             return helper.getPlaybackState();
-          }
+          },
+          onOpenChange: open => questGuide?.setGateOpen(open)
         });
         startupGate = gate;
         kernelScope.defer(() => {
@@ -464,6 +488,13 @@ export function createHelperKernel() {
         perf.setPhase('route-ready', { reason: 'kernel-start' });
         registerLifecycle(helper);
         kernelScope.defer(() => helper.runtime.disposeLifecycle?.());
+        const launcher = createCommunityCenterLauncher({ isCardEnabled: () => helper.isFeatureEnabled('communityCenter') });
+        communityCenter = launcher;
+        kernelScope.defer(() => {
+          if (communityCenter === launcher) communityCenter = null;
+          launcher.dispose();
+        });
+        launcher.refresh();
         const disposeL0ReplaceListener = registerL0ReplaceListener(helper);
         kernelScope.defer(disposeL0ReplaceListener);
         const disposeL0TimingListener = registerL0TimingListener(helper.state, helper);

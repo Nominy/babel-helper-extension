@@ -421,6 +421,16 @@ export const FEATURE_REGISTRATIONS = [
       description:
         'Keep your L2 ratings and comments after a reload.'
     }
+  }),
+  defineFeature({
+    id: 'community-center',
+    compat: { none: 'Projects page only: the card goes into Babel\'s projects list when it is found, and nowhere otherwise.' },
+    setting: {
+      key: 'communityCenter',
+      defaultEnabled: true,
+      label: 'Карточка «Центр сообщества»',
+      description: 'Показывать карточку «Центр сообщества Babel Helper» на странице Projects.'
+    }
   })
 ] as const;
 

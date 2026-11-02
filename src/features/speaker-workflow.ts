@@ -52,6 +52,10 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
         if (targetLabel === null) api.cursor.setGhostCursorLaneLockAuto();
         else api.cursor.setGhostCursorLaneLockForSpeaker(targetLabel, 'manual');
         recordSpeakerWorkflow(`${stage}-ok`, details);
+        if (helper.skillEvents?.listening) {
+          if (targetLabel === null) helper.skillEvents.emit('speaker:reset', {});
+          else helper.skillEvents.emit('speaker:switched', { speaker: targetLabel });
+        }
       } else {
         recordSpeakerWorkflow(`${stage}-failed`, { ...details, reason: result?.reason || 'bridge-unavailable' });
       }

@@ -26,6 +26,7 @@ import {
   readCompatibilityFailures,
   type NativeAutomationFailure
 } from '../ui/native-automation-failure';
+import { createCommunityHealthRecord, saveCommunityHealthRecord } from '../community/health';
 import {
   NATIVE_ROUTE_EVENT, NATIVE_SESSION_ATTRIBUTE, NATIVE_SESSION_EVENT, parseNativeSessionPublication, type NativeSessionPublication
 } from '../core/native-session';
@@ -172,6 +173,10 @@ export interface StartupGateDeps {
    * this call; returns its release.
    */
   watchAutomationFailures(onFailure: (failure: NativeAutomationFailure) => void): () => void;
+  /** Keeps a task's finished checks for the Community Center's Health section. */
+  recordChecks(result: { reviewActionId: string; checks: SelfTestCheck[] }): void;
+  /** The dialog was shown or hidden; Helper's in-task guides stay out of its way. */
+  onOpenChange?(open: boolean): void;
 }
 
 interface GateRun {
@@ -503,6 +508,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     if (!open) return;
     open = false;
     view.hide();
+    deps.onOpenChange?.(false);
   }
 
   /** Ends this entry's gate: the run stays as the closed record until the task changes. */
@@ -519,6 +525,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     const checks = deps.selectChecks(settings, target.route, readOnly);
     if (!checks.length) {
       selfTest.result = { requestId: '', reviewActionId, done: true, checks: [] };
+      deps.recordChecks({ reviewActionId, checks: [] });
       return;
     }
     selfTest.cancel = deps.selfTest.start(
@@ -526,13 +533,18 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
       result => {
         if (!current() || result.reviewActionId !== reviewActionId) return;
         selfTest.result = result;
-        if (result.done) selfTest.cancel = null;
+        if (result.done) {
+          selfTest.cancel = null;
+          deps.recordChecks({ reviewActionId, checks: result.checks });
+        }
         schedule();
       },
       message => {
         if (!current()) return;
         selfTest.error = message;
         selfTest.cancel = null;
+        deps.recordChecks({ reviewActionId, checks: [{ id: 'self-test', group: CORE_COMPAT_GROUP,
+          title: 'Couldn’t check Helper’s features', status: 'fail', detail: message, impact: '' }] });
         schedule();
       }
     );
@@ -618,7 +630,10 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
       hide();
       return;
     }
-    open = true;
+    if (!open) {
+      open = true;
+      deps.onOpenChange?.(true);
+    }
     view.show(model);
   }
 
@@ -680,6 +695,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
       releaseFailures?.();
       releaseFailures = null;
       endRun();
+      if (open) deps.onOpenChange?.(false);
       open = false;
       view.dispose();
     }
@@ -808,6 +824,7 @@ export function createStartupGate(options: {
   /** Review action Helper's session features are active for, or ''. */
   readHelperSessionReviewActionId(): string;
   preparePlayback(): Promise<unknown>;
+  onOpenChange?(open: boolean): void;
 }): StartupGate {
   const runtime = getChromeRuntime();
   return createStartupGateController({
@@ -871,6 +888,12 @@ export function createStartupGate(options: {
       };
       window.addEventListener(NATIVE_AUTOMATION_FAILURE_EVENT, listener);
       return () => window.removeEventListener(NATIVE_AUTOMATION_FAILURE_EVENT, listener);
-    }
+    },
+    recordChecks(result) {
+      void saveCommunityHealthRecord(createCommunityHealthRecord(result, runtime?.getManifest().version ?? '')).catch((error: unknown) => {
+        console.error('[Babel Helper] Could not keep the startup check results for the Community Center:', errorMessage(error));
+      });
+    },
+    onOpenChange: options.onOpenChange
   });
 }

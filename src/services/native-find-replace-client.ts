@@ -27,7 +27,11 @@ function parseResult(value: unknown): ReplacementResult {
       !('changedRows' in value) || typeof value.changedRows !== 'number' || !Number.isSafeInteger(value.changedRows) || value.changedRows < 0) {
     throw new Error('Native replacement result is invalid.');
   }
-  return { ...status, count: value.count, changedRows: value.changedRows };
+  const rowsBefore = 'rowsBefore' in value && Array.isArray(value.rowsBefore) &&
+    value.rowsBefore.every((row: unknown) => typeof row === 'object' && row !== null &&
+      'id' in row && typeof row.id === 'string' && 'text' in row && typeof row.text === 'string')
+    ? value.rowsBefore as { id: string; text: string }[] : undefined;
+  return { ...status, count: value.count, changedRows: value.changedRows, ...(rowsBefore ? { rowsBefore } : {}) };
 }
 
 export function createNativeFindReplaceClient(

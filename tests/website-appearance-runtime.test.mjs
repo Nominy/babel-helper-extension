@@ -84,6 +84,14 @@ async function importKernelHarness({ realController = false } = {}) {
        };`
     ],
     [
+      '../content/community-center-launcher',
+      `export const createCommunityCenterLauncher = () => ({ refresh() {}, dispose() {} });`
+    ],
+    [
+      '../content/quest-guide',
+      `export const createQuestGuide = () => ({ setSessionActive() {}, setGateOpen() {}, refresh() {}, dispose() {} });`
+    ],
+    [
       '../content/mod-controller',
       `export const createModController = () => ({
          generation: 1,

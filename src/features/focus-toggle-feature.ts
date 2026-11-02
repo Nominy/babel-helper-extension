@@ -365,10 +365,14 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
     });
 
     const task = async () => {
+      // Only a listening skill guide hears why this Escape did nothing.
+      const noop = (reason: 'no-target' | 'stale') => {
+        if (helper.skillEvents?.listening) helper.skillEvents.emit('skill:noop', { action: 'esc', reason });
+      };
       if (!isCurrentSession()) return;
       const isCurrentPlayback = api.cursor.capturePlaybackGuard();
       const playback = await helper.getPlaybackState();
-      if (!isCurrentSession() || !isCurrentPlayback()) return;
+      if (!isCurrentSession() || !isCurrentPlayback()) return noop('stale');
       if (!playback?.ok) {
         helper.reportPlaybackFailure?.(playback);
         return;
@@ -378,8 +382,17 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
       const currentTime = typeof playback.currentTime === 'number' ? playback.currentTime : null;
       // False once the native request fails or this Escape's session is gone.
       const setPaused = async (paused) => Boolean((await helper.setPlaybackPaused(paused))?.ok) && isCurrentSession();
-      const recordPlayback = (event, state) =>
+      // Called only after setPaused succeeded for this Escape.
+      const recordPlayback = (event, state) => {
         helper.analytics?.record(event, { via: `esc-state${state}`, playbackTime: currentTime });
+        const skillEvents = helper.skillEvents;
+        if (!skillEvents?.listening) return;
+        if (event === 'playback:pause') {
+          skillEvents.emit('focus:paused', { state, rowId: rowIdOf(helper.getActiveRowEditor()?.row) });
+        } else {
+          skillEvents.emit('focus:resumed', { state });
+        }
+      };
 
       helper.analytics?.record('esc:playback-query', {
         ok: playback.ok,
@@ -392,6 +405,7 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
         // State 1: focused + playing -> pause only
         helper.analytics?.record('esc:state1:focused-playing', { playbackTime: currentTime });
         if (await setPaused(true)) recordPlayback('playback:pause', 1);
+        else noop('stale');
         return;
       }
 
@@ -402,7 +416,7 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
         const ghostTarget = api.cursor.getGhostCursorTarget(playback);
         // No committed target yet: keep listening rather than restoring a
         // remembered/first row and forcing another Escape cycle to recover.
-        if (helper.config.features.proportionalCursorRestore && !ghostTarget) return;
+        if (helper.config.features.proportionalCursorRestore && !ghostTarget) return noop('no-target');
         const activeElement = document.activeElement;
         const targetText = ghostTarget ? helper.getRowTextValue(ghostTarget.row) : null;
         helper.state.restorePlaybackTime = currentTime;
@@ -422,9 +436,9 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
           });
         }
 
-        if (!(await setPaused(true)) || !isCurrentRestore() || document.activeElement !== activeElement) return;
+        if (!(await setPaused(true)) || !isCurrentRestore() || document.activeElement !== activeElement) return noop('stale');
         if (ghostTarget && (!ghostTarget.row.isConnected ||
-            helper.getRowTextValue(ghostTarget.row) !== targetText)) return;
+            helper.getRowTextValue(ghostTarget.row) !== targetText)) return noop('stale');
         focusCurrentEditorForEscape(ghostTarget);
         recordPlayback('playback:pause', 2);
         return;
@@ -450,7 +464,7 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
           helper.analytics.startEscCycle(3, { playbackTime: currentTime, rowId, cursorPos, textLength });
         }
 
-        if (!(await setPaused(false))) return;
+        if (!(await setPaused(false))) return noop('stale');
         recordPlayback('playback:resume', 3);
 
         // Start the ghost cursor on the just-blurred row so the user sees
@@ -502,7 +516,7 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
         helper.setCurrentRow(bootstrapRow);
       }
 
-      if (!(await setPaused(false))) return;
+      if (!(await setPaused(false))) return noop('stale');
       recordPlayback('playback:resume', 4);
 
       // Start the ghost cursor so the user sees a live preview of where

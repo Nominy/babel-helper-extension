@@ -257,18 +257,18 @@ test('Escape pause keeps the audible shared-clock position instead of Babel\'s l
   ctx.outputLatency = 0.12;
   const players = entries.map(({ media }) => {
     const native = wave();
+    native.getMediaElement = () => media;
     native.getCurrentTime = () => media.currentTime;
     native.getDuration = () => media.duration;
     native.isPlaying = () => !media.paused;
-    native.seekTo = ratio => { media.currentTime = media.duration * ratio; native.emit('seeking'); native.emit('timeupdate'); };
     return native;
   });
   f.bindings.waves = players;
+  const pausedAt = [];
   f.bindings.togglePlayPause = () => {
-    if (players.some(native => native.isPlaying())) clock.pause(); else clock.play();
+    if (players.some(native => native.isPlaying())) { clock.pause(); pausedAt.push(clock.position); } else clock.play();
     for (const native of players) native.emit(native.isPlaying() ? 'play' : 'pause');
   };
-  f.bindings.seekToTime = seconds => { for (const native of players) native.seekTo(seconds / native.getDuration()); };
   const page = await bridge(f);
   clock.seek(0.5);
   assert.equal((await page.setPlaybackPaused(false)).paused, false);
@@ -278,6 +278,9 @@ test('Escape pause keeps the audible shared-clock position instead of Babel\'s l
   const paused = await page.setPlaybackPaused(true);
   assert.equal(paused.paused, true);
   assert.equal(paused.currentTime, audible);
+  // The clock pauses at the audible position itself; no listener sees the later stop time.
+  assert.deepEqual(pausedAt, [audible]);
+  assert.ok(!Object.hasOwn(clock, 'stopTime'), 'the audible hold ends with the toggle');
   assert.deepEqual(entries.map(({ media }) => media.currentTime), [audible, audible]);
   assert.equal(clock.members.size, 2);
   // Repeated Escape cycles never creep forward while paused.

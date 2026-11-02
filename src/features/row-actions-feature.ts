@@ -227,23 +227,47 @@ export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
   }
 
 
+  /**
+   * The merge pair (this row and its same-lane neighbour, as MAIN's merge resolves it) from the
+   * snapshot read right before merging: exact facts for the DOM-menu fallback, which returns none.
+   */
+  function readSnapshotMergeFacts(row, direction) {
+    const id = helper.getRowIdentity(row)?.annotationId;
+    const rows = helper.getEditorSnapshot?.()?.rows;
+    if (!id || !Array.isArray(rows)) return null;
+    const turn = rows.find(item => item.annotationId === id);
+    if (!turn) return null;
+    // Snapshot rows are in start-time order, like MAIN's lane.
+    const lane = rows.filter(item => item.processedRecordingId === turn.processedRecordingId);
+    const neighbour = lane[lane.indexOf(turn) + (direction === 'above' ? -1 : 1)];
+    if (!neighbour) return null;
+    return [turn, neighbour].map(item => ({ id: item.annotationId, text: item.text, start: item.startSeconds, end: item.endSeconds }));
+  }
+
+
   helper.runRowAction = async function runRowAction(actionName, options) {
     const settings = options || {};
     if (typeof helper.refreshEditorSnapshot === 'function') {
       await helper.refreshEditorSnapshot('row-action').catch(() => null);
     }
 
+    const merge = MERGE_ACTIONS.get(actionName);
+    const skillEvents = helper.skillEvents;
+    const mergeNoop = (reason) => {
+      if (merge && skillEvents?.listening) skillEvents.emit('skill:noop', { action: 'merge', reason });
+    };
     const row = settings.row instanceof HTMLElement
       ? settings.row
       : getActionRow(helper, settings.allowFallback === true);
     if (!row) {
+      mergeNoop('no-row');
       return false;
     }
 
     const rows = helper.getTranscriptRows();
     const originalIndex = rows.indexOf(row);
-    const merge = MERGE_ACTIONS.get(actionName);
     const mergePlan = merge ? getMergeActionPlan(merge.step, row, rows, originalIndex) : null;
+    const snapshotMergeFacts = merge && skillEvents?.listening ? readSnapshotMergeFacts(row, merge.direction) : null;
     helper.setCurrentRow(row);
     const revision = helper.state.sessionLifecycleRevision;
     const isCurrentSession = () => revision === helper.state.sessionLifecycleRevision;
@@ -252,12 +276,24 @@ export function registerRowActions(helper: any, api: Pick<RowModules, 'time'>) {
     if (!nativeResult?.ok) {
       // The row menu is the same native command. Use it only when the bridge
       // refused before invoking one; an invoked or unanswered command may have run.
-      if (nativeResult && nativeResult.commandInvoked !== false) return false;
-      if (!(await clickMenuAction(actionName, row))) return false;
+      if (nativeResult && nativeResult.commandInvoked !== false) {
+        mergeNoop(nativeResult.reason === 'merge-disabled' ? 'no-neighbour' : nativeResult.reason || 'failed');
+        return false;
+      }
+      if (!(await clickMenuAction(actionName, row))) {
+        mergeNoop('menu-unavailable');
+        return false;
+      }
     }
 
     if (merge) {
       helper.analytics?.record(merge.event, { rowIndex: originalIndex, hasMergePlan: Boolean(mergePlan) });
+      // Babel's merge command (bridge or its own row menu) ran for this row. The bridge reports the
+      // pair it merged; the menu fallback uses the snapshot read before merging. No facts, no event.
+      const before = nativeResult?.ok ? nativeResult.rowsBefore : snapshotMergeFacts;
+      if (skillEvents?.listening && Array.isArray(before) && before.length === 2) {
+        skillEvents.emit('row:merged', { direction: merge.step < 0 ? 'previous' : 'next', change: { before, created: [] } });
+      }
     }
     if (mergePlan && await restoreAfterMergeAction(mergePlan, isCurrentSession)) {
       return true;
@@ -373,14 +409,19 @@ export function registerRowActionInput(helper: any, hooks: EditorHooks, input: E
     const offset = matchesHelperShortcut(helper, 'row.next', event) ? 1 : matchesHelperShortcut(helper, 'row.previous', event) ? -1 : 0;
     if (!offset) return false;
 
-    const handled = helper.moveFocus?.(offset);
+    const listening = helper.skillEvents?.listening === true;
+    // moveFocus starts from the current row and makes the row it focuses current.
+    const fromId = listening ? helper.getRowIdentity(helper.getCurrentRow())?.annotationId ?? null : null;
+    const move = helper.moveFocus?.(offset);
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (handled) {
-      helper.analytics?.record('hotkey:segment-nav', {
-        direction: offset > 0 ? 'next' : 'previous',
-        via: 'right-shift-arrow'
-      });
+    const direction = offset > 0 ? 'next' : 'previous';
+    if (move?.moved) {
+      helper.analytics?.record('hotkey:segment-nav', { direction, via: 'right-shift-arrow' });
+      const toId = listening ? helper.getRowIdentity(helper.getCurrentRow())?.annotationId : null;
+      if (toId) helper.skillEvents.emit('row:navigated', { direction, fromId, toId });
+    } else if (move?.edge && listening) {
+      helper.skillEvents.emit('skill:noop', { action: 'row-nav', reason: 'edge' });
     }
     return true;
   }, 30);

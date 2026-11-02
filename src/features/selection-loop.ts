@@ -128,6 +128,7 @@ export function registerSelectionLoop(helper: any, api: Pick<TimelineModules, 's
         return false;
       }
       setSelectionLoopDebug('started', { startSeconds, endSeconds, kind: 'bridge' });
+      helper.skillEvents?.emit('timeline:loop-started', {});
       return true;
     } catch (error) {
       if (helper.state.selectionLoop === loop) {

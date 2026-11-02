@@ -215,6 +215,9 @@ export function createStartupGateDialog(doc: Document, actions: StartupGateActio
     show(model) {
       render(model);
       if (!host.isConnected) (doc.body ?? doc.documentElement).append(host);
+      // Removing the host (the page replacing body content) drops the modal from the top
+      // layer but leaves it open, laid out in page flow below Babel. Reopen it as a modal.
+      if (dialog.open && !dialog.matches(':modal')) hide();
       if (!dialog.open) dialog.showModal();
     },
     hide,

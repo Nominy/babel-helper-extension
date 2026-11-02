@@ -63,7 +63,7 @@ async function workerFixture({ settings, manifest, initialScripts = [], beforeWr
   };
   manifest ??= await manifestPromise;
   const bundle = await workerBundle;
-  vm.runInNewContext(bundle.outputFiles[0].text, { chrome: api, console: { error: (...args) => failures.push(args) } });
+  vm.runInNewContext(bundle.outputFiles[0].text, { chrome: api, URL, console: { error: (...args) => failures.push(args) } });
   return {
     listeners, calls, failures, api,
     get scripts() { return scripts; },
@@ -498,4 +498,43 @@ test('startup-check update messages report Chrome\'s store check and apply a pen
   assert.deepEqual(await send('babel-helper:apply-update'), { ok: true });
   assert.equal(reloads, 1);
   assert.deepEqual(await worker.send('native'), { ok: true, mode: 'native' }, 'Editor-mode messages still reach their handler');
+});
+
+test('the Community Center opens Helper\'s options page through the background, for Helper only', async () => {
+  const worker = await workerFixture({ settings: { editorMode: 'native' } });
+  let opened = 0;
+  worker.api.runtime.openOptionsPage = async () => { opened += 1; };
+  const send = (sender = { id: worker.api.runtime.id }) => new Promise(resolve => {
+    let responded = false;
+    const pending = worker.listeners.message({ type: 'babel-helper:open-options' }, sender,
+      response => { responded = true; resolve(structuredClone(response)); });
+    if (pending !== true && !responded) resolve('no-response');
+  });
+  assert.equal(await send({ id: 'another-extension' }), 'no-response');
+  assert.equal(opened, 0);
+  assert.deepEqual(await send(), { ok: true });
+  assert.equal(opened, 1);
+  worker.api.runtime.openOptionsPage = async () => { throw new Error('Could not create an options page.'); };
+  const failed = await send();
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /Could not create an options page\./);
+});
+
+test('the Community Center learns from the background whether a Babel task is open in any tab', async () => {
+  const worker = await workerFixture({ settings: { editorMode: 'native' } });
+  const queries = [];
+  let tabs = [{ url: 'https://dashboard.babel.audio/projects' }, {}];
+  worker.api.tabs = { query: async filter => { queries.push(structuredClone(filter)); return tabs; } };
+  const send = () => new Promise(resolve => {
+    assert.equal(worker.listeners.message({ type: 'babel-helper:task-tab-open' }, { id: worker.api.runtime.id },
+      response => resolve(structuredClone(response))), true);
+  });
+  assert.deepEqual(await send(), { ok: true, open: false });
+  assert.deepEqual(queries, [{ url: 'https://dashboard.babel.audio/*' }]);
+  tabs = [{ url: 'https://dashboard.babel.audio/transcription/abc?reviewActionId=r1' }];
+  assert.deepEqual(await send(), { ok: true, open: true });
+  worker.api.tabs = { query: async () => { throw new Error('No tabs access.'); } };
+  const failed = await send();
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /No tabs access\./);
 });

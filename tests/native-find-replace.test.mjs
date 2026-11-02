@@ -121,8 +121,10 @@ test('status counts all transcription records without writes; ordered rules repl
   assert.deepEqual(api.getNativeReplacementStatus(), { ok: true, sessionId: id, segmentCount: 3, canRecover: false });
   assert.equal(f.writes, 0);
   // No row or Slate editor is mounted for either lane: the model is authoritative.
+  const originals = structuredClone(f.binding.annotations);
   const result = run(id);
-  assert.deepEqual(result, { ok: true, sessionId: id, segmentCount: 3, canRecover: true, count: 14, changedRows: 2 });
+  assert.deepEqual(result, { ok: true, sessionId: id, segmentCount: 3, canRecover: true, count: 14, changedRows: 2,
+    rowsBefore: originals.slice(0, 2).map(annotation => ({ id: annotation.id, text: annotation.content })) });
   assert.equal(f.binding.annotations[0].content, 'done <done> done </done> {done} [done]');
   assert.equal(f.binding.annotations[1].content, 'done');
   assert.equal(f.commands.length, 1);

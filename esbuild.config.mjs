@@ -140,6 +140,11 @@ const tasks = [
     outfile: 'dist/content/lazy-session.js'
   },
   {
+    ...sharedModule,
+    entryPoints: ['src/content/community-center.ts'],
+    outfile: 'dist/content/community-center.js'
+  },
+  {
     ...shared,
     entryPoints: ['src/content/magnifier-bridge.ts'],
     outfile: 'dist/content/magnifier-bridge.js'

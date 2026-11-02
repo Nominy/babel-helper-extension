@@ -27,6 +27,19 @@ function source(callback) {
   return compact
     .replace(/\(([A-Za-z_$][\w$]*)\)=>/g, '$1=>').replace(/;}/g, '}').replace(/\+\.05/g, '+0.05');
 }
+/** soundstretch -speech sequence, seek window and overlap (ms), with the exhaustive overlap search. */
+const SPEECH_STRETCH = Object.freeze({ sequenceMs: 40, seekWindowMs: 15, overlapMs: 8, quickSeek: false });
+// [rate, seconds] onset delay of Babel's resample + SoundTouch chain with SPEECH_STRETCH at 32 kHz,
+// measured like Babel's own table for its music defaults (88-130 ms there).
+const SPEECH_DELAY = [[0.25, 0.0281], [0.5, 0.0401], [0.75, 0.0448], [1.25, 0.0561], [1.5, 0.0575], [2, 0.0562], [3, 0.0589], [4, 0.0433]];
+function speechProcessingDelay(rate) {
+  if (rate === 1) return 0;
+  const next = SPEECH_DELAY.findIndex(([at]) => rate <= at);
+  if (next === 0) return SPEECH_DELAY[0][1];
+  if (next < 0) return SPEECH_DELAY.at(-1)[1];
+  const [r0, d0] = SPEECH_DELAY[next - 1], [r1, d1] = SPEECH_DELAY[next];
+  return d0 + (rate - r0) / (r1 - r0) * (d1 - d0);
+}
 function ownMethod(owner, key, replacement) {
   const descriptor = Object.getOwnPropertyDescriptor(owner, key);
   if (descriptor && !descriptor.configurable && (!descriptor.writable || !('value' in descriptor))) return null;
@@ -241,10 +254,63 @@ export function createNativeWaveAdapters(report) {
     if (restore) { state.releases.push(restore); notify('wave-pause-clock', 'installed'); }
     else unsupported('wave-pause-clock', 'Native playback signal is not locally writable');
   }
+  // Babel's streaming player (media.pcm on a shared media.clock) emits neither
+  // durationchange nor seeked. WaveSurfer's reactive duration then stays 0, so the
+  // hover label reads 0.000s everywhere, and isSeeking never clears, so every
+  // timeupdate re-emits 'seeking'. Complete both events on each streaming player.
+  function completeStreamingEvents(wave, state, media) {
+    if (!media?.pcm || !media.clock || !methods(media, ['on', 'emit'])) return null;
+    const release = media.on('seeking', () => queueMicrotask(() => {
+      // Streaming seeks complete synchronously; settle after every 'seeking' listener ran.
+      if (!released && state.live && wave.getMediaElement() === media) media.emit('seeked');
+    }));
+    media.emit('durationchange');
+    return release;
+  }
+  // Babel keeps pitch at other speeds by resampling, then pitch-correcting through a
+  // fresh SoundTouchNode per play/seek, connected from the media's gain node. Its
+  // automatic music sequences (about 90-125 ms) smear speech; use SoundTouch's own
+  // speech tuning (soundstretch -speech) with the exhaustive overlap search.
+  function tuneSoundTouchForSpeech(media) {
+    const gain = methods(media, ['getGainNode']) ? media.getGainNode() : null;
+    if (!methods(gain, ['connect'])) return null;
+    const connect = gain.connect;
+    return ownMethod(gain, 'connect', function(target) {
+      const result = Reflect.apply(connect, this, arguments);
+      if (!released && target?.constructor?.processorName === 'soundtouch-processor' && methods(target, ['setStretchParameters'])) {
+        target.setStretchParameters(SPEECH_STRETCH);
+      }
+      return result;
+    });
+  }
+  // The streaming clock subtracts SoundTouch's latency from the shown and paused
+  // position at other speeds. Babel's table matches the music defaults; the speech
+  // tuning answers sooner, so the shared clock gets the matching table.
+  function calibrateSpeechDelay(media) {
+    const clock = media?.clock;
+    if (!methods(clock, ['setProcessingDelay']) || typeof clock.processingDelay !== 'function') return null;
+    const native = clock.processingDelay;
+    clock.setProcessingDelay(speechProcessingDelay);
+    return () => { if (clock.processingDelay === speechProcessingDelay) clock.setProcessingDelay(native); };
+  }
+  function bindNativeMedia(wave, state) {
+    let media = null, releases = [];
+    const releaseMedia = () => { for (const release of releases.splice(0)) release?.(); };
+    const adopt = () => {
+      const next = wave.getMediaElement?.();
+      if (released || !state.live || next === media) return;
+      releaseMedia();
+      media = next;
+      const tuned = tuneSoundTouchForSpeech(media);
+      releases = [completeStreamingEvents(wave, state, media), tuned, tuned ? calibrateSpeechDelay(media) : null];
+    };
+    state.releases.push(wave.on('ready', adopt), releaseMedia);
+  }
   function bindWave(wave) {
     if (instances.has(wave)) return;
     const state = record(wave), renderer = wave.renderer;
     bindPauseClock(wave, state);
+    if (methods(wave, ['on', 'getMediaElement'])) bindNativeMedia(wave, state);
     if (!renderer || !methods(renderer, ['scrollIntoView']) || !scrollContract(renderer.scrollIntoView) || !renderer.scrollContainer || !renderer.options) {
       unsupported('wave-scroll', 'Native renderer scroll method changed'); return;
     }

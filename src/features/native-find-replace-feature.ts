@@ -4,10 +4,12 @@ import { REPLACEMENT_MESSAGE_TYPE, parseReplacementRules } from '../core/replace
 import type { NativeFindReplaceClient } from '../services/native-find-replace-client';
 import { BABEL_ROW_EDITOR_SELECTOR } from '../core/babel-editor-contract';
 import { errorMessage } from '../core/error-message';
+import type { SkillEventBus } from '../core/skill-events';
 
 interface ReplacementHelper extends NativeFindReplaceClient {
   state: { nativeSessionAdmission?: object | null };
   runtime: { isSessionInteractive(): boolean };
+  skillEvents?: SkillEventBus;
 }
 type MessageListener = (message: unknown, sender: { id?: string; url?: string }, respond: (response: unknown) => void) => boolean | undefined;
 declare const chrome: {
@@ -46,8 +48,22 @@ export function createNativeFindReplaceFeature(): FeatureModule {
     if (!active || admission !== helper.state.nativeSessionAdmission || !helper.runtime.isSessionInteractive()) {
       throw new Error('The task changed. Try again.');
     }
-    return rules ? helper.runNativeReplacementRules({ sessionId, rules })
-      : helper.recoverNativeReplacementRules({ sessionId });
+    if (!rules) {
+      const recovered = await helper.recoverNativeReplacementRules({ sessionId });
+      if (recovered.changedRows > 0) helper.skillEvents?.emit('find-replace:recovered', { changedRows: recovered.changedRows });
+      return recovered;
+    }
+    const { rowsBefore, ...result } = await helper.runNativeReplacementRules({ sessionId, rules });
+    const skillEvents = helper.skillEvents;
+    if (skillEvents?.listening) {
+      // Zero replacements is a successful no-op, not a practised replacement.
+      if (result.changedRows === 0) {
+        skillEvents.emit('skill:noop', { action: 'find-replace', reason: 'no-match' });
+      } else if (rowsBefore?.length === result.changedRows) {
+        skillEvents.emit('find-replace:applied', { count: result.count, change: { before: rowsBefore, created: [] } });
+      }
+    }
+    return result;
   }
 
   const onMessage: MessageListener = (message, sender, respond) => {

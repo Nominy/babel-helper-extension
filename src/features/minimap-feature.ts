@@ -506,10 +506,11 @@ export function registerMinimapService(helper: any) {
                location.href === route && primaryHostStillCurrent(minimap)) {
           const nextTime = minimap.navigatePendingTime;
           minimap.navigatePendingTime = null;
-          await callBridge('navigate-source', {
+          const result = await callBridge('navigate-source', {
             hostMarker: minimap.hostMarkers[0],
             time: nextTime
           });
+          if (result?.ok === true) helper.skillEvents?.emit('minimap:navigated', { time: nextTime });
         }
       } finally {
         minimap.navigateInFlight = false;

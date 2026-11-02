@@ -39,14 +39,22 @@ const GOLD_DRAFTING_BROKER_PORT_IDLE_TIMEOUT_MS = 20000;
 const ENHANCE_AUDIO_PORT_IDLE_TIMEOUT_MS = 300000;
 const UNREACHABLE_MESSAGE = "Couldn't reach Gold Drafting. Reload the page.";
 
-type GoldDraftingAiBrokerOperation = 'ping' | 'transcribeSegment' | 'transcribeSegmentL0' | 'redistributeText' | 'enhanceAudio';
+type GoldDraftingAiBrokerOperation = 'ping' | 'transcribeSegment' | 'transcribeSegmentL0' | 'redistributeText' | 'enhanceAudio' |
+  GoldDraftingCommunityOperation;
+/** Community Center operations: one-shot messages answered by Gold's background. */
+export type GoldDraftingCommunityOperation = 'communityStatus' | 'settingsSchema' | 'settingsUpdate' | 'openOptions';
 
 const BROKER_TIMEOUT_MS: Record<GoldDraftingAiBrokerOperation, number> = {
   ping: 5000,
   transcribeSegment: 300000,
   transcribeSegmentL0: 300000,
   redistributeText: 120000,
-  enhanceAudio: 1800000
+  enhanceAudio: 1800000,
+  // Gold checks up to three servers with an ~8 s timeout each.
+  communityStatus: 30000,
+  settingsSchema: 5000,
+  settingsUpdate: 10000,
+  openOptions: 5000
 };
 
 const PROGRESS_EVENTS = ['accepted', 'capturing-audio', 'calling-backend', 'backend-waiting'];
@@ -373,6 +381,18 @@ export async function requestGoldDraftingAiBroker(
   }
   if (payload.operation === 'enhanceAudio') {
     return failure('gold-drafting-streaming-port-unavailable', UNREACHABLE_MESSAGE, false);
+  }
+  return requestGoldDraftingAiBrokerViaMessage(extensionId, payload);
+}
+
+/** Community Center requests (and `ping`) as one-shot messages; Gold answers them without a task tab. */
+export async function requestGoldDraftingCommunity(
+  payload: { operation: 'ping' | GoldDraftingCommunityOperation; [key: string]: unknown }
+): Promise<GoldDraftingAiBrokerResult> {
+  publishGoldDraftingAiBrokerClientBuild();
+  const extensionId = readGoldDraftingExtensionId();
+  if (typeof chrome === 'undefined' || typeof chrome.runtime?.sendMessage !== 'function') {
+    return failure('chrome-runtime-unavailable', UNREACHABLE_MESSAGE);
   }
   return requestGoldDraftingAiBrokerViaMessage(extensionId, payload);
 }

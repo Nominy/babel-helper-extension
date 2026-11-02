@@ -140,14 +140,16 @@ export function registerAudioTrim(helper: any, api: Pick<TimelineModules, 'loop'
    * Moves the right edge, then (while the task is current) the left edge. Each picker
    * returns the edge's target seconds, or null to leave it; the left picker runs after the
    * right move so it sees the row's updated range. `action` names failures (`right-trim-failed`).
+   * `onMoved` receives each successful boundary move's native result.
    */
-  async function moveRowEdges(row, speakerKey, labels, isCurrentTask, action, pickRight, pickLeft) {
+  async function moveRowEdges(row, speakerKey, labels, isCurrentTask, action, pickRight, pickLeft, onMoved) {
     const rightTarget = pickRight();
     if (rightTarget !== null) {
       const movedRight = await moveSegmentBoundary('right', labels, speakerKey, rightTarget, row);
       if (!movedRight || !movedRight.ok) {
         return { ok: false, reason: `right-${action}-failed` };
       }
+      onMoved?.(movedRight);
       labels = getCurrentMoveLabels(row, labels);
       await helper.sleep(32);
     }
@@ -159,6 +161,7 @@ export function registerAudioTrim(helper: any, api: Pick<TimelineModules, 'loop'
       if (!movedLeft || !movedLeft.ok) {
         return { ok: false, reason: `left-${action}-failed` };
       }
+      onMoved?.(movedLeft);
     }
 
     const rightChanged = rightTarget !== null;
@@ -168,7 +171,7 @@ export function registerAudioTrim(helper: any, api: Pick<TimelineModules, 'loop'
 
 
   /** Applies a found-audio trim result, moving only edges that land strictly inside the row. */
-  async function applyInwardTrimToRow(row, speakerKey, trimBridgeResult) {
+  async function applyInwardTrimToRow(row, speakerKey, trimBridgeResult, onMoved) {
     const isCurrentTask = captureL0TaskGuard({ includeAudioVariant: true });
     const labels = api.site.getRowTimeLabels(row);
     const rowRange = api.site.getRowTimeRange(row);
@@ -184,7 +187,7 @@ export function registerAudioTrim(helper: any, api: Pick<TimelineModules, 'loop'
         : null;
     return moveRowEdges(row, speakerKey, labels, isCurrentTask, 'trim',
       () => inside(Number(trimBridgeResult.targetEndSeconds)),
-      () => inside(Number(trimBridgeResult.targetStartSeconds)));
+      () => inside(Number(trimBridgeResult.targetStartSeconds)), onMoved);
   }
 
 
@@ -248,7 +251,8 @@ export function registerAudioTrim(helper: any, api: Pick<TimelineModules, 'loop'
       return { ok: true, changed: false, reason: 'no-audio-above-threshold' };
     }
 
-    const inwardMove = await applyInwardTrimToRow(row, speakerKey, trimResult);
+    const onMoved = options?.onBoundaryMoved;
+    const inwardMove = await applyInwardTrimToRow(row, speakerKey, trimResult, onMoved);
     if (!isCurrentTask()) return { ok: false, reason: 'stale-task' };
     if (!inwardMove.ok) {
       return { ok: false, reason: inwardMove.reason, bridge: trimResult };
@@ -297,7 +301,7 @@ export function registerAudioTrim(helper: any, api: Pick<TimelineModules, 'loop'
           capped < currentLeftRange.endSeconds - AUDIO_TRIM_EPSILON_SECONDS
           ? capped
           : null;
-      });
+      }, onMoved);
     if (!outwardMove.ok) {
       return outwardMove.reason === 'stale-task' ? outwardMove : { ...outwardMove, bridge: extendResult };
     }
@@ -310,7 +314,7 @@ export function registerAudioTrim(helper: any, api: Pick<TimelineModules, 'loop'
         TRIM_SCAN.speaker, { speakerKey }, api.site.getRowTimeLabels(row), TRIM_SCAN.extra, options);
       if (!isCurrentTask()) return { ok: false, reason: 'stale-task' };
       if (finalTrimResult && finalTrimResult.ok && finalTrimResult.foundAudio) {
-        const finalInwardMove = await applyInwardTrimToRow(row, speakerKey, finalTrimResult);
+        const finalInwardMove = await applyInwardTrimToRow(row, speakerKey, finalTrimResult, onMoved);
         if (!finalInwardMove.ok) {
           return { ok: false, reason: finalInwardMove.reason, bridge: finalTrimResult };
         }

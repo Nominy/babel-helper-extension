@@ -1,0 +1,983 @@
+{
+ "attrs": {
+  "class": "mx-auto w-full max-w-7xl"
+ },
+ "children": [
+  {
+   "attrs": {
+    "class": "mb-4 text-2xl font-semibold tracking-tight text-foreground"
+   },
+   "children": [
+    "Good evening"
+   ],
+   "tag": "h1"
+  },
+  {
+   "attrs": {},
+   "children": [
+    {
+     "attrs": {
+      "class": "group/item [a]:hover:bg-accent/50 focus-visible:border-ring focus-visible:ring-ring/50 [a]:transition-colors flex flex-wrap items-center border text-sm outline-none transition-colors duration-100 focus-visible:ring-[3px] shadow-sm gap-4 p-4 rounded-2xl border-primary/20 bg-gradient-to-br from-primary/10 to-primary/5 px-6 sm:h-[6.5rem]"
+     },
+     "children": [
+      {
+       "attrs": {
+        "class": "flex shrink-0 items-center justify-center gap-2 group-has-[[data-slot=item-description]]/item:translate-y-0.5 group-has-[[data-slot=item-description]]/item:self-start [&_svg]:pointer-events-none size-8 rounded-sm border [&_svg:not([class*='size-'])]:size-4 !translate-y-0 !self-center border-primary/20 bg-primary/10"
+       },
+       "children": [
+        {
+         "attrs": {
+          "class": "lucide lucide-user-plus !text-primary"
+         },
+         "children": [
+          {
+           "attrs": {},
+           "children": [],
+           "tag": "path"
+          },
+          {
+           "attrs": {},
+           "children": [],
+           "tag": "circle"
+          },
+          {
+           "attrs": {},
+           "children": [],
+           "tag": "line"
+          },
+          {
+           "attrs": {},
+           "children": [],
+           "tag": "line"
+          }
+         ],
+         "tag": "svg"
+        }
+       ],
+       "tag": "div"
+      },
+      {
+       "attrs": {
+        "class": "flex flex-1 flex-col gap-1 [&+[data-slot=item-content]]:flex-none"
+       },
+       "children": [
+        {
+         "attrs": {
+          "class": "flex w-fit items-center gap-2 text-sm font-medium leading-snug"
+         },
+         "children": [
+          "Earn $1,000, gift $500"
+         ],
+         "tag": "div"
+        },
+        {
+         "attrs": {
+          "class": "text-muted-foreground text-balance text-sm font-normal leading-normal [&>a:hover]:text-primary [&>a]:underline [&>a]:underline-offset-4 line-clamp-none sm:line-clamp-2"
+         },
+         "children": [
+          "Invite friends and earn a referral bonus when they join and complete their work."
+         ],
+         "tag": "p"
+        }
+       ],
+       "tag": "div"
+      },
+      {
+       "attrs": {
+        "class": "flex items-center gap-2 basis-full justify-end sm:basis-auto"
+       },
+       "children": [
+        {
+         "attrs": {
+          "class": "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--button-radius,var(--radius))] text-sm font-[number:var(--button-font-weight,500)] transition-colors disabled:cursor-not-allowed disabled:opacity-50 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-3 w-full sm:w-[120px]",
+          "href": "/referrals"
+         },
+         "children": [
+          "View referrals"
+         ],
+         "tag": "a"
+        }
+       ],
+       "tag": "div"
+      }
+     ],
+     "tag": "div"
+    }
+   ],
+   "tag": "div"
+  },
+  {
+   "attrs": {
+    "class": "flex items-center mt-4 mb-8 flex-wrap justify-start gap-1",
+    "role": "group"
+   },
+   "children": [
+    {
+     "attrs": {
+      "class": "justify-center font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 hover:text-accent-foreground h-8 min-w-8 inline-flex items-center gap-1.5 rounded-full border border-muted-foreground/10 bg-background px-3.5 text-sm leading-none shadow-none transition-colors duration-150 hover:border-primary/20 hover:bg-primary/5 data-[state=on]:border-primary data-[state=on]:bg-primary/10 data-[state=on]:text-primary dark:border-muted-foreground/10 dark:bg-muted dark:hover:bg-primary/10 dark:data-[state=on]:border-primary dark:data-[state=on]:bg-primary/10 dark:data-[state=on]:text-primary",
+      "data-state": "on",
+      "role": "radio",
+      "type": "button"
+     },
+     "children": [
+      {
+       "attrs": {},
+       "children": [
+        "Active"
+       ],
+       "tag": "span"
+      },
+      {
+       "attrs": {
+        "class": "text-sm"
+       },
+       "children": [
+        "3"
+       ],
+       "tag": "span"
+      }
+     ],
+     "tag": "button"
+    },
+    {
+     "attrs": {
+      "class": "justify-center font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 hover:text-accent-foreground h-8 min-w-8 inline-flex items-center gap-1.5 rounded-full border border-muted-foreground/10 bg-background px-3.5 text-sm leading-none shadow-none transition-colors duration-150 hover:border-primary/20 hover:bg-primary/5 data-[state=on]:border-primary data-[state=on]:bg-primary/10 data-[state=on]:text-primary dark:border-muted-foreground/10 dark:bg-muted dark:hover:bg-primary/10 dark:data-[state=on]:border-primary dark:data-[state=on]:bg-primary/10 dark:data-[state=on]:text-primary",
+      "data-state": "off",
+      "role": "radio",
+      "type": "button"
+     },
+     "children": [
+      {
+       "attrs": {},
+       "children": [
+        "Past"
+       ],
+       "tag": "span"
+      },
+      {
+       "attrs": {
+        "class": "text-sm"
+       },
+       "children": [
+        "55"
+       ],
+       "tag": "span"
+      }
+     ],
+     "tag": "button"
+    }
+   ],
+   "tag": "div"
+  },
+  {
+   "attrs": {
+    "class": "grid grid-cols-1 gap-5 lg:grid-cols-2",
+    "data-training-target": "projects-list"
+   },
+   "children": [
+    {
+     "attrs": {
+      "class": "text-card-foreground shadow-sm w-full text-left hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none aria-disabled:pointer-events-none group flex h-full flex-col rounded-2xl border border-solid bg-card transition-all duration-200 hover:border-primary/30",
+      "type": "button"
+     },
+     "children": [
+      {
+       "attrs": {
+        "class": "flex flex-1 items-center gap-4 p-5 sm:p-6"
+       },
+       "children": [
+        {
+         "attrs": {
+          "class": "min-w-0 flex-1"
+         },
+         "children": [
+          {
+           "attrs": {
+            "class": "text-xl font-semibold leading-snug tracking-tight text-foreground"
+           },
+           "children": [
+            "Getting started"
+           ],
+           "tag": "h3"
+          },
+          {
+           "attrs": {
+            "class": "mt-1 text-[13px] leading-relaxed text-muted-foreground"
+           },
+           "children": [
+            "Watch a short video to learn how Babel Audio works."
+           ],
+           "tag": "p"
+          }
+         ],
+         "tag": "div"
+        },
+        {
+         "attrs": {
+          "class": "relative h-[68px] w-[120px] shrink-0 overflow-hidden rounded-lg bg-muted"
+         },
+         "children": [
+          {
+           "attrs": {
+            "alt": "Explainer video thumbnail",
+            "class": "object-cover"
+           },
+           "children": [],
+           "tag": "img"
+          },
+          {
+           "attrs": {
+            "class": "absolute inset-0 flex items-center justify-center bg-black/25"
+           },
+           "children": [
+            {
+             "attrs": {
+              "class": "flex h-8 w-8 items-center justify-center rounded-full bg-primary shadow-md"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "lucide lucide-play ml-0.5 h-3.5 w-3.5 text-primary-foreground"
+               },
+               "children": [
+                {
+                 "attrs": {},
+                 "children": [],
+                 "tag": "polygon"
+                }
+               ],
+               "tag": "svg"
+              }
+             ],
+             "tag": "div"
+            }
+           ],
+           "tag": "div"
+          }
+         ],
+         "tag": "div"
+        }
+       ],
+       "tag": "div"
+      }
+     ],
+     "tag": "button"
+    },
+    {
+     "attrs": {
+      "data-training-target": "first-project-card"
+     },
+     "children": [
+      {
+       "attrs": {
+        "class": "block h-full rounded-2xl no-underline",
+        "href": "/projects/9ac0e629-3158-4ecc-97cd-658ed78dec22"
+       },
+       "children": [
+        {
+         "attrs": {
+          "class": "text-card-foreground shadow-sm group flex h-full flex-col border border-solid rounded-2xl bg-card transition-all duration-200 cursor-pointer hover:border-primary/30 hover:bg-accent/50"
+         },
+         "children": [
+          {
+           "attrs": {
+            "class": "flex flex-1 flex-col p-5 sm:p-6"
+           },
+           "children": [
+            {
+             "attrs": {
+              "class": "flex items-center justify-between gap-3"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "min-w-0 flex-1 text-xl font-semibold leading-snug tracking-tight text-foreground"
+               },
+               "children": [
+                "Russian Transcription - Error Categorization"
+               ],
+               "tag": "h3"
+              },
+              {
+               "attrs": {
+                "class": "flex shrink-0 items-center gap-1.5"
+               },
+               "children": [
+                {
+                 "attrs": {
+                  "class": "lucide lucide-chevron-right h-4 w-4 text-muted-foreground transition-transform duration-100 group-hover:scale-125 group-hover:text-primary/50"
+                 },
+                 "children": [
+                  {
+                   "attrs": {},
+                   "children": [],
+                   "tag": "path"
+                  }
+                 ],
+                 "tag": "svg"
+                }
+               ],
+               "tag": "div"
+              }
+             ],
+             "tag": "div"
+            },
+            {
+             "attrs": {
+              "class": "mt-3 flex flex-wrap items-baseline gap-x-1 text-xl font-bold tracking-tight"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "whitespace-nowrap text-primary"
+               },
+               "children": [
+                "$0.40",
+                {
+                 "attrs": {
+                  "class": "text-[0.6em] font-medium text-muted-foreground"
+                 },
+                 "children": [
+                  "/task"
+                 ],
+                 "tag": "span"
+                }
+               ],
+               "tag": "span"
+              }
+             ],
+             "tag": "div"
+            },
+            {
+             "attrs": {
+              "class": "mt-3 flex flex-col gap-2"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "rounded-xl border border-orange-200 bg-orange-50 px-3 py-2"
+               },
+               "children": [
+                {
+                 "attrs": {
+                  "class": "flex items-center gap-2"
+                 },
+                 "children": [
+                  {
+                   "attrs": {
+                    "class": "lucide lucide-gift h-4 w-4 shrink-0 text-orange-500"
+                   },
+                   "children": [
+                    {
+                     "attrs": {},
+                     "children": [],
+                     "tag": "rect"
+                    },
+                    {
+                     "attrs": {},
+                     "children": [],
+                     "tag": "path"
+                    },
+                    {
+                     "attrs": {},
+                     "children": [],
+                     "tag": "path"
+                    },
+                    {
+                     "attrs": {},
+                     "children": [],
+                     "tag": "path"
+                    }
+                   ],
+                   "tag": "svg"
+                  },
+                  {
+                   "attrs": {
+                    "class": "min-w-0 flex-1 truncate text-sm font-medium text-orange-900"
+                   },
+                   "children": [
+                    "Error cat L1 and L2 bonus"
+                   ],
+                   "tag": "span"
+                  },
+                  {
+                   "attrs": {
+                    "class": "shrink-0 whitespace-nowrap rounded-md bg-orange-100 px-1.5 py-0.5 text-sm font-semibold text-orange-700"
+                   },
+                   "children": [
+                    "up to +$10"
+                   ],
+                   "tag": "span"
+                  },
+                  {
+                   "attrs": {
+                    "class": "shrink-0 whitespace-nowrap text-xs text-muted-foreground"
+                   },
+                   "children": [
+                    "Ends ",
+                    "Nov 2"
+                   ],
+                   "tag": "span"
+                  }
+                 ],
+                 "tag": "div"
+                },
+                {
+                 "attrs": {
+                  "class": "mt-1 text-xs leading-snug text-muted-foreground"
+                 },
+                 "children": [
+                  "Earn an extra ~10% on top of your project's L1 and L2 base rate based on how many tasks you complete!"
+                 ],
+                 "tag": "p"
+                }
+               ],
+               "tag": "div"
+              }
+             ],
+             "tag": "div"
+            },
+            {
+             "attrs": {
+              "class": "my-4"
+             },
+             "children": [],
+             "tag": "div"
+            },
+            {
+             "attrs": {
+              "class": "pt-2"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "mb-1.5 flex items-center justify-between"
+               },
+               "children": [
+                {
+                 "attrs": {
+                  "class": "flex items-center gap-1 text-xs text-muted-foreground"
+                 },
+                 "children": [
+                  "Tasks Remaining Today",
+                  {
+                   "attrs": {
+                    "class": "text-muted-foreground transition-colors hover:text-foreground",
+                    "data-state": "closed"
+                   },
+                   "children": [
+                    {
+                     "attrs": {
+                      "class": "lucide lucide-info h-3.5 w-3.5"
+                     },
+                     "children": [
+                      {
+                       "attrs": {},
+                       "children": [],
+                       "tag": "circle"
+                      },
+                      {
+                       "attrs": {},
+                       "children": [],
+                       "tag": "path"
+                      },
+                      {
+                       "attrs": {},
+                       "children": [],
+                       "tag": "path"
+                      }
+                     ],
+                     "tag": "svg"
+                    }
+                   ],
+                   "tag": "span"
+                  }
+                 ],
+                 "tag": "span"
+                },
+                {
+                 "attrs": {
+                  "class": "text-xs font-medium text-foreground"
+                 },
+                 "children": [
+                  "100",
+                  {
+                   "attrs": {
+                    "class": "text-muted-foreground"
+                   },
+                   "children": [
+                    " / ",
+                    "100"
+                   ],
+                   "tag": "span"
+                  }
+                 ],
+                 "tag": "span"
+                }
+               ],
+               "tag": "div"
+              },
+              {
+               "attrs": {
+                "class": "h-2 w-full overflow-hidden rounded-full bg-muted"
+               },
+               "children": [
+                {
+                 "attrs": {
+                  "class": "h-full rounded-full bg-primary/80 transition-all duration-500 ease-out"
+                 },
+                 "children": [],
+                 "tag": "div"
+                }
+               ],
+               "tag": "div"
+              },
+              {
+               "attrs": {
+                "class": "mt-1.5"
+               },
+               "children": [
+                {
+                 "attrs": {
+                  "class": "text-2xs text-muted-foreground"
+                 },
+                 "children": [
+                  "Expires in ",
+                  "3:39:41"
+                 ],
+                 "tag": "span"
+                }
+               ],
+               "tag": "div"
+              }
+             ],
+             "tag": "div"
+            }
+           ],
+           "tag": "div"
+          }
+         ],
+         "tag": "div"
+        }
+       ],
+       "tag": "a"
+      }
+     ],
+     "tag": "span"
+    },
+    {
+     "attrs": {
+      "class": "block h-full rounded-2xl no-underline",
+      "href": "/projects/fc3f4db4-a201-5286-9a7c-411365bf6eb4"
+     },
+     "children": [
+      {
+       "attrs": {
+        "class": "text-card-foreground shadow-sm group flex h-full flex-col border border-solid rounded-2xl bg-card transition-all duration-200 cursor-pointer hover:border-primary/30 hover:bg-accent/50"
+       },
+       "children": [
+        {
+         "attrs": {
+          "class": "flex flex-1 flex-col p-5 sm:p-6"
+         },
+         "children": [
+          {
+           "attrs": {
+            "class": "flex items-center justify-between gap-3"
+           },
+           "children": [
+            {
+             "attrs": {
+              "class": "min-w-0 flex-1 text-xl font-semibold leading-snug tracking-tight text-foreground"
+             },
+             "children": [
+              "Russian Transcription - Gold (Non-BG Noise)"
+             ],
+             "tag": "h3"
+            },
+            {
+             "attrs": {
+              "class": "flex shrink-0 items-center gap-1.5"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "lucide lucide-chevron-right h-4 w-4 text-muted-foreground transition-transform duration-100 group-hover:scale-125 group-hover:text-primary/50"
+               },
+               "children": [
+                {
+                 "attrs": {},
+                 "children": [],
+                 "tag": "path"
+                }
+               ],
+               "tag": "svg"
+              }
+             ],
+             "tag": "div"
+            }
+           ],
+           "tag": "div"
+          },
+          {
+           "attrs": {
+            "class": "mt-3 flex flex-wrap items-baseline gap-x-1 text-xl font-bold tracking-tight"
+           },
+           "children": [
+            {
+             "attrs": {
+              "class": "whitespace-nowrap text-primary"
+             },
+             "children": [
+              "$210.00",
+              {
+               "attrs": {
+                "class": "text-[0.6em] font-medium text-muted-foreground"
+               },
+               "children": [
+                "/audio hr"
+               ],
+               "tag": "span"
+              }
+             ],
+             "tag": "span"
+            }
+           ],
+           "tag": "div"
+          },
+          {
+           "attrs": {
+            "class": "my-4"
+           },
+           "children": [],
+           "tag": "div"
+          },
+          {
+           "attrs": {
+            "class": "pt-2"
+           },
+           "children": [
+            {
+             "attrs": {
+              "class": "mb-1.5 flex items-center justify-between"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "flex items-center gap-1 text-xs text-muted-foreground"
+               },
+               "children": [
+                "Tasks Remaining Today",
+                {
+                 "attrs": {
+                  "class": "text-muted-foreground transition-colors hover:text-foreground",
+                  "data-state": "closed"
+                 },
+                 "children": [
+                  {
+                   "attrs": {
+                    "class": "lucide lucide-info h-3.5 w-3.5"
+                   },
+                   "children": [
+                    {
+                     "attrs": {},
+                     "children": [],
+                     "tag": "circle"
+                    },
+                    {
+                     "attrs": {},
+                     "children": [],
+                     "tag": "path"
+                    },
+                    {
+                     "attrs": {},
+                     "children": [],
+                     "tag": "path"
+                    }
+                   ],
+                   "tag": "svg"
+                  }
+                 ],
+                 "tag": "span"
+                }
+               ],
+               "tag": "span"
+              },
+              {
+               "attrs": {
+                "class": "text-xs font-medium text-foreground"
+               },
+               "children": [
+                "10",
+                {
+                 "attrs": {
+                  "class": "text-muted-foreground"
+                 },
+                 "children": [
+                  " / ",
+                  "12"
+                 ],
+                 "tag": "span"
+                }
+               ],
+               "tag": "span"
+              }
+             ],
+             "tag": "div"
+            },
+            {
+             "attrs": {
+              "class": "h-2 w-full overflow-hidden rounded-full bg-muted"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "h-full rounded-full bg-primary/80 transition-all duration-500 ease-out"
+               },
+               "children": [],
+               "tag": "div"
+              }
+             ],
+             "tag": "div"
+            },
+            {
+             "attrs": {
+              "class": "mt-1.5"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "text-2xs text-muted-foreground"
+               },
+               "children": [
+                "Expires in ",
+                "3:39:41"
+               ],
+               "tag": "span"
+              }
+             ],
+             "tag": "div"
+            }
+           ],
+           "tag": "div"
+          }
+         ],
+         "tag": "div"
+        }
+       ],
+       "tag": "div"
+      }
+     ],
+     "tag": "a"
+    },
+    {
+     "attrs": {
+      "class": "block h-full rounded-2xl no-underline",
+      "href": "/projects/1395156b-a595-4ba6-a839-6aba769cbb6e"
+     },
+     "children": [
+      {
+       "attrs": {
+        "class": "text-card-foreground shadow-sm group flex h-full flex-col border border-solid rounded-2xl bg-card transition-all duration-200 cursor-pointer hover:border-primary/30 hover:bg-accent/50"
+       },
+       "children": [
+        {
+         "attrs": {
+          "class": "flex flex-1 flex-col p-5 sm:p-6"
+         },
+         "children": [
+          {
+           "attrs": {
+            "class": "flex items-center justify-between gap-3"
+           },
+           "children": [
+            {
+             "attrs": {
+              "class": "min-w-0 flex-1 text-xl font-semibold leading-snug tracking-tight text-foreground"
+             },
+             "children": [
+              "Russian ChitChat 2"
+             ],
+             "tag": "h3"
+            },
+            {
+             "attrs": {
+              "class": "flex shrink-0 items-center gap-1.5"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "lucide lucide-chevron-right h-4 w-4 text-muted-foreground transition-transform duration-100 group-hover:scale-125 group-hover:text-primary/50"
+               },
+               "children": [
+                {
+                 "attrs": {},
+                 "children": [],
+                 "tag": "path"
+                }
+               ],
+               "tag": "svg"
+              }
+             ],
+             "tag": "div"
+            }
+           ],
+           "tag": "div"
+          },
+          {
+           "attrs": {
+            "class": "mt-3 flex flex-wrap items-baseline gap-x-1 text-xl font-bold tracking-tight"
+           },
+           "children": [
+            {
+             "attrs": {
+              "class": "whitespace-nowrap text-primary"
+             },
+             "children": [
+              "$17.50",
+              {
+               "attrs": {
+                "class": "text-[0.6em] font-medium text-muted-foreground"
+               },
+               "children": [
+                "/audio hr"
+               ],
+               "tag": "span"
+              }
+             ],
+             "tag": "span"
+            }
+           ],
+           "tag": "div"
+          },
+          {
+           "attrs": {
+            "class": "my-4"
+           },
+           "children": [],
+           "tag": "div"
+          },
+          {
+           "attrs": {
+            "class": "pt-2"
+           },
+           "children": [
+            {
+             "attrs": {
+              "class": "mb-1.5 flex items-center justify-between"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "flex items-center gap-1 text-xs text-muted-foreground"
+               },
+               "children": [
+                "Tasks Remaining Today",
+                {
+                 "attrs": {
+                  "class": "text-muted-foreground transition-colors hover:text-foreground",
+                  "data-state": "closed"
+                 },
+                 "children": [
+                  {
+                   "attrs": {
+                    "class": "lucide lucide-info h-3.5 w-3.5"
+                   },
+                   "children": [
+                    {
+                     "attrs": {},
+                     "children": [],
+                     "tag": "circle"
+                    },
+                    {
+                     "attrs": {},
+                     "children": [],
+                     "tag": "path"
+                    },
+                    {
+                     "attrs": {},
+                     "children": [],
+                     "tag": "path"
+                    }
+                   ],
+                   "tag": "svg"
+                  }
+                 ],
+                 "tag": "span"
+                }
+               ],
+               "tag": "span"
+              },
+              {
+               "attrs": {
+                "class": "text-xs font-medium text-foreground"
+               },
+               "children": [
+                "9",
+                {
+                 "attrs": {
+                  "class": "text-muted-foreground"
+                 },
+                 "children": [
+                  " / ",
+                  "9"
+                 ],
+                 "tag": "span"
+                }
+               ],
+               "tag": "span"
+              }
+             ],
+             "tag": "div"
+            },
+            {
+             "attrs": {
+              "class": "h-2 w-full overflow-hidden rounded-full bg-muted"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "h-full rounded-full bg-primary/80 transition-all duration-500 ease-out"
+               },
+               "children": [],
+               "tag": "div"
+              }
+             ],
+             "tag": "div"
+            },
+            {
+             "attrs": {
+              "class": "mt-1.5"
+             },
+             "children": [
+              {
+               "attrs": {
+                "class": "text-2xs text-muted-foreground"
+               },
+               "children": [
+                "Expires in ",
+                "3:39:41"
+               ],
+               "tag": "span"
+              }
+             ],
+             "tag": "div"
+            }
+           ],
+           "tag": "div"
+          }
+         ],
+         "tag": "div"
+        }
+       ],
+       "tag": "div"
+      }
+     ],
+     "tag": "a"
+    }
+   ],
+   "tag": "div"
+  }
+ ],
+ "tag": "div"
+}

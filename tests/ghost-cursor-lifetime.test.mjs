@@ -1389,8 +1389,11 @@ test('Escape without a rendered ghost restores the playback segment, not a stale
 
 test('Escape waits for the selected speaker remount instead of focusing the first row', async t => {
   const h = createHarness(t);
+  const skillEvents = [];
+  h.helper.skillEvents = { listening: true, emit: (name, data) => skillEvents.push([name, data]) };
   h.playback.currentTime = 8;
   await h.helper.switchSpeakerWorkflow('Speaker 2');
+  assert.deepEqual(skillEvents, [['speaker:switched', { speaker: 'Speaker 2' }]]);
   h.rows[1].remove();
   h.helper.invalidateRowTimeCache();
   let pauses = 0;
@@ -1400,11 +1403,14 @@ test('Escape waits for the selected speaker remount instead of focusing the firs
   await flush();
   assert.equal(pauses, 0);
   assert.equal(h.focusedEditor, undefined);
+  assert.deepEqual(skillEvents.at(-1), ['skill:noop', { action: 'esc', reason: 'no-target' }],
+    'an Escape that paused nothing says why');
   const replacement = h.replaceRow(h.rows[1]);
   h.helper.handleEscapeWorkflow();
   await flush();
   assert.equal(pauses, 1);
   assert.equal(h.focusedEditor?.row, replacement);
+  assert.deepEqual(skillEvents.at(-1), ['focus:paused', { state: 2, rowId: replacement.identity.annotationId }]);
 });
 
 

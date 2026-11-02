@@ -64,7 +64,27 @@ export function initPlaybackBridge() {
     const nextTime = Math.max(0, Math.min(before.duration > 0 ? before.duration : Infinity, before.currentTime + delta));
     bindings.seekToTime(nextTime);
     const after = readNativePlaybackState(bindings);
-    return { ...after, ok: after.ok && Math.abs(after.currentTime - nextTime) < 0.1 };
+    return { ...after, ok: after.ok && Math.abs(after.currentTime - nextTime) < 0.1, previousTime: before.currentTime };
+  }
+
+  // Babel's shared streaming clock shows the audible position while playing
+  // (playhead minus output latency) but pauses at its scheduled stop time, ahead
+  // by that latency (about 0.2 s on some outputs). Pause each playing clock where
+  // the user heard and saw it, so no listener ever observes the later stop time
+  // (the playhead and followers jumped there before a corrective seek pulled them
+  // back) and resuming never skips forward. Babel's toggle pauses synchronously.
+  function pauseAtAudiblePosition(waves, toggle) {
+    const held = new Set();
+    for (const wave of waves) {
+      const clock = wave.getMediaElement?.()?.clock;
+      if (!clock || held.has(clock) || clock.paused !== false || !(clock.members instanceof Set) ||
+          Object.hasOwn(clock, 'stopTime') || typeof clock.stopTime !== 'number') continue;
+      const audible = clock.currentTime;
+      if (!Number.isFinite(audible) || audible > clock.stopTime) continue;
+      Object.defineProperty(clock, 'stopTime', { configurable: true, get: () => audible });
+      held.add(clock);
+    }
+    try { toggle(); } finally { for (const clock of held) delete clock.stopTime; }
   }
 
   async function setPlaybackPaused(paused) {
@@ -82,21 +102,12 @@ export function initPlaybackBridge() {
         } else if (sample.fatal) {
           finish(sample);
         } else if (sample.ok && sample.paused === desired) {
-          // Babel's shared streaming clock reports the audible position while
-          // playing (playhead minus output latency) but pauses at its scheduled
-          // stop time, which is ahead by that latency. Keep the position the
-          // user heard and saw when pausing, so resuming never skips forward.
-          if (desired && sample.currentTime > before.currentTime && bindings.seekToTime) {
-            bindings.seekToTime(before.currentTime);
-            const held = readNativePlaybackState(bindings);
-            finish({ ...held, changed: true, previousPaused: before.paused, via: 'native-event' });
-            return;
-          }
           finish({ ...sample, changed: true, previousPaused: before.paused, via: 'native-event' });
         }
       }, speedFix.patchNativeSpeed, { includeHidden: true }));
       // Subscribe before the one native toggle, including synchronous pause.
-      bindings.togglePlayPause();
+      if (desired) pauseAtAudiblePosition(bindings.waves, () => bindings.togglePlayPause());
+      else bindings.togglePlayPause();
     });
   }
 

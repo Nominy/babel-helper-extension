@@ -7,6 +7,8 @@ import {
   normalizeEditorMode,
   type EditorMode
 } from '../core/editor-mode';
+import { OPEN_HELPER_OPTIONS_MESSAGE, TASK_TAB_QUERY_MESSAGE } from '../community/channels';
+import { parseBabelRoute } from '@nominy/babel-babel-runtime';
 
 type RegisteredScript = {
   id: string;
@@ -24,6 +26,7 @@ type ExtensionManifest = {
 };
 type StorageChange = { oldValue?: unknown; newValue?: unknown };
 type ModeResponse = { ok: true; mode: EditorMode } | { ok: false; error: string };
+type TaskTabResponse = { ok: true; open: boolean } | { ok: false; error: string };
 type UpdateCheckStatus = 'update_available' | 'no_update' | 'throttled';
 type UpdateResponse =
   | { ok: true; status: UpdateCheckStatus; installedVersion: string; availableVersion?: string }
@@ -35,15 +38,20 @@ type EditorModeChrome = {
     getManifest(): ExtensionManifest;
     requestUpdateCheck(): Promise<{ status: UpdateCheckStatus; version?: string }>;
     reload(): void;
+    openOptionsPage(): Promise<void>;
     onInstalled: { addListener(listener: () => void): void };
     onStartup: { addListener(listener: () => void): void };
     onMessage: {
-      addListener(listener: (message: unknown, sender: { id?: string }, respond: (response: ModeResponse | UpdateResponse) => void) => boolean | undefined): void;
+      addListener(listener: (message: unknown, sender: { id?: string }, respond: (response: ModeResponse | UpdateResponse | TaskTabResponse) => void) => boolean | undefined): void;
     };
   };
   storage: {
     local: { get(key: string): Promise<Record<string, unknown>> };
     onChanged: { addListener(listener: (changes: Record<string, StorageChange>, area: string) => void): void };
+  };
+  /** Host permissions cover the dashboard, so its tabs report their URLs without the "tabs" permission. */
+  tabs: {
+    query(filter: { url: string }): Promise<Array<{ url?: string }>>;
   };
   scripting: {
     getRegisteredContentScripts(filter: { ids: string[] }): Promise<RegisteredScript[]>;
@@ -161,6 +169,22 @@ export function installEditorModeBackground(api: EditorModeChrome): void {
     if (sender.id !== api.runtime.id || !message || typeof message !== 'object') return;
     const update = handleUpdateMessage(api.runtime, message, respond);
     if (update !== null) return update;
+    if ('type' in message && message.type === OPEN_HELPER_OPTIONS_MESSAGE) {
+      // The Community Center's "Open full settings": content scripts cannot open the options page.
+      void api.runtime.openOptionsPage().then(
+        () => respond({ ok: true }),
+        (error: unknown) => respond({ ok: false, error: error instanceof Error ? error.message : String(error) })
+      );
+      return true;
+    }
+    if ('type' in message && message.type === TASK_TAB_QUERY_MESSAGE) {
+      // The Community Center's skills: tell the user whether a task is already open somewhere.
+      void api.tabs.query({ url: 'https://dashboard.babel.audio/*' }).then(
+        (tabs) => respond({ ok: true, open: tabs.some((tab) => tab.url !== undefined && parseBabelRoute(tab.url).isTranscriptionRoute) }),
+        (error: unknown) => respond({ ok: false, error: error instanceof Error ? error.message : String(error) })
+      );
+      return true;
+    }
     if (!('type' in message) || message.type !== EDITOR_MODE_SYNC_MESSAGE) return;
     if (!('mode' in message) || !isEditorMode(message.mode)) {
       respond({ ok: false, error: 'Unknown editor mode.' });

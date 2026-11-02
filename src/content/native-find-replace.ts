@@ -285,7 +285,8 @@ export function runNativeReplacementRules(request: { sessionId: string; rules: R
   const receipt: RecoveryReceipt = { structure, changes, count };
   commitChanges(context, owned, changes, receipt);
   owned.recovery = receipt;
-  return { ok: true, sessionId: owned.id, segmentCount: structure.length, canRecover: true, count, changedRows: changes.length };
+  return { ok: true, sessionId: owned.id, segmentCount: structure.length, canRecover: true, count, changedRows: changes.length,
+    rowsBefore: changes.map(change => ({ id: change.id, text: change.before ?? '' })) };
 }
 
 export function recoverNativeReplacementRules(request: { sessionId: string }): ReplacementResult {

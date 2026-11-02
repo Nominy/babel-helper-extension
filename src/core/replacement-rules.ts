@@ -22,6 +22,8 @@ export interface ReplacementStatus {
 export interface ReplacementResult extends ReplacementStatus {
   count: number;
   changedRows: number;
+  /** A run's changed rows, with their text right before it (skill quests verify undo against it). */
+  rowsBefore?: { id: string; text: string }[];
 }
 
 /** Validate the storage/message boundary without compiling unused expressions. */

@@ -44,6 +44,7 @@ function harness({ startupCheck = {}, features = {}, signals = {}, reportedFailu
   const updateChecks = [];
   const replays = [];
   const copies = [];
+  const recorded = [];
   let applied = 0;
   let onChange = null;
   let actions = null;
@@ -82,10 +83,11 @@ function harness({ startupCheck = {}, features = {}, signals = {}, reportedFailu
       reportedFailures.forEach(onFailure);
       reportFailure = onFailure;
       return () => { reportFailure = null; };
-    }
+    },
+    recordChecks: result => recorded.push(result)
   });
   return {
-    gate, settings, view, selfTests, selections, updateChecks, replays, copies,
+    gate, settings, view, selfTests, selections, updateChecks, replays, copies, recorded,
     get applied() { return applied; },
     get actions() { return actions; },
     get subscribed() { return onChange !== null; },
@@ -446,6 +448,53 @@ test('a self-test that cannot run is reported as a failure', async () => {
   h.selfTests[0].onError('Helper\'s self-test script failed to load.');
   await flush();
   assert.equal(h.step('self-test').status, 'fail');
+});
+
+test('each finished check is kept for the Community Center, failures to run included; partial results are not', async () => {
+  const h = harness({ startupCheck: { waitForTimestamps: false, waitForDenoising: false },
+    signals: { session: editable(), helperSessionReviewActionId: 'task-a' }, features: { audioEnhancement: false } });
+  h.gate.start();
+  bridgeResult(h.selfTests[0], [['transcript', 'pass'], ['playback', 'pending']], false);
+  await flush();
+  assert.deepEqual(h.recorded, [], 'a check still running is not a result');
+  bridgeResult(h.selfTests[0], [['transcript', 'pass'], ['playback', 'fail', 'broken'], ['streaming-audio', 'skip']], true);
+  await flush();
+  assert.equal(h.recorded.length, 1);
+  assert.equal(h.recorded[0].reviewActionId, 'task-a');
+  assert.deepEqual(h.recorded[0].checks.map(({ id, status }) => [id, status]),
+    [['transcript', 'pass'], ['playback', 'fail'], ['streaming-audio', 'skip']]);
+
+  await h.change({ session: editable('task-b'), routeKey: '/transcription?reviewActionId=task-b', helperSessionReviewActionId: 'task-b' });
+  h.selfTests[1].onError('Helper\'s self-test script failed to load.');
+  await flush();
+  assert.equal(h.recorded.length, 2);
+  assert.deepEqual(h.recorded[1].checks.map(({ status, detail }) => [status, detail]), [['fail', 'Helper\'s self-test script failed to load.']]);
+
+  const empty = harness({ startupCheck: { waitForTimestamps: false, waitForDenoising: false },
+    signals: { session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle') }, checks: [] });
+  empty.gate.start();
+  assert.deepEqual(empty.recorded, [{ reviewActionId: 'task-a', checks: [] }]);
+});
+
+test('the kept record carries only what Health shows and rejects anything else when read back', async () => {
+  const { createCommunityHealthRecord, parseCommunityHealthRecord, saveCommunityHealthRecord, loadCommunityHealthRecord,
+    COMMUNITY_HEALTH_STORAGE_KEY } = await bundle('src/community/health.ts');
+  const record = createCommunityHealthRecord({ reviewActionId: 'task-a', checks: [
+    { id: 'playback', group: 'Helper', title: 'Playback', status: 'fail', detail: 'broken', impact: 'No audio', debug: 'stack' }
+  ] }, '1.0.316', new Date('2026-11-02T10:00:00Z'));
+  assert.deepEqual(record, { at: '2026-11-02T10:00:00.000Z', reviewActionId: 'task-a', helperVersion: '1.0.316',
+    checks: [{ id: 'playback', group: 'Helper', title: 'Playback', status: 'fail', detail: 'broken' }] });
+  const items = {};
+  const chrome = { runtime: {}, storage: { local: {
+    set(values, done) { Object.assign(items, structuredClone(values)); done(); },
+    get(key, done) { done({ [key]: items[key] }); }
+  } } };
+  await saveCommunityHealthRecord(record, chrome);
+  assert.deepEqual(Object.keys(items), [COMMUNITY_HEALTH_STORAGE_KEY]);
+  assert.deepEqual(await loadCommunityHealthRecord(chrome), record);
+  items[COMMUNITY_HEALTH_STORAGE_KEY] = { ...record, checks: [{ ...record.checks[0], status: 'broken' }] };
+  assert.equal(await loadCommunityHealthRecord(chrome), null);
+  assert.equal(parseCommunityHealthRecord({ ...record, at: 'yesterday' }), null);
 });
 
 test('startup check settings default on and keep only boolean overrides', async () => {

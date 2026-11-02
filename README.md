@@ -49,6 +49,92 @@ Gold Drafting 0.3.10+ publishes its version and the current task's timestamp sta
 on `<html>` (`data-babel-gold-drafting-version`, `data-babel-gold-l0-timing`) and
 reposts completed timing on request; older Gold versions are reported as missing.
 
+## Community Center
+
+On Babel's Projects page (`/projects`) Helper adds a **Babel Helper Community Center**
+card next to Babel's own **Getting started** card. The card is built from that card's
+classes and goes into Babel's projects list (`[data-training-target="projects-list"]`),
+after Babel's own info cards; a body `MutationObserver` re-inserts it when Babel
+re-renders the list. Without the list nothing is shown. Options → **Community Center
+card** hides it. The code loads only on the Projects page
+(`dist/content/community-center.js`, a web-accessible module like `lazy-session.js`).
+
+The card opens a modal pop-up in its own shadow root (shared
+`@nominy/babel-extension-frontend` components): Tab stays inside, Esc closes it and
+focus returns to the card. Sections: **Home** (latest updates, featured video),
+**Extensions** (the lineup, installed or not, Chrome Web Store link), **Health**,
+**Settings**, **Guides** (Руководства), **Skills** (Навыки), **Blog**, and **Wiki & rules**
+when the feed has links.
+
+- **Feed**: `https://reviewgen.ovh/community/feed.json` (`babel-community-feed-v1`),
+  fetched from the content script with a 5 s timeout; on any failure the bundled
+  `src/community/feed.json` is shown, validated the same way. Invalid items are
+  dropped one by one (`src/community/feed.ts`).
+- **Lineup**: Helper itself; Gold Drafting from `data-babel-gold-drafting-version`/
+  `-extension-id` plus a `ping`; Review Helper and Review Grader from their
+  `data-babel-review-helper-*`/`data-babel-review-grader-*` attributes, Review Helper
+  also with a `ping` (`chrome.runtime.sendMessage(id, { type: 'babel-review-helper:hub',
+  version: 1, operation })`, sent directly from the content script).
+- **Gold**: the existing `babel-gold-drafting:ai-broker` channel, one-shot messages
+  `communityStatus` (servers, volunteer counts, model readiness), `settingsSchema`,
+  `settingsUpdate`, `openOptions`.
+- **Settings**: Helper, Gold and Review Helper share one schema shape
+  (`src/community/settings-schema.ts`). Helper's own fields (layout, startup check,
+  every registered feature, highlighted words, automatic denoising) are applied through
+  `normalizeExtensionSettings` and saved to the same `settings` record as Options;
+  secrets are never shown. **Open full settings** opens each extension's options page
+  (Helper's through its background, `babel-helper:open-options`).
+- **Health**: every finished startup check (and a check that could not run) is kept in
+  `chrome.storage.local` under `babel-helper:community-health`
+  (`{ at, reviewActionId, helperVersion, checks }`); Health shows the latest with its
+  time. Feature checks need an open task, so the results are from the last task opened.
+- **Guides** (`src/community/guides-view.ts`): a step-by-step Gold Drafting model setup
+  (open Options, This PC, Download models, Test with sample, Save; This PC vs Remote GPU and
+  the volunteer network — CTC timing, LLM-only draft text; updating models after a Gold
+  update; troubleshooting WebGPU/shader-f16, GPU memory, `Invalid e2e decode record`, failed
+  downloads and tests) and a Helper workflow guide. Gold's block shows its live model state
+  from `communityStatus` (`models.status` includes `outdated` when an older release is
+  installed; `release`, `downloadBytes`, `installedRelease`) with the next step. Helper's keys
+  are the user's bindings (`{shortcut.id}` placeholders, as in quests) and each practised
+  feature links to its skill. Health's Gold card (**Как настроить модели** when models are
+  missing, outdated or untested), Settings and Skills open the guides.
+- **Skills**: game-like quests practised on a real task with Helper's real features
+  (catalog in `src/community/skills.ts`). **Начать** stores the active quest; on a task
+  page a small draggable guide (`src/content/quest-guide.ts`, `src/ui/quest-guide.ts`)
+  shows the step while Helper's session is attached and the startup check is closed. It
+  never takes focus or listens to keys. Quests for switched-off features say so and can
+  turn them on. Feed `demos` whose `feature` matches a skill appear under it as **Как это
+  работает**; the others stay listed below. Whether a task tab is open comes from the
+  background (`babel-helper:task-tab-open`, `chrome.tabs.query` over the dashboard host
+  permission).
+  - Every step reads live state (`src/community/quest-runner.ts`): focus and selection,
+    playback, the task's rows (`refreshEditorSnapshot`), the page (cut preview, Hotkeys
+    dialog, minimap) and, for find-and-replace, which rows the enabled rules would change.
+    The instruction follows that state (Esc says what it will do now: start or pause), and a
+    blocker says what has to happen first, with a one-click fix where possible
+    (**Выйти из текста** for keys that type in text; **Добавить учебное правило** adds an
+    enabled `word → WORD` rule, id prefix `babel-helper-quest-practice-`, removed when the
+    quest ends).
+  - Features emit skill events (`src/core/skill-events.ts`) only after an action
+    succeeded, with the facts of any task change (`change.before` rows as they were,
+    `change.created` ids), gathered only while a guide listens. `skill:noop` says why a key
+    did nothing (speed limit, nothing to trim or fix, no matching rule, no ghost target for
+    Esc), and the guide shows it.
+  - Undo steps check the task, not keys: done when every changed row is back and no created
+    row remains, by any route (Ctrl+Z, Babel's toolbar **Undo**, **Undo last run**), with
+    the rows still to return shown. Ctrl+Z in a native row first undoes that row's own
+    typing, so in text the guide points to the toolbar button. An extra undo that also
+    reverts other rows is reported, with **Redo** as the way back. A change made in another
+    task must be undone there. Destructive actions (baseline reset, delete, submit) have no
+    quests.
+  - Progress: `chrome.storage.local` `babel-helper:quests`
+    (`{ activeQuestId, stepIndex, completed: { [questId]: isoDate }, xp, memo }`; `memo`
+    keeps the active quest's facts so a reload resumes), validated against the catalog on
+    every read; XP counts on the first completion only, a quest finished with a skipped
+    practice step is not learned, and **Сбросить прогресс** clears it. A memo over 64 KiB
+    or unreadable is stored as `{ memoLost: true }`: an undo step then can't compare the
+    task, so it never completes by itself and asks the user to undo and skip the step.
+
 ## Transcript interface: Native, Classic or Split
 
 Open **Babel Helper Settings → Editor → Layout** and choose **Babel (default)**
@@ -329,6 +415,18 @@ toolbar discards the asynchronous SoundTouch result. Pitch preservation does not
 alter encoded source bytes or source-time coordinates. Source replacement waits
 for both waveform decoding and the native media's playable source before restoring
 position, rate, volume and mute. Queued media events retain Babel's play-all/pause-all guard.
+Each SoundTouch node Babel connects for another speed is tuned for speech
+(SoundStretch's `-speech` 40 ms sequence, 15 ms seek window, 8 ms overlap, full
+overlap search) instead of the automatic 90-125 ms music sequences that make
+speech echo and warble. This also cuts the processor's delay from about 100-130 ms
+to 30-60 ms, and the shared streaming clock gets the matching latency table so the
+playhead and pause position stay on the audio.
+Babel's streaming player emits neither `durationchange` nor `seeked`; Helper
+supplies both on each streaming track so the waveform hover label shows the real
+time instead of `0.000s` and WaveSurfer stops reporting every later clock update
+as a seek. Escape pauses Babel's shared streaming clock at the position you heard
+and saw (its playing position trails the scheduled audio by the output latency),
+so the playhead never jumps ahead and back and resuming never skips forward.
 
 Listening coverage follows real native media advancement, bounded by monotonic
 elapsed time at the selected speed. Delayed callbacks and quantized clocks retain

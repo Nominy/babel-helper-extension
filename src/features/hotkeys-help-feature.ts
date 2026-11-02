@@ -103,6 +103,8 @@ export function registerHotkeysHelpService(helper: any) {
         contentTarget.style.maxHeight = CONTENT_MAX_HEIGHT;
       }
       contentTarget.appendChild(buildHotkeysHelpBlock(rowsJson));
+      // First rows in this opened dialog; a settings change only replaces them.
+      if (!existing) helper.skillEvents?.emit('hotkeys-help:shown', {});
     }
   };
 }

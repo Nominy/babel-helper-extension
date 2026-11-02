@@ -88,8 +88,12 @@ export function registerPlaybackRowTracking(helper: any) {
     // Activate/select only after the whole gesture has finished dispatching.
     queueMicrotask(() => {
       if (!isLive()) return;
+      // The click was swallowed above; a listening guide hears that the word has no timing.
+      const noTimings = () => {
+        if (helper.skillEvents?.listening) helper.skillEvents.emit('skill:noop', { action: 'word-seek', reason: 'no-timings' });
+      };
       let targetSeconds = helper.getL0TimestampForRowOffset(row, offset);
-      if (!Number.isFinite(targetSeconds)) return;
+      if (!Number.isFinite(targetSeconds)) return noTimings();
       if (helper.getActiveRowEditor()?.row === row) {
         if (!editor.setSelectionRange(offset, offset)) return;
       } else if (!helper.focusRow(row, { selectionStart: offset, selectionEnd: offset, scroll: false })) {
@@ -101,16 +105,23 @@ export function registerPlaybackRowTracking(helper: any) {
           if (!isLive() || !Number.isFinite(playback?.currentTime) ||
               typeof helper.seekPlaybackBySeconds !== 'function') return false;
           targetSeconds = helper.getL0TimestampForRowOffset(row, offset);
-          if (!Number.isFinite(targetSeconds)) return false;
+          if (!Number.isFinite(targetSeconds)) {
+            noTimings();
+            return false;
+          }
           return helper.seekPlaybackBySeconds(targetSeconds - playback.currentTime);
         })
         .then((seekResult) => {
+          const rowId = helper.getRowIdentity(row)?.annotationId ?? null;
           if (seekResult !== false) helper.analytics?.record('playback:seek', {
             source: 'timestamp-word-alt-click',
             targetSeconds,
-            rowId: helper.getRowIdentity(row)?.annotationId ?? null,
+            rowId,
             characterOffset: offset
           });
+          if (seekResult === true && rowId && helper.skillEvents?.listening) {
+            helper.skillEvents.emit('playback:word-seek', { rowId, targetSeconds });
+          }
         });
     });
   }
