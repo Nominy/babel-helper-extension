@@ -50,7 +50,8 @@ export const FEATURE_TEXT_RU: Record<(typeof FEATURE_KEYS)[number], { label: str
   wavesurferTooltipEllipsis: { label: 'Короткие подписи на шкале', help: 'Длинные подписи на шкале обрезаются многоточием.' },
   extendedDiffView: { label: 'Подробный разбор', help: 'Больше деталей в разборе: текст, пунктуация, теги, сегменты и время.' },
   feedbackDraftRestore: { label: 'Сохранять черновик оценки', help: 'Ваши оценки и комментарии L2 сохраняются после перезагрузки страницы.' },
-  communityCenter: { label: 'Карточка «Центр сообщества»', help: 'Показывать карточку «Центр сообщества Babel Helper» на странице Projects.' }
+  communityCenter: { label: 'Карточка «Центр сообщества»', help: 'Показывать карточку «Центр сообщества Babel Helper» на странице Projects.' },
+  sendDiagnostics: { label: 'Отправлять анонимные отчёты об ошибках проверок', help: 'Если проверка перед задачей не прошла, отправляет название проверки и код ошибки с версиями Helper, Gold и Chrome — не чаще раза в сутки. Без ID задач, ссылок, текста и аудио.' }
 };
 
 /** Helper's user-facing settings in the shared schema shape; keys are paths into `settings`. */

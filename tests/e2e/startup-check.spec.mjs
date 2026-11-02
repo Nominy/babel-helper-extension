@@ -7,7 +7,8 @@ test.use({ extensions: ['helper'] });
 
 export const featureScenarios = {
   startupCheck: ['startup check covers task loading, explains failures and continues at the user\'s discretion',
-    'startup check reads a digit-only segment text Babel delivers as a JSON number'],
+    'startup check reads a digit-only segment text Babel delivers as a JSON number',
+    'contract C-DIAG-1: a failed startup check is reported to the diagnostics endpoint; with the setting off nothing is sent'],
 };
 
 test(featureScenarios.startupCheck[0], async ({ page, babel }, testInfo) => {
@@ -76,4 +77,45 @@ test(featureScenarios.startupCheck[1], async ({ page, babel }) => {
   if (await proceed.isVisible()) await proceed.click();
   await expect(gate).toBeHidden();
   await ready(page);
+});
+
+// Helper's background posts the anonymous report to reviewgen.ovh, which the runner routes to the
+// scenario server. Each entry fails a different set (timestamps / both / denoising), so the 24 h
+// dedupe never hides a send, and the background sends in order: once the third entry's report
+// arrives, a report from the second (setting off) entry would already have arrived.
+test(featureScenarios.startupCheck[2], async ({ page, babel }) => {
+  test.setTimeout(300_000);
+  const reports = async () => (await babel.state()).calls
+    .filter(call => call.path === '/api/helper/diagnostics' && call.method === 'POST').map(call => call.body);
+  const failedIds = report => report.checks.map(({ id }) => id);
+  const gate = page.locator('[data-babel-helper-startup-gate]').getByRole('dialog');
+  const proceed = gate.getByRole('button', { name: 'Continue anyway', exact: true });
+  const enter = async (settings, reload) => {
+    await babel.setExtensionSettings('helper', settings);
+    if (reload) await page.reload(); else await babel.reset('baseline');
+    await expect(proceed).toBeVisible({ timeout: 120_000 });
+    await proceed.click();
+    await expect(gate).toBeHidden();
+  };
+  const check = { enabled: true, selfTest: true };
+
+  await enter({ startupCheck: { ...check, waitForTimestamps: true, waitForDenoising: false }, features: { sendDiagnostics: true } }, false);
+  await expect.poll(async () => (await reports()).filter(report => failedIds(report).includes('timestamps')).length,
+    { timeout: 30_000 }).toBe(1);
+  const [sent] = (await reports()).filter(report => failedIds(report).includes('timestamps'));
+  expect(Object.keys(sent).sort()).toEqual(['browserMajor', 'checks', 'goldVersion', 'helperVersion', 'schema']);
+  expect(sent).toMatchObject({ schema: 'babel-helper-diagnostics-v1', helperVersion: expect.stringMatching(/^\d+\.\d+\.\d+$/), goldVersion: null,
+    browserMajor: expect.any(Number) });
+  expect(sent.checks).toContainEqual({ id: 'timestamps', status: 'failed', reason: 'gold-missing' });
+  for (const item of sent.checks) expect(Object.keys(item).sort()).toEqual(['id', 'reason', 'status']);
+  const { action } = await babel.state();
+  expect(JSON.stringify(sent)).not.toContain(action.actionId);
+  expect(JSON.stringify(sent)).not.toMatch(/https?:|\s/);
+
+  await enter({ startupCheck: { ...check, waitForTimestamps: true, waitForDenoising: true }, features: { sendDiagnostics: false } }, true);
+  await enter({ startupCheck: { ...check, waitForTimestamps: false, waitForDenoising: true }, features: { sendDiagnostics: true } }, true);
+  await expect.poll(async () => (await reports()).filter(report => failedIds(report).includes('denoising')).length,
+    { timeout: 30_000 }).toBe(1);
+  expect((await reports()).filter(report => failedIds(report).includes('denoising'))[0].checks)
+    .not.toContainEqual(expect.objectContaining({ id: 'timestamps' }));
 });

@@ -45,6 +45,17 @@ discretion for this visit; every entry to the editor runs the check again. **Cop
 versions and check results only, never transcript or audio content.
 Options → **Startup check** controls holding the task and the timestamp/denoising waits.
 
+When the check finishes with failures (or the user continues past them), Helper's background
+posts an anonymous report to `https://reviewgen.ovh/api/helper/diagnostics`
+(`babel-helper-diagnostics-v1`, `src/core/helper-diagnostics.ts`): Helper and Gold versions,
+Chrome's major version and, per failed check, its internal id, status and machine reason code
+(`gold-missing`, a thrown code such as `baseline-current-source-invalid`, else `check-failed`).
+Task ids, URLs, transcript text, audio and check wording are never sent. The same failures are
+sent at most once per Helper version per 24 hours, with a 5-second timeout and no retries.
+The background sends from Helper's extension origin, so no extra host permission is needed;
+the server answers CORS for it. Options → **Send anonymous check failures (no task data)**
+(on by default) turns reporting off.
+
 Gold Drafting 0.3.10+ publishes its version and the current task's timestamp status
 on `<html>` (`data-babel-gold-drafting-version`, `data-babel-gold-l0-timing`) and
 reposts completed timing on request; older Gold versions are reported as missing.

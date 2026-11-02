@@ -431,6 +431,16 @@ export const FEATURE_REGISTRATIONS = [
       label: 'Карточка «Центр сообщества»',
       description: 'Показывать карточку «Центр сообщества Babel Helper» на странице Projects.'
     }
+  }),
+  defineFeature({
+    id: 'send-diagnostics',
+    compat: { none: 'Sends failed startup check ids and reason codes from Helper\'s background; reads nothing from Babel.' },
+    setting: {
+      key: 'sendDiagnostics',
+      defaultEnabled: true,
+      label: 'Send anonymous check failures (no task data)',
+      description: 'When a startup check fails, send its check name and error code with the Helper, Gold and Chrome versions, at most once a day. No task ids, links, text or audio.'
+    }
   })
 ] as const;
 

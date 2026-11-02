@@ -8,6 +8,9 @@ import {
   type EditorMode
 } from '../core/editor-mode';
 import { OPEN_HELPER_OPTIONS_MESSAGE, TASK_TAB_QUERY_MESSAGE } from '../community/channels';
+import {
+  HELPER_DIAGNOSTICS_MESSAGE, browserMajorVersion, buildDiagnosticsReport, createDiagnosticsSender, type DiagnosticsSendOutcome
+} from '../core/helper-diagnostics';
 import { parseBabelRoute } from '@nominy/babel-babel-runtime';
 
 type RegisteredScript = {
@@ -27,6 +30,7 @@ type ExtensionManifest = {
 type StorageChange = { oldValue?: unknown; newValue?: unknown };
 type ModeResponse = { ok: true; mode: EditorMode } | { ok: false; error: string };
 type TaskTabResponse = { ok: true; open: boolean } | { ok: false; error: string };
+type DiagnosticsResponse = { ok: true; outcome: DiagnosticsSendOutcome } | { ok: false; error: string };
 type UpdateCheckStatus = 'update_available' | 'no_update' | 'throttled';
 type UpdateResponse =
   | { ok: true; status: UpdateCheckStatus; installedVersion: string; availableVersion?: string }
@@ -42,11 +46,11 @@ type EditorModeChrome = {
     onInstalled: { addListener(listener: () => void): void };
     onStartup: { addListener(listener: () => void): void };
     onMessage: {
-      addListener(listener: (message: unknown, sender: { id?: string }, respond: (response: ModeResponse | UpdateResponse | TaskTabResponse) => void) => boolean | undefined): void;
+      addListener(listener: (message: unknown, sender: { id?: string }, respond: (response: ModeResponse | UpdateResponse | TaskTabResponse | DiagnosticsResponse) => void) => boolean | undefined): void;
     };
   };
   storage: {
-    local: { get(key: string): Promise<Record<string, unknown>> };
+    local: { get(key: string): Promise<Record<string, unknown>>; set(items: Record<string, unknown>): Promise<void> };
     onChanged: { addListener(listener: (changes: Record<string, StorageChange>, area: string) => void): void };
   };
   /** Host permissions cover the dashboard, so its tabs report their URLs without the "tabs" permission. */
@@ -98,6 +102,13 @@ function storedMode(settings: unknown): EditorMode {
 /** Updates the next-document registration only; never injects into or reloads an open tab. */
 export function installEditorModeBackground(api: EditorModeChrome): void {
   let pending: Promise<EditorMode | void> = Promise.resolve();
+  // Anonymous startup-check failure reports; the page decides (setting), this worker sends.
+  // reviewgen.ovh is not a host permission: it answers CORS for Helper's extension origin.
+  const sendDiagnostics = createDiagnosticsSender({
+    storage: api.storage.local,
+    fetch: (url, init) => fetch(url, init),
+    now: () => Date.now()
+  });
 
   function synchronize(expectedMode?: EditorMode): Promise<EditorMode> {
     const run = async (): Promise<EditorMode> => {
@@ -181,6 +192,24 @@ export function installEditorModeBackground(api: EditorModeChrome): void {
       // The Community Center's skills: tell the user whether a task is already open somewhere.
       void api.tabs.query({ url: 'https://dashboard.babel.audio/*' }).then(
         (tabs) => respond({ ok: true, open: tabs.some((tab) => tab.url !== undefined && parseBabelRoute(tab.url).isTranscriptionRoute) }),
+        (error: unknown) => respond({ ok: false, error: error instanceof Error ? error.message : String(error) })
+      );
+      return true;
+    }
+    if ('type' in message && message.type === HELPER_DIAGNOSTICS_MESSAGE) {
+      const request = 'report' in message && message.report && typeof message.report === 'object' ? message.report : {};
+      const report = buildDiagnosticsReport({
+        helperVersion: api.runtime.getManifest().version,
+        goldVersion: 'goldVersion' in request ? request.goldVersion : null,
+        browserMajor: browserMajorVersion(navigator.userAgent),
+        checks: 'checks' in request ? request.checks : null
+      });
+      if (!report) {
+        respond({ ok: false, error: 'Not a valid diagnostics report.' });
+        return;
+      }
+      void sendDiagnostics(report).then(
+        (outcome) => respond({ ok: true, outcome }),
         (error: unknown) => respond({ ok: false, error: error instanceof Error ? error.message : String(error) })
       );
       return true;

@@ -40,19 +40,29 @@ Guarded by:
 When a startup check fails, the check screen stays open and says why and what is lost, checks for a Helper update once and offers update guidance.
 Why: Babel's numeric content change (1.0.318) was caught by the startup check; the user must always see such failures.
 Guarded by:
-- `tests/startup-gate.test.mjs` — `failures explain why and what is lost, check for updates once, and offer update guidance`
+- `tests/startup-gate.test.mjs` — `contract C-STARTUP-1: failures explain why and what is lost, check for updates once, and offer update guidance`
 
 ## C-STARTUP-2 — The startup check never locks the user out
 Continue is always available and closes only the current editor entry; every new editor entry is checked again.
 Why: 8ab1c66 / cc7105c (re-check every editor entry).
 Guarded by:
-- `tests/startup-gate.test.mjs` — `continue is always available and closes this entry only; every editor entry is checked again`
+- `tests/startup-gate.test.mjs` — `contract C-STARTUP-2: continue is always available and closes this entry only; every editor entry is checked again`
 
 ## C-STARTUP-3 — Missing Gold is reported, not waited on forever
 Without Gold Drafting, the timestamp and denoising checks fail once the page has finished loading instead of waiting.
 Why: cc7105c (startup check fails at once without Gold).
 Guarded by:
-- `tests/startup-gate.test.mjs` — `missing Gold Drafting fails timestamps and denoising only once the page has finished loading`
+- `tests/startup-gate.test.mjs` — `contract C-STARTUP-3: missing Gold Drafting fails timestamps and denoising only once the page has finished loading`
+
+## C-DIAG-1 — Failed startup checks are reported anonymously
+When a startup check finishes with failures (or the user continues past them) and Options → **Send anonymous check failures (no task data)** is on (default), Helper's background sends one report per Helper version and failing set per 24 hours to `https://reviewgen.ovh/api/helper/diagnostics`: schema, Helper and Gold versions, browser major version, and per check its internal id, status and machine reason code only — never task ids, URLs, text, audio, names or user ids. A failed send is not retried within the window; with the setting off nothing is sent.
+Why: Babel's numeric segment content (1.0.318) was caught by the startup check but only the user saw it.
+Guarded by:
+- `tests/helper-diagnostics.test.mjs` — `contract C-DIAG-1: the report is built from an allow-list: versions, browser major, check id/status/reason codes only`
+- `tests/helper-diagnostics.test.mjs` — `contract C-DIAG-1: one report per Helper version and failing set per 24 hours; a failed send is not retried in the window`
+- `tests/helper-diagnostics.test.mjs` — `contract C-DIAG-1: tabs failing together send once, and a hung request is abandoned after the timeout`
+- `tests/startup-gate.test.mjs` — `contract C-DIAG-1: a finished check with failures is reported once per entry as codes only, and never with the setting off`
+- `tests/e2e/startup-check.spec.mjs` — `contract C-DIAG-1: a failed startup check is reported to the diagnostics endpoint; with the setting off nothing is sent`
 
 ## C-KEYS-1 — Custom hotkeys persist
 Hotkeys the user reassigns or disables stay that way after reload, and Reset restores the defaults.

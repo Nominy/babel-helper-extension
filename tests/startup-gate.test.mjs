@@ -45,6 +45,7 @@ function harness({ startupCheck = {}, features = {}, signals = {}, reportedFailu
   const replays = [];
   const copies = [];
   const recorded = [];
+  const reports = [];
   let applied = 0;
   let onChange = null;
   let actions = null;
@@ -84,10 +85,11 @@ function harness({ startupCheck = {}, features = {}, signals = {}, reportedFailu
       reportFailure = onFailure;
       return () => { reportFailure = null; };
     },
-    recordChecks: result => recorded.push(result)
+    recordChecks: result => recorded.push(result),
+    reportDiagnostics: request => reports.push(request)
   });
   return {
-    gate, settings, view, selfTests, selections, updateChecks, replays, copies, recorded,
+    gate, settings, view, selfTests, selections, updateChecks, replays, copies, recorded, reports,
     get applied() { return applied; },
     get actions() { return actions; },
     get subscribed() { return onChange !== null; },
@@ -242,7 +244,7 @@ test('denoising is ready only when the committed enhanced strength matches a non
   assert.equal(h.view.open, false);
 });
 
-test('failures explain why and what is lost, check for updates once, and offer update guidance', async () => {
+test('contract C-STARTUP-1: failures explain why and what is lost, check for updates once, and offer update guidance', async () => {
   const h = harness({ signals: { session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle') } });
   h.gate.start();
   bridgeResult(h.selfTests[0], [['playback', 'fail', 'Native player class changed: TypeError x', 'Playback shortcuts stop working'],
@@ -294,7 +296,7 @@ test('no_update and failed update checks keep the explanation with the checked v
   assert.deepEqual(h.view.model.update, { state: 'checked', result: { ok: false, error: 'Extension context invalidated.' } });
 });
 
-test('continue is always available and closes this entry only; every editor entry is checked again', async () => {
+test('contract C-STARTUP-2: continue is always available and closes this entry only; every editor entry is checked again', async () => {
   const h = harness();
   h.gate.start();
   await h.change({ session: editable() });
@@ -421,7 +423,7 @@ test('a task change restarts the gate for the new task and cancels the previous 
   assert.equal(h.selfTests[1].cancelled, true);
 });
 
-test('missing Gold Drafting fails timestamps and denoising only once the page has finished loading', async () => {
+test('contract C-STARTUP-3: missing Gold Drafting fails timestamps and denoising only once the page has finished loading', async () => {
   const h = harness({ signals: { session: editable(), goldVersion: null } });
   h.gate.start();
   assert.equal(h.step('timestamps').status, 'waiting');
@@ -438,6 +440,50 @@ test('missing Gold Drafting fails timestamps and denoising only once the page ha
   passAll(notWaiting.selfTests[0]);
   await flush();
   assert.equal(notWaiting.view.open, false, 'Gold is only required for the steps the user waits for');
+});
+
+test('contract C-DIAG-1: a finished check with failures is reported once per entry as codes only, and never with the setting off', async () => {
+  const failing = { session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle'), goldVersion: null, documentComplete: true };
+  const h = harness({ features: { sendDiagnostics: true }, signals: failing, reportedFailures: [{
+    feature: 'Split (horizontal) rendering hooks', reason: 'Cannot read properties of undefined (reading "content")',
+    title: 'Split (horizontal) editor stopped working.' }] });
+  h.gate.start();
+  bridgeResult(h.selfTests[0], [['transcript', 'fail', 'Helper can’t read segment text “11”.'], ['playback', 'pass']], false);
+  await h.refresh();
+  assert.equal(h.view.model.phase, 'failed');
+  assert.deepEqual(h.reports, [], 'nothing is sent while a check is still running');
+  h.selfTests[0].onResult({ requestId: 'request', reviewActionId: 'task-a', done: true, checks: [
+    { id: 'transcript', group: 'Helper', title: 'transcript', status: 'fail', detail: 'Helper can’t read segment text “11”.', impact: '',
+      debug: 'read request failed for annotation-7f3a' },
+    { id: 'baseline-reset', group: 'Reset', title: 'baseline-reset', status: 'fail', detail: 'Helper can’t reset this task.', impact: '',
+      debug: 'baseline-current-source-invalid' },
+    { id: 'playback', group: 'Helper', title: 'playback', status: 'pass', detail: '', impact: '' }] });
+  await flush();
+  assert.deepEqual(h.reports, [{ goldVersion: null, checks: [
+    { id: 'helper-runtime', status: 'failed', reason: 'split-horizontal-rendering-hooks' },
+    { id: 'timestamps', status: 'failed', reason: 'gold-missing' },
+    { id: 'denoising', status: 'failed', reason: 'gold-missing' },
+    { id: 'transcript', status: 'failed', reason: 'check-failed' },
+    { id: 'baseline-reset', status: 'failed', reason: 'baseline-current-source-invalid' }
+  ] }], 'free-text details and debug never become reasons; thrown codes do');
+  await h.change({ audio: audio('error') });
+  h.actions.continueTask();
+  assert.equal(h.reports.length, 1, 'one report per entry');
+
+  const off = harness({ features: { sendDiagnostics: false }, signals: failing });
+  off.gate.start();
+  passAll(off.selfTests[0]);
+  await flush();
+  assert.equal(off.view.model.phase, 'failed');
+  off.actions.continueTask();
+  assert.deepEqual(off.reports, [], 'the setting off sends nothing');
+
+  const early = harness({ features: { sendDiagnostics: true }, signals: failing });
+  early.gate.start();
+  await early.refresh();
+  early.actions.continueTask();
+  assert.deepEqual(early.reports.map(report => report.checks.map(({ id }) => id)), [['timestamps', 'denoising']],
+    'continuing before the check finished reports the failures so far');
 });
 
 test('a self-test that cannot run is reported as a failure', async () => {

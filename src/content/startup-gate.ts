@@ -30,6 +30,7 @@ import { createCommunityHealthRecord, saveCommunityHealthRecord } from '../commu
 import {
   NATIVE_ROUTE_EVENT, NATIVE_SESSION_ATTRIBUTE, NATIVE_SESSION_EVENT, parseNativeSessionPublication, type NativeSessionPublication
 } from '../core/native-session';
+import { HELPER_DIAGNOSTICS_MESSAGE, nameCode, thrownCode, type DiagnosticCheck, type DiagnosticsRequest } from '../core/helper-diagnostics';
 
 const SELF_TEST_BRIDGE_PATH = 'dist/content/self-test-bridge.js';
 const UPDATE_CHECK_MESSAGE = 'babel-helper:update-check';
@@ -175,6 +176,11 @@ export interface StartupGateDeps {
   watchAutomationFailures(onFailure: (failure: NativeAutomationFailure) => void): () => void;
   /** Keeps a task's finished checks for the Community Center's Health section. */
   recordChecks(result: { reviewActionId: string; checks: SelfTestCheck[] }): void;
+  /**
+   * Sends one entry's failed checks as an anonymous report (ids and reason codes only); called
+   * once per entry, only with `features.sendDiagnostics` on.
+   */
+  reportDiagnostics(request: DiagnosticsRequest): void;
   /** The dialog was shown or hidden; Helper's in-task guides stay out of its way. */
   onOpenChange?(open: boolean): void;
 }
@@ -195,6 +201,10 @@ interface GateRun {
   automationFailures: NativeAutomationFailure[];
   /** Highest whole-task progress shown this visit; the dialog's one bar never goes back. */
   loadingPeak: number;
+  /** Failed checks as anonymous report entries, from the latest evaluation. */
+  diagnostics: DiagnosticsRequest | null;
+  /** This entry's failures were sent as a report. */
+  reported: boolean;
 }
 
 function step(
@@ -414,6 +424,32 @@ function buildModel(signals: StartupGateSignals, run: GateRun, settings: GateSet
   };
 }
 
+/**
+ * Failed checks as report entries: internal check ids with machine reason codes. A self-test
+ * check's reason is its thrown code when it threw one; free-text details never leave the page.
+ */
+function diagnosticChecks(signals: StartupGateSignals, run: GateRun, model: StartupGateModel): DiagnosticCheck[] {
+  const failed = (id: string, reason: string): DiagnosticCheck => ({ id, status: 'failed', reason });
+  const checks = run.automationFailures.map(failure => failed('helper-runtime', nameCode(failure.feature) || 'helper'));
+  for (const item of model.steps) {
+    if (item.status !== 'fail') continue;
+    if (item.id === 'babel') {
+      checks.push(failed('babel', signals.session?.status === 'error' ? 'session-error' : 'helper-stopped'));
+    } else if (item.id === 'self-test') {
+      if (run.selfTest?.error) checks.push(failed('self-test', 'self-test-unavailable'));
+      else if (!run.selfTest) checks.push(failed('self-test', 'helper-stopped'));
+    } else if (item.id === 'timestamps') {
+      checks.push(failed('timestamps', signals.goldVersion ? 'timing-unavailable' : 'gold-missing'));
+    } else {
+      checks.push(failed('denoising', signals.goldVersion ? 'enhancement-error' : 'gold-missing'));
+    }
+  }
+  for (const check of run.selfTest?.result?.checks ?? []) {
+    if (check.status === 'fail') checks.push(failed(check.id, thrownCode(check.debug) ?? 'check-failed'));
+  }
+  return checks;
+}
+
 /** Gate-owned POST checks plus the bridge's; no transcript or audio content. */
 function buildDiagnostics(signals: StartupGateSignals, run: GateRun, settings: GateSettings, model: StartupGateModel) {
   const update = run.update.state === 'checked' ? run.update.result : null;
@@ -581,7 +617,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     if (!run) {
       run = { routeKey: signals.routeKey, route: signals.route, reviewActionId: identity, selfTest: null, replayRequested: false,
         update: { state: 'idle' }, copyStatus: '', closed: false, entered: false, awaitingReentry: editorClosed && !replaced,
-        automationFailures: [...pageFailures], loadingPeak: 0 };
+        automationFailures: [...pageFailures], loadingPeak: 0, diagnostics: null, reported: false };
     } else if (!run.reviewActionId && identity) {
       run.reviewActionId = identity;
     }
@@ -626,6 +662,12 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
       checkForUpdate(target);
       model.update = target.update;
     }
+    target.diagnostics = model.phase === 'failed'
+      ? { goldVersion: signals.goldVersion, checks: diagnosticChecks(signals, target, model) } : null;
+    // The check finished with failures: every step has its outcome.
+    if (model.steps.every(item => item.status === 'pass' || item.status === 'fail' || item.status === 'skip')) {
+      reportDiagnostics(target);
+    }
     if (!holding && model.phase !== 'failed') {
       hide();
       return;
@@ -637,8 +679,17 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     view.show(model);
   }
 
+  /** Once per entry, with the setting on; continuing before the check finished reports what failed so far. */
+  function reportDiagnostics(target: GateRun): void {
+    if (target.reported || !target.diagnostics?.checks.length || !deps.getSettings().features.sendDiagnostics) return;
+    target.reported = true;
+    deps.reportDiagnostics(target.diagnostics);
+  }
+
   function continueTask(): void {
-    if (run) close(run);
+    if (!run) return;
+    reportDiagnostics(run);
+    close(run);
   }
 
   function applyUpdate(): void {
@@ -892,6 +943,19 @@ export function createStartupGate(options: {
     recordChecks(result) {
       void saveCommunityHealthRecord(createCommunityHealthRecord(result, runtime?.getManifest().version ?? '')).catch((error: unknown) => {
         console.error('[Babel Helper] Could not keep the startup check results for the Community Center:', errorMessage(error));
+      });
+    },
+    reportDiagnostics(request) {
+      // Sent by the background (its origin, its 24 h dedupe); the page only hands over codes.
+      if (!runtime) return;
+      void runtime.sendMessage({ type: HELPER_DIAGNOSTICS_MESSAGE, report: request }).then((response: unknown) => {
+        const outcome = response && typeof response === 'object' && 'ok' in response && response.ok === true && 'outcome' in response
+          ? response.outcome : null;
+        if (outcome !== 'sent' && outcome !== 'duplicate') {
+          console.warn('[Babel Helper] The anonymous startup check report was not delivered:', outcome ?? response);
+        }
+      }, (error: unknown) => {
+        console.warn('[Babel Helper] The anonymous startup check report was not delivered:', errorMessage(error));
       });
     },
     onOpenChange: options.onOpenChange
