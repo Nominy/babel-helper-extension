@@ -1155,6 +1155,31 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     return { row, offset };
   }
 
+  /**
+   * Where Escape returns the caret when playback is between segments (no ghost on screen): the
+   * end of the latest segment that started before the clock (where speech stopped), else the
+   * start of the next one. Null while lanes remount, so a stale or first row is never chosen.
+   */
+  function getEscapeGapTarget(playback) {
+    if (isSourceSwitching() || helper.state.speakerSwitchPending || pendingLaneNavigation) return null;
+    if (!playback?.ok || !Number.isFinite(playback.currentTime)) return null;
+    const entries = getVisiblePlaybackEntries(api.time.getRowTimeEntries());
+    const entry = findGhostCursorEntryByPlaybackTime(playback.currentTime, entries);
+    if (entry && isVisibleRow(entry.row)) {
+      return { row: entry.row, offset: (helper.getRowEditor(entry.row)?.value || '').length };
+    }
+    // A speaker the user selected stays the only lane: never jump to the other speaker's row.
+    const lock = getGhostCursorLaneLock();
+    const selectedKey = lock?.source === 'manual' ? lock.speakerKey : null;
+    let next = null;
+    for (const candidate of entries) {
+      if (candidate.startSeconds > playback.currentTime && isVisibleRow(candidate.row) &&
+          (!selectedKey || api.time.getRowSpeakerKeySafe(candidate.row) === selectedKey) &&
+          (!next || candidate.startSeconds < next.startSeconds)) next = candidate;
+    }
+    return next ? { row: next.row, offset: 0 } : null;
+  }
+
 
   helper.getGhostCursorTarget = getGhostCursorTarget;
   helper.stopGhostCursor = () => stopGhostCursor(true);
@@ -1232,7 +1257,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     return rendered;
   };
 
-  return { setGhostCursorLaneLockForSpeaker, setGhostCursorLaneLockAuto, suspendGhostCursorForSpeakerWorkflow, refreshGhostCursorForSpeakerWorkflow, getGhostCursorTarget, stopGhostCursor, scrollToCaret, PROPORTIONAL_MIN_DELTA_SECONDS, computeRestoreOffset, startGhostCursor, capturePlaybackGuard, isSourceSwitching, timingAlignmentCache };
+  return { setGhostCursorLaneLockForSpeaker, setGhostCursorLaneLockAuto, suspendGhostCursorForSpeakerWorkflow, refreshGhostCursorForSpeakerWorkflow, getGhostCursorTarget, getEscapeGapTarget, stopGhostCursor, scrollToCaret, PROPORTIONAL_MIN_DELTA_SECONDS, computeRestoreOffset, startGhostCursor, capturePlaybackGuard, isSourceSwitching, timingAlignmentCache };
 }
 
 export function registerGhostCursorInput(helper: any, hooks: EditorHooks, input: EditorInputState) {

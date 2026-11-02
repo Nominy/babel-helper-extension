@@ -146,25 +146,16 @@ test('quest esc-pause: started while playing, the first Esc pauses and counts', 
   await togglePlayback(page);
 });
 
-test('quest esc-pause: a second Esc right after the first is explained and the quest still finishes', async ({ page, babel, context }) => {
+test('quest esc-pause: a second Esc right after the first pauses at once and finishes the quest', async ({ page, babel, context }) => {
   await begin({ page, babel, context }, 'esc-pause');
   await placeCaret(page, 0, 6);
   await pressShortcut(page, 'focus.toggle');
   await waitForStep(page, 'esc-second');
   // Immediately, before the ghost caret exists (what a user double-tapping does).
   await pressShortcut(page, 'focus.toggle');
-  const quick = await waitForGuide(page, { kind: 'step', step: 'esc-second', note: /./ });
-  const state = await playbackState(page);
-  progress(`quick second Esc: playing=${state.playing} guide=${JSON.stringify(quick)}`);
-  if ((await readGuide(page))?.kind === 'complete') return;
-  // Follow the guide: (re)start playback if paused, let it run, then Esc to pause.
-  if (!(await playbackState(page)).playing) {
-    await pressShortcut(page, 'focus.toggle');
-    await expect.poll(async () => (await playbackState(page)).playing).toBe(true);
-  }
-  await playFor(page, 1);
-  await pressShortcut(page, 'focus.toggle');
   await expectQuestComplete(page, babel, context, 'esc-pause');
+  expect((await playbackState(page)).playing).toBe(false);
+  expect(await rowFocused(page)).toBe(true);
 });
 
 test('quest playback-speed: blocked in text, leave-text fix, slower, faster, speed restored', async ({ page, babel, context }) => {

@@ -1387,7 +1387,7 @@ test('Escape without a rendered ghost restores the playback segment, not a stale
   assert.equal(h.focusedEditor?.row, later);
 });
 
-test('Escape waits for the selected speaker remount instead of focusing the first row', async t => {
+test('Escape during the selected speaker remount pauses without focusing another row', async t => {
   const h = createHarness(t);
   const skillEvents = [];
   h.helper.skillEvents = { listening: true, emit: (name, data) => skillEvents.push([name, data]) };
@@ -1401,16 +1401,44 @@ test('Escape waits for the selected speaker remount instead of focusing the firs
   h.helper.state.blurRestorePending = true;
   h.helper.handleEscapeWorkflow();
   await flush();
-  assert.equal(pauses, 0);
-  assert.equal(h.focusedEditor, undefined);
-  assert.deepEqual(skillEvents.at(-1), ['skill:noop', { action: 'esc', reason: 'no-target' }],
-    'an Escape that paused nothing says why');
-  const replacement = h.replaceRow(h.rows[1]);
+  assert.equal(pauses, 1, 'Escape always pauses');
+  assert.equal(h.focusedEditor, undefined, 'the other speaker\'s row is never focused');
+  assert.deepEqual(skillEvents.at(-1), ['focus:paused', { state: 2, rowId: null }]);
+});
+
+test('Escape between segments pauses and returns to the end of the segment where speech stopped', async t => {
+  const h = createHarness(t);
+  h.rows[1].remove();
+  h.rows.splice(1, 1);
+  const later = new RowFixture('later-first', 1);
+  Object.assign(later.identity, { startSeconds: 40, endSeconds: 60 });
+  h.body.appendChild(later);
+  h.rows.push(later);
+  h.helper.invalidateRowTimeCache();
+  h.playback.currentTime = 30;
+  let pauses = 0;
+  h.helper.setPlaybackPaused = async () => { pauses++; return { ok: true, paused: true }; };
   h.helper.handleEscapeWorkflow();
   await flush();
   assert.equal(pauses, 1);
-  assert.equal(h.focusedEditor?.row, replacement);
-  assert.deepEqual(skillEvents.at(-1), ['focus:paused', { state: 2, rowId: replacement.identity.annotationId }]);
+  assert.equal(h.focusedEditor?.row, h.rows[0]);
+  assert.equal(h.focusedEditor.selectionStart, h.rows[0].editor.value.length);
+});
+
+test('Escape before the first segment pauses and returns to the start of the next one', async t => {
+  const h = createHarness(t);
+  h.rows[1].remove();
+  h.rows.splice(1, 1);
+  Object.assign(h.rows[0].identity, { startSeconds: 10, endSeconds: 20 });
+  h.helper.invalidateRowTimeCache();
+  h.playback.currentTime = 3;
+  let pauses = 0;
+  h.helper.setPlaybackPaused = async () => { pauses++; return { ok: true, paused: true }; };
+  h.helper.handleEscapeWorkflow();
+  await flush();
+  assert.equal(pauses, 1);
+  assert.equal(h.focusedEditor?.row, h.rows[0]);
+  assert.equal(h.focusedEditor.selectionStart, 0);
 });
 
 

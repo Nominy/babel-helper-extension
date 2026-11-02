@@ -366,7 +366,7 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
 
     const task = async () => {
       // Only a listening skill guide hears why this Escape did nothing.
-      const noop = (reason: 'no-target' | 'stale') => {
+      const noop = (reason: 'stale') => {
         if (helper.skillEvents?.listening) helper.skillEvents.emit('skill:noop', { action: 'esc', reason });
       };
       if (!isCurrentSession()) return;
@@ -413,10 +413,12 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
         // State 2: unfocused + playing. Preserve the displayed caret before pause
         // notifications tear down the ghost. Restore only after playback has
         // stopped and still owns this task.
-        const ghostTarget = api.cursor.getGhostCursorTarget(playback);
-        // No committed target yet: keep listening rather than restoring a
-        // remembered/first row and forcing another Escape cycle to recover.
-        if (helper.config.features.proportionalCursorRestore && !ghostTarget) return noop('no-target');
+        // Between segments there is no ghost; return to where speech stopped instead. While
+        // lanes remount neither exists: pause anyway and leave focus alone rather than guess a
+        // stale or first row.
+        const ghostTarget = api.cursor.getGhostCursorTarget(playback) ??
+          (helper.config.features.proportionalCursorRestore ? api.cursor.getEscapeGapTarget(playback) : null);
+        const restoreFocus = Boolean(ghostTarget) || !helper.config.features.proportionalCursorRestore;
         const activeElement = document.activeElement;
         const targetText = ghostTarget ? helper.getRowTextValue(ghostTarget.row) : null;
         helper.state.restorePlaybackTime = currentTime;
@@ -439,7 +441,8 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
         if (!(await setPaused(true)) || !isCurrentRestore() || document.activeElement !== activeElement) return noop('stale');
         if (ghostTarget && (!ghostTarget.row.isConnected ||
             helper.getRowTextValue(ghostTarget.row) !== targetText)) return noop('stale');
-        focusCurrentEditorForEscape(ghostTarget);
+        if (restoreFocus) focusCurrentEditorForEscape(ghostTarget);
+        else clearRestoreState();
         recordPlayback('playback:pause', 2);
         return;
       }

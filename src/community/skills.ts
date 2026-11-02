@@ -130,7 +130,6 @@ export interface Quest {
 /** Why a feature did nothing, by action and reason. */
 export const NOOP_NOTES: Readonly<Record<SkillNoopAction, Readonly<Record<string, string>>>> = {
   esc: {
-    'no-target': 'Esc ещё не знает, куда вернуть курсор. Подождите, пока в тексте появится серый курсор, и нажмите снова.',
     stale: 'Задача обновилась во время нажатия. Нажмите ещё раз.'
   },
   speed: {
@@ -300,8 +299,7 @@ export const QUESTS: readonly Quest[] = [
           if (memo.first === 'resumed') {
             return paused
               ? { instruction: 'Звук на паузе. Нажмите {focus.toggle}, чтобы он пошёл, а потом ещё раз — для паузы.' }
-              : { instruction: 'Теперь нажмите {focus.toggle} ещё раз — пауза, и курсор вернётся в текст туда, где остановился звук.',
-                hint: 'Если сразу не сработало, подождите, пока в тексте появится серый курсор.' };
+              : { instruction: 'Теперь нажмите {focus.toggle} ещё раз — пауза, и курсор вернётся в текст туда, где остановился звук.' };
           }
           return playing
             ? { instruction: 'Звук идёт. Нажмите {focus.toggle} для паузы, а потом ещё раз — звук пойдёт.' }

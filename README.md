@@ -544,8 +544,10 @@ does not focus its textarea.
 
 Escape captures the displayed ghost before pausing. If no ghost has rendered yet,
 it resolves the selected visible lane against the current playback clock instead
-of restoring an old blur or the first transcript row. If that lane is still
-remounting, Escape leaves playback and focus unchanged until a target is available.
+of restoring an old blur or the first transcript row. Escape always pauses: between
+segments the caret returns to the end of the latest segment that started before the
+clock (where speech stopped), before the first one to the start of the next segment of
+that lane; while the selected lane is still remounting it pauses and leaves focus alone.
 
 Owned strength changes briefly hide/freeze the same ghost cursor instead of treating the native players' temporary pause as a real stop. Stale playback reads cannot stop a newly committed cursor. Same-task row remounts and equal-shaped native speaker filters resolve current DOM rows. A settled real pause, task navigation, or teardown disposes the cursor; the ghost never resumes transport itself.
 

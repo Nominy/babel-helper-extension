@@ -147,9 +147,9 @@ test('Esc: the first press counts whichever way it goes, the second must go the 
   h.bus.emit('focus:resumed', { state: 4 });
   await flush();
   assert.equal(h.completions.length, 0, 'another start is not the pause');
-  h.bus.emit('skill:noop', { action: 'esc', reason: 'no-target' });
+  h.bus.emit('skill:noop', { action: 'esc', reason: 'stale' });
   await flush();
-  assert.match(h.states.at(-1).note, /серый курсор/);
+  assert.match(h.states.at(-1).note, /Нажмите ещё раз/);
   h.bus.emit('focus:paused', { state: 2, rowId: 'a' });
   await flush();
   assert.deepEqual(h.completions.map(result => result.learned), [true]);
