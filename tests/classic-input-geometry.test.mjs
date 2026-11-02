@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+
+const NATIVE_TEXT = fileURLToPath(new URL('../node_modules/@nominy/babel-babel-runtime/src/native-text.mjs', import.meta.url));
 
 const bundled = await build({
   stdin: { contents: `
@@ -11,7 +14,7 @@ const bundled = await build({
   plugins: [{ name: 'owned-classic-controls', setup(build) {
     build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'fixture' }));
     build.onResolve({ filter: /ui\/helper-notice$/ }, () => ({ path: 'notice', namespace: 'fixture' }));
-    build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path === 'runtime' ? `
+    build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ resolveDir: process.cwd(), contents: path === 'runtime' ? `
       export function registerBabelClassicInput(row, lease) {
         globalThis.classicGeometryLeases.set(row, lease);
         return () => globalThis.classicGeometryLeases.delete(row);
@@ -22,6 +25,7 @@ const bundled = await build({
       }
       export function flushBabelClassicInputs() { return true; }
       export function readBabelTranscriptBindings() { return globalThis.classicGeometryBindings ?? null; }
+      export { nativeText } from ${JSON.stringify(NATIVE_TEXT)};
     ` : 'export function showHelperNotice(text) { throw new Error(`Unexpected notice: ${text}`); }' }));
   } }]
 });
@@ -553,4 +557,21 @@ test('Classic textarea undo and redo reach native history from non-Latin keyboar
   assert.equal(press('н', 89), true, 'Russian Ctrl+Y (physical Y) redoes native history');
   assert.equal(press('я', 90, { altKey: true }), false, 'AltGr chords are text input, not undo');
   assert.deepEqual(calls, ['undo', 'undo', 'redo', 'redo']);
+});
+
+test('Classic row whose Babel content is the number 11 reads "11" and flush writes nothing', t => {
+  const f = fixture(t), react = hooks(), input = f.input('11'), row = f.doc.createElement('tr'), calls = [];
+  f.doc.body.appendChild(row); row.appendChild(input);
+  const binding = { annotation: { id: 'turn', content: 11 }, text: '11', readOnly: false,
+    rootRef: { current: row }, inputRef: { current: input }, cancel() {},
+    change: text => calls.push(['change', text]), flush: () => calls.push(['flush']) };
+  const context = { reviewActionId: 'task', flushSync: callback => callback(),
+    transcriptProps: { handlers: { onChangeText: (...args) => calls.push(['onChangeText', ...args]) } } };
+  const controls = api.createClassicControls(react.React, () => context);
+  f.cleanups.push(() => { react.unmount(); controls.release(); });
+  react.render(() => controls.useRow(binding));
+  const lease = globalThis.classicGeometryLeases.get(row);
+  assert.equal(lease.read().text, '11');
+  assert.equal(lease.flush(), true);
+  assert.deepEqual(calls, []);
 });

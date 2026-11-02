@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+
+const NATIVE_TEXT = fileURLToPath(new URL('../node_modules/@nominy/babel-babel-runtime/src/native-text.mjs', import.meta.url));
 
 const bundled = await build({
   entryPoints: ['src/content/native-find-replace.ts'], bundle: true, format: 'esm',
@@ -9,10 +12,11 @@ const bundled = await build({
     build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'fixture' }));
     build.onResolve({ filter: /\/native-transcript$/ }, () => ({ path: 'transcript', namespace: 'fixture' }));
     build.onResolve({ filter: /\/native-annotation-transaction$/ }, () => ({ path: 'transaction', namespace: 'fixture' }));
-    build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: {
+    build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ resolveDir: process.cwd(), contents: {
       runtime: `export const findBabelEditorFiber = () => globalThis.bulkFixture.root;
         export const readBabelTranscriptBindings = () => globalThis.bulkFixture.binding;
-        export const readBabelClassicInput = id => globalThis.bulkFixture.classic?.[id] || null;`,
+        export const readBabelClassicInput = id => globalThis.bulkFixture.classic?.[id] || null;
+        export { isNativeText, nativeText } from ${JSON.stringify(NATIVE_TEXT)};`,
       transcript: `export const findNativeDescendant = (root, predicate) => {
           if (!root) return null;
           return [root, ...(root.nodes || []), ...(root.fibers || [])].find(predicate) || null;
@@ -449,4 +453,34 @@ test('Classic pending text and composition cannot be silently replaced by commit
   f.classic.one.readOnly = false;
   assert.equal(run(id).changedRows, 2);
   assert.equal(f.commands.length, 1);
+});
+
+test('numeric content 11 is read as text 11, replaced, and recovered to the number', t => {
+  const f = fixture(t), id = sessionId();
+  f.binding.annotations[1].content = 11;
+  assert.equal(api.getNativeReplacementStatus().ok, true);
+  const result = run(id, [rule('eleven', '11', '12')]);
+  assert.equal(result.count, 1);
+  assert.deepEqual(result.rowsBefore, [{ id: 'two', text: '11' }]);
+  assert.equal(f.binding.annotations[1].content, '12');
+  recover(id);
+  assert.equal(f.binding.annotations[1].content, 11);
+});
+
+test('numeric content 11 is untouched by a rule that does not match it', t => {
+  const f = fixture(t), id = sessionId(), row = f.binding.annotations[1];
+  row.content = 11;
+  const result = run(id, [rule('none', 'zzz', 'y')]);
+  assert.equal(result.count, 0);
+  assert.equal(f.binding.annotations[1], row);
+  assert.equal(row.content, 11);
+});
+
+test('a mounted empty Slate for numeric content 11 without a pending entry is committed text', t => {
+  const f = fixture(t), id = sessionId();
+  f.binding.annotations[1].content = 11;
+  f.attach('two', '');
+  const result = run(id, [rule('eleven', '11', '12')]);
+  assert.equal(result.count, 1);
+  assert.equal(f.binding.annotations[1].content, '12');
 });

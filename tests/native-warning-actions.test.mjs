@@ -1,15 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+
+const NATIVE_TEXT = fileURLToPath(new URL('../node_modules/@nominy/babel-babel-runtime/src/native-text.mjs', import.meta.url));
 
 const bundle = await build({ entryPoints: ['src/content/native-warning-actions.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent', plugins: [{
     name: 'native-warning-authority', setup(build) {
       build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'fixture' }));
-      build.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `
+      build.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ resolveDir: process.cwd(), contents: `
         export const findBabelEditorFiber = () => globalThis.nativeWarningFixture.root;
         export const readBabelTranscriptBindings = () => globalThis.nativeWarningFixture.binding;
         export const subscribeBabelEditorCommits = listener => globalThis.nativeWarningFixture.subscribe(listener);
+        export { nativeText } from ${JSON.stringify(NATIVE_TEXT)};
       ` }));
     }
   }] });

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { build } from 'esbuild';
 import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
+import { isNativeText, nativeText } from '@nominy/babel-babel-runtime';
 
 const built = await build({ entryPoints: ['src/classic/classic-editor.generated.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
@@ -175,7 +176,7 @@ function fixture(t) {
   } });
   const runtime = { view: { Row: 'captured-row' }, applyLintFix: lintExports.C1 };
   const host = evaluate(declaration(adapterSource, 'ClassicRowHost'), { React, Context, fail, refuse, released: false,
-    emptyIssues: [], useStableCollection, runtime, jsx, revealJumpTarget: () => true });
+    emptyIssues: [], useStableCollection, runtime, jsx, revealJumpTarget: () => true, isNativeText, nativeText });
   const debounceExports = {}, require = id => { assert.equal(id, 24289); return React; };
   require.d = (target, values) => { for (const [key, value] of Object.entries(values)) Object.defineProperty(target, key, { get: value }); };
   classicFactories[52906]({}, debounceExports, require);

@@ -6,7 +6,8 @@ import { editors, ready } from './helper-editing-utils.mjs';
 test.use({ extensions: ['helper'] });
 
 export const featureScenarios = {
-  startupCheck: ['startup check covers task loading, explains failures and continues at the user\'s discretion'],
+  startupCheck: ['startup check covers task loading, explains failures and continues at the user\'s discretion',
+    'startup check reads a digit-only segment text Babel delivers as a JSON number'],
 };
 
 test(featureScenarios.startupCheck[0], async ({ page, babel }, testInfo) => {
@@ -44,6 +45,35 @@ test(featureScenarios.startupCheck[0], async ({ page, babel }, testInfo) => {
   await page.reload();
   await expect(proceed).toBeVisible({ timeout: 120_000 });
   await proceed.click();
+  await expect(gate).toBeHidden();
+  await ready(page);
+});
+
+// Babel delivers a digit-only segment text as a JSON number (content 11). Reset, Replace text and
+// the custom linter read it as "11" and their startup checks pass.
+test(featureScenarios.startupCheck[1], async ({ page, babel }) => {
+  test.setTimeout(180_000);
+  await babel.setExtensionSettings('helper', {
+    startupCheck: { enabled: true, waitForTimestamps: false, waitForDenoising: false, selfTest: true },
+  });
+  const { action } = await babel.state();
+  const annotations = action.annotations.map((row, index) => index === 1 ? { ...row, content: 11 } : row);
+  await babel.reset('baseline', { action: { annotations } });
+  expect((await babel.state()).action.annotations[1].content).toBe(11);
+  const gate = page.locator('[data-babel-helper-startup-gate]').getByRole('dialog');
+  await expect(gate).toBeVisible();
+  // Either every check passes (the gate closes and is removed) or it stops on the remaining failures.
+  const proceed = gate.getByRole('button', { name: 'Continue anyway', exact: true });
+  await expect.poll(async () => await gate.isHidden() || await proceed.isVisible(), { timeout: 120_000 }).toBe(true);
+  const shown = await gate.count() ? await gate.textContent() : '';
+  for (const failure of [/can’t reset this task/, /can’t run replacement rules/, /can’t read Babel’s segment text/,
+    /native-find-replace-text-unavailable/, /baseline-current-source-invalid/]) {
+    expect(shown).not.toMatch(failure);
+  }
+  for (const title of ['Find and replace', 'Reset to earlier version', 'Linter']) {
+    await expect(gate.getByLabel(`${title}: not working`, { exact: true })).toHaveCount(0);
+  }
+  if (await proceed.isVisible()) await proceed.click();
   await expect(gate).toBeHidden();
   await ready(page);
 });

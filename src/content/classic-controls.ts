@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { registerBabelClassicInput, readBabelClassicInput, flushBabelClassicInputs,
-  readBabelTranscriptBindings } from '@nominy/babel-babel-runtime';
+  readBabelTranscriptBindings, nativeText } from '@nominy/babel-babel-runtime';
 import { classicTextRects, classicOffsetAtPoint, releaseClassicInputGeometry } from './classic-input-geometry';
 import { showHelperNotice } from '../ui/helper-notice';
 import { CLASSIC_INPUT_SELECTOR, CLASSIC_ROW_SELECTOR } from '../core/babel-editor-contract';
@@ -54,8 +54,8 @@ export function createClassicControls(React, useContext) {
       const source = previous.annotation, next = binding.annotation;
       const changed = source.id !== next.id || source.processedRecordingId !== next.processedRecordingId ||
         source.startTimeInSeconds !== next.startTimeInSeconds || source.endTimeInSeconds !== next.endTimeInSeconds ||
-        (source.content ?? '') !== (next.content ?? '');
-      if (changed && previous.text !== (source.content ?? '') && binding.text !== (next.content ?? '')) {
+        nativeText(source.content) !== nativeText(next.content);
+      if (changed && previous.text !== nativeText(source.content) && binding.text !== nativeText(next.content)) {
         conflict.current = true;
         previous.cancel();
       }
@@ -64,8 +64,8 @@ export function createClassicControls(React, useContext) {
       // Merge/Undo changes the model without typing. Synchronize a clean
       // textarea before commit subscribers verify history or focus flushes it.
       // A conflicting local draft must remain untouched.
-      if (!conflict.current && (source.content ?? '') !== (next.content ?? '') &&
-          binding.text !== (next.content ?? '')) binding.setText(next.content ?? '');
+      if (!conflict.current && nativeText(source.content) !== nativeText(next.content) &&
+          binding.text !== nativeText(next.content)) binding.setText(nativeText(next.content));
     });
     React.useLayoutEffect(() => {
       if (released) return;
@@ -136,7 +136,7 @@ export function createClassicControls(React, useContext) {
         get autocomplete() { return slate()?.autocomplete || committed.current.binding.autocomplete; },
         read() {
           const rich = slate(), input = textarea();
-          const text = rich ? slateText(rich.editor) : committed.current.binding.text;
+          const text = rich ? slateText(rich.editor) : nativeText(committed.current.binding.text);
           const anchor = rich ? slateOffset(rich.editor, rich.editor.selection?.anchor) : input?.selectionStart;
           const focus = rich ? slateOffset(rich.editor, rich.editor.selection?.focus) : input?.selectionEnd;
           return { text, start: Math.min(anchor ?? text.length, focus ?? text.length),
@@ -148,7 +148,7 @@ export function createClassicControls(React, useContext) {
         flush() {
           const owned = authorize(true), state = lease.read();
           if (!owned || state.composing) return false;
-          if (state.text === (owned.annotation.content ?? '')) return true;
+          if (state.text === nativeText(owned.annotation.content)) return true;
           sync(() => {
             const rich = slate();
             if (rich) rich.onValueChange(rich.editor.children);
@@ -158,7 +158,7 @@ export function createClassicControls(React, useContext) {
             committed.current.binding.flush();
           });
           const current = authorize(true);
-          return Boolean(current && (current.annotation.content ?? '') === state.text);
+          return Boolean(current && nativeText(current.annotation.content) === state.text);
         },
         replace(text, options = {}) {
           if (!authorize(true) || typeof text !== 'string' || lease.read().composing) return false;
@@ -184,7 +184,7 @@ export function createClassicControls(React, useContext) {
             });
           }
           const applied = authorize(true);
-          if (!applied || (applied.annotation.content ?? '') !== text || lease.read().text !== text) return false;
+          if (!applied || nativeText(applied.annotation.content) !== text || lease.read().text !== text) return false;
           return restoreSelection();
         },
         select,

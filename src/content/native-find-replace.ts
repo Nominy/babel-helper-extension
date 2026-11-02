@@ -1,5 +1,5 @@
 import {
-  findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput,
+  findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput, isNativeText, nativeText,
   type BabelNativeAnnotation, type BabelNativeTranscriptBindings
 } from '@nominy/babel-babel-runtime';
 import { findNativeDescendant, findNativeTurnFiber, getNativeSlateEditor, serializeNativeSlate, TRANSCRIPT_EDITOR_SELECTOR } from './native-transcript';
@@ -26,7 +26,8 @@ interface SegmentIdentity {
   start: number | null;
   end: number | null;
 }
-interface ReplacementChange { id: string; before: string | null; after: string | null }
+/** Contents exactly as Babel stores them, so recovery restores a JSON-number content as that number. */
+interface ReplacementChange { id: string; before: BabelNativeAnnotation['content']; after: BabelNativeAnnotation['content'] }
 interface RecoveryReceipt {
   structure: SegmentIdentity[];
   changes: ReplacementChange[];
@@ -130,8 +131,8 @@ function readStructure(binding: BabelNativeTranscriptBindings): SegmentIdentity[
 }
 
 function readSource(annotation: BabelNativeAnnotation, binding: BabelNativeTranscriptBindings): NativeSource {
-  const model = annotation.content === null ? '' : annotation.content;
-  if (typeof model !== 'string') throw new Error('native-find-replace-text-unavailable');
+  if (!isNativeText(annotation.content)) throw new Error('native-find-replace-text-unavailable');
+  const model = nativeText(annotation.content);
   const turn: NativeFiber | null = findNativeTurnFiber(annotation.id);
   const classic = readBabelClassicInput(annotation.id);
   if (classic) {
@@ -151,7 +152,10 @@ function readSource(annotation: BabelNativeAnnotation, binding: BabelNativeTrans
         editor.children[0].children.some(node => typeof node.text !== 'string' && typeof node.raw !== 'string')) {
       throw new Error('native-find-replace-slate-structure-unsupported');
     }
-    slate = serializeNativeSlate(editor);
+    const rendered = serializeNativeSlate(editor);
+    // Babel's native turn renders a JSON-number content as an empty Slate: that
+    // is the committed text, not a draft (as the runtime's pendingTextById).
+    if (rendered !== '' || typeof annotation.content !== 'number') slate = rendered;
   }
   const pending = Object.prototype.hasOwnProperty.call(binding.pendingTextById || {}, annotation.id);
   const live = pending ? binding.pendingTextById[annotation.id] : slate;
@@ -182,7 +186,7 @@ function requireRecoverable(context: ReplacementContext, receipt: RecoveryReceip
     const annotation = annotations.get(change.id);
     if (!annotation) throw new Error('native-find-replace-source-changed');
     const source = readSource(annotation, context.binding);
-    if (source.model !== change.after || source.live !== change.after) throw new Error('native-find-replace-source-changed');
+    if (source.model !== nativeText(change.after) || source.live !== nativeText(change.after)) throw new Error('native-find-replace-source-changed');
     if (source.turn?.memoizedProps?.readOnly) throw new Error('native-find-replace-turn-read-only');
     if (requireBlur) requireCommittedSource(source);
   }
@@ -221,7 +225,7 @@ export function getNativeReplacementStatus(): ReplacementStatus {
     canRecover: refreshRecovery(context, owned) };
 }
 
-function changedAnnotation(annotation: BabelNativeAnnotation, content: string | null, updatedAt: string): BabelNativeAnnotation {
+function changedAnnotation(annotation: BabelNativeAnnotation, content: BabelNativeAnnotation['content'], updatedAt: string): BabelNativeAnnotation {
   const metadata = annotation.metadata;
   if (metadata !== undefined && metadata !== null && (typeof metadata !== 'object' || Array.isArray(metadata))) {
     throw new Error('native-find-replace-metadata-unsupported');
@@ -286,7 +290,7 @@ export function runNativeReplacementRules(request: { sessionId: string; rules: R
   commitChanges(context, owned, changes, receipt);
   owned.recovery = receipt;
   return { ok: true, sessionId: owned.id, segmentCount: structure.length, canRecover: true, count, changedRows: changes.length,
-    rowsBefore: changes.map(change => ({ id: change.id, text: change.before ?? '' })) };
+    rowsBefore: changes.map(change => ({ id: change.id, text: nativeText(change.before) })) };
 }
 
 export function recoverNativeReplacementRules(request: { sessionId: string }): ReplacementResult {

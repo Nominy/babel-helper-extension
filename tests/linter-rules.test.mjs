@@ -13,6 +13,16 @@ function importBundledTs(entryPoint) {
   }, { fresh: true });
 }
 
+test('native review hooks read Babel’s numeric segment content as text, only under content', async () => {
+  const { readAnnotationText, hasAnnotationText } = await importBundledTs(
+    'src/features/custom-linter/native-review-hooks.ts'
+  );
+  assert.equal(readAnnotationText({ content: 11 }), '11');
+  assert.equal(hasAnnotationText({ id: 'a', content: 11 }), true);
+  assert.equal(hasAnnotationText({ id: 'a', value: 5 }), false);
+  assert.equal(readAnnotationText({ value: 5 }), null);
+});
+
 test('transcript text context tokenizes inline tags and answers range queries', async () => {
   const { createTranscriptTextContext } = await importBundledTs(
     'src/features/custom-linter/linter/text-context.ts'

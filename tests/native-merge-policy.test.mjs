@@ -568,3 +568,37 @@ test('retained keyboard callbacks cannot mutate a replacement root on the same t
     assert.equal(f.undo.length, 0);
   } finally { installed.dispose(); globalThis.location = previousLocation; }
 });
+
+for (const direction of ['above', 'below']) {
+  test(`${direction} merge reads numeric content 11 as text 11`, () => {
+    const f = fixture();
+    const pair = policy.readSameLaneMerge(f.binding, 'segment05', direction);
+    pair.turn.content = 11;
+    pair.neighbor.content = 'abc';
+    policy.executeSameLaneMerge(f.binding, pair, f.capability);
+    assert.equal(f.binding.annotations.find(turn => turn.id === 'segment05').content,
+      direction === 'above' ? 'abc 11' : '11 abc');
+    f.undo[0].undo();
+    assert.equal(f.binding.annotations.find(turn => turn.id === 'segment05').content, 11);
+  });
+}
+
+test('menu merge request treats numeric content 11 as unchanged text 11', () => {
+  const f = nativeFixture();
+  const originalLocation = globalThis.location;
+  globalThis.location = { pathname: '/task', search: '' };
+  f.annotations[2].content = 11;
+  f.annotations[0].content = 'abc';
+  const failures = [];
+  const installed = policy.installNativeMergePolicy({ onFailure: error => failures.push(error),
+    readBindings: () => f.binding, findEditor: () => f.editor });
+  try {
+    f.items[0].props.onClick();
+    assert.deepEqual(failures, []);
+    assert.equal(f.undo.length, 1);
+    assert.equal(f.binding.annotations.find(turn => turn.id === 'segment05').content, 'abc 11');
+  } finally {
+    installed.dispose();
+    globalThis.location = originalLocation;
+  }
+});

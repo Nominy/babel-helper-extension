@@ -1,5 +1,6 @@
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
 import { errorMessage } from '../core/error-message';
+import { nativeText } from '@nominy/babel-babel-runtime';
 
 type ReplacementRow = {
   id: string;
@@ -200,10 +201,10 @@ function snapshotBridgeRow(value: unknown, index: number): SnapshotRow {
   if (!isTimeRange(row)) {
     throw new Error(`Current transcript row ${index} has an invalid timestamp range.`);
   }
-  if (typeof row.text !== 'string') {
-    throw new Error(`Current transcript row ${index} has no editable transcript text.`);
-  }
-  return { annotationId, processedRecordingId, startSeconds: row.startSeconds, endSeconds: row.endSeconds, text: row.text };
+  // Every original row is deleted: its text only proves the transcript is unchanged,
+  // read as Babel's digit-only JSON-number content reads ("11"), never a reason to refuse.
+  return { annotationId, processedRecordingId, startSeconds: row.startSeconds, endSeconds: row.endSeconds,
+    text: nativeText(row.text) };
 }
 
 async function snapshotTranscript(helper: TranscriptReplacementHelper): Promise<TranscriptSnapshot> {

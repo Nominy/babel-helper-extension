@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput, flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
+import { findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput, flushBabelClassicInputs, nativeText } from '@nominy/babel-babel-runtime';
 import { BABEL_TRANSCRIPT_ROW_SELECTOR, BABEL_ROW_EDITOR_SELECTOR } from '../core/babel-editor-contract';
 import { resolveNativeAnnotationTransaction } from './native-annotation-transaction';
 
@@ -187,7 +187,7 @@ export function readNativeTurn(annotationId, bindings = readBabelTranscriptBindi
     fiber.memoizedProps?.['data-babel-classic-row'] === 'true' || isNativeSlateHost(fiber));
   if (host?.memoizedProps?.['data-babel-classic-row'] === 'true') return null;
   const editor = host?.memoizedProps?.editor || null;
-  const text = editor ? serializeNativeSlate(editor) : annotation.content || '';
+  const text = editor ? serializeNativeSlate(editor) : nativeText(annotation.content);
   let anchor = editor ? rawOffset(editor, editor.selection?.anchor) : null;
   let focus = editor ? rawOffset(editor, editor.selection?.focus) : null;
   const selection = window.getSelection?.();
@@ -280,7 +280,7 @@ export function replaceClassicTurns(request) {
     const annotation = binding.annotations.find(turn => turn.id === change.annotationId);
     if (!owned || owned.input !== inputs.get(change.annotationId) || owned.readOnly || owned.input.reviewActionId !== request.reviewActionId ||
         owned.input.read().composing || owned.input.read().text !== change.before ||
-        !annotation || (annotation.content ?? '') !== change.before ||
+        !annotation || nativeText(annotation.content) !== change.before ||
         annotation.processedRecordingId !== change.processedRecordingId ||
         annotation.startTimeInSeconds !== change.startSeconds || annotation.endTimeInSeconds !== change.endSeconds) return false;
     if (change.text === change.before) continue;

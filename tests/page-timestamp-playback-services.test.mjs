@@ -1125,6 +1125,27 @@ test('native split refuses malformed text parts and stale raw plans before nativ
   assert.equal(model.state.annotations[0].content, 'Newer user text');
 });
 
+test('numeric native content snapshots as digit text, yields to a pending draft, and splits without staleness', async t => {
+  const pageWindow = await loadTimestampBridge(t);
+  const original = { id: 'numeric', type: 'transcription', processedRecordingId: 'recording-a',
+    startTimeInSeconds: 1, endTimeInSeconds: 5, content: 11 };
+  const model = installNativeTranscriptModel(pageWindow, [original]);
+  const bridge = pageWindow.__babelHelperTimestampBridge;
+  assert.equal(bridge.snapshotTranscript().rows[0].text, '11');
+  // Babel renders non-string content as an empty Slate: that is not a draft.
+  const editor = { children: [{ children: [{ text: '' }] }], apply() {}, insertData() {} };
+  model.transcript.child = { memoizedProps: { turn: original, handlers: {} }, child: { memoizedProps: { editor } } };
+  assert.equal(bridge.snapshotTranscript().rows[0].text, '11');
+  editor.children[0].children[0].text = '12 typed';
+  assert.equal(bridge.snapshotTranscript().rows[0].text, '12 typed', 'a pending draft still wins');
+  editor.children[0].children[0].text = '';
+  const split = await bridge.splitSegmentAtTime({ annotationId: original.id, splitSeconds: 3,
+    texts: ['1', '1'], sourceText: '11' });
+  assert.equal(split.ok, true, split.reason);
+  assert.deepEqual(model.state.mutations, ['split']);
+  assert.equal(model.state.splitArguments[3], '11');
+});
+
 test('native split rechecks the raw source after a successful flush before issuing its command', async t => {
   const pageWindow = await loadTimestampBridge(t);
   const original = { id: 'split-race', type: 'transcription', processedRecordingId: 'recording-a',

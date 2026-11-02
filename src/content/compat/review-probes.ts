@@ -4,7 +4,7 @@ import {
 import { BABEL_DIFF_SWITCH_SELECTOR, BABEL_HOTKEYS_DIALOG_PATTERNS, CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
 import type { REVIEW_COMPAT_CHECKS } from '../../core/compat/review';
 import {
-  getNativeReviewHooks, isLintIssueLike, readStringProp, LINT_ANNOTATION_ID_KEYS, LINT_ANNOTATION_TEXT_KEYS
+  getNativeReviewHooks, isLintIssueLike, readStringProp, hasAnnotationText, LINT_ANNOTATION_ID_KEYS
 } from '../../features/custom-linter/native-review-hooks';
 import { NATIVE_INLINE_ISSUES_SELECTOR, NATIVE_TURN_SELECTOR } from '../../features/page-switch-features';
 import { LINTER_BRIDGE_SCRIPT_ATTRIBUTE, readLinterBridgeStatus, type LinterBridgeStatus } from '../../features/custom-linter/bridge-status';
@@ -106,7 +106,7 @@ async function probeLinterState(context: CompatProbeContext): Promise<CompatProb
   }
   const annotations: Native[] = hooks.annotationHook.hook.memoizedState;
   const unreadable = annotations.find(annotation => !readStringProp(annotation, LINT_ANNOTATION_ID_KEYS) ||
-    !LINT_ANNOTATION_TEXT_KEYS.some(key => typeof annotation?.[key] === 'string'));
+    !hasAnnotationText(annotation));
   if (unreadable) {
     return fail('Helper can’t read Babel’s segment text.',
       `Annotation fields: ${Object.keys(unreadable).join(', ') || 'none'}.`);

@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { errorMessage } from '../core/error-message';
-import { findBabelEditorFiber, subscribeBabelEditorCommits, readBabelTranscriptBindings, readBabelTrackBindings, readBabelPlaybackBindings, readBabelSessionState, readBabelTurnIdentity, createBabelRowIdentityIndex, readBabelClassicInput, flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
+import { findBabelEditorFiber, subscribeBabelEditorCommits, readBabelTranscriptBindings, readBabelTrackBindings, readBabelPlaybackBindings, readBabelSessionState, readBabelTurnIdentity, createBabelRowIdentityIndex, readBabelClassicInput, flushBabelClassicInputs, nativeText } from '@nominy/babel-babel-runtime';
 import { BABEL_EDITOR_CONTRACT_VERSION } from '../core/babel-editor-contract';
 import {
   findNativeStartEdit, readNativeTurn, readNativeSlateSelection, replaceNativeTurn, replaceClassicTurns, selectNativeSlate, nativeDomPointOffset,
@@ -858,7 +858,7 @@ export function initRecoveredEditorBridge() {
           speakerKey: annotation.processedRecordingId || speakerLabel, speakerLabel,
           startText: formatTimeLabel(annotation.startTimeInSeconds), endText: formatTimeLabel(annotation.endTimeInSeconds),
           startSeconds: annotation.startTimeInSeconds, endSeconds: annotation.endTimeInSeconds,
-          text: binding.pendingTextById?.[annotation.id] ?? annotation.content ?? '', isActive: binding.transcript?.activeIds?.has(annotation.id) === true };
+          text: nativeText(binding.pendingTextById?.[annotation.id] ?? annotation.content), isActive: binding.transcript?.activeIds?.has(annotation.id) === true };
       });
     return { contractVersion: BABEL_EDITOR_CONTRACT_VERSION, capturedAt: Date.now(), routeKey: getRouteKey(),
       reviewActionId: binding?.reviewActionId || '', readOnly: binding?.readOnly ?? true,

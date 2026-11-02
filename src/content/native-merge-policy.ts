@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
+import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits, nativeText } from '@nominy/babel-babel-runtime';
 import { findNativeDescendant, TRANSCRIPT_EDITOR_SELECTOR, TRANSCRIPT_ROW_SELECTOR } from './native-transcript';
 import { resolveNativeAnnotationTransaction } from './native-annotation-transaction';
 
@@ -19,8 +19,8 @@ const nativeCjkRanges = [
 ];
 
 function joinNativeMergeText(left, right) {
-  left = String(left ?? '').trim();
-  right = String(right ?? '').trim();
+  left = nativeText(left).trim();
+  right = nativeText(right).trim();
   let previous = left.codePointAt(left.length - 1);
   if (previous >= 56320 && previous <= 57343) {
     const pair = left.codePointAt(left.length - 2);
@@ -408,7 +408,7 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
     const pair = readSameLaneMerge(initial, annotationId, direction);
     if (pair.reason) { onFailure(new Error(pair.reason)); return; }
     const expected = [pair.turn, pair.neighbor].map(turn => ({ ...turn,
-      content: initial.pendingTextById?.[turn.id] ?? turn.content }));
+      content: nativeText(initial.pendingTextById?.[turn.id] ?? turn.content) }));
     let unsubscribe = null, deadline = null, finished = false;
     const finish = error => {
       if (finished) return;
@@ -433,7 +433,7 @@ export function installNativeMergePolicy({ onFailure, isEnabled = () => true, re
           if (!current || current.processedRecordingId !== expectedTurn.processedRecordingId ||
               current.startTimeInSeconds !== expectedTurn.startTimeInSeconds ||
               current.endTimeInSeconds !== expectedTurn.endTimeInSeconds ||
-              (binding.pendingTextById?.[current.id] ?? current.content) !== expectedTurn.content) {
+              nativeText(binding.pendingTextById?.[current.id] ?? current.content) !== expectedTurn.content) {
             throw new Error('native-merge-stale-transcript');
           }
           if (Object.hasOwn(binding.pendingTextById || {}, current.id)) return;

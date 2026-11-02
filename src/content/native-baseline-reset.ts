@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { errorMessage } from '../core/error-message';
-import { findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput, flushBabelClassicInputs, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
+import { findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput, flushBabelClassicInputs, subscribeBabelEditorCommits, isNativeText, nativeText } from '@nominy/babel-babel-runtime';
 import { findNativeDescendant, findNativeTurnFiber, getNativeSlateEditor, serializeNativeSlate, TRANSCRIPT_EDITOR_SELECTOR } from './native-transcript';
 import { resolveNativeAnnotationTransaction } from './native-annotation-transaction';
 
@@ -103,11 +103,11 @@ function source(context) {
     ids.add(annotation.id);
     const copy = { ...annotation };
     if (annotation.type === 'transcription') {
-      if (annotation.content !== null && typeof annotation.content !== 'string') fail('baseline-current-source-invalid');
+      if (!isNativeText(annotation.content)) fail('baseline-current-source-invalid');
       const classic = readBabelClassicInput(annotation.id);
       const turn = findNativeTurnFiber(annotation.id);
       if (turn?.memoizedProps?.readOnly || classic?.readOnly) fail('baseline-read-only');
-      let live = annotation.content ?? '';
+      let live = nativeText(annotation.content);
       if (classic) {
         const state = classic.input.read();
         if (state.composing) fail('baseline-composition-active');
@@ -119,7 +119,10 @@ function source(context) {
         if (editor) {
           if (editor.children.length !== 1 || !Array.isArray(editor.children[0]?.children) ||
               editor.children[0].children.some(node => typeof node.text !== 'string' && typeof node.raw !== 'string')) fail('baseline-slate-unsupported');
-          live = serializeNativeSlate(editor);
+          const slate = serializeNativeSlate(editor);
+          // Babel's native turn renders a JSON-number content as an empty Slate:
+          // that is the committed text, not a draft (as the runtime's pendingTextById).
+          if (slate !== '' || typeof annotation.content !== 'number') live = slate;
         }
         if (Object.hasOwn(context.binding.pendingTextById || {}, annotation.id)) {
           const draft = context.binding.pendingTextById[annotation.id];
@@ -128,7 +131,7 @@ function source(context) {
         }
       }
       if (typeof live !== 'string') fail('baseline-current-source-invalid');
-      if (live !== (annotation.content ?? '')) {
+      if (live !== nativeText(annotation.content)) {
         pending = true;
         copy.content = live;
       }
@@ -149,7 +152,7 @@ function validateBaselineAnnotations(response, baselineId, recordingIds) {
         !Object.hasOwn(row, 'intensity') || (row.intensity !== null && !Number.isFinite(row.intensity)) ||
         !recordingIds.has(row.processedRecordingId) || !Number.isFinite(row.startTimeInSeconds) ||
         !Number.isFinite(row.endTimeInSeconds) || row.startTimeInSeconds < 0 || row.endTimeInSeconds < row.startTimeInSeconds ||
-        (row.type === 'transcription' && row.content !== null && typeof row.content !== 'string') ||
+        (row.type === 'transcription' && !isNativeText(row.content)) ||
         (row.metadata != null && (typeof row.metadata !== 'object' || Array.isArray(row.metadata)))) fail('baseline-annotations-invalid');
     ids.add(row.id);
   }
@@ -266,7 +269,7 @@ function regionReader(root, transaction, ids) {
       regions.set(id, plugin.getRegions());
     }
     return annotations.every(row => regions.get(row.processedRecordingId)?.filter(region => region.id === row.id &&
-      region.start === row.startTimeInSeconds && region.end === row.endTimeInSeconds && region.data?.label === (row.content ?? '')).length === 1) &&
+      region.start === row.startTimeInSeconds && region.end === row.endTimeInSeconds && nativeText(region.data?.label) === nativeText(row.content)).length === 1) &&
       removed.every(row => ![...regions.values()].some(list => list.some(region => region.id === row.id)));
   };
 }

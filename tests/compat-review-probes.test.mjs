@@ -10,6 +10,7 @@ import { nativeEditorModuleId, nativeFactorySource } from './fixtures/native-fac
 // only the runtime's fiber readers and the MAIN waveform lane query/resolver (tested in their
 // own suites) replaced.
 const FEEDBACK_DRAFT = fileURLToPath(new URL('../node_modules/@nominy/babel-babel-runtime/src/feedback-draft.mjs', import.meta.url));
+const NATIVE_TEXT = fileURLToPath(new URL('../node_modules/@nominy/babel-babel-runtime/src/native-text.mjs', import.meta.url));
 const runtime = { name: 'compat-review-runtime', setup(build) {
   build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'compat-review' }));
   build.onResolve({ filter: /site\/waveform-(query|resolvers)$/ }, args => ({ path: args.path, namespace: 'compat-review-lanes' }));
@@ -26,6 +27,7 @@ const runtime = { name: 'compat-review-runtime', setup(build) {
        export const subscribeBabelEditorCommits = () => () => {};
        export const readBabelPlaybackBindings = () => globalThis.reviewTask?.playback ?? null;
        export const readBabelTurnIdentity = id => globalThis.reviewTask?.turns[id] ?? null;
+       export { isNativeText, nativeText } from ${JSON.stringify(NATIVE_TEXT)};
        export { readFeedbackDraftHooks, inspectFeedbackDraftCommit } from ${JSON.stringify(FEEDBACK_DRAFT)};` }));
 } };
 const bundle = entry => importBundle({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser',
@@ -278,6 +280,15 @@ test('linter state fails when Babel changes the lint hooks, issue shape, segment
   outcome = await run('linter-state', task);
   assert.equal(outcome.status, 'fail');
   assert.match(outcome.debug, /queue\.dispatch is not assignable/);
+});
+
+test('linter state reads Babel’s numeric segment content as text', async () => {
+  const task = babelTask();
+  task.annotations[0].content = 11;
+  const outcome = await run('linter-state', task);
+  assert.equal(outcome.status, 'pass', `${outcome.detail} ${outcome.debug ?? ''}`);
+  assert.notEqual(outcome.detail, 'Helper can’t read Babel’s segment text.');
+  assertUntouched(task);
 });
 
 test('warning actions fail without Babel’s lint issues or accept callback', async () => {

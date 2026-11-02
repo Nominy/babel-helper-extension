@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+
+const NATIVE_TEXT = fileURLToPath(new URL('../node_modules/@nominy/babel-babel-runtime/src/native-text.mjs', import.meta.url));
 
 const bundled = await build({
   entryPoints: ['src/content/native-baseline-reset.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent',
@@ -8,11 +11,12 @@ const bundled = await build({
     build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'fixture' }));
     build.onResolve({ filter: /\/native-transcript$/ }, () => ({ path: 'transcript', namespace: 'fixture' }));
     build.onResolve({ filter: /\/native-annotation-transaction$/ }, () => ({ path: 'transaction', namespace: 'fixture' }));
-    build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: {
+    build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ resolveDir: process.cwd(), contents: {
       runtime: `export const findBabelEditorFiber = () => globalThis.resetFixture.root;
         export const readBabelTranscriptBindings = () => globalThis.resetFixture.binding;
         export const readBabelClassicInput = id => globalThis.resetFixture.classic[id] || null;
         export const flushBabelClassicInputs = () => globalThis.resetFixture.flush();
+        export { isNativeText, nativeText } from ${JSON.stringify(NATIVE_TEXT)};
         export const subscribeBabelEditorCommits = callback => {
           const f = globalThis.resetFixture; f.listeners.add(callback); return () => f.listeners.delete(callback);
         };`,
@@ -278,3 +282,25 @@ for (const transition of ['root', 'read-only', 'panel-read-only', 'transcript-re
     assert.equal(f.binding.history.undoStack.length, 0);
   });
 }
+
+test('current numeric content 11 is a valid committed source and is not pending', async t => {
+  const f = fixture(t); f.binding.annotations[0].content = 11;
+  const before = structuredClone(f.binding.annotations), plan = await prepare();
+  assert.equal(plan.ok, true, plan.reason);
+  const result = await apply(plan); assert.equal(result.ok, true, result.reason); assert.equal(f.flushes, 0);
+  f.binding.history.undoStack.at(-1).undo(); assert.deepEqual(f.binding.annotations, before);
+});
+
+test('a mounted empty Slate for current numeric content 11 is committed, not a draft', async t => {
+  const f = fixture(t); f.binding.annotations[0].content = 11;
+  f.slate.existing = { children: [{ children: [{ text: '' }] }] };
+  const plan = await prepare(); assert.equal(plan.ok, true, plan.reason);
+  const result = await apply(plan); assert.equal(result.ok, true, result.reason); assert.equal(f.flushes, 0);
+});
+
+test('baseline numeric content 11 is accepted and its region label 11 verifies', async t => {
+  const f = fixture(t); f.response.annotations[0].content = 11;
+  const plan = await prepare(); assert.equal(plan.ok, true, plan.reason);
+  const result = await apply(plan); assert.equal(result.ok, true, result.reason);
+  assert.equal(f.binding.annotations[0].content, 11);
+});

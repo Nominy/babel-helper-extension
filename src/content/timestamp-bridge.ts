@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits, flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
+import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits, flushBabelClassicInputs, nativeText } from '@nominy/babel-babel-runtime';
 import { formatTimeLabel, parseTimeValue } from '../hooks/parsing';
 import { invokeNativeSameLaneMerge, readSameLaneMerge } from './native-merge-policy';
 import { BRIDGE_TEARDOWN_EVENT, TIMESTAMP_BRIDGE_EVENTS, respondWindowBridge } from '../core/window-bridge';
@@ -33,7 +33,7 @@ export function initTimestampBridge() {
     const byId = firstById(command.annotationsBefore);
     return ids.flatMap(id => {
       const annotation = byId.get(id);
-      return annotation ? [{ id, text: annotation.content ?? '', start: annotation.startTimeInSeconds,
+      return annotation ? [{ id, text: nativeText(annotation.content), start: annotation.startTimeInSeconds,
         end: annotation.endTimeInSeconds }] : [];
     });
   };
@@ -106,8 +106,8 @@ export function initTimestampBridge() {
         const turn = byId.get(source.id);
         if (!turn || turn.type !== source.type || turn.processedRecordingId !== source.processedRecordingId ||
             turn.startTimeInSeconds !== source.startTimeInSeconds || turn.endTimeInSeconds !== source.endTimeInSeconds ||
-            (turn.content ?? '') !== source.text ||
-            (binding.pendingTextById?.[source.id] !== undefined && binding.pendingTextById[source.id] !== source.text)) {
+            nativeText(turn.content) !== source.text ||
+            (binding.pendingTextById?.[source.id] !== undefined && nativeText(binding.pendingTextById[source.id]) !== source.text)) {
           return { error: failure(context.backend, 'stale-transcript') };
         }
       }
@@ -160,7 +160,7 @@ export function initTimestampBridge() {
       trackLabel, speakerKey: annotation.processedRecordingId || trackLabel, lane: trackLabel,
       startText: formatTimeLabel(annotation.startTimeInSeconds), endText: formatTimeLabel(annotation.endTimeInSeconds),
       startSeconds: annotation.startTimeInSeconds, endSeconds: annotation.endTimeInSeconds,
-      text: binding.pendingTextById?.[annotation.id] ?? annotation.content ?? '' };
+      text: nativeText(binding.pendingTextById?.[annotation.id] ?? annotation.content) };
   }
 
   function snapshotTranscript() {
@@ -281,7 +281,7 @@ export function initTimestampBridge() {
     const expected = annotations.map(turn => ({
       id: turn.id, type: turn.type, processedRecordingId: turn.processedRecordingId,
       startTimeInSeconds: turn.startTimeInSeconds, endTimeInSeconds: turn.endTimeInSeconds,
-      committedText: turn.content ?? '', text: context.binding.pendingTextById?.[turn.id] ?? turn.content ?? ''
+      committedText: nativeText(turn.content), text: nativeText(context.binding.pendingTextById?.[turn.id] ?? turn.content)
     }));
     context.sources = expected;
     if (!current(context)) return failure(context.backend, 'stale-task');
@@ -295,12 +295,12 @@ export function initTimestampBridge() {
         const pending = latest.pendingTextById?.[turn.id];
         if (!annotation || annotation.type !== turn.type || annotation.processedRecordingId !== turn.processedRecordingId ||
             annotation.startTimeInSeconds !== turn.startTimeInSeconds || annotation.endTimeInSeconds !== turn.endTimeInSeconds ||
-            (pending !== undefined && pending !== turn.text) ||
-            ((annotation.content ?? '') !== turn.committedText && (annotation.content ?? '') !== turn.text)) {
+            (pending !== undefined && nativeText(pending) !== turn.text) ||
+            (nativeText(annotation.content) !== turn.committedText && nativeText(annotation.content) !== turn.text)) {
           changed = true;
           return true;
         }
-        if ((annotation.content ?? '') !== turn.text) committed = false;
+        if (nativeText(annotation.content) !== turn.text) committed = false;
       }
       return committed;
     });
@@ -467,7 +467,7 @@ export function initTimestampBridge() {
         const actual = byId.get(annotation.id);
         return actual && actual.type === annotation.type && actual.processedRecordingId === annotation.processedRecordingId &&
           actual.startTimeInSeconds === annotation.startTimeInSeconds && actual.endTimeInSeconds === annotation.endTimeInSeconds &&
-          (actual.content ?? '') === annotation.content;
+          nativeText(actual.content) === annotation.content;
       });
     }, { receipt, annotationsBefore: admitted.binding.annotations });
     if (result.error) return result.error;
@@ -561,7 +561,7 @@ export function initTimestampBridge() {
         time <= turn.startTimeInSeconds + 0.1 || time >= turn.endTimeInSeconds - 0.1) {
       return failure(backend, 'split-out-of-range');
     }
-    if (payload.sourceText !== undefined && (context.binding.pendingTextById?.[turn.id] ?? turn.content ?? '') !== payload.sourceText) {
+    if (payload.sourceText !== undefined && nativeText(context.binding.pendingTextById?.[turn.id] ?? turn.content) !== payload.sourceText) {
       return failure(backend, 'stale-transcript');
     }
     const flushed = await flushEdits(context, [turn]);
@@ -573,7 +573,7 @@ export function initTimestampBridge() {
     if (!currentTurn || currentTurn.processedRecordingId !== turn.processedRecordingId ||
         currentTurn.startTimeInSeconds !== turn.startTimeInSeconds || currentTurn.endTimeInSeconds !== turn.endTimeInSeconds ||
         (payload.sourceText !== undefined &&
-          (binding.pendingTextById?.[turn.id] ?? currentTurn.content ?? '') !== payload.sourceText)) {
+          nativeText(binding.pendingTextById?.[turn.id] ?? currentTurn.content) !== payload.sourceText)) {
       return failure(backend, 'stale-transcript');
     }
     if (typeof binding.controller?.split !== 'function') return failure(backend, 'binding-not-found');
@@ -593,8 +593,8 @@ export function initTimestampBridge() {
         left.type === 'transcription' && right.type === 'transcription' &&
         left.processedRecordingId === turn.processedRecordingId &&
         right.processedRecordingId === turn.processedRecordingId &&
-        left.content === (texts ? texts[0] : currentTurn.content) &&
-        right.content === (texts ? texts[1] : currentTurn.content) &&
+        nativeText(left.content) === (texts ? texts[0] : nativeText(currentTurn.content)) &&
+        nativeText(right.content) === (texts ? texts[1] : nativeText(currentTurn.content)) &&
         left.startTimeInSeconds === turn.startTimeInSeconds &&
         right.endTimeInSeconds === turn.endTimeInSeconds &&
         Number.isFinite(left.endTimeInSeconds) && Number.isFinite(right.startTimeInSeconds) &&

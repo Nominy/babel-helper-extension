@@ -16,7 +16,7 @@ import {
 } from "./linter/text-context";
 import { getUnnecessaryYoMatches, fixUnnecessaryYo } from "./linter/yo-orthography";
 import { acquireFeedbackDraftGate, findBabelEditorFiber, readBabelTranscriptBindings } from '@nominy/babel-babel-runtime';
-import { getNativeReviewHooks, isLintIssueLike, readStringProp, LINT_ANNOTATION_ID_KEYS, LINT_ANNOTATION_TEXT_KEYS } from './native-review-hooks';
+import { getNativeReviewHooks, isLintIssueLike, readStringProp, readAnnotationText, LINT_ANNOTATION_ID_KEYS } from './native-review-hooks';
 import { LINTER_BRIDGE_EVENTS, LINTER_BRIDGE_INIT_ERROR } from './bridge-status';
 import { readNativeTurn, replaceNativeTurn, TRANSCRIPT_ROW_SELECTOR, TRANSCRIPT_EDITOR_SELECTOR } from '../../content/native-transcript';
 import { reportCompatibilityFailure } from '../../ui/native-automation-failure';
@@ -269,12 +269,7 @@ export function initLinterBridge() {
     }
 
     const annotationId = readStringProp(source, ["annotationId", "id"]);
-    const text = readStringProp(source, [
-      "text",
-      "content",
-      "value",
-      "segmentText",
-    ]);
+    const text = readAnnotationText(source);
     if (!annotationId || typeof text !== "string") {
       return null;
     }
@@ -370,7 +365,7 @@ export function initLinterBridge() {
     // Compare its values even if Babel reuses an object; never derive text from DOM.
     for (const annotation of hooks.annotationHook.hook.memoizedState) {
       const annotationId = readStringProp(annotation, LINT_ANNOTATION_ID_KEYS);
-      const text = readStringProp(annotation, LINT_ANNOTATION_TEXT_KEYS);
+      const text = readAnnotationText(annotation);
       if (!annotationId || typeof text !== "string") continue;
       const reviewActionId = readStringProp(annotation, ["reviewActionId", "actionId"]) || "";
       const speakerKey = readSpeakerKey(annotation);

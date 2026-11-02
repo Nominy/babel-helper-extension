@@ -285,6 +285,24 @@ test('find and replace: reads every segment and answers the popup’s status req
   }
 });
 
+test('find and replace: a segment whose content is the number 11 reads as text', async () => {
+  const task = nativeTask();
+  task.binding.annotations[0].content = 11;
+  const ctx = context(task);
+  const respond = event => pageWindow.dispatchEvent(new CustomEvent('babel-helper-recovered-editor-response', { detail: { id: event.detail.id,
+    result: { ok: true, sessionId: 'session', segmentCount: 2, canRecover: false } } }));
+  documentElement.setAttribute('data-babel-helper-native-find-replace', 'true');
+  pageWindow.addEventListener('babel-helper-recovered-editor-request', respond);
+  try {
+    const outcome = await probe('find-replace', ctx);
+    assert.notEqual(outcome.debug, 'native-find-replace-text-unavailable');
+    assert.equal(outcome.status, 'pass', `${outcome.detail} ${outcome.debug ?? ''}`);
+  } finally {
+    pageWindow.removeEventListener('babel-helper-recovered-editor-request', respond);
+    documentElement.removeAttribute('data-babel-helper-native-find-replace');
+  }
+});
+
 test('tag menu keys: Babel’s picker contract is proven from its editor source while no turn is edited', () => {
   const task = nativeTask();
   assert.equal(probe('tag-dropdown-keyboard', context(task)).status, 'pass');
@@ -427,4 +445,13 @@ test('reset to earlier version: unreachable Babel skips; a changed endpoint or r
   const regionless = baselineTask(async path => baselineRows[path]);
   regionless.editor.memoizedState.next.next.next.next.next.memoizedState[1] = [() => ({})];
   assert.deepEqual((await probe('baseline-reset', context(regionless))).debug, 'baseline-regions-unavailable');
+});
+
+test('reset to earlier version: numeric segment content in the current task and baseline passes', async () => {
+  const task = baselineTask(async path => path === 'transcriptions.getAnnotationsByReviewActionId'
+    ? { ...baselineRows[path], annotations: baselineRows[path].annotations.map(row => ({ ...row, content: 11 })) } : baselineRows[path]);
+  task.binding.annotations[0].content = 11;
+  const outcome = await probe('baseline-reset', context(task));
+  assert.notEqual(outcome.debug, 'baseline-current-source-invalid');
+  assert.equal(outcome.status, 'pass', `${outcome.detail} ${outcome.debug ?? ''}`);
 });

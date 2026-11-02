@@ -1,12 +1,12 @@
 import { errorMessage } from '../core/error-message';
-import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits,
+import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits, nativeText,
   type BabelNativeAnnotation, type BabelNativeTranscriptBindings } from '@nominy/babel-babel-runtime';
 import { currentMemoDependencies } from './native-annotation-transaction';
 import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
 
 interface Warning { annotationId: string; reason: string; severity: string; signal?: unknown }
 interface Root { alternate?: unknown }
-interface Source { text: string | null; recording: string | null; start: number | null; end: number | null }
+interface Source { text: string; recording: string | null; start: number | null; end: number | null }
 interface LinterWindow extends Window {
   __babelHelperLinterBridge?: {
     recordNativeWarningAcknowledgement(annotation: BabelNativeAnnotation, reviewActionId: string, reason: string): boolean;
@@ -28,7 +28,7 @@ function issues(binding: BabelNativeTranscriptBindings): Warning[] {
   return binding.transcript.lintIssues;
 }
 function source(binding: BabelNativeTranscriptBindings, annotation: BabelNativeAnnotation): Source {
-  return { text: binding.pendingTextById[annotation.id] ?? annotation.content,
+  return { text: nativeText(binding.pendingTextById[annotation.id] ?? annotation.content),
     recording: annotation.processedRecordingId, start: annotation.startTimeInSeconds, end: annotation.endTimeInSeconds };
 }
 /** The annotation, while its text and timing still match what the acknowledgement plan read. */

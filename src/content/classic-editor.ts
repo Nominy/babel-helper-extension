@@ -5,7 +5,7 @@ import { createClassicControls } from './classic-controls';
 import { createClassicRuntime, createClassicViewBoundary, classicAutocomplete, classicOrderedRows, assertClassicTranscript } from '../classic/runtime';
 import { createClassicScrollPolicy, isClassicNativeFollowEffect } from './classic-scroll';
 import { createSplitLayout, indexSplitComparison } from './split-layout';
-import { flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
+import { flushBabelClassicInputs, isNativeText, nativeText } from '@nominy/babel-babel-runtime';
 import { revealSplitRow } from '../core/split-layout';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
 import { isSplitEditorMode, type SplitEditorMode } from '../core/editor-mode';
@@ -165,8 +165,11 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     // the committed owner even when this row's visual subtree needs no render.
     const rowContext = { ...context, annotation: turn, annotationId: turn.id,
       get transcriptProps() { return owner.current?.context.transcriptProps; } };
+    // The captured row keeps its text in string textarea state: a JSON-number
+    // content (digit-only text) shows as its text; Babel's model is unchanged.
+    const shown = typeof turn.content === 'number' ? { ...turn, content: nativeText(turn.content) } : turn;
     const rowProps = {
-      annotation: turn, index, isActive: transcript.activeIds.has(turn.id), isPlaying: Boolean(panel.playingState[turn.processedRecordingId]),
+      annotation: shown, index, isActive: transcript.activeIds.has(turn.id), isPlaying: Boolean(panel.playingState[turn.processedRecordingId]),
       colors, tracks: panel.tracks,
       regionRowRef, onSeek: (...args) => owned(false)?.handlers.onSeek(...args),
       onLabelChange: mutation('onChangeText'), onTrackChange: mutation('onChangeSpeaker'), onTimeChange: mutation('onChangeTime'),
@@ -185,13 +188,13 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
         const target = owner.current?.context.annotationById.get(id);
         if (!target) return null;
         const seconds = target.startTimeInSeconds;
-        return { timeLabel: seconds == null ? '--:--' : formatTimeLabel(seconds), preview: String(target.content ?? '').slice(0, 80) };
+        return { timeLabel: seconds == null ? '--:--' : formatTimeLabel(seconds), preview: nativeText(target.content).slice(0, 80) };
       },
       onApplyLintFix: (id, edits) => {
         const state = owned();
         if (!state) return;
-        if (id !== state.turn.id || typeof state.turn.content !== 'string') return refuse('That segment changed. Try again.');
-        return mutation('onChangeText')(id, runtime.applyLintFix(state.turn.content, edits));
+        if (id !== state.turn.id || !isNativeText(state.turn.content)) return refuse('That segment changed. Try again.');
+        return mutation('onChangeText')(id, runtime.applyLintFix(nativeText(state.turn.content), edits));
       },
       diffMode: Boolean(transcript.diffMap), annotationDiffMap: transcript.diffMap,
       lowConfidenceIndices, acknowledgedIndices,

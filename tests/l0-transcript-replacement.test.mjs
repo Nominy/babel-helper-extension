@@ -386,6 +386,48 @@ test('malformed bridge snapshot performs zero transcript mutation', async () => 
   assert.deepEqual(helper.mutations, []);
 });
 
+function requestWithExpectedTexts(rows, helper, texts) {
+  const built = request(rows, helper);
+  built.expectedRows = built.expectedRows.map((row, index) => ({ ...row, text: texts[index] }));
+  return built;
+}
+
+test('numeric Babel segment content reads as its digit text and replacement proceeds', async () => {
+  const helper = createHelper();
+  helper.rows[1].editor.value = 11;
+  const snapshot = await helper.snapshotTranscriptWithNativeBridge();
+  assert.equal(snapshot.rows[1].text, 11);
+  const result = await runtime.replaceTranscriptSegmentation(
+    helper,
+    requestWithExpectedTexts(requestedRows, helper, ['Original one', '11'])
+  );
+  assert.equal(result.ok, true, result.message);
+  assert.deepEqual(
+    helper.mutations.filter(([kind]) => kind === 'delete'),
+    [['delete', 'original-2'], ['delete', 'original-1']]
+  );
+  assert.deepEqual(
+    helper.mutations.filter(([kind]) => kind === 'create').map((entry) => entry.slice(2)),
+    [[0, 'track-1', 'First text'], [3, 'track-2', 'Later text']]
+  );
+  assert.deepEqual(helper.rows.map((row) => row.identity.annotationId), ['created-1', 'created-2']);
+});
+
+test('non-string non-numeric bridge text reads as empty text instead of an invalid snapshot', async () => {
+  const helper = createHelper();
+  helper.rows[1].editor.value = { unexpected: true };
+  const result = await runtime.replaceTranscriptSegmentation(
+    helper,
+    requestWithExpectedTexts(requestedRows, helper, ['Original one', ''])
+  );
+  assert.notEqual(result.reason, 'snapshot-invalid');
+  assert.equal(result.ok, true, result.message);
+  assert.deepEqual(
+    helper.mutations.filter(([kind]) => kind === 'delete'),
+    [['delete', 'original-2'], ['delete', 'original-1']]
+  );
+});
+
 test('request and lane validation finish before the first native mutation', async () => {
   const helper = createHelper();
   const duplicate = request([
