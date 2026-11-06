@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { importBundle } from './fixtures/bundle.mjs';
 import { nativeEditorModuleId, nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import ts from 'typescript';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 const RENDER_LEASE = Symbol.for('babel-helper/native-render-performance');
 const MERGE_LEASE = Symbol.for('babel-helper.native-merge-policy/v1');
@@ -143,6 +145,19 @@ test('editor: a healthy page passes; fallback rendering counts as working', asyn
   assert.match(result.debug, /transcript-word-index/);
 });
 
+test('editor: Classic and Split do not require unmounted native row boundaries', async () => {
+  const states = { 'editor-imports': HEALTHY['editor-imports'], 'slate-history-import': HEALTHY['slate-history-import'],
+    'transcript-native-body': HEALTHY['transcript-native-body'] };
+  for (const mode of ['classic', 'split-horizontal', 'split-vertical']) {
+    const task = nativeTask({ mode });
+    assert.equal((await probe('native-editor', context(task, { renderLease: lease({ states }) }))).status, 'pass');
+    task.editor.memoizedProps.projectCategory = 'error-categorization';
+    const result = await probe('native-editor', context(task, { renderLease: lease({ states }) }));
+    assert.equal(result.status, 'fail', 'Error categorization still renders native rows in every mode');
+    assert.match(result.debug, /transcript-word-index, turn-memo, turn-playhead/);
+  }
+});
+
 test('editor: a page opened before Helper loaded asks for a reload', async () => {
   const result = await probe('native-editor', context(nativeTask(), { renderLease: null }));
   assert.deepEqual([result.status, result.detail], ['fail', 'Helper isn’t connected to this page. Reload the page.']);
@@ -165,7 +180,11 @@ test('editor: an unsupported boundary fails with its cause; wave boundaries belo
 });
 
 test('editor: every Slate editor must get the wrapped history, in source and when mounted', async () => {
-  const unwrapped = editorSource.replace('(0,o3.VC)((0,ox.BU)((0,ov.Jh)()))', '(0,ox.BU)((0,ov.Jh)())');
+  const historyAlias = editorSource.match(/(?:^|[,;{\s])([\w$]+)=[\w$]+\(66333\)/)?.[1];
+  assert.ok(historyAlias, 'The captured editor imports the native history module');
+  const wrap = new RegExp(`\\(0,${historyAlias}\\.VC\\)\\((\\(0,[\\w$]+\\.[\\w$]+\\)\\(\\(0,[\\w$]+\\.[\\w$]+\\)\\(\\)\\))\\)`);
+  assert.ok(wrap.test(editorSource), 'The captured editor creates Slate through withHistory');
+  const unwrapped = editorSource.replace(wrap, '$1');
   let result = await probe('native-editor', context(nativeTask(), { renderLease: lease({ states: HEALTHY, sources: { 1: unwrapped } }) }));
   assert.equal(result.status, 'fail');
   assert.match(result.debug, /slate history/);
@@ -314,7 +333,8 @@ test('tag menu keys: Babel’s picker contract is proven from its editor source 
 test('arrow keys: Babel’s bubbling window seek listener is required', () => {
   const task = nativeTask();
   assert.equal(probe('arrow-seek', context(task)).status, 'pass');
-  const capture = editorSource.replace('window.addEventListener("keydown",e),', 'window.addEventListener("keydown",e,!0),');
+  const capture = editorSource.replace(/window\.addEventListener\("keydown",([\w$]+)\)/g, 'window.addEventListener("keydown",$1,!0)');
+  assert.notEqual(capture, editorSource, 'The captured bubbling listeners were changed');
   assert.equal(probe('arrow-seek', context(task, { renderLease: lease({ states: HEALTHY, sources: { 1: capture } }) })).status, 'fail');
 });
 
@@ -386,8 +406,10 @@ test('error focus: only error tasks are checked', async () => {
 });
 
 test('accept all warnings: Babel’s acknowledgement callback writes the given reason over the current list', () => {
-  const start = editorSource.indexOf('K=(0,a.useCallback)(') + 'K=(0,a.useCallback)('.length;
-  const toggle = (0, eval)(`(${editorSource.slice(start, editorSource.indexOf(',[c,U,M])', start))})`);
+  const capture = nativeCapture();
+  const reference = capture.one(node => ts.isPropertyAssignment(node) && node.name.text === 'toggleWarningAssertion').initializer;
+  const callback = capture.declaration(reference).initializer.arguments[0];
+  const toggle = new Function(`return (${callback.getText(capture.ast)})`)();
   const task = nativeTask();
   task.binding.controller.toggleWarningAssertion = toggle;
   task.editor.memoizedState = { memoizedState: [toggle, [task.binding.annotations]], next: null };

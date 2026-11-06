@@ -77,15 +77,6 @@ async function handedOffWave(t, adapter) {
   return { wave, media };
 }
 
-test('Babel\'s streaming player alone leaves WaveSurfer without a duration and stuck seeking', async t => {
-  const { wave, media } = await handedOffWave(t, null);
-  assert.equal(wave.getDuration(), 3);
-  assert.equal(wave.getState().duration.value, 0, 'the hover label multiplies by this duration');
-  media.currentTime = 1;
-  await flush();
-  assert.equal(wave.getState().isSeeking.value, true);
-});
-
 test('streaming players publish their duration and settle each seek', async t => {
   const { wave, media } = await handedOffWave(t, createNativeWaveAdapters(() => {}));
   assert.equal(wave.getState().duration.value, 3);

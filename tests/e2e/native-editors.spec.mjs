@@ -4,10 +4,13 @@ import { editors, ready, readText, fillText, selectText, caret, enableOnlyLinter
 
 test.use({ extensions: ['helper'] });
 
-test('native editor: selected-number conversion retains native undo and raw selection after styled text', async ({ page, babel }) => {
-  const { action } = await babel.state();
+for (const entry of ['transcription', 'project work']) test(`${entry}: selected-number conversion retains native undo and raw selection after styled text`, async ({ page, babel }) => {
+  const { action, project } = await babel.state();
   const source = '<тихо> Текст </тихо> 42 книг.';
-  await babel.reset('baseline', { action: { annotations: action.annotations.map((annotation, index) => index === 0 ? { ...annotation, content: source } : annotation) } });
+  await babel.reset('baseline', {
+    ...(entry === 'project work' ? { page: { path: `/projects/${project.projectId}/work` } } : {}),
+    action: { annotations: action.annotations.map((annotation, index) => index === 0 ? { ...annotation, content: source } : annotation) }
+  });
   await ready(page);
   const editor = editors(page).first();
   const start = source.indexOf('42');

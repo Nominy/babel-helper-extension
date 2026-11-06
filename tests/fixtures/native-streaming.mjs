@@ -1,18 +1,18 @@
-import { readFileSync } from 'node:fs';
-import { nativeFactorySource } from './native-factory-source.mjs';
+import ts from 'typescript';
+import { nativeFactorySource, nativeFactoryExports } from './native-factory-source.mjs';
+import { nativeCapture } from './native-render-capture.mjs';
 
-const capture = JSON.parse(readFileSync(new URL('./native-streaming-capture.json', import.meta.url), 'utf8'));
-export const { Clock, Pcm, Media } = new Function('setInterval', 'clearInterval', `
-  const Events = (${capture.events});
-  const nl = { Z: Events };
-  const n_ = { Play: 'play', Pause: 'pause', Playing: 'playing', Waiting: 'waiting',
-    Seeking: 'seeking', TimeUpdate: 'timeupdate', Ended: 'ended' };
-  ${Object.values(capture.support).map(text => /^(class|function) /.test(text) ? text : `const ${text};`).join('\n')}
-  const Clock = (${capture.clock});
-  const Pcm = (${capture.pcm});
-  const Media = (${capture.media});
-  return { Clock, Pcm, Media };
-`)(() => 1, () => {});
+const capture = nativeCapture();
+function nativeClass(...methods) {
+  const node = capture.one(node => ts.isClassDeclaration(node) &&
+    methods.every(name => node.members.some(member => member.name?.getText(capture.ast) === name)));
+  const parent = node.heritageClauses?.[0]?.types[0]?.expression;
+  const bindings = parent ? capture.bindings([[parent.expression, nativeFactoryExports(74275)]]) : new Map();
+  return capture.evaluate(node, bindings, { setInterval: () => 1, clearInterval() {} });
+}
+export const Clock = nativeClass('setBounds', 'coveredUntil', 'broadcast');
+export const Pcm = nativeClass('open', 'requestFrom', 'appendAhead');
+export const Media = nativeClass('joinClock', 'onTransportReset', 'startSegment');
 const Wave = new Function('AudioBuffer', `
   const exports = {};
   (${nativeFactorySource(99407)})({}, exports, {

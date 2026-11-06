@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
-import { createNativeSource } from './fixtures/native-source.mjs';
+import ts from 'typescript';
+import { nativeEditorModuleId, nativeFactoryExports } from './fixtures/native-factory-source.mjs';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
 import { Clock, BrowserAudio, NativeWave, createNativeWave } from './fixtures/pitch-preserving-audio.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/pitch-preserving-media.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
@@ -28,6 +29,27 @@ function fixture(shared = {}) {
   }
   return { helper, wave, audio, clock, revoked, originals, ready };
 }
+const capture = nativeCapture(nativeEditorModuleId);
+const transportHooks = capture.nodes(node => ts.isFunctionExpression(node) && node.body.statements.some(statement =>
+  ts.isReturnStatement(statement) && statement.expression && ts.isObjectLiteralExpression(statement.expression) &&
+  ['seekAllTracksToTime', 'playRegionOnce', 'togglePlayPause'].every(name =>
+    statement.expression.properties.some(property => property.name?.getText(capture.ast) === name))));
+assert.equal(transportHooks.length, 1, 'The current native transport hook must be uniquely identifiable');
+const transportHook = transportHooks[0];
+const streamingMedia = capture.one(node => ts.isClassDeclaration(node) &&
+  node.members.some(member => member.name?.getText(capture.ast) === 'setPlaybackBounds'));
+const emitterReference = streamingMedia.heritageClauses[0].types[0].expression.expression;
+const emitterImport = capture.declaration(emitterReference).initializer;
+assert.ok(ts.isCallExpression(emitterImport) && ts.isNumericLiteral(emitterImport.arguments[0]),
+  'The captured streaming media emitter is an explicit native module dependency');
+const emitterExports = nativeFactoryExports(Number(emitterImport.arguments[0].text));
+const transportEvents = Object.fromEntries(['play', 'pause'].map(kind => {
+  const callbacks = capture.nodes(node => ts.isPropertyAssignment(node) &&
+    node.name.getText(capture.ast) === (kind === 'play' ? 'onPlay' : 'onPause') &&
+    capture.hasMembers(node.initializer, 'playbackSyncingRef', 'syncPlayStateFromTrack'));
+  assert.equal(callbacks.length, 1, `The native ${kind} synchronization callback is unambiguous`);
+  return [kind, callbacks[0].initializer];
+}));
 
 function pairedNativeTransport(t) {
   const clock = new Clock(), shared = { clock };
@@ -37,20 +59,38 @@ function pairedNativeTransport(t) {
   };
   const players = [fixture(shared), fixture(shared)];
   for (const f of players) { f.ready(); f.audio.deferTransport = true; }
-  const native = createNativeSource(nativeFactorySource(nativeEditorModuleId));
-  const scope = {
-    k: Object.fromEntries(players.map((f, key) => [key, { wavesurfer: f.wave }])),
-    f: { current: false }, p: { current: false },
-    nd: new Function(`return (${native.declaration('nd')});`)()
+  const cleanups = [];
+  const react = {
+    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useRef: current => ({ current }), useCallback: callback => callback, useMemo: callback => callback(),
+    useEffect(callback) { const cleanup = callback(); if (cleanup) cleanups.push(cleanup); }
   };
-  for (const name of ['O', 'B', 'F', 'W', 'U']) scope[name] = native.callback(name, scope, 'seekAllTracksToTime');
+  const transport = capture.evaluate(transportHook, capture.bindings([
+    [capture.member(transportHook, 'useCallback').expression, react],
+    [emitterReference, emitterExports]
+  ]), { window: shared.documentRef.defaultView, performance: { now: () => clock.now } })({
+    getTracksRef: () => Object.fromEntries(players.map((f, key) => [String(key), { wavesurfer: f.wave }])),
+    tracks: {}, localAnnotations: [], getTimelineIntervals: () => ({}), updateActiveRegion() {}, onTracksScrolled() {}
+  });
   for (const [key, f] of players.entries()) {
-    for (const kind of ['play', 'pause']) f.wave.on(kind, () => queueMicrotask(() => {
-      if (!scope.f.current && !f.helper.isGroupedTransport(kind)) scope.F(key, kind === 'play');
-    }));
+    for (const kind of ['play', 'pause']) {
+      const callback = transportEvents[kind];
+      const onTransport = capture.evaluate(callback, capture.bindings([
+        [capture.member(callback, 'playbackSyncingRef').expression, transport],
+        [capture.member(callback, 'id').expression, { id: String(key) }]
+      ]));
+      // The adapter owns only the asynchronous grouped-event suppression. Run
+      // the real native event callback, including its synchronous guard, intact.
+      f.wave.on(kind, () => queueMicrotask(() => {
+        if (!f.helper.isGroupedTransport(kind)) onTransport();
+      }));
+    }
   }
-  t.after(() => { for (const f of players) f.wave.destroy(); });
-  return { players, scope: { playAll: scope.W, pauseAll: scope.U }, clock };
+  t.after(() => {
+    for (const cleanup of cleanups) cleanup();
+    for (const f of players) f.wave.destroy();
+  });
+  return { players, scope: transport, clock };
 }
 
 test('native play-all and pause-all keep their multi-track guard through queued media events', async t => {

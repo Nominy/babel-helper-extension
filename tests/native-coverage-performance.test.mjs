@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeEditorModuleId, nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeEditorModuleId, nativeFactoryExports, nativeMediaModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 import { fixture as streamingFixture } from './fixtures/native-streaming.mjs';
 
@@ -617,10 +617,7 @@ test('coverage discovery never owns a gate-free view or a store whose task has n
 });
 
 test('captured WebAudio listening uses native ticks and never credits seeks, mute or an undecoded replacement', async t => {
-  const exports = {}, require = { d(target, definitions) {
-    for (const [name, get] of Object.entries(definitions)) Object.defineProperty(target, name, { get });
-  } };
-  new Function('exports', 'require', `(${nativeFactorySource(9852)})({}, exports, require);`)(exports, require);
+  const exports = nativeFactoryExports(nativeMediaModuleId);
   const f = fixture(t), wave = f.waves.get('a'), gain = { connect() {}, disconnect() {}, gain: { value: 1 } };
   const context = {
     get currentTime() { return f.wall / 1000; }, destination: {}, createGain: () => gain,

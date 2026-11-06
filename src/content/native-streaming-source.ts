@@ -148,9 +148,9 @@ export function waitForNativeStreamingDownload(
 }
 
 /**
- * Native nw/nx/nN contract captured from 492-179813d9860ee7e9.js.
- * Never assign src or call loadBlob: that releases nw, leaves nN and aborts nx.
- * Completed nx.requestFrom is inert; nw.startSegment reads nx.channels directly.
+ * Native media/PCM/shared-clock contract verified against editor factory 75707.
+ * Never assign src or call loadBlob: that releases the media, leaves its clock and aborts PCM.
+ * Completed PCM requestFrom is inert; media startSegment reads PCM channels directly.
  */
 export function readNativeStreamingSource(wave: { getMediaElement?(): unknown }): NativeStreamingSource | null {
   const value = wave.getMediaElement?.();

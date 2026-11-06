@@ -1,4 +1,5 @@
 ﻿// @ts-nocheck
+import { parseBabelRoute } from '@nominy/babel-babel-runtime';
 import { errorMessage } from './error-message';
 import { NATIVE_ROUTE_EVENT, NATIVE_SESSION_ATTRIBUTE, NATIVE_SESSION_EVENT, parseNativeSessionPublication } from './native-session';
 import { createEditorInput } from '../features/editor-input';
@@ -32,7 +33,7 @@ export function registerLifecycle(helper: any) {
   const isFeatureEnabled = featureKey => helper.isFeatureEnabled(featureKey);
 
   function isTranscriptionRoute() {
-    return /^\/transcription(?:\/|$)/.test(window.location.pathname || '');
+    return parseBabelRoute(window.location.href).isTranscriptionRoute;
   }
 
   function requestNativeSessionAccess() {

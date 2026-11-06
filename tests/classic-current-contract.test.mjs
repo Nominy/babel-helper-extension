@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { build } from 'esbuild';
-import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
 import { isNativeText, nativeText } from '@nominy/babel-babel-runtime';
 
 const built = await build({ entryPoints: ['src/classic/classic-editor.generated.ts'], bundle: true,
@@ -11,7 +11,8 @@ const built = await build({ entryPoints: ['src/classic/classic-editor.generated.
 const { classicFactories } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`);
 const adapterSource = ts.createSourceFile('classic-editor.ts', readFileSync('src/content/classic-editor.ts', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 const capturedSource = ts.createSourceFile('classic-row.js', `(${classicFactories[73681]})`, ts.ScriptTarget.Latest, true);
-const nativeSource = ts.createSourceFile('native.js', `(${nativeFactorySource(nativeEditorModuleId)})`, ts.ScriptTarget.Latest, true);
+const currentNative = nativeCapture();
+const nativeSource = currentNative.ast;
 function declaration(file, name) {
   let found;
   const visit = node => {
@@ -31,13 +32,10 @@ function evaluate(source, bindings) {
 // assumption that every text edit permanently clears the segment's confidence.
 const nativeTextCommand = (() => {
   const file = nativeSource;
-  const options = { allowJs: true, noLib: true, noResolve: true }, host = ts.createCompilerHost(options);
-  host.getSourceFile = name => name === 'native.js' ? file : undefined;
-  const checker = ts.createProgram(['native.js'], options, host).getTypeChecker();
   let command;
   const visit = node => {
     if (ts.isPropertyAssignment(node) && node.name.getText(file) === 'updateAnnotationLabel' && ts.isIdentifier(node.initializer)) {
-      const owner = checker.getSymbolAtLocation(node.initializer)?.valueDeclaration;
+      const owner = currentNative.declaration(node.initializer);
       if (owner && ts.isVariableDeclaration(owner) && ts.isCallExpression(owner.initializer)) command = owner.initializer;
     }
     ts.forEachChild(node, visit);
@@ -67,13 +65,9 @@ const nativeConfidence = (() => {
   const [callback, dependencies] = resolve.arguments;
   assert.ok(ts.isArrayLiteralExpression(dependencies));
   assert.equal(dependencies.elements.length, 3);
-  const factory = nativeSource.statements[0].expression.expression;
-  const ranges = factory.body.statements.flatMap(statement => ts.isVariableStatement(statement)
-    ? [...statement.declarationList.declarations] : []).find(node => node.name.getText(nativeSource) === 'z');
-  assert.ok(ranges, 'Current native confidence matcher must own its script ranges');
-  const helpers = ['O', 'F', 'W', 'U', 'B'].map(name => declaration(nativeSource, name)).join('\n');
+  const react = currentNative.member(hook, 'useMemo').expression;
   return {
-    makeHook: new Function('a', `const ${ranges.getText(nativeSource)};\n${helpers}\nreturn (${hook.getText(nativeSource)});`),
+    makeHook: React => currentNative.evaluate(hook, currentNative.bindings([[react, React]])),
     resolve: new Function(...dependencies.elements.map(item => item.getText(nativeSource)), `return (${callback.getText(nativeSource)});`)
   };
 })();

@@ -10,8 +10,23 @@ import { createNativeSource } from './fixtures/native-source.mjs';
 import { BrowserAudio, Clock, NativeWave, createNativeWave } from './fixtures/pitch-preserving-audio.mjs';
 
 const nativeEditor = createNativeSource(nativeFactorySource(nativeEditorModuleId));
+const nativeEditorCapture = nativeCapture();
+const nativeRegionClick = nativeEditorCapture.one(node => ts.isCallExpression(node) &&
+  ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'addEventListener' &&
+  ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === 'click' &&
+  nativeEditorCapture.hasMembers(node, 'ctrlKey', 'metaKey', 'shiftKey', 'playRegionOnce'));
+const nativeRegionSplit = nativeEditorCapture.one(node => ts.isCallExpression(node) &&
+  ts.isIdentifier(node.expression) && node.arguments.length === 2 &&
+  ts.isPropertyAccessExpression(node.arguments[0]) && node.arguments[0].name.text === 'id' &&
+  !ts.isPropertyAccessExpression(node.arguments[1]), nativeRegionClick);
+const nativeRegionSelect = nativeEditorCapture.one(node => ts.isCallExpression(node) &&
+  ts.isIdentifier(node.expression) && node.arguments.length === 2 &&
+  node.arguments.every(argument => ts.isPropertyAccessExpression(argument) && argument.name.text === 'id'),
+nativeRegionClick);
+const nativeRegionEditGuard = nativeEditorCapture.one(node => ts.isPrefixUnaryExpression(node) &&
+  node.operator === ts.SyntaxKind.ExclamationToken && ts.isCallExpression(node.operand), nativeRegionClick);
 const createNativeHistory = (() => {
-  const capture = nativeCapture();
+  const capture = nativeEditorCapture;
   const owner = capture.one(node => ts.isFunctionDeclaration(node) &&
     capture.hasProperties(node, 'restore', 'save', 'recordCommit', 'isOwnCommit', 'forgetCommits'));
   const requireParameter = capture.ast.statements[0].expression.expression.parameters[2];
@@ -94,16 +109,18 @@ class NativeEditorFixture {
   }
   select(trackId, regionId) { this.selected = { ...this.selected, [trackId]: { activeRegionId: regionId } }; this.selectionHook.memoizedState = this.selected; }
   register(wave, region) {
-    const refs = { [region.id]: { start: {}, end: {}, text: {}, label: { style: {} } } };
-    const bind = nativeEditor.callback('rq', {
-      ed: { current: () => ({ region: '#ccc', regionBorder: '#999' }) },
-      eE: () => {}, eN: { refs: { current: refs } },
-      tO: {}, eB: (id, selected) => this.select(id, selected), n0: { current: new Set() },
-      b: 'transcription', rY: () => false,
-      e6: this.splitAnnotation, n8: { current: false }, iv: { SHORT: 1 }, setTimeout,
-      MouseEvent: NativeMouseEventFixture
-    });
-    bind({ id: wave.id }, region, false);
+    // Keep the native registration and complete click handler intact; tooltip rendering
+    // is outside this oracle's split, selection and audio-source persistence contract.
+    nativeEditorCapture.evaluate(nativeRegionClick, nativeEditorCapture.bindings([
+      [nativeRegionClick.expression.expression, region.element],
+      [nativeRegionSplit.arguments[0].expression, region],
+      [nativeRegionSplit.expression, this.splitAnnotation],
+      [nativeRegionSelect.arguments[0].expression, { id: wave.id }],
+      [nativeRegionSelect.expression, (id, selected) => this.select(id, selected)],
+      [nativeRegionEditGuard.operand.expression, () => false],
+      [nativeEditorCapture.member(nativeRegionClick, 'playRegionOnce').expression, {}],
+      [nativeEditorCapture.member(nativeRegionClick, 'has').expression.expression, { current: new Set() }]
+    ]), { MouseEvent: NativeMouseEventFixture });
   }
   rebuild(annotations) {
     this.syncing = true;

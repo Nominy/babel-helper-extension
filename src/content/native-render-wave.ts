@@ -254,17 +254,14 @@ export function createNativeWaveAdapters(report) {
     if (restore) { state.releases.push(restore); notify('wave-pause-clock', 'installed'); }
     else unsupported('wave-pause-clock', 'Native playback signal is not locally writable');
   }
-  // Babel's streaming player (media.pcm on a shared media.clock) emits neither
-  // durationchange nor seeked. WaveSurfer's reactive duration then stays 0, so the
-  // hover label reads 0.000s everywhere, and isSeeking never clears, so every
-  // timeupdate re-emits 'seeking'. Complete both events on each streaming player.
-  function completeStreamingEvents(wave, state, media) {
+  // Native loadedmetadata now publishes duration. The shared clock still emits
+  // seeking without seeked; settle only that missing completion event.
+  function completeStreamingSeek(wave, state, media) {
     if (!media?.pcm || !media.clock || !methods(media, ['on', 'emit'])) return null;
     const release = media.on('seeking', () => queueMicrotask(() => {
       // Streaming seeks complete synchronously; settle after every 'seeking' listener ran.
       if (!released && state.live && wave.getMediaElement() === media) media.emit('seeked');
     }));
-    media.emit('durationchange');
     return release;
   }
   // Babel keeps pitch at other speeds by resampling, then pitch-correcting through a
@@ -302,7 +299,7 @@ export function createNativeWaveAdapters(report) {
       releaseMedia();
       media = next;
       const tuned = tuneSoundTouchForSpeech(media);
-      releases = [completeStreamingEvents(wave, state, media), tuned, tuned ? calibrateSpeechDelay(media) : null];
+      releases = [completeStreamingSeek(wave, state, media), tuned, tuned ? calibrateSpeechDelay(media) : null];
     };
     state.releases.push(wave.on('ready', adopt), releaseMedia);
   }

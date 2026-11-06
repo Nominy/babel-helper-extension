@@ -2,7 +2,7 @@ import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeFactorySource, nativeFactoryExports, nativeMediaModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/native-render-wave.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
@@ -105,6 +105,7 @@ class WaveHarness extends Emitter {
     for (const plugin of options.plugins) if (plugin.getRegions) this.registerPlugin(plugin);
   }
   registerPlugin(plugin) { plugin._init(this); return plugin; }
+  load() { this.emit('ready'); return Promise.resolve(); }
   getDuration() { return this.duration; }
   getCurrentTime() { return 0; }
   getWrapper() { return this.wrapper; }
@@ -132,13 +133,24 @@ function editorFixture(adapter, timeOverride, Wave = WaveHarness, options = {}) 
   const soundTouch = editorCapture.one(node => ts.isClassDeclaration(node) &&
     node.members.some(member => ts.isMethodDeclaration(member) && member.name.getText(editorCapture.ast) === 'applyPlaybackRate'));
   const soundTouchConstructor = soundTouch.members.find(ts.isConstructorDeclaration);
+  const streamSource = editorCapture.one(node => ts.isClassDeclaration(node) &&
+    node.members.some(member => ts.isMethodDeclaration(member) && member.name.getText(editorCapture.ast) === 'requestFrom') &&
+    node.members.some(member => ts.isMethodDeclaration(member) && member.name.getText(editorCapture.ast) === 'abort'));
+  const sharedClock = editorCapture.one(node => ts.isClassDeclaration(node) &&
+    node.members.some(member => ts.isMethodDeclaration(member) && member.name.getText(editorCapture.ast) === 'clockFor'));
+  const clockConstruction = editorCapture.one(node => ts.isNewExpression(node) &&
+    node.expression.getText(editorCapture.ast) === sharedClock.name.text, createNode);
   const nativeCreate = editorCapture.evaluate(createNode, editorCapture.bindings([
     [trackWrite.expression.expression, tracks], [setterCall.expression, updater => effects.push(['state', typeof updater])],
     imported(94846, adaptImport({ Z: Regions })), imported(60039, adaptImport({ Z: Timeline })), imported(99407, adaptImport({ Z: Wave })),
     imported(33466, { Z: { create: () => ({}) } }), imported(34156, { Z: { create: () => ({}) } }), imported(88832, { Z: { create: () => ({}) } }),
     // This oracle isolates browser/media construction, not native wave callbacks.
     // SoundTouch playback itself is exercised by the current-native browser smoke.
-    imported(9852, { Z: class { constructor() { return clockMedia(); } } }),
+    imported(nativeMediaModuleId, { Z: class { constructor() { return clockMedia(); } } }),
+    imported(74275, nativeFactoryExports(74275)),
+    [clockConstruction.parent.left.expression, { current: null }],
+    // Force the native whole-file path; transport bytes are outside this callback oracle.
+    [streamSource.name, class { static async open() { return { error: new Error('Not a streamed WAV'), abort() {} }; } }],
     [soundTouch.name, class {}], [soundTouchConstructor.parameters[2].initializer, () => {
       throw new Error('SoundTouch loading is outside the isolated wave-callback oracle');
     }],
@@ -202,6 +214,7 @@ function clockWave(options = { plugins: [] }) {
       getWidth: () => 100, getScroll: () => 0, destroy() {}
     }),
     timer: Object.assign(new Emitter(), { start() {}, stop() {}, destroy() {} }),
+    load() { this.emit('ready'); return Promise.resolve(); },
     wavesurferState: {
       currentTime: wave.currentTimeSignal, isPlaying: wave.isPlayingSignal, isSeeking: wave.seekingSignal,
       duration: wave.durationSignal, isReady: nativeSignal(false), zoom: nativeSignal(0)

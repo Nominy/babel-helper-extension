@@ -324,10 +324,21 @@ test('native row keeps local editing, draft suppression, history and current cal
     const React = hookState(), calls = [];
     const playButton = editorCapture.one(node => ts.isObjectLiteralExpression(node) && node.properties.some(property => ts.isPropertyAssignment(property) && property.name.text === 'aria-label' && ts.isStringLiteral(property.initializer) && property.initializer.text === 'Play segment'), rowNode);
     const icon = editorCapture.property(playButton, 'children').arguments[0];
+    const collapseButton = editorCapture.one(node => ts.isObjectLiteralExpression(node) &&
+      editorCapture.hasProperties(node, 'aria-expanded', 'aria-label') &&
+      editorCapture.hasMembers(node, 'onToggleCollapsed'), rowNode);
+    const collapseIcons = editorCapture.property(collapseButton, 'children');
+    assert.ok(ts.isConditionalExpression(collapseIcons));
+    const iconBindings = [collapseIcons.whenTrue, collapseIcons.whenFalse].map(call => {
+      assert.ok(ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.arguments[0]));
+      const type = call.arguments[0];
+      return [type.expression, { [type.name.text]: 'collapse-icon' }];
+    });
     const NativeTurn = capturedFunction(optimized, rowNode, React, [
       [editorCapture.member(rowNode, 'cn').expression, { cn: (...values) => values.filter(Boolean).join(' ') }],
       [editorCapture.jsxType(rowNode, 'turnId', 'field', 'start', 'end'), 'timestamp'],
       [icon.expression, { Z: 'play-icon' }],
+      ...iconBindings,
       [editorCapture.jsxType(rowNode, 'issues', 'assertedReasons', 'hasLowConfidence'), 'status'],
       [editorCapture.jsxType(rowNode, 'diffInfo', 'otherSideStatus'), 'diff'],
       [editorCapture.jsxType(rowNode, 'onStartEdit', 'readOnly'), 'text'],
@@ -386,6 +397,17 @@ test('native row keeps local editing, draft suppression, history and current cal
     tree = render();
     assert.equal(elementOf(tree, 'diff').props.otherSideStatus, 'deleted');
     assert.equal(elementOf(tree, 'editor'), null);
+    props.onToggleCollapsed = () => calls.push(['toggle-collapsed', 'row']);
+    props.collapsed = true;
+    tree = render();
+    assert.equal(elementOf(tree, 'timestamp'), null);
+    assert.equal(elementOf(tree, 'diff'), null);
+    assert.equal(elementOf(tree, 'text'), null);
+    const toggle = elementOf(tree, 'collapse-icon');
+    assert.ok(toggle, 'The real current native collapse control remains rendered');
+    props.collapsed = false;
+    tree = render();
+    assert.equal(elementOf(tree, 'diff').props.otherSideStatus, 'deleted');
   }
 });
 

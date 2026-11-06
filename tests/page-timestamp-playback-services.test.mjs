@@ -2,12 +2,17 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { importBundleFile } from './fixtures/bundle.mjs';
 import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
 import { createNativeSource } from './fixtures/native-source.mjs';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const currentNativeEditor = createNativeSource(nativeFactorySource(nativeEditorModuleId));
+const currentNativeCapture = nativeCapture();
+const nativeCommandHook = currentNativeCapture.one(node => ts.isFunctionExpression(node) &&
+  currentNativeCapture.hasProperties(node, 'create', 'update', 'delete', 'executeCustomCommand'));
 
 function importBundledTs(relativePath) {
   return importBundleFile({
@@ -306,9 +311,12 @@ function installCapturedReplacementModel(pageWindow, initial, { autoCommit = tru
   };
   // Execute the captured command hook, not a hand-written approximation of its
   // functional updates. Its panel callbacks retain the original annotation array.
-  const commands = currentNativeEditor.hook('create', {
-    tZ: () => model.history, a: { useCallback: callback => callback }
-  })(update);
+  const historyBinding = currentNativeCapture.declaration(
+    currentNativeCapture.member(nativeCommandHook, 'executeAndPush').expression);
+  const commands = currentNativeCapture.evaluate(nativeCommandHook, currentNativeCapture.bindings([
+    [historyBinding.initializer.expression, () => model.history],
+    [currentNativeCapture.member(nativeCommandHook, 'useCallback').expression, { useCallback: callback => callback }]
+  ]))(update);
   model.panel.memoizedProps.onDeleteAnnotation =
     currentNativeEditor.callbackFor('deleteAnnotation', [initial, commands.delete]);
   model.panel.memoizedProps.onCreateAnnotation =
@@ -1193,7 +1201,7 @@ test('native seek preserves the exact partially-playing lane subset while synchr
   const { createServiceRegistry } = await importBundledTs('src/mod-platform/service-registry.ts');
   const pageWindow = installPageGlobals(createServiceRegistry());
   const model = installNativeTranscriptModel(pageWindow);
-  const native = currentNativeEditor;
+  const capture = currentNativeCapture;
   const seekCalls = [];
   const waves = [false, true].map((paused, index) => ({
     paused, time: 3.25,
@@ -1207,13 +1215,41 @@ test('native seek preserves the exact partially-playing lane subset while synchr
   const seekSyncRef = { current: false };
   let boundedCancellations = 0;
   const boundedCleanup = { current: () => { boundedCancellations++; } };
-  const cancelBounded = native.callback('L', { P: boundedCleanup }, 'seekAllTracksToTime');
-  const seekClocks = native.callback('O', { p: seekSyncRef, k: registry }, 'seekAllTracksToTime');
-  const nativeSeek = native.callbackFor('seekAllTracksToTime', [cancelBounded, seekClocks]);
-  model.panel.memoizedProps.onSeekToAnnotation = native.callback('r4', {
-    tO: { seekAllTracksToTime: nativeSeek },
-    eB() { assert.fail('Pure clock seek must preserve the active annotation'); }
-  });
+  const transportHook = capture.one(node => ts.isFunctionExpression(node) &&
+    capture.hasProperties(node, 'seekAllTracksToTime', 'seekSyncRef'));
+  const seekReference = capture.property(transportHook, 'seekAllTracksToTime');
+  const seekDeclaration = capture.declaration(seekReference);
+  const seekDependencies = seekDeclaration.initializer.arguments[1].elements.map(reference =>
+    capture.declaration(reference).initializer.arguments[0]);
+  assert.equal(seekDependencies.length, 2, 'Native seek cancels bounded playback before synchronizing clocks');
+  const seekClocks = seekDependencies.find(node => capture.hasMembers(node, 'getDuration', 'seekTo'));
+  assert.ok(seekClocks, 'Native seek retains its duration-clamped lane synchronizer');
+  const cancelBounded = seekDependencies.find(node => node !== seekClocks);
+  const registryRead = capture.one(node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'keys' &&
+    ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'Object', seekClocks);
+  const cleanupReset = capture.one(node => ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isPropertyAccessExpression(node.left) && node.left.name.text === 'current' &&
+    node.right.kind === ts.SyntaxKind.NullKeyword, cancelBounded);
+  // Evaluate the returned native seek and both of its real callback dependencies.
+  // Only React's hook identity and the live registry/ref inputs belong to the harness.
+  const nativeSeek = capture.evaluate(seekReference, capture.bindings([
+    [capture.member(transportHook, 'useCallback').expression, { useCallback: callback => callback }],
+    [capture.property(transportHook, 'seekSyncRef'), seekSyncRef],
+    [registryRead.arguments[0], registry],
+    [cleanupReset.left.expression, boundedCleanup]
+  ]));
+  const panelSeek = capture.one(node => ts.isArrowFunction(node) &&
+    capture.hasMembers(node, 'seekAllTracksToTime', 'startTimeInSeconds', 'processedRecordingId'));
+  const selectRegion = capture.one(node => ts.isCallExpression(node) &&
+    ts.isIdentifier(node.expression) && node.arguments.length === 2 &&
+    ts.isPropertyAccessExpression(node.arguments[0]) &&
+    node.arguments[0].name.text === 'processedRecordingId', panelSeek);
+  model.panel.memoizedProps.onSeekToAnnotation = capture.evaluate(panelSeek, capture.bindings([
+    [capture.member(panelSeek, 'seekAllTracksToTime').expression, { seekAllTracksToTime: nativeSeek }],
+    [selectRegion.expression, () => assert.fail('Pure clock seek must preserve the active annotation')]
+  ]));
   model.panel.memoizedProps.onPlayPause = () => assert.fail('Pure seek must not toggle the transport');
   model.workbench.memoizedState.next = { memoizedState: { current: registry } };
   await importBundledTs('src/content/playback-bridge.ts');

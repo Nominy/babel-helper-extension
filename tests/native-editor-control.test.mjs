@@ -1082,6 +1082,28 @@ test('writable native feedback sessions admit editing even with zero turns; actu
   assert.equal(h.helper.runtime.isSessionInteractive(), true, 'native writability, not displayFeedback, owns permission');
 });
 
+test('project work entries share native session activation and retire on non-editor routes', async t => {
+  const h = nativeSessionHarness(t);
+  for (const path of ['/transcription/job', '/projects/project-id/work', '/projects/project-id/work/']) {
+    h.doc.location.pathname = path;
+    const status = { ...h.writable, routeKey: `${path}${h.doc.location.search}` };
+    h.setStatus(status);
+    assert.equal(h.helper.runtime.refreshRouteSession('editor-entry'), true, path);
+    await settleNativeSession();
+    assert.equal(h.helper.state.sessionActive, true, path);
+    assert.equal(h.helper.runtime.isSessionInteractive(), true, path);
+    h.setStatus({ ...status, readOnly: true });
+    assert.equal(h.helper.runtime.isSessionInteractive(), false, 'work URLs never override native permissions');
+  }
+  for (const path of ['/projects', '/projects/project-id', '/projects/project-id/work/history']) {
+    h.doc.location.pathname = path;
+    h.setStatus({ ...h.writable, routeKey: `${path}${h.doc.location.search}` });
+    assert.equal(h.helper.runtime.refreshRouteSession('project-navigation'), false, path);
+    assert.equal(h.helper.state.sessionActive, false, path);
+    assert.equal(h.helper.runtime.isSessionInteractive(), false, 'retained native surfaces cannot authorize non-editor pages');
+  }
+});
+
 test('unknown native session bootstraps the real snapshot bridge before admitting any editing', async t => {
   const h = nativeSessionHarness(t, { known: false });
   h.helper.refreshEditorSnapshot = async () => { h.calls.refresh++; h.setStatus({ ...h.writable }); return {}; };

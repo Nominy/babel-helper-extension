@@ -1,4 +1,5 @@
 import { themeRoot, applyComponent } from '@nominy/babel-extension-frontend';
+import { parseBabelRoute } from '@nominy/babel-babel-runtime';
 import { reportCompatibilityFailure } from '../ui/native-automation-failure';
 import { BABEL_DIFF_SWITCH_SELECTOR } from '../core/babel-editor-contract';
 import { queryWaveformLane } from '../site/waveform-query';
@@ -266,7 +267,7 @@ function getCurrentReviewActionId(): string {
 /** A feedback page of a known task with Babel's diff switch on. */
 function isDiffViewActive(): boolean {
   return (
-    /^\/transcription(?:\/|$)/.test(window.location.pathname || '') &&
+    parseBabelRoute(window.location.href).isTranscriptionRoute &&
     new URLSearchParams(window.location.search || '').get('displayFeedback') !== 'false' &&
     Boolean(getCurrentReviewActionId()) &&
     isDiffViewEnabled()

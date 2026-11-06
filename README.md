@@ -205,8 +205,12 @@ identified by the native comparison mapping, including deleted turns.
 
 ## Current Babel editor
 
-Helper targets the turn/Slate editor captured on 2026-10-24 (module `72857`), not the archived
-table editor. Transcript operations use native model callbacks and an explicit
+Helper targets the turn/Slate editor captured on 2026-11-06 (module `75707`), not the archived
+table editor. Both `/transcription/...` and `/projects/:projectId/work` activate the
+same native-state checks; a project ID never substitutes for a review-action ID.
+The observed account's work route is server-redirected to transcription with
+`noredirect=1`, so the URL difference alone does not establish an editor A/B test.
+Transcript operations use native model callbacks and an explicit
 editor control for raw text, selections and geometry; they do not create hidden
 textareas or replace Slate DOM. Native Ctrl/Meta+A updates the model and browser
 selection together. Accepted focus/selection operations remain authoritative until
@@ -226,6 +230,9 @@ committed controller. Unrelated row commits therefore do not detach the focused
 Slate editor's DOM mapping during input or blur.
 Track bindings use the current `muted` / `onToggleMute` native props; recording IDs
 remain the authority for lane-specific mute, collapse and vertical-scale commands.
+The height slider sits beside the speaker-label column inside the native
+`.flex.self-stretch` header. A higher `.flex.h-full` container can hold both speakers
+and must not identify a slider's owner.
 
 
 Gold L0 segmentation replacement sends one guarded MAIN-world batch: flush pending
@@ -432,10 +439,10 @@ overlap search) instead of the automatic 90-125 ms music sequences that make
 speech echo and warble. This also cuts the processor's delay from about 100-130 ms
 to 30-60 ms, and the shared streaming clock gets the matching latency table so the
 playhead and pause position stay on the audio.
-Babel's streaming player emits neither `durationchange` nor `seeked`; Helper
-supplies both on each streaming track so the waveform hover label shows the real
-time instead of `0.000s` and WaveSurfer stops reporting every later clock update
-as a seek. Escape pauses Babel's shared streaming clock at the position you heard
+Babel's streaming player now publishes its duration through `loadedmetadata`.
+Helper leaves that native event alone and supplies only the still-missing `seeked`
+completion, so WaveSurfer does not report every later clock update as a seek.
+Escape pauses Babel's shared streaming clock at the position you heard
 and saw (its playing position trails the scheduled audio by the output latency),
 so the playhead never jumps ahead and back and resuming never skips forward.
 

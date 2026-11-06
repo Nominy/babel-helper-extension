@@ -176,6 +176,8 @@ function buildPage() {
   pageDocument.documentElement = html;
   pageDocument.body = body;
   const recordingTracks = [{ id: 'rec-a', label: 'Speaker 1' }, { id: 'rec-b', label: 'Speaker 2' }];
+  const laneContainer = el('div', { class: 'flex h-full' });
+  body.append(laneContainer);
   const lanes = recordingTracks.map(track => {
     const host = el('div');
     host.__reactFiber$test = { memoizedProps: { track: { id: track.id }, defaultTrackHeight: 40 }, return: null };
@@ -188,7 +190,7 @@ function buildPage() {
     root.append(scroll, regions, el('div', { part: 'hover' }));
     const slider = el('div', { role: 'slider', 'data-orientation': 'vertical', 'aria-valuemin': '0.3', 'aria-valuemax': '20', 'aria-valuenow': '1' });
     slider.__reactFiber$test = { memoizedProps: { min: 0.3, max: 20, step: 0.01 }, return: { memoizedProps: { track: { id: track.id } }, return: null } };
-    body.append(el('div', { class: 'flex h-full' }, text('h3', {}, track.label), slider), host);
+    laneContainer.append(el('div', { class: 'flex self-stretch' }, text('h3', {}, track.label), slider), host);
     const media = new EventTarget();
     media.seeking = false;
     return { track, host, regions, slider, wave: new FakeWave(host, wrapper, media) };

@@ -79,7 +79,7 @@ function harness({ status = 'ready', observeFailure = false, read, url = 'https:
     disconnect() { this.connected = false; }
     emit(name) { if (this.connected) this.callback({ getEntries: () => [{ name }] }); }
   }
-  let native = { ok: true, status, generation: 1, editorGeneration: 1, routeKey: '/transcription/task?reviewActionId=task', reviewActionId: 'task',
+  let native = { ok: true, status, generation: 1, editorGeneration: 1, routeKey: `${window.location.pathname}${window.location.search}`, reviewActionId: 'task',
     selectedCompareActionId: 'comparison', availableReviewActions: [{ id: 'comparison', level: 1 }], payload: payload() };
   let reads = 0, clears = 0;
   const helper = {
@@ -106,6 +106,26 @@ function harness({ status = 'ready', observeFailure = false, read, url = 'https:
     async settle() { for (let index = 0; index < 12; index++) await Promise.resolve(); }
   };
 }
+
+test('diff projection activates on both editor routes and never on project navigation pages', async () => {
+  for (const path of ['/transcription/task', '/projects/project-id/work', '/projects/project-id/work/']) {
+    const h = harness({ url: `https://babel.test${path}?reviewActionId=task` });
+    await h.settle();
+    assert.equal(h.calls.length, 1, path);
+    assert.equal(h.calls[0].currentReviewActionId, 'task');
+    h.window.location = new URL('https://babel.test/projects/project-id?reviewActionId=task');
+    h.event('popstate'); await h.settle();
+    assert.equal(h.document.getElementById('bh-segmentation-mode-controls'), null);
+    h.helper.unbindExtendedDiffView();
+  }
+  for (const path of ['/projects', '/projects/project-id', '/projects/project-id/work/history']) {
+    const h = harness({ url: `https://babel.test${path}?reviewActionId=task` });
+    await h.settle();
+    assert.equal(h.reads, 0, path);
+    assert.equal(h.calls.length, 0, path);
+    h.helper.unbindExtendedDiffView();
+  }
+});
 
 test('native pending data waits for notifications, cached arrival and turn changes refresh without timers or fetch', async () => {
   const h = harness({ status: 'loading' });

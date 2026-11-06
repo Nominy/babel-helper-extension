@@ -386,14 +386,18 @@ test('S trims boundaries and deletes covered turns only in its overlapping lane'
 
 test('waveform scale exceeds 20x, persists, and remains patched after native editing', async ({ page, babel }) => {
   await ready(page);
-  const scale = page.locator('[role="slider"][data-orientation="vertical"]').first();
+  const sliders = page.locator('[role="slider"][data-orientation="vertical"]');
+  const scale = sliders.nth(1), peer = sliders.first();
+  const peerValue = await peer.getAttribute('aria-valuenow');
   await expect(scale).toHaveAttribute('aria-valuemax', '1000');
   await scale.dblclick();
   const input = page.locator('[data-babel-helper-waveform-scale-editor] input');
   await expect(input).toBeVisible();
+  await expect(input).toHaveAttribute('aria-label', 'Speaker 2 waveform scale');
   await input.fill('33');
   await input.press('Enter');
   await expect(scale).toHaveAttribute('aria-valuenow', '33');
+  await expect(peer).toHaveAttribute('aria-valuenow', peerValue);
   await fillText(page.locator(TEXT).first(), 'Проверка масштаба после изменения текста.');
   await expect(scale).toHaveAttribute('aria-valuemax', '1000');
   await expect(scale).toHaveAttribute('aria-valuenow', '33');

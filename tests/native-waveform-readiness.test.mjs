@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryExports, nativeMediaModuleId } from './fixtures/native-factory-source.mjs';
 import { createNativeWave } from './fixtures/pitch-preserving-audio.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/native-waveform-readiness.ts'], bundle: true,
@@ -91,13 +91,7 @@ test('destroyed or invalid native readiness cannot replay zoom or hide a failure
   assert.equal(unsupported.zoom, original);
 });
 
-const WebAudioPlayer = new Function(`
-  const exports = {}, require = { d(target, definitions) {
-    for (const [name, get] of Object.entries(definitions)) Object.defineProperty(target, name, { get });
-  } };
-  (${nativeFactorySource(9852)})({}, exports, require);
-  return exports.Z;
-`)();
+const WebAudioPlayer = nativeFactoryExports(nativeMediaModuleId).Z;
 
 test('captured native WebAudio ready cannot reuse its old buffer while the separate media decoder is pending', async t => {
   const priorFetch = globalThis.fetch;

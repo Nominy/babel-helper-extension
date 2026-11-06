@@ -1,4 +1,4 @@
-export const BABEL_EDITOR_CONTRACT_VERSION = 'native-72857-2026-10-24';
+export const BABEL_EDITOR_CONTRACT_VERSION = 'native-75707-2026-11-06';
 
 /** Helper's Classic/Split editor rows and their text inputs. */
 export const CLASSIC_ROW_SELECTOR = '[data-babel-classic-row="true"][data-annotation-id]';
