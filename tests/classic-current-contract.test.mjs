@@ -28,8 +28,7 @@ function evaluate(source, bindings) {
 }
 
 // Execute the actual captured native text command. Its two dependencies are
-// the authoritative annotations and before/after history command, not an old
-// assumption that every text edit permanently clears the segment's confidence.
+// the authoritative annotations and before/after history command.
 const nativeTextCommand = (() => {
   const file = nativeSource;
   let command;
@@ -46,30 +45,6 @@ const nativeTextCommand = (() => {
   assert.ok(ts.isArrayLiteralExpression(dependencies));
   assert.equal(dependencies.elements.length, 2);
   return new Function(...dependencies.elements.map(item => item.getText(file)), `return (${callback.getText(file)});`);
-})();
-
-const nativeConfidence = (() => {
-  let hook;
-  const visit = node => {
-    if (ts.isPropertyAssignment(node) && node.name.getText(nativeSource) === 'getUnresolvedAnnotationIds') {
-      let owner = node.parent;
-      while (owner && !ts.isFunctionExpression(owner)) owner = owner.parent;
-      hook = owner;
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(nativeSource);
-  assert.ok(hook && ts.isCallExpression(hook.parent));
-  const resolve = hook.parent.arguments[2];
-  assert.ok(ts.isCallExpression(resolve));
-  const [callback, dependencies] = resolve.arguments;
-  assert.ok(ts.isArrayLiteralExpression(dependencies));
-  assert.equal(dependencies.elements.length, 3);
-  const react = currentNative.member(hook, 'useMemo').expression;
-  return {
-    makeHook: React => currentNative.evaluate(hook, currentNative.bindings([[react, React]])),
-    resolve: new Function(...dependencies.elements.map(item => item.getText(nativeSource)), `return (${callback.getText(nativeSource)});`)
-  };
 })();
 
 function hooks() {
@@ -125,21 +100,20 @@ function fixture(t) {
     if (previousWindow) globalThis.window = previousWindow; else delete globalThis.window;
   });
   let annotations = [{ id: 'turn', type: 'transcription', processedRecordingId: 'left', content: 'uncertain word',
-    startTimeInSeconds: 3, endTimeInSeconds: 8, metadata: { lowConfidenceResolved: false, preserved: 'native' } }];
+    startTimeInSeconds: 3, endTimeInSeconds: 8, metadata: { preserved: 'native' } }];
   const original = annotations[0], history = { undoStack: [], redoStack: [],
     executeAndPush(command) { command.do(); this.undoStack.push(command); this.redoStack = []; },
     undo() { const command = this.undoStack.pop(); command.undo(); this.redoStack.push(command); },
     redo() { const command = this.redoStack.pop(); command.do(); this.undoStack.push(command); } };
   const handlerKeys = ['onActivate', 'onDeactivate', 'onSelect', 'onSeek', 'onPlay', 'onPlayFrom', 'onJumpTo',
     'onChangeText', 'onChangeSpeaker', 'onChangeTime', 'onSplit', 'onMergeUp', 'onSegmentsLocked', 'onDelete',
-    'onConfirmWarnings', 'onAnswerPrompt', 'onKeepWord'];
+    'onConfirmWarnings', 'onAnswerPrompt'];
   const context = { reviewActionId: 'task', taskOwner: { current: { reviewActionId: 'task' } },
     workbenchProps: {}, trackById: new Map([['left', { colors: {} }]]), autocomplete: {
       bracketTypes: [{ open: '[', close: ']' }], bracketTags: ['noise'], bracketTagGroups: [], styleTags: [], curlyTags: [], foreignOptions: [] },
     panelProps: { playingState: {}, tracks: [], trackColorsMap: { left: {} }, regionRowRefs: () => () => {},
       assertedWarningKeys: new Set(), answeredPromptKeys: new Set() }, transcriptProps: {
-      activeIds: new Set(), lowConfidence: { getLowConfidenceIndices: () => [1], getAcknowledgedIndices: () => [] },
-      renderActions: () => ({ props: {} }) } };
+      activeIds: new Set(), renderActions: () => ({ props: {} }) } };
   let currentHandlers;
   function commit() {
     context.annotationById = new Map(annotations.map(row => [row.id, row]));
@@ -162,15 +136,13 @@ function fixture(t) {
   const fail = reason => { throw new Error(reason); };
   const notices = [];
   const refuse = text => { notices.push(text); return null; };
-  const sameCollection = evaluate(declaration(adapterSource, 'sameCollection'), {});
-  const useStableCollection = evaluate(declaration(adapterSource, 'useStableCollection'), { React, sameCollection });
   const lintExports = {};
   classicFactories[92113]({}, lintExports, { d(target, values) {
     for (const [key, value] of Object.entries(values)) Object.defineProperty(target, key, { get: value });
   } });
   const runtime = { view: { Row: 'captured-row' }, applyLintFix: lintExports.C1 };
   const host = evaluate(declaration(adapterSource, 'ClassicRowHost'), { React, Context, fail, refuse, released: false,
-    emptyIssues: [], useStableCollection, runtime, jsx, revealJumpTarget: () => true, isNativeText, nativeText });
+    emptyIssues: [], runtime, jsx, revealJumpTarget: () => true, isNativeText, nativeText });
   const debounceExports = {}, require = id => { assert.equal(id, 24289); return React; };
   require.d = (target, values) => { for (const [key, value] of Object.entries(values)) Object.defineProperty(target, key, { get: value }); };
   classicFactories[52906]({}, debounceExports, require);
@@ -191,7 +163,7 @@ function fixture(t) {
     this.selectionStart = start; this.selectionEnd = end; this.selectionDirection = direction;
   } };
   const type = text => {
-    const tree = rowRender({ lowConfidenceIndices: [] }), node = nodes(tree, node => node.type === 'textarea')[0];
+    const tree = rowRender(), node = nodes(tree, node => node.type === 'textarea')[0];
     input.value = text; input.selectionStart = text.length;
     node.props.onChange({ target: input, currentTarget: input });
   };
@@ -207,17 +179,17 @@ test('Classic typing and autocomplete use current text history without the remov
   f.binding.flush();
   assert.equal(f.annotation.content, 'typed word');
   assert.equal(f.history.undoStack.length, 1);
-  assert.deepEqual(f.annotation.metadata, f.original.metadata, 'native confidence metadata is preserved, not prematurely cleared');
+  assert.deepEqual(f.annotation.metadata, f.original.metadata, 'a text edit preserves native metadata');
   f.history.undo(); assert.equal(f.annotation, f.original);
   f.history.redo(); assert.equal(f.annotation.content, 'typed word');
   f.rerenderHost();
   f.type('[no');
-  let tree = f.rowRender({ lowConfidenceIndices: [] });
+  let tree = f.rowRender();
   const panel = nodes(tree, node => node.type === 'autocomplete')[0];
   assert.equal(panel.props.state.suggestions[0].insertText, '[noise]');
   f.binding.inputRef.current = f.input;
   panel.props.onSelect(0);
-  f.rowRender({ lowConfidenceIndices: [] });
+  f.rowRender();
   f.binding.flush();
   assert.equal(f.annotation.content, '[noise]');
   assert.equal(f.history.undoStack.length, 2, 'autocomplete remains one native text command');
@@ -226,17 +198,8 @@ test('Classic typing and autocomplete use current text history without the remov
   f.history.undo(); assert.equal(f.annotation.content, 'typed word');
 });
 
-test('Classic current row handlers keep committed owner, acknowledgement, TTS and readonly contracts', t => {
+test('Classic current row handlers keep committed owner and readonly contracts', t => {
   const f = fixture(t), originalProps = f.props;
-  const tree = f.rowRender();
-  nodes(tree, node => node.type === 'confidence')[0].props.onAcknowledgeWord(1);
-  assert.deepEqual(f.calls.pop(), ['onKeepWord', 'turn', 1]);
-  const tts = f.rowRender({ isTtsProject: true, ttsTranscriptWords: [{}] });
-  nodes(tts, node => node.type === 'tts')[0].props.onTextChange('TTS edit');
-  f.binding.flush();
-  assert.equal(f.annotation.content, 'TTS edit');
-  f.history.undo(); assert.equal(f.annotation, f.original);
-  f.rerenderHost();
   originalProps.onApplyLintFix('turn', [{ start: 0, end: 9, expected: 'uncertain', text: 'certain' }]);
   assert.equal(f.annotation.content, 'certain word');
   assert.deepEqual(f.annotation.metadata, f.original.metadata);
@@ -248,10 +211,9 @@ test('Classic current row handlers keep committed owner, acknowledgement, TTS an
   originalProps.onAnswerSignalPrompt('turn', { signal: {} }, 'approved');
   originalProps.onJumpToAnnotation('turn');
   originalProps.onSeek(f.annotation);
-  originalProps.onSeekToTime(4);
-  assert.deepEqual(f.calls.map(call => call[0]), ['onChangeSpeaker', 'onChangeTime', 'onConfirmWarnings', 'onAnswerPrompt', 'onJumpTo', 'onSeek', 'onPlayFrom']);
+  assert.deepEqual(f.calls.map(call => call[0]), ['onChangeSpeaker', 'onChangeTime', 'onConfirmWarnings', 'onAnswerPrompt', 'onJumpTo', 'onSeek']);
   f.context.panelProps.readOnly = true;
-  assert.equal(originalProps.onAcknowledgeWord('turn', 1), undefined);
+  assert.equal(originalProps.onToggleAssertion('turn', 'reason'), undefined);
   assert.deepEqual(f.notices, ['This task is read-only.'], 'a write racing read-only is refused calmly, not as a failure');
   f.context.panelProps.readOnly = false;
   f.context.taskOwner.current = { reviewActionId: 'different' };
@@ -260,53 +222,4 @@ test('Classic current row handlers keep committed owner, acknowledgement, TTS an
   assert.deepEqual(f.notices.at(-1), 'The task changed. Try again.');
   assert.equal(f.calls.length, callCount, 'no native handler runs for a stale task');
   assert.equal(f.annotation, f.original);
-});
-
-test('current native confidence remaps edits and persists only all-word acknowledgement with reversible metadata', () => {
-  const render = hooks(), confidence = nativeConfidence.makeHook(render.React), notifications = [];
-  const original = { id: 'turn', type: 'transcription', processedRecordingId: 'left', content: 'uncertain word',
-    startTimeInSeconds: 3, endTimeInSeconds: 5, metadata: { preserved: 'native', lowConfidenceResolved: false } };
-  let annotations = [original];
-  const consensus = { words: [
-    { index: 0, finalWord: 'uncertain', start: 3, end: 4, isYellow: true },
-    { index: 1, finalWord: 'word', start: 4, end: 5, isYellow: true }
-  ] };
-  const history = [];
-  const update = (before, after) => {
-    const command = { do() { annotations = annotations.map(row => row.id === after.id ? after : row); },
-      undo() { annotations = annotations.map(row => row.id === before.id ? before : row); } };
-    command.do(); history.push(command);
-  };
-  const Component = () => confidence(annotations, consensus,
-    nativeConfidence.resolve(annotations, update, () => notifications.push('resolved')), () => notifications.push('acknowledged'));
-  const current = () => render.render(Component);
-  let value = current();
-  assert.deepEqual(value.getLowConfidenceIndices('turn'), [0, 1]);
-  nativeTextCommand(annotations, update)('turn', 'certain word');
-  value = current();
-  assert.deepEqual(value.getLowConfidenceIndices('turn'), [1], 'editing one word must not clear another unresolved word');
-  assert.deepEqual(annotations[0].metadata, original.metadata);
-  history.pop().undo();
-  value = current();
-  assert.deepEqual(value.getLowConfidenceIndices('turn'), [0, 1]);
-  value.acknowledgeWord('turn', 0);
-  value = current();
-  assert.deepEqual(value.getAcknowledgedIndices('turn'), [0]);
-  assert.deepEqual(value.getUnresolvedAnnotationIds(), ['turn']);
-  assert.equal(history.length, 0, 'partial acknowledgement does not set segment metadata');
-  value.acknowledgeWord('turn', 1);
-  current();
-  value = current();
-  assert.equal(annotations[0].metadata.lowConfidenceResolved, true);
-  assert.equal(annotations[0].metadata.preserved, 'native');
-  assert.equal(history.length, 1, 'all acknowledgements use the actual native reversible annotation writer');
-  assert.deepEqual(value.getUnresolvedAnnotationIds(), []);
-  assert.deepEqual(notifications, ['acknowledged', 'acknowledged', 'resolved']);
-  history.pop().undo();
-  current();
-  value = current();
-  assert.equal(annotations[0], original);
-  assert.deepEqual(value.getAcknowledgedIndices('turn'), [], 'native Undo removes acknowledgements for restored unresolved metadata');
-  assert.deepEqual(value.getUnresolvedAnnotationIds(), ['turn']);
-  render.release();
 });

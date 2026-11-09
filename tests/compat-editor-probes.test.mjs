@@ -121,8 +121,7 @@ function lease({ states = {}, sources = { [nativeEditorModuleId]: editorSource }
   return release;
 }
 const HEALTHY = { 'editor-imports': { state: 'installed' }, 'slate-history-import': { state: 'installed', reason: '66333/VC' },
-  'transcript-native-body': { state: 'installed' }, 'transcript-word-index': { state: 'fallback' },
-  'turn-memo': { state: 'installed' }, 'turn-playhead': { state: 'installed' } };
+  'turn-memo': { state: 'installed' }, 'turn-playhead': { state: 'fallback' } };
 
 /** Installs the task and page state; waitFor evaluates once, then (as at the deadline) its timeout. */
 function context(task, { mode = task.mode, renderLease = lease({ states: HEALTHY }), activeMode = mode, playback = null } = {}) {
@@ -142,19 +141,18 @@ const probe = (id, ctx) => EDITOR_COMPAT_PROBES[id](ctx);
 test('editor: a healthy page passes; fallback rendering counts as working', async () => {
   const result = await probe('native-editor', context(nativeTask()));
   assert.equal(result.status, 'pass');
-  assert.match(result.debug, /transcript-word-index/);
+  assert.match(result.debug, /turn-playhead/);
 });
 
 test('editor: Classic and Split do not require unmounted native row boundaries', async () => {
-  const states = { 'editor-imports': HEALTHY['editor-imports'], 'slate-history-import': HEALTHY['slate-history-import'],
-    'transcript-native-body': HEALTHY['transcript-native-body'] };
+  const states = { 'editor-imports': HEALTHY['editor-imports'], 'slate-history-import': HEALTHY['slate-history-import'] };
   for (const mode of ['classic', 'split-horizontal', 'split-vertical']) {
     const task = nativeTask({ mode });
     assert.equal((await probe('native-editor', context(task, { renderLease: lease({ states }) }))).status, 'pass');
     task.editor.memoizedProps.projectCategory = 'error-categorization';
     const result = await probe('native-editor', context(task, { renderLease: lease({ states }) }));
     assert.equal(result.status, 'fail', 'Error categorization still renders native rows in every mode');
-    assert.match(result.debug, /transcript-word-index, turn-memo, turn-playhead/);
+    assert.match(result.debug, /turn-memo, turn-playhead/);
   }
 });
 

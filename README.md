@@ -205,11 +205,19 @@ identified by the native comparison mapping, including deleted turns.
 
 ## Current Babel editor
 
-Helper targets the turn/Slate editor captured on 2026-11-06 (module `75707`), not the archived
+Helper targets the turn/Slate editor captured on 2026-11-09 (module `95009`), not the archived
 table editor. Both `/transcription/...` and `/projects/:projectId/work` activate the
 same native-state checks; a project ID never substitutes for a review-action ID.
-The observed account's work route is server-redirected to transcription with
-`noredirect=1`, so the URL difference alone does not establish an editor A/B test.
+Babel redirects between the two shapes server-side with `noredirect=1` (work to
+transcription on 2026-11-06; transcription to work on 2026-11-09, observed at the
+daily task limit), so the URL difference alone does not establish an editor A/B test.
+That editor has no consensus low-confidence words: the transcript and rows carry no
+`machineWords`, `lowConfidence` or `lowConfidenceWords`, there is no `onKeepWord` /
+`acknowledgeWord`, and merging no longer writes `metadata.lowConfidenceResolved`.
+A row's timed words come from `useMemo(..., [content, start, end, vocabulary])`,
+spread across the turn in proportion to token length. Emotion tasks add
+`<<emotion>> … <</emotion>>` tags (`vocabulary.emotion`, `tagOptions.emotion`); on
+those tasks the transcript stays read-only until `getTtsScriptContext` has loaded.
 Transcript operations use native model callbacks and an explicit
 editor control for raw text, selections and geometry; they do not create hidden
 textareas or replace Slate DOM. Native Ctrl/Meta+A updates the model and browser
@@ -243,9 +251,8 @@ edit or touch a different task. Returned request-ID/annotation-ID mappings retai
 the request's order. Complete ID-bound edits do not scan isolated-world DOM rows.
 
 Classic and Split delegate to the current native handlers; they do not require the
-removed `onClearLowConfidence` callback. Typing and replacement preserve annotation
-metadata. Confidence acknowledgement remains a native word-level action, including
-native remapping after edits. Split forwards the original source text to native
+removed `onClearLowConfidence` callback or any confidence props. Typing and replacement
+preserve annotation metadata. Split forwards the original source text to native
 history, and across-gap merge retains native text joining and one-step Undo.
 Row visuals do not rebuild solely because playback changes the native handlers
 object; input operations still resolve the latest committed owner.

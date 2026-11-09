@@ -35,7 +35,7 @@ function fixture(t) {
     }
   };
   const merge = (id, direction) => ({ content: direction === 'above' ? 'above' : 'below',
-    start: Math.min(1, 2), end: Math.max(3, 4), lowConfidenceResolved: true, do: () => {}, undo: () => {} });
+    start: Math.min(1, 2), end: Math.max(3, 4), do: () => {}, undo: () => {} });
   const controller = { editTurn() {}, leaveTurn() {}, selectTurn() {}, seekTurn() {}, updateTime() {},
     updateText(id, text) {
       const before = annotations.find(turn => turn.id === id), after = { ...before, content: text };

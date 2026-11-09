@@ -89,7 +89,9 @@ export function initLinterBridge() {
     /[\u00AB\u00BB\u201C\u201D\u201E\u201F\u2039\u203A\u275D\u275E\u300C\u300D\u300E\u300F\u301D\u301E\u301F\uFF02]/gu;
   const UNICODE_DASH_PATTERN =
     /[\u2010-\u2015\u2212\u2E3A\u2E3B\uFE58\uFE63\uFF0D]/gu;
-  const ANGLE_TAG_PATTERN = /<[^<>\r\n]*>/gu;
+  // Babel's emotion tags (<<name>> … <</name>>) follow the style-tag spacing and
+  // punctuation rules; each is one tag, never a style tag inside stray brackets.
+  const ANGLE_TAG_PATTERN = /<<[^<>\r\n]*>>|<[^<>\r\n]*>/gu;
   const SQUARE_BRACKET_TAG_PATTERN = /\[[^[\]\r\n]*\]/gu;
   const POLITE_PRONOUN_PATTERN =
     /(^|[^\p{L}\p{N}\p{M}])(вы|вас|вам|вами|ваш(?:а|е|и|его|ему|им|ем|у|ей|ею|их|ими)?)(?=$|[^\p{L}\p{N}\p{M}])/giu;
@@ -603,12 +605,13 @@ export function initLinterBridge() {
         continue;
       }
 
-      const closeIndex = closers[char] ? text.indexOf(closers[char], index + 1) : -1;
+      const close = text.startsWith("<<", index) ? ">>" : closers[char];
+      const closeIndex = close ? text.indexOf(close, index + 1) : -1;
       if (closeIndex === -1) {
         break;
       }
 
-      index = closeIndex + 1;
+      index = closeIndex + close.length;
     }
 
     return index;
@@ -648,7 +651,7 @@ export function initLinterBridge() {
     let result = text.trimEnd();
     const openers = { "]": "[", "}": "{", ">": "<" };
     while (result) {
-      const opener = openers[result[result.length - 1]];
+      const opener = result.endsWith(">>") ? "<<" : openers[result[result.length - 1]];
       const openIndex = opener ? result.lastIndexOf(opener) : -1;
       if (openIndex === -1) {
         break;
@@ -850,7 +853,7 @@ export function initLinterBridge() {
         }
       }
 
-      const closingTagMatch = text.slice(0, current + 1).match(/<\/[^>]+>$/u);
+      const closingTagMatch = text.slice(0, current + 1).match(/<<\/[^<>]+>>$|<\/[^>]+>$/u);
       if (closingTagMatch) {
         current -= closingTagMatch[0].length;
         continue;
@@ -1263,8 +1266,8 @@ export function initLinterBridge() {
       return [];
     }
 
-    const parts = getClosingTagPunctuationParts(text, /<\/[^<>\r\n]*>/gu, /[.,?!:;"]/, true);
-    for (const match of text.matchAll(/<(?!\/)[^<>\r\n]*>/gu)) {
+    const parts = getClosingTagPunctuationParts(text, /<<\/[^<>\r\n]*>>|<\/[^<>\r\n]*>/gu, /[.,?!:;"]/, true);
+    for (const match of text.matchAll(/<<(?!\/)[^<>\r\n]*>>|<(?!\/)[^<>\r\n]*>/gu)) {
       const tagStart = match.index;
       const tagEnd = tagStart + match[0].length;
       if (!hasVisibleText(text.slice(tagEnd))) {

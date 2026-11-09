@@ -185,7 +185,7 @@ test('late installation fails closed and teardown never overwrites a newer push 
 });
 
 const editorCapture = nativeCapture();
-const transcriptNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasMembers(node, 'getLowConfidenceIndices', 'getAcknowledgedIndices') && editorCapture.hasProperties(node, 'history', 'ghost'));
+const transcriptNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasMembers(node, 'ghosts', 'lintIssues', 'renderActions') && editorCapture.hasProperties(node, 'history', 'ghost'));
 const rowNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasProperties(node, 'data-annotation-id', 'onDraftTag') && editorCapture.hasMembers(node, 'onActivate', 'onChangeText'));
 const copyNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasMembers(node, 'getSelection', 'createTreeWalker', 'clipboardData'));
 function capturedFunction(optimized, node, React, bindings = [], globals = {}) {
@@ -250,8 +250,6 @@ function transcriptScenario(optimized) {
     ghosts: [{ segmentInfo: { annotationId: 'deleted', startTimeInSeconds: 2 } }], ghostsAsAdded: false,
     activeIds: new Set(['late']), editingId: 'early', tracks: [], vocabulary: { styleTags: new Set(), bracketTypes: [], tags: new Set() }, tagOptions: [],
     lintIssues: [{ annotationId: 'early', reason: 'one' }, { annotationId: 'late', reason: 'two' }, { annotationId: 'early', reason: 'three' }],
-    machineWords: [{ word: 'overlap', start: 3, end: 4 }, { word: 'before', start: 0, end: 1 }, { word: 'last-end', start: 7, end: 7 }],
-    lowConfidence: { getLowConfidenceIndices: () => [0, 1], getAcknowledgedIndices: () => [0] },
     readOnly: true, localEdits: true, highlightCjkSpaces: true, diffOtherSide: 'added',
     renderActions: turn => turn.id, reviewerFor: turn => turn.id, handlers: {}, playhead: transcriptPlayhead, lintVersion: 1
   };
@@ -265,7 +263,7 @@ function transcriptScenario(optimized) {
   return { props, render, NativeTurn };
 }
 
-test('native panel keeps rows mounted, current editing props, midpoint boundaries and per-turn history across rerenders', () => {
+test('native panel keeps rows mounted, current editing props and per-turn history across rerenders', () => {
   const native = transcriptScenario(false), optimized = transcriptScenario(true);
   const expected = native.render(), actual = optimized.render();
   assert.equal(actual.length, 3);
@@ -275,8 +273,6 @@ test('native panel keeps rows mounted, current editing props, midpoint boundarie
   const late = actual.find(element => element.key === 'late').props;
   assert.equal(early.isEditing, true);
   assert.equal(late.isEditing, false);
-  assert.deepEqual(early.machineWords.map(word => word.word), ['overlap', 'before']);
-  assert.deepEqual(late.machineWords.map(word => word.word), ['overlap']);
   const snapshot = { value: [{ type: 'paragraph', children: [{ text: 'first second' }] }], history: { undos: [{ operations: ['first'] }], redos: [] } };
   early.history.save('early', snapshot);
   optimized.props.editingId = 'late';
@@ -334,16 +330,27 @@ test('native row keeps local editing, draft suppression, history and current cal
       const type = call.arguments[0];
       return [type.expression, { [type.name.text]: 'collapse-icon' }];
     });
+    // Emotion tagging lives in an imported factory. This row has no emotion tags: it reaches only the
+    // tag-name normalizer and, at module scope, the draft-suppressed "empty emotion tag" reason.
+    const emotionName = editorCapture.one(node => ts.isConditionalExpression(node) && ts.isBinaryExpression(node.condition) &&
+      [node.condition.left, node.condition.right].some(side => ts.isStringLiteral(side) && side.text === 'emotion') &&
+      ts.isCallExpression(node.whenTrue) && ts.isPropertyAccessExpression(node.whenFalse) && node.whenFalse.name.text === 'name').whenTrue;
+    const emptyEmotionReason = editorCapture.one(node => ts.isCallExpression(node) && node.arguments.length === 2 &&
+      ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === 'emotion-tag-empty');
+    const [normalizeEmotion, emotionReason] = [emotionName, emptyEmotionReason].map(call => call.expression.expression.right);
+    assert.equal(editorCapture.declaration(normalizeEmotion.expression), editorCapture.declaration(emotionReason.expression));
     const NativeTurn = capturedFunction(optimized, rowNode, React, [
+      [normalizeEmotion.expression, { [normalizeEmotion.name.text]: name => name.normalize('NFC').trim().toLocaleLowerCase(),
+        [emotionReason.name.text]: id => `native reason: ${id}` }],
       [editorCapture.member(rowNode, 'cn').expression, { cn: (...values) => values.filter(Boolean).join(' ') }],
       [editorCapture.jsxType(rowNode, 'turnId', 'field', 'start', 'end'), 'timestamp'],
       [icon.expression, { Z: 'play-icon' }],
       ...iconBindings,
-      [editorCapture.jsxType(rowNode, 'issues', 'assertedReasons', 'hasLowConfidence'), 'status'],
+      [editorCapture.jsxType(rowNode, 'issues', 'assertedReasons', 'lintIsCurrent'), 'status'],
       [editorCapture.jsxType(rowNode, 'diffInfo', 'otherSideStatus'), 'diff'],
       [editorCapture.jsxType(rowNode, 'onStartEdit', 'readOnly'), 'text'],
       [editorCapture.jsxType(rowNode, 'history', 'initialSelection'), 'editor'],
-      [editorCapture.jsxType(rowNode, 'onKeepWord', 'onConfirmWarnings'), 'issues']
+      [editorCapture.jsxType(rowNode, 'onApplyText', 'onConfirmWarnings'), 'issues']
     ], { document: { hasFocus: () => true } });
     const reasonsNode = editorCapture.one(node => ts.isObjectLiteralExpression(node) && editorCapture.hasProperties(node, 'STYLE_TAG_EMPTY', 'DOUBLE_SPACES'));
     const draftReason = editorCapture.evaluate(reasonsNode).STYLE_TAG_EMPTY;
@@ -360,7 +367,7 @@ test('native row keeps local editing, draft suppression, history and current cal
         { reason: draftReason, severity: 'warning', highlights: [{ start: 0, end: 13 }] },
         { reason: 'unrelated', severity: 'error', highlights: [{ start: 14, end: 18 }] }
       ],
-      lowConfidenceWords: [], machineWords: [], vocabulary: { styleTags: new Set(['soft']), bracketTypes: [], tags: new Set() }, tagOptions: [], playhead: new algorithms.NativeRenderPlayhead(),
+      vocabulary: { styleTags: new Set(['soft']), bracketTypes: [], tags: new Set() }, tagOptions: [], playhead: new algorithms.NativeRenderPlayhead(),
       readOnly: true, localEdits: true, isEditing: true, highlightCjkSpaces: true, diffMap: null, lintVersion: 1, history
     };
     const render = () => { React.begin(); return NativeTurn(props); };

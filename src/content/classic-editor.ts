@@ -113,11 +113,6 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     });
     return runtime;
   }
-  function useStableCollection(value) {
-    const previous = React.useRef(value);
-    if (!sameCollection(previous.current, value)) previous.current = value;
-    return previous.current;
-  }
   function ClassicRowHost({ turn, handlers, readOnly, index, issueIndex }) {
     const context = React.useContext(Context), transcript = context.transcriptProps, panel = context.panelProps;
     const actions = transcript.renderActions(turn), actionProps = actions?.props;
@@ -155,8 +150,6 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     if (typeof seek !== 'function') return fail('Classic requires the current annotation seek handler');
     const regionRowRef = panel.regionRowRefs(turn.id);
     const colors = panel.trackColorsMap[turn.processedRecordingId] ?? track.colors;
-    const lowConfidenceIndices = useStableCollection(transcript.lowConfidence.getLowConfidenceIndices(turn.id));
-    const acknowledgedIndices = useStableCollection(transcript.lowConfidence.getAcknowledgedIndices(turn.id));
     const reviewer = panel.showReviewers ? panel.getReviewerForAnnotation?.(turn.startTimeInSeconds ?? 0) : undefined;
     // Keep the captured subtree/context stable on unrelated playback commits.
     // Event callbacks resolve the latest committed owner, not this render snapshot.
@@ -197,17 +190,9 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
         return mutation('onChangeText')(id, runtime.applyLintFix(nativeText(state.turn.content), edits));
       },
       diffMode: Boolean(transcript.diffMap), annotationDiffMap: transcript.diffMap,
-      lowConfidenceIndices, acknowledgedIndices,
-      onAcknowledgeWord: mutation('onKeepWord'),
       projectId: context.workbenchProps.projectId, settingsProjectId: context.workbenchProps.settingsProjectId,
       showReviewers: panel.showReviewers, reviewer,
       reviewerColorMap: panel.reviewerColorMap, isTtsProject: panel.isTtsProject,
-      ttsTranscriptWords: transcript.machineWords, onSeekToTime: time => {
-        const state = owned(false);
-        if (!state) return;
-        if (typeof state.handlers.onPlayFrom !== 'function') return fail('Classic TTS requires the current word playback handler');
-        return state.handlers.onPlayFrom(state.turn, time);
-      },
       classicAutocomplete: context.autocomplete, classicActions: actions
     };
     return jsx.jsx(Context.Provider, { value: rowContext, children: jsx.jsx(runtime.view.Row, rowProps) });
@@ -216,9 +201,9 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       colors, panel.tracks, regionRowRef, Boolean(actions), Boolean(actionProps?.canMergeAbove),
       Boolean(actionProps?.canMergeBelow), transcript.isRTL, transcript.hideTimestamps, transcript.lockSegments,
       errors, warnings, transcript.lintVersion, panel.assertedWarningKeys, panel.answeredPromptKeys,
-      Boolean(transcript.diffMap), transcript.diffMap?.get(turn.id), lowConfidenceIndices, acknowledgedIndices,
+      Boolean(transcript.diffMap), transcript.diffMap?.get(turn.id),
       context.workbenchProps.projectId, context.workbenchProps.settingsProjectId, panel.showReviewers,
-      reviewer, panel.reviewerColorMap, panel.isTtsProject, transcript.machineWords, context.autocomplete,
+      reviewer, panel.reviewerColorMap, panel.isTtsProject, context.autocomplete,
       context.reviewActionId, context.taskOwner, context.flushSync]);
   }
   function ClassicTranscriptHost(props) {

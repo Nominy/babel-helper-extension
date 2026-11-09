@@ -74,7 +74,7 @@ function setup() {
 }
 function rowProps(playhead, id, start = 0) {
   return { turn: { id, content: 'native tokens', startTimeInSeconds: start, endTimeInSeconds: start + 2 },
-    machineWords: [], issues: [], lowConfidenceWords: [], handlers: {}, playhead,
+    issues: [], vocabulary: {}, handlers: {}, playhead,
     readOnly: false, localEdits: false, isEditing: false, diffMap: null };
 }
 
@@ -85,7 +85,7 @@ test('real native word memo stays authoritative; rows share one clock subscripti
     bodies++;
     const words = run.React.useMemo(() => { tokenizations++; return [
       { nativeToken: 'custom-private-tokenizer', startTime: props.turn.startTimeInSeconds, endTime: props.turn.endTimeInSeconds }
-    ]; }, [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.machineWords]);
+    ]; }, [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.vocabulary]);
     const snapshot = () => words.findIndex(word => playhead.getTime() >= word.startTime && playhead.getTime() < word.endTime);
     const active = run.React.useSyncExternalStore(props.playhead.subscribe, snapshot, snapshot);
     const [local, setLocal] = run.React.useState('native-local');
@@ -106,7 +106,7 @@ test('real native word memo stays authoritative; rows share one clock subscripti
   assert.equal(aStore.notifications, 2); assert.equal(bStore.notifications, 2);
   first.setLocal('edited');
   assert.equal(a.render(propsA).local, 'edited');
-  const unchanged = { ...propsA, machineWords: [], issues: [], lowConfidenceWords: [] };
+  const unchanged = { ...propsA, issues: [] };
   a.render(unchanged);
   assert.equal(bodies, 3); assert.equal(tokenizations, 2);
   const changed = { ...unchanged, readOnly: true, isEditing: true, diffMap: new Map(), handlers: { onChange() {} } };
@@ -114,7 +114,7 @@ test('real native word memo stays authoritative; rows share one clock subscripti
   assert.equal(changedRow.props.handlers, changed.handlers);
   assert.equal(changedRow.props.readOnly, true);
   assert.equal(changedRow.props.diffMap, changed.diffMap);
-  assert.equal(changedRow.props.machineWords, first.props.machineWords);
+  assert.equal(changedRow.props.issues, first.props.issues);
   assert.equal(tokenizations, 2);
   assert.equal(a.render(changed).local, 'edited');
   a.release(); assert.equal(playhead.listeners.size, 1);
@@ -129,7 +129,7 @@ test('native vocabulary dependencies refresh indexed word boundaries without dis
     const words = run.React.useMemo(() => props.vocabulary.length
       ? [{ text: props.vocabulary[0], startTime: 0, endTime: 2 }]
       : [{ text: 'first', startTime: 0, endTime: 1 }, { text: 'second', startTime: 1, endTime: 2 }],
-    [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.machineWords, props.vocabulary]);
+    [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.vocabulary]);
     const snapshot = () => words.findIndex(word => playhead.getTime() >= word.startTime && playhead.getTime() < word.endTime);
     return { words, active: run.React.useSyncExternalStore(props.playhead.subscribe, snapshot, snapshot) };
   }
@@ -151,71 +151,24 @@ test('native vocabulary dependencies refresh indexed word boundaries without dis
   run.adapter.release();
 });
 
-test('transcript native history/copy/body survive; matching memo uses midpoint index only after validation', () => {
-  const run = setup(), playhead = clock();
-  let calculations = 0, bodies = 0;
-  function NativePanel(props) {
-    bodies++;
-    const [history] = run.React.useState(() => new Map());
-    const words = run.React.useMemo(() => {
-      calculations++;
-      return new Map(props.turns.map(turn => [turn.id, props.machineWords.filter(word => {
-        const midpoint = (word.start + word.end) / 2;
-        return midpoint >= (turn.startTimeInSeconds ?? 0) && midpoint < (turn.endTimeInSeconds ?? 0);
-      })]));
-    }, [props.machineWords, props.turns]);
-    return { history, words, onCopy: props.onCopy, localEdits: props.localEdits, children: props.turns };
-  }
-  const props = { turns: [{ id: 'one', startTimeInSeconds: 0, endTimeInSeconds: 2 }],
-    machineWords: [{ start: 1, end: 1 }, { start: 2, end: 2 }, { start: 0, end: 0 }], ghosts: [], handlers: {}, lowConfidence: {}, playhead, onCopy() {}, localEdits: true };
-  const panel = run.instance(run.jsx(NativePanel, props).type);
-  const first = panel.render(props);
-  first.history.set('one', { undo: ['native'] });
-  assert.deepEqual(first.words.get('one'), [props.machineWords[0], props.machineWords[2]]);
-  const second = panel.render({ ...props, turns: [...props.turns], localEdits: false });
-  assert.equal(second.history, first.history); assert.equal(second.onCopy, props.onCopy);
-  assert.equal(second.localEdits, false); assert.equal(second.children.length, 1);
-  assert.equal(calculations, 1); assert.equal(bodies, 2);
-  assert.ok(run.reports.some(report => report.boundary === 'transcript-word-index' && report.state === 'installed'));
-  run.adapter.release();
-});
-
-test('contract disagreement disables only mapping and native errors cannot leak render scope', () => {
-  const run = setup(), playhead = clock();
-  let calculations = 0;
-  const props = { turns: [], machineWords: [], ghosts: [], handlers: {}, lowConfidence: {}, playhead };
-  function ChangedPanel(props) {
-    return run.React.useMemo(() => { calculations++; return { changedNativeContract: true }; }, [props.machineWords, props.turns]);
-  }
-  const panel = run.instance(run.jsx(ChangedPanel, props).type);
-  assert.deepEqual(panel.render(props), { changedNativeContract: true });
-  panel.render({ ...props, turns: [] });
-  assert.equal(calculations, 2);
-  assert.equal(run.reports.filter(report => report.boundary === 'transcript-word-index' && report.state === 'unsupported').length, 1);
+test('a native row error cannot leak its render scope into later memos', () => {
+  const run = setup(), playhead = clock(), props = rowProps(playhead, 'bad');
   function ThrowingTurn() { throw new Error('native failure'); }
-  const wrapped = run.jsx(ThrowingTurn, rowProps(playhead, 'bad')).props.children.type;
-  assert.throws(() => run.instance(wrapped).render(rowProps(playhead, 'bad')), /native failure/);
-  const outside = run.instance(() => run.React.useMemo(() => 'untouched', ['', 0, 2, props.machineWords]));
+  const wrapped = run.jsx(ThrowingTurn, props).props.children.type;
+  assert.throws(() => run.instance(wrapped).render(props), /native failure/);
+  // Same dependency shape as the failed row's timed-word memo, outside any row.
+  const outside = run.instance(() => run.React.useMemo(() => 'untouched', ['native tokens', 0, 2, props.vocabulary]));
   assert.equal(outside.render({}), 'untouched');
+  assert.equal(run.reports.some(report => report.state === 'unsupported'), false);
   run.adapter.release();
 });
 
-test('task data that disagrees with a fast path keeps Babel’s own path as a fallback, never a failure', () => {
+test('task data that disagrees with the indexed playhead keeps Babel’s own store as a fallback, never a failure', () => {
   const run = setup(), playhead = clock();
-  function ClosedIntervalPanel(props) {
-    return run.React.useMemo(() => new Map(props.turns.map(turn => [turn.id, props.machineWords.filter(word => {
-      const midpoint = (word.start + word.end) / 2;
-      return midpoint >= turn.startTimeInSeconds && midpoint <= turn.endTimeInSeconds;
-    })])), [props.machineWords, props.turns]);
-  }
-  const props = { turns: [{ id: 'one', startTimeInSeconds: 0, endTimeInSeconds: 2 }],
-    machineWords: [{ start: 1, end: 1 }, { start: 2, end: 2 }], ghosts: [], handlers: {}, lowConfidence: {}, playhead };
-  const panel = run.instance(run.jsx(ClosedIntervalPanel, props).type);
-  assert.deepEqual(panel.render(props).get('one'), props.machineWords, 'Babel’s own word map stays in use');
   playhead.update(0.5);
   function OtherSnapshotTurn(props) {
     const words = run.React.useMemo(() => [{ startTime: 0, endTime: 1 }, { startTime: 1, endTime: 2 }],
-      [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.machineWords]);
+      [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.vocabulary]);
     // A word index, but not the first half-open interval Helper would pick.
     const snapshot = () => words.length;
     return run.React.useSyncExternalStore(props.playhead.subscribe, snapshot, snapshot);
@@ -223,9 +176,7 @@ test('task data that disagrees with a fast path keeps Babel’s own path as a fa
   const turnProps = rowProps(playhead, 'other');
   const row = run.instance(run.jsx(OtherSnapshotTurn, turnProps, 'other').props.children.type);
   assert.equal(row.render(turnProps), 2, 'Babel’s own playhead store stays in use');
-  const states = run.reports.map(report => `${report.boundary}:${report.state}`);
-  assert.ok(states.includes('transcript-word-index:fallback'));
-  assert.ok(states.includes('turn-playhead:fallback'));
+  assert.ok(run.reports.some(report => report.boundary === 'turn-playhead' && report.state === 'fallback'));
   assert.equal(run.reports.some(report => report.state === 'unsupported'), false);
   row.release();
   run.adapter.release();
@@ -273,7 +224,7 @@ test('teardown preserves mounted row identity, native local state and ongoing cl
   const run = setup(), playhead = clock(), props = rowProps(playhead, 'mounted');
   function NativeTurn(props) {
     const words = run.React.useMemo(() => [{ startTime: 0, endTime: 2 }],
-      [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.machineWords]);
+      [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.vocabulary]);
     const snapshot = () => words.findIndex(word => playhead.getTime() >= word.startTime && playhead.getTime() < word.endTime);
     const active = run.React.useSyncExternalStore(playhead.subscribe, snapshot, snapshot);
     const [pendingEdit, edit] = run.React.useState('initial');
@@ -301,7 +252,7 @@ test('abandoned renders never subscribe and fully unmounted clocks can remount b
   const run = setup(), playhead = clock(), props = rowProps(playhead, 'remount');
   function NativeTurn(props) {
     const words = run.React.useMemo(() => [{ startTime: 0, endTime: 2 }],
-      [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.machineWords]);
+      [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.vocabulary]);
     const snapshot = () => words.findIndex(word => playhead.getTime() >= word.startTime && playhead.getTime() < word.endTime);
     return run.React.useSyncExternalStore(playhead.subscribe, snapshot, snapshot);
   }

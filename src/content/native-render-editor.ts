@@ -1,27 +1,18 @@
 // @ts-nocheck
 import { NativeIntervalIndex, NativeRenderPlayhead } from './native-render-algorithms';
 import { bindNativeSlateHistory, useNativeSlateBeforeInput } from './native-transcript';
-import { createNativeTranscriptWords, sameNativeWordMap } from './native-render-transcript';
 import { createNativeWaveAdapters } from './native-render-wave';
 import { createNativeErrorFocus } from './native-error-focus';
 
 const ownFunctions = (value, keys) => keys.every(key => Object.hasOwn(value, key) && typeof value[key] === 'function');
-const ROW_ARRAY_PROPS = ['issues', 'machineWords', 'lowConfidenceWords'];
 const objectLike = value => value !== null && (typeof value === 'object' || typeof value === 'function');
-const shallowEqual = (left, right) => {
-  if (Object.is(left, right)) return true;
-  if (!left || !right) return false;
-  const keys = Object.keys(left);
-  return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) && Object.is(left[key], right[key]));
-};
-function sameRowArray(left, right, key) {
-  return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((value, index) =>
-    Object.is(value, right[index]) || key === 'lowConfidenceWords' && shallowEqual(value, right[index]));
-}
+const sameIssues = (left, right) => Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+  left.every((value, index) => Object.is(value, right[index]));
+/** Babel filters each row's `issues` into a new array on every transcript render. */
 function sameRowProps(left, right) {
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) &&
-    (Object.is(left[key], right[key]) || ROW_ARRAY_PROPS.includes(key) && sameRowArray(left[key], right[key], key)));
+    (Object.is(left[key], right[key]) || key === 'issues' && sameIssues(left.issues, right.issues)));
 }
 /** Copy of a module namespace with selected exports replaced. */
 export function facade(namespace, overrides) {
@@ -35,13 +26,9 @@ export function facade(namespace, overrides) {
   return result;
 }
 function isTurn(props) {
-  return props && objectLike(props.turn) && objectLike(props.handlers) && Array.isArray(props.machineWords) &&
-    Array.isArray(props.issues) && Array.isArray(props.lowConfidenceWords) && typeof props.playhead?.subscribe === 'function' &&
+  return props && objectLike(props.turn) && objectLike(props.handlers) && objectLike(props.vocabulary) &&
+    Array.isArray(props.issues) && typeof props.playhead?.subscribe === 'function' &&
     typeof props.playhead?.getTime === 'function';
-}
-function isTranscript(props) {
-  return props && Array.isArray(props.turns) && Array.isArray(props.machineWords) && Array.isArray(props.ghosts) &&
-    objectLike(props.handlers) && objectLike(props.lowConfidence) && typeof props.playhead?.subscribe === 'function';
 }
 
 /** These facades belong to one executing native factory, never the shared modules. */
@@ -102,48 +89,36 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
     return bridge;
   }
 
-  function scopedComponent(type, kind) {
+  function scopedTurn(type) {
     const known = components.get(type);
     if (known) return known;
-    function NativeComponent(props) {
+    function NativeTurn(props) {
       // One unconditional wrapper hook; native hooks retain their exact order.
       const state = React.useRef(null);
-      if (!state.current) state.current = { indexWords: createNativeTranscriptWords(), mapping: 'pending' };
+      if (!state.current) state.current = {};
       const previous = scope;
-      const supported = kind === 'turn' ? isTurn(props) : isTranscript(props);
-      if (!released && supported && kind === 'turn') {
+      const supported = isTurn(props);
+      if (!released && supported) {
         const prior = state.current.rowProps;
-        let stable = props;
-        for (const key of ROW_ARRAY_PROPS) {
-          if (prior && prior[key] !== props[key] && sameRowArray(prior[key], props[key], key)) {
-            if (stable === props) stable = { ...props };
-            stable[key] = prior[key];
-          }
-        }
-        state.current.rowProps = stable;
-        props = stable;
+        if (prior && prior.issues !== props.issues && sameIssues(prior.issues, props.issues)) props = { ...props, issues: prior.issues };
+        state.current.rowProps = props;
       }
-      scope = { kind: supported ? kind : null, props, state: state.current, words: null };
-      if (!supported) notice(kind === 'turn' ? 'turn-playhead' : 'transcript-word-index', 'unsupported', 'Native component props changed ownership or shape');
+      scope = { supported, props, state: state.current, words: null };
+      if (!supported) notice('turn-playhead', 'unsupported', 'Native component props changed ownership or shape');
       try {
         const result = type(props);
-        if (!released && supported && kind === 'turn' && !scope.wordStoreMatched && !state.current.wordUnsupported) {
+        if (!released && supported && !scope.wordStoreMatched && !state.current.wordUnsupported) {
           state.current.wordUnsupported = true;
           notice('turn-playhead', 'unsupported', 'Native timed-word memo or matching playhead subscription was not observed');
-        }
-        if (!released && supported && kind === 'transcript' && state.current.mapping === 'pending') {
-          state.current.mapping = 'unsupported';
-          notice('transcript-word-index', 'unsupported', 'Native machine-word memo dependency boundary was not observed');
         }
         return result;
       }
       finally { scope = previous; }
     }
-    const wrapped = kind === 'turn' ? React.memo(NativeComponent, sameRowProps) : NativeComponent;
-    const entry = { wrapped, kind };
-    components.set(type, entry);
-    notice(kind === 'turn' ? 'turn-memo' : 'transcript-native-body', 'installed');
-    return entry;
+    const wrapped = React.memo(NativeTurn, sameRowProps);
+    components.set(type, wrapped);
+    notice('turn-memo', 'installed');
+    return wrapped;
   }
 
   function adaptJsx(namespace) {
@@ -168,11 +143,9 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
         }
         if (typeof type !== 'function') return native(type, props, ...rest);
         const known = components.get(type);
-        const kind = isTurn(props) ? 'turn' : isTranscript(props) ? 'transcript' : null;
-        if (!known && (!kind || released)) return native(type, props, ...rest);
-        const entry = known || scopedComponent(type, kind);
-        const child = native(entry.wrapped, props, ...rest);
-        return entry.kind === 'turn' ? namespace.jsx('div', { className: 'babel-helper-native-turn', children: child }, rest[0]) : child;
+        if (!known && (released || !isTurn(props))) return native(type, props, ...rest);
+        const child = native(known || scopedTurn(type), props, ...rest);
+        return namespace.jsx('div', { className: 'babel-helper-native-turn', children: child }, rest[0]);
       };
       overrides[name] = errorFocus.wrap(render);
     }
@@ -185,31 +158,11 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
     return facade(namespace, {
       useCallback(callback, dependencies) { return wave.adaptCallback(namespace.useCallback(callback, dependencies)); },
       useMemo(calculate, dependencies) {
+        const value = namespace.useMemo(calculate, dependencies);
         const current = scope;
         const props = current?.props;
-        const mapping = current?.kind === 'transcript' && dependencies?.length === 2 &&
-          dependencies[0] === props.machineWords && dependencies[1] === props.turns;
-        const value = namespace.useMemo(mapping ? () => {
-          if (current.state.mapping === 'unsupported' || released) return calculate();
-          const indexed = current.state.indexWords(props.machineWords, props.turns);
-          if (current.state.mapping === 'pending') {
-            const original = calculate();
-            if (!sameNativeWordMap(original, indexed)) {
-              current.state.mapping = 'unsupported';
-              // A well-formed map that only disagrees for this task's words is data, not a contract
-              // change: Babel's own map stays in use for this transcript.
-              const wellFormed = original instanceof Map && [...original.values()].every(Array.isArray);
-              notice('transcript-word-index', wellFormed ? 'fallback' : 'unsupported', wellFormed
-                ? 'Native machine-word map disagrees with half-open midpoint assignment'
-                : 'Native machine-word memo no longer returns a word map');
-              return original;
-            }
-            current.state.mapping = 'installed';
-            notice('transcript-word-index', 'installed');
-          }
-          return indexed;
-        } : calculate, dependencies);
-        if (current?.kind === 'turn' && dependencies?.length >= 4 && dependencies[3] === props.machineWords &&
+        // Native timed words: useMemo(..., [content, start, end, vocabulary]).
+        if (current?.supported && dependencies?.length === 4 && dependencies[3] === props.vocabulary &&
           dependencies[0] === (typeof props.turn.content === 'string' ? props.turn.content : '') &&
           dependencies[1] === (props.turn.startTimeInSeconds ?? 0) && dependencies[2] === (props.turn.endTimeInSeconds ?? 0)) {
           if (Array.isArray(value) && value.every(word => typeof word?.startTime === 'number' && typeof word?.endTime === 'number')) current.words = value;
@@ -219,7 +172,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
       },
       useSyncExternalStore(subscribe, snapshot, serverSnapshot) {
         const current = scope;
-        if (!released && current?.kind === 'turn' && !current.state.wordUnsupported && current.words && subscribe === current.props.playhead.subscribe) {
+        if (!released && current?.supported && !current.state.wordUnsupported && current.words && subscribe === current.props.playhead.subscribe) {
           current.wordStoreMatched = true;
           const record = bridgeFor(current.props.playhead).record(current.words);
           if (Object.is(snapshot(), record.snapshot()) && (!serverSnapshot || Object.is(serverSnapshot(), record.snapshot()))) {

@@ -641,6 +641,18 @@ test('terminal punctuation autofix leaves a closing Unicode quote the rule accep
   assert.equal(window.__babelHelperLinterBridge.fixTerminalPunctuation('Он сказал привет [шум]'),
     'Он сказал привет. [шум]');
 });
+
+test('Babel emotion tags are whole tags: no false errors, and autofixes follow the style-tag rules without splitting them', async () => {
+  const { linter, window } = await bootLinterBridgeOverNativeFetch();
+  const bridge = window.__babelHelperLinterBridge;
+  for (const text of ['Привет, <<радость>> как дела? <</радость>> Хорошо.', '<<радость>> Как дела? <</радость>>']) {
+    assert.deepEqual(linter.buildIssues([{ annotationId: 'row', text }]), [], text);
+    assert.equal(bridge.applyAllFixes(text), text);
+  }
+  assert.equal(bridge.fixAngleTagSpacing('Да<<радость>>нет.<</радость>>'), 'Да <<радость>> нет. <</радость>>');
+  assert.equal(bridge.fixAngleTagTrailingPunctuation('<<радость>> Да <</радость>>.'), '<<радость>> Да. <</радость>>');
+  assert.equal(bridge.fixTerminalPunctuation('<<радость>> Да <</радость>>'), '<<радость>> Да. <</радость>>');
+});
 // A second page bridge (Review) stacked on top of the linter wrapper: it captures whatever
 // window.fetch was at wrap time and calls it only after an await, so the linter's synchronous
 // re-entrancy guard cannot see it. Rejecting on re-entry turns a cycle into a failure instead

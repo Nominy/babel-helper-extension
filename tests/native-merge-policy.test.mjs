@@ -7,6 +7,7 @@ import { build } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
+import { nativeCjkModuleId, nativeFactoryExports } from './fixtures/native-factory-source.mjs';
 
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'babel-native-merge-'));
 await build({ entryPoints: {
@@ -27,18 +28,15 @@ function fixture() {
     turn('other', 'b', 59.529341, 110.976875, 'Other speaker'),
     turn('segment05', 'a', 64.962875, 65.317, 'Now'),
     turn('next', 'a', 73.046, 73.565875, 'Later')];
-  const unresolvedWords = new Map();
   const binding = { reviewActionId: 'task', annotations, pendingTextById: {},
-    panel: { mode: 'transcription' }, transcript: {
-      lowConfidence: { getLowConfidenceIndices: id => unresolvedWords.get(id) || [] }
-    }, readOnly: false };
+    panel: { mode: 'transcription' }, transcript: {}, readOnly: false };
   const undo = [], redo = [];
   let regionWrites = 0;
   const capability = {
     writeAnnotations(update) { binding.annotations = update(binding.annotations); regionWrites++; },
     execute(command) { command.do(); undo.push(command); }
   };
-  return { binding, capability, undo, redo, annotations, unresolvedWords, get regionWrites() { return regionWrites; } };
+  return { binding, capability, undo, redo, annotations, get regionWrites() { return regionWrites; } };
 }
 
 for (const direction of ['above', 'below']) {
@@ -65,10 +63,14 @@ for (const direction of ['above', 'below']) {
 
 const nativeMergeCapture = nativeCapture();
 const nativeDirectionalMerge = nativeMergeCapture.one(node => ts.isArrowFunction(node) && node.parameters.length === 2 &&
-  nativeMergeCapture.hasMembers(node, 'min', 'max') &&
-  nativeMergeCapture.hasProperties(node, 'lowConfidenceResolved', 'do', 'undo'));
+  nativeMergeCapture.hasMembers(node, 'min', 'max') && nativeMergeCapture.hasProperties(node, 'do', 'undo'));
+// The join reads Babel's CJK ranges through the editor's import of their own factory.
+const nativeCjkImport = nativeMergeCapture.one(node => ts.isVariableDeclaration(node) && node.initializer &&
+  ts.isCallExpression(node.initializer) && node.initializer.arguments.length === 1 &&
+  ts.isNumericLiteral(node.initializer.arguments[0]) && Number(node.initializer.arguments[0].text) === nativeCjkModuleId);
 const nativeJoin = nativeMergeCapture.evaluate(nativeMergeCapture.one(node => ts.isFunctionExpression(node) &&
-  node.parameters.length === 2 && nativeMergeCapture.hasMembers(node, 'trim', 'concat'), nativeDirectionalMerge));
+  node.parameters.length === 2 && nativeMergeCapture.hasMembers(node, 'trim', 'concat'), nativeDirectionalMerge),
+  new Map([[nativeCjkImport, nativeFactoryExports(nativeCjkModuleId)]]));
 for (const direction of ['above', 'below']) {
   for (const [left, right, expected] of [
     ['你', '好', '你好'], ['𠀀', '界', '𠀀界'], ['foo', '你', 'foo 你'], ['你', 'foo', '你 foo'],
@@ -89,36 +91,23 @@ for (const direction of ['above', 'below']) {
 }
 
 for (const direction of ['above', 'below']) {
-  for (const source of ['turn', 'neighbor']) {
-    for (const [label, metadata, indices, expected] of [
-      ['unresolved words', { lowConfidenceResolved: false }, [0, 2], false],
-      ['unflagged unresolved words', {}, [1], false],
-      ['acknowledged words', { lowConfidenceResolved: true }, [0], true],
-      ['no unresolved words', { lowConfidenceResolved: false }, [], true]
-    ]) {
-      test(`${direction} merge preserves ${source} confidence: ${label}`, () => {
-        const f = fixture();
-        const pair = policy.readSameLaneMerge(f.binding, 'segment05', direction);
-        pair.turn.metadata = { preserved: 'target' };
-        pair.neighbor.metadata = { preserved: 'neighbor' };
-        Object.assign(pair[source].metadata, metadata);
-        f.unresolvedWords.set(pair[source].id, indices);
-        const originals = f.annotations.map(row => structuredClone(row));
-        policy.executeSameLaneMerge(f.binding, pair, f.capability);
-        const merged = f.binding.annotations.find(row => row.id === 'segment05');
-        assert.deepEqual(merged.metadata, { preserved: 'target', lowConfidenceResolved: expected });
-        assert.deepEqual(f.annotations, originals, 'merge must not change either source row metadata');
-        assert.equal(f.undo.length, 1);
-        f.undo[0].undo();
-        assert.deepEqual(f.binding.annotations, originals);
-        for (let index = 0; index < f.annotations.length; index++) {
-          assert.equal(f.binding.annotations[index], f.annotations[index]);
-        }
-        f.undo[0].do();
-        assert.equal(f.binding.annotations.find(row => row.id === 'segment05'), merged);
-      });
+  test(`${direction} merge keeps the target metadata and leaves both source rows unchanged`, () => {
+    const f = fixture();
+    const pair = policy.readSameLaneMerge(f.binding, 'segment05', direction);
+    pair.turn.metadata = { preserved: 'target' };
+    pair.neighbor.metadata = { preserved: 'neighbor' };
+    const originals = f.annotations.map(row => structuredClone(row));
+    policy.executeSameLaneMerge(f.binding, pair, f.capability);
+    const merged = f.binding.annotations.find(row => row.id === 'segment05');
+    assert.deepEqual(merged.metadata, { preserved: 'target' });
+    assert.deepEqual(f.annotations, originals, 'merge must not change either source row');
+    f.undo[0].undo();
+    for (let index = 0; index < f.annotations.length; index++) {
+      assert.equal(f.binding.annotations[index], f.annotations[index]);
     }
-  }
+    f.undo[0].do();
+    assert.equal(f.binding.annotations.find(row => row.id === 'segment05'), merged);
+  });
 }
 
 test('true lane edges, readOnly, locks and unsupported modes remain ineligible', () => {
@@ -197,7 +186,7 @@ function nativeFixture() {
     }
   };
   const nativeMerge = (id, direction) => ({ content: direction === "above" ? 'previous current' : 'current next',
-    start: Math.min(1, 2), end: Math.max(3, 4), lowConfidenceResolved: true, do: () => {}, undo: () => {} });
+    start: Math.min(1, 2), end: Math.max(3, 4), do: () => {}, undo: () => {} });
   f.binding.panel.onMergeAnnotations = nativeMerge;
   f.binding.history = history;
   f.binding.controller = { editTurn() {}, updateText() {}, split() {}, remove() {},

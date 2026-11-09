@@ -31,8 +31,7 @@ export function resolveNativeAnnotationTransaction(editor, binding) {
     // Require the observed native two-argument directional union command.
     if (typeof nativeMerge !== 'function' || nativeMerge.length !== 2 ||
         !/["']above["']/.test(mergeSource) || !/Math\.min\(/.test(mergeSource) ||
-        !/Math\.max\(/.test(mergeSource) || !/lowConfidenceResolved/.test(mergeSource) ||
-        !/undo:\s*\(\)\s*=>/.test(mergeSource)) continue;
+        !/Math\.max\(/.test(mergeSource) || !/undo:\s*\(\)\s*=>/.test(mergeSource)) continue;
     const deps = currentMemoDependencies(editor, nativeMerge);
     if (deps?.length !== 3 || deps[0] !== binding.annotations ||
         typeof deps[1] !== 'function' || typeof deps[2] !== 'function') {

@@ -60,21 +60,12 @@ export function executeSameLaneMerge(binding, pair, capability) {
       Object.hasOwn(binding.pendingTextById || {}, neighbor.id)) {
     throw new Error('native-merge-pending-text');
   }
-  const lowConfidence = binding.transcript?.lowConfidence;
-  if (typeof lowConfidence?.getLowConfidenceIndices !== 'function') {
-    throw new Error('native-merge-confidence-unsupported');
-  }
-  // Current native merge preserves unresolved words from either source row.
-  // This metadata is part of the native reversible annotation write.
-  const lowConfidenceResolved = [turn, neighbor].every(annotation =>
-    annotation.metadata?.lowConfidenceResolved === true ||
-    lowConfidence.getLowConfidenceIndices(annotation.id).length === 0);
   const above = pair.direction === 'above';
   const merged = { ...turn,
     content: above ? joinNativeMergeText(neighbor.content, turn.content) : joinNativeMergeText(turn.content, neighbor.content),
     startTimeInSeconds: Math.min(turn.startTimeInSeconds, neighbor.startTimeInSeconds),
     endTimeInSeconds: Math.max(turn.endTimeInSeconds, neighbor.endTimeInSeconds),
-    metadata: { ...turn.metadata, lowConfidenceResolved }, updatedAt: new Date().toISOString() };
+    updatedAt: new Date().toISOString() };
   const neighborIndex = binding.annotations.indexOf(neighbor);
   capability.execute({
     do() {

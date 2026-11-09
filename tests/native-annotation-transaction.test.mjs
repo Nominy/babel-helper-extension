@@ -21,7 +21,7 @@ function fixture() {
   };
   const makeMerge = () => (id, direction) => ({
     content: direction === "above" ? 'previous current' : 'current next',
-    start: Math.min(1, 2), end: Math.max(3, 4), lowConfidenceResolved: true, do: () => {}, undo: () => {}
+    start: Math.min(1, 2), end: Math.max(3, 4), do: () => {}, undo: () => {}
   });
   const merge = makeMerge();
   const retainedWrapper = () => { throw new Error('The old panel callback must never choose or execute the transaction'); };

@@ -110,10 +110,7 @@ const nativeEditor: CompatProbe = async context => {
     const { binding, editor, result } = taskBindings(context);
     if (result) return result;
     const required = ['slate-history-import'];
-    if (nativeTranscriptShown(active, editor)) {
-      required.push('transcript-native-body', 'transcript-word-index');
-      if (transcriptionCount(binding)) required.push('turn-memo', 'turn-playhead');
-    }
+    if (nativeTranscriptShown(active, editor) && transcriptionCount(binding)) required.push('turn-memo', 'turn-playhead');
     const missing = required.filter(boundary => !working(states.get(boundary)));
     if (missing.length) {
       return final ? fail('Helper couldn’t finish connecting to Babel’s editor.', `Not reported: ${missing.join(', ')}`) : undefined;

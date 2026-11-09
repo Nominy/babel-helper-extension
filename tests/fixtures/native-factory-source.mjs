@@ -5,6 +5,7 @@ const sources = JSON.parse(readFileSync(new URL('./native-factories.json', impor
 const manifest = JSON.parse(readFileSync(new URL('./native-factories.manifest.json', import.meta.url), 'utf8'));
 export const nativeEditorModuleId = Number(manifest.editorModuleId);
 export const nativeMediaModuleId = Number(manifest.mediaModuleId);
+export const nativeCjkModuleId = Number(manifest.cjkModuleId);
 for (const [id, expected] of Object.entries(manifest.sourceSHA256)) {
   if (typeof sources[id] !== 'string' || createHash('sha256').update(sources[id]).digest('hex') !== expected) {
     throw new Error(`Captured native factory ${id} does not match its provenance.`);

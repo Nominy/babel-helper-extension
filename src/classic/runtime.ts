@@ -74,9 +74,8 @@ export function classicOrderedRows(turns, ghosts) {
 }
 
 export function assertClassicTranscript(props) {
-  if (!Array.isArray(props.turns) || !Array.isArray(props.ghosts) || !Array.isArray(props.lintIssues) || !Array.isArray(props.machineWords) ||
-      !props.handlers || typeof props.renderActions !== 'function' || !(props.activeIds instanceof Set) ||
-      typeof props.lowConfidence?.getLowConfidenceIndices !== 'function' || typeof props.lowConfidence?.getAcknowledgedIndices !== 'function') throw new Error('Current transcript contract changed; Classic cannot mount safely');
+  if (!Array.isArray(props.turns) || !Array.isArray(props.ghosts) || !Array.isArray(props.lintIssues) ||
+      !props.handlers || typeof props.renderActions !== 'function' || !(props.activeIds instanceof Set)) throw new Error('Current transcript contract changed; Classic cannot mount safely');
 }
 
 /** Catch only captured-view descendants; the current controller/panel are
