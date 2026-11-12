@@ -32,7 +32,7 @@ const SESSION_ATTRIBUTE = 'data-babel-helper-native-session';
 const BOUNDARY_DEADLINE = 10_000;
 // Helper's own bridges and policies attach right after Babel's session publication.
 const HELPER_DEADLINE = 10_000;
-const MODE_LABELS = { native: 'standard', classic: 'Classic', 'split-horizontal': 'Split', 'split-vertical': 'Split' };
+const MODE_LABELS = { native: 'standard', classic: 'Classic', tiling: 'Tiling' };
 const RECONNECT = 'Helper isn’t connected to this page. Reload the page.';
 const TASK_CHANGED = 'The task changed during the check. Run it again.';
 
@@ -94,7 +94,7 @@ const nativeEditor: CompatProbe = async context => {
       'or its document_start install failed.');
   }
   const active = getActiveEditorMode(context.windowRef);
-  // Classic/Split mismatches are reported by the classic-editor check.
+  // Classic/Tiling mismatches are reported by the classic-editor check.
   if (context.mode === 'native' && active && active !== 'native') {
     return fail(`This page opened in the ${MODE_LABELS[active]} editor. Reload the page to switch.`,
       `active=${active} selected=${context.mode}`);
@@ -239,7 +239,7 @@ const classicEditor: CompatProbe = async context => {
   const { binding, editor, result } = taskBindings(context);
   if (result) return result;
   if (nativeTranscriptShown(active, editor)) return pass('Error tasks use Babel’s own editor.');
-  const boundary = context.mode === 'classic' ? 'classic-transcript' : 'split-transcript';
+  const boundary = context.mode === 'classic' ? 'classic-transcript' : 'tiling-transcript';
   const evaluate = final => {
     const status = boundaryStates(lease).get(boundary);
     if (status?.state === 'unsupported') return fail(`Helper couldn’t start the ${MODE_LABELS[context.mode]} editor.`, status.reason);

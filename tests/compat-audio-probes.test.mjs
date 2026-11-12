@@ -108,21 +108,22 @@ function renderLease(boundaries) {
 const installed = names => Object.fromEntries(names.map(name => [name, { state: 'installed' }]));
 
 /** Babel's track lanes and its transcript speaker filter: "all", then the lanes from `tracks.map(...)` as a nested array. */
-function trackBindings({ labels = ['Speaker 1', 'Speaker 2'], options = ['all', 'rec-a', 'rec-b'], toggles = true } = {}) {
+function trackBindings({ ids = ['rec-a', 'rec-b'], labels = ids.map((_, index) => `Speaker ${index + 1}`), options = ['all', ...ids],
+  toggles = true } = {}) {
   const setFilter = () => { throw new Error('the live filter must not change'); };
   const toggle = () => { throw new Error('live lanes must not change'); };
   const [first, ...rest] = options.map(value => ({ props: { value, children: value } }));
   const filter = { memoizedProps: { value: 'all', onValueChange: setFilter,
     children: [{ props: { children: { props: { placeholder: 'Select track' } } } }, { props: { children: [first, rest] } }] } };
   const bindings = { reviewActionId: 'task-a', isCurrent: () => true, filterValue: 'all', setFilter,
-    tracks: ['rec-a', 'rec-b'].map((id, index) => ({ id, label: labels[index], collapsed: false, muted: false,
+    tracks: ids.map((id, index) => ({ id, label: labels[index], collapsed: false, muted: false,
       verticalZoom: 1, adjustVerticalZoom: toggle, ...(toggles ? { toggleCollapsed: toggle, toggleMuted: toggle } : {}) })) };
   return { bindings, filter };
 }
 
-/** A live task: two handed-off waveform players on one native clock, a loaded native listening store. */
+/** A live task: handed-off waveform players (two by default) on one native clock, a loaded native listening store. */
 async function liveTask(t, { streaming = true, MediaClass = Media, PcmClass = Pcm, partialDownload = false, coverage = true,
-  hooks = installed(WAVE_BOUNDARIES), speedValue = 1, tracks = trackBindings() } = {}) {
+  hooks = installed(WAVE_BOUNDARIES), speedValue = 1, ids = ['rec-a', 'rec-b'], tracks = trackBindings({ ids }) } = {}) {
   const context = { sampleRate: SAMPLE_RATE, currentTime: 0, baseLatency: 0, state: 'running', destination: {}, scheduled: [],
     createGain: () => ({ gain: { value: 1 }, connect() {}, disconnect() {} }),
     createStereoPanner: () => ({ pan: { value: 0 }, connect() {}, disconnect() {} }),
@@ -132,7 +133,7 @@ async function liveTask(t, { streaming = true, MediaClass = Media, PcmClass = Pc
   const clock = new Clock(context);
   const lanes = [];
   let deliver = null;
-  for (const [index, id] of ['rec-a', 'rec-b'].entries()) {
+  for (const [index, id] of ids.entries()) {
     const wave = new Wave({ container: pageDocument.createElement('div') });
     await null; // WaveSurfer's constructor-queued init runs on its empty decoder before any handoff.
     const lane = { id, wave };
@@ -158,7 +159,7 @@ async function liveTask(t, { streaming = true, MediaClass = Media, PcmClass = Pc
   const store = new Store();
   store.load('task-a');
   store.setDuration(3);
-  store.setSpeakerSegments({ 'rec-a': [{ start: 0, end: 3 }], 'rec-b': [{ start: 0, end: 3 }] });
+  store.setSpeakerSegments(Object.fromEntries(ids.map(id => [id, [{ start: 0, end: 3 }]])));
   for (const { id } of lanes) store.setTrackDuration(id, 3);
   const coverageFiber = coverage ? { memoizedProps: { coverage: store, onJumpToNextGap() {} } } : null;
   const children = [coverageFiber, tracks?.filter].filter(Boolean);
@@ -170,7 +171,7 @@ async function liveTask(t, { streaming = true, MediaClass = Media, PcmClass = Pc
     tracks: tracks?.bindings ?? null,
     playback: { reviewActionId: 'task-a', waves: lanes.map(lane => lane.wave),
       waveTracks: lanes.map(lane => ({ trackId: lane.id, wave: lane.wave })),
-      recordingTracks: [{ id: 'rec-a', label: 'Speaker 1' }, { id: 'rec-b', label: 'Speaker 2' }],
+      recordingTracks: ids.map((id, index) => ({ id, label: `Speaker ${index + 1}` })),
       isCurrent: () => true, seekToTime() {}, togglePlayPause() {}, setSpeed() {}, speedValue }
   };
   globalThis.compatAudioTask = task;
@@ -331,7 +332,7 @@ test('a player whose seek no longer reaches the shared clock fails speaker sync 
   const context = probeContext(task);
   const transport = await probe('isolated-transport', context);
   assert.equal(transport.status, 'fail');
-  assert.match(transport.debug, /Seeking did not move both speakers to 1 s \(they are at 0\.000 s and 0\.000 s\)/);
+  assert.match(transport.debug, /Seeking did not move every speaker to 1 s \(they are at 0\.000 s, 0\.000 s\)/);
   assert.equal((await probe('isolated-audio-switch', context)).status, 'pass');
   assert.equal((await probe('streaming-audio', context)).status, 'pass');
   sameLiveState(before, liveState(task));
@@ -406,7 +407,7 @@ test('playback speed needs Babel’s committed speed to match its players', asyn
   assert.equal(mismatch.debug, 'speedValue 1.5; rates 1, 1');
 });
 
-test('speaker lanes need lane toggles and a speaker filter that lists each lane, and skip tasks without two speakers', async t => {
+test('speaker lanes need lane toggles and a speaker filter that lists each lane, and skip tasks without speaker lanes', async t => {
   const outcome = async options => {
     const task = await liveTask(t, { tracks: options && trackBindings(options) });
     return probe('speaker-tracks', probeContext(task));
@@ -418,6 +419,21 @@ test('speaker lanes need lane toggles and a speaker filter that lists each lane,
   assert.equal((await outcome({ toggles: false })).detail, 'Helper can’t show, hide or mute speaker lanes.');
   assert.equal((await outcome({ labels: ['Recording 1', 'Recording 2'] })).status, 'skip');
   assert.equal((await outcome(null)).detail, 'Helper couldn’t find Babel’s speaker lanes.');
+});
+
+test('a three-speaker task passes speaker sync on one shared clock and needs every speaker in the filter', async t => {
+  const ids = ['rec-a', 'rec-b', 'rec-c'];
+  const task = await liveTask(t, { ids });
+  const before = liveState(task);
+  const context = probeContext(task);
+  const transport = await probe('isolated-transport', context);
+  assert.equal(transport.status, 'pass', `${transport.detail} ${transport.debug ?? ''}`);
+  assert.equal((await probe('speaker-tracks', context)).detail, '3 speaker lanes ready.');
+  sameLiveState(before, liveState(task));
+  const partial = await liveTask(t, { ids, tracks: trackBindings({ ids, options: ['all', 'rec-a', 'rec-b'] }) });
+  const unlisted = await probe('speaker-tracks', probeContext(partial));
+  assert.equal(unlisted.detail, 'Helper can’t filter the transcript by speaker.');
+  assert.match(unlisted.debug, /^Filter has no option for Speaker 3:/);
 });
 
 test('a cancelled run abandons its queued private scenarios', async t => {

@@ -76,7 +76,7 @@ test('manual wheel and scrollbar scrolling suspend follow until playback restart
   }
 });
 
-test('Split suppresses only its own editing/manual pane and never follows hidden panes', () => {
+test('Tiling suppresses only its own editing/manual pane and never follows hidden panes', () => {
   const left = fixture({ independent: true }), right = fixture({ independent: true });
   const editor = { container: left.container, matches: () => true };
   for (const pane of [left, right]) {

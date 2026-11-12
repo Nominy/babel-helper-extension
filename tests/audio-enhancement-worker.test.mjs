@@ -96,3 +96,23 @@ test('worker processing failures remain explicit and never retry or damage retai
   assert.equal(AudioWorkerFixture.instances.length, 1, 'A failed worker does not silently restart');
   assert.deepEqual(await source.original.arrayBuffer(), original);
 });
+
+test('the worker mixes every speaker lane in order, one through eight, and refuses no lanes or more than eight', async t => {
+  const client = owner(t);
+  const samples = index => [[100 * index, -100 * index], [300 * index, -300 * index]];
+  const lane = index => ({ original: new Blob([pcm16(samples(index)[0])]), enhanced: new Blob([pcm16(samples(index)[1])]) });
+  for (const count of [1, 3, 8]) {
+    const mixed = await client.mix(Array.from({ length: count }, (_, index) => lane(index + 1)), 50);
+    assert.equal(mixed.length, count);
+    for (const [index, track] of mixed.entries()) {
+      const [original, enhanced] = samples(index + 1);
+      assert.deepEqual(track.bytes, mixEnhancementWav(pcm16(original), pcm16(enhanced), 50));
+    }
+  }
+  for (const count of [0, 9]) {
+    // A refused request fails its session worker; a fresh session owns the next one.
+    const session = new AudioEnhancementWorkerClient('chrome-extension://helper/dist/content/audio-enhancement-worker.js');
+    t.after(() => session.dispose());
+    await assert.rejects(session.mix(Array.from({ length: count }, (_, index) => lane(index + 1)), 50), /invalid mix request/);
+  }
+});

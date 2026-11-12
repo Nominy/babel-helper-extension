@@ -130,6 +130,7 @@ test('instructions show the user\'s own shortcut bindings', () => {
   const custom = { 'playback.rewind': [{ code: 'KeyB', ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }] };
   assert.equal(skills.questText('{playback.rewind}', custom), 'Ctrl + B');
   assert.equal(skills.questText('{playback.rewind}', { 'playback.rewind': null }), '(не назначено)');
+  assert.equal(skills.questText('{speaker.3}', undefined), 'Alt + 3');
 });
 
 // --- Runner: the reported cases -----------------------------------------------------------------
@@ -489,7 +490,7 @@ test('the skills section shows level, learned/available/off skills, requirements
   assert.equal(panel.element.querySelectorAll(`[${SKILL_ID_ATTRIBUTE}]`).length, skills.QUESTS.length);
   assert.equal(cardOf('rewind').getAttribute('data-state'), 'learned');
   assert.equal(cardOf('minimap').getAttribute('data-state'), 'off');
-  assert.match(cardOf('speakers').textContent, /Нужно: задача с двумя спикерами/);
+  assert.match(cardOf('speakers').textContent, /Нужно: задача с двумя или более спикерами/);
   assert.equal(isSkillDemo(demos[0]), true);
   assert.equal(isSkillDemo(demos[1]), false);
   assert.equal(cardOf('rewind').querySelectorAll('details').length, 1, 'the row-actions demo appears once');
@@ -533,4 +534,14 @@ test('revealing a skill focuses its card button once the skills have loaded', as
 
   panel.reveal('rewind');
   assert.equal(doc.activeElement.closest(`[${SKILL_ID_ATTRIBUTE}]`).getAttribute(SKILL_ID_ATTRIBUTE), 'rewind', 'already loaded: focused at once');
+});
+
+test('the speakers quest needs two or more speaker lanes and names the task\'s own speakers', () => {
+  const [step] = skills.QUESTS.find(quest => quest.id === 'speakers').steps;
+  const tracks = labels => labels.map((label, index) => ({ id: `recording-${index}`, label, collapsed: false }));
+  assert.match(step.view({ tracks: tracks(['Speaker 1']) }, {}).blocker, /меньше двух спикеров/);
+  const three = step.view({ tracks: tracks(['Speaker 3', 'Speaker 2', 'Speaker 4']) }, {});
+  assert.equal(three.blocker, undefined);
+  assert.equal(three.instruction, 'Нажмите {speaker.2} — останется только спикер 2.');
+  assert.equal(three.hint, '{speaker.3} — только спикер 3.');
 });

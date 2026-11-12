@@ -850,6 +850,30 @@ test('published lane changes invalidate the old mapping without changing the tas
   assert.equal(identity.resolveL0TimingTrack(index, aliases), second);
 });
 
+test('three speaker lanes each resolve their own timing track by recording id, never by position', (t) => {
+  const reviewActionId = 'three-speaker-task';
+  installPublishedLanes(t, reviewActionId, [
+    { id: 'recording-a', label: 'Speaker 1' },
+    { id: 'recording-b', label: 'Speaker 2' },
+    { id: 'recording-c', label: 'Speaker 3' }
+  ]);
+  // Timing lanes in an order unrelated to the native speaker order.
+  const third = { lane: 'recording-c', tokens: [token('c', 'third', 5, 6)] };
+  const first = { lane: 'recording-a', tokens: [token('a', 'first', 1, 2)] };
+  const second = { lane: 'recording-b', tokens: [token('b', 'second', 3, 4)] };
+  const parsed = listener.parseL0TimingUpdate({ ...validUpdate(reviewActionId), tracks: [third, first, second] });
+  assert.equal(parsed?.tracks.length, 3);
+  const index = {
+    taskId: JSON.stringify({ version: 1, baseTaskId: reviewActionId, stableLaneIds: [] }),
+    tracks: parsed.tracks
+  };
+  const lanes = ['Speaker 1', 'Speaker 2', 'Speaker 3']
+    .map((speakerKey) => identity.resolveL0TimingTrack(index, identity.buildL0TimingLaneAliases({ speakerKey }))?.lane);
+  assert.deepEqual(lanes, ['recording-a', 'recording-b', 'recording-c']);
+  assert.equal(identity.resolveL0TimingTrack(index,
+    identity.buildL0TimingLaneAliases({ processedRecordingId: 'recording-c', speakerKey: 'Speaker 1' }))?.lane, 'recording-c');
+});
+
 for (const boundary of ['stale-publication', 'stale-timing', 'duplicate-label', 'conflicting-aliases']) {
   test(`published lane metadata cannot attach timestamps across ${boundary}`, (t) => {
     const reviewActionId = 'current-task';

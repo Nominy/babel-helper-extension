@@ -2,6 +2,7 @@ import {
   findBabelEditorFiber, parseBabelRoute, readBabelEditorState, readBabelSessionState, type BabelNativeSessionState
 } from '@nominy/babel-babel-runtime';
 import type { NativeStreamingSource } from './native-streaming-source';
+import { AUDIO_ENHANCEMENT_MAX_TRACKS } from './audio-enhancement-worker-protocol';
 
 /**
  * Babel contract of Helper's denoising, shared by the MAIN bridge and its startup probes.
@@ -92,7 +93,7 @@ export function isRegionsPlugin(value: unknown): value is NativeRegionsPlugin {
 }
 
 /** Why denoising cannot bind this page's tracks; '' when it can. */
-export type NativeTracksIssue = '' | 'route' | 'editor' | 'read-only' | 'track-count' | 'task' | 'track-source';
+export type NativeTracksIssue = '' | 'route' | 'editor' | 'read-only' | 'no-tracks' | 'too-many-tracks' | 'task' | 'track-source';
 
 /** The parts of Babel's editor state that decide denoising's track binding on a transcription route. */
 interface TracksEditorState { reviewActionId: string; tracks: { id: string; audioUrl: string }[] }
@@ -106,11 +107,13 @@ function nativeTracksIssue(
   if (!restoringOriginal && !bindings) return 'editor';
   if (!restoringOriginal && bindings?.readOnly) return 'read-only';
   if (!state?.reviewActionId) return 'editor';
-  if (state.tracks.length !== 2) return 'track-count';
+  if (!state.tracks.length) return 'no-tracks';
+  // Every lane is bound by its native track id; a task beyond the cap is refused, never truncated.
+  if (state.tracks.length > AUDIO_ENHANCEMENT_MAX_TRACKS) return 'too-many-tracks';
   if ((bindings && bindings.reviewActionId !== state.reviewActionId) ||
       (routeTaskId && routeTaskId !== state.reviewActionId)) return 'task';
   if (state.tracks.some(track => !track.id || !track.audioUrl) ||
-      new Set(state.tracks.map(track => track.id)).size !== 2) return 'track-source';
+      new Set(state.tracks.map(track => track.id)).size !== state.tracks.length) return 'track-source';
   return '';
 }
 

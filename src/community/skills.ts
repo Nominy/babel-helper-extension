@@ -432,23 +432,26 @@ export const QUESTS: readonly Quest[] = [
   {
     id: 'speakers', feature: 'speaker-workflow-hotkeys', settings: ['rowActions', 'speakerWorkflowHotkeys'], xp: 15, safety: 'safe',
     title: 'Переключение спикеров',
-    why: 'Слушайте и смотрите одного спикера, когда говорят двое.',
-    requirement: 'задача с двумя спикерами.',
+    why: 'Слушайте и смотрите одного спикера, когда говорят несколько.',
+    requirement: 'задача с двумя или более спикерами.',
     steps: [
       {
         id: 'speaker-one', role: 'practice', needs: ['rows'],
         view(live) {
-          if (live.tracks && !hasTwoSpeakers(live.tracks)) {
-            return { instruction: 'Нажмите {speaker.first} — останется только спикер 1.',
-              blocker: 'В этой задаче нет двух спикеров. Откройте задачу с двумя спикерами или пропустите навык.' };
+          const speakers = live.tracks && speakerNumbers(live.tracks);
+          const [first = 1, second = 2] = speakers ?? [];
+          const instruction = `Нажмите {speaker.${first}} — останется только спикер ${first}.`;
+          if (speakers && speakers.length < 2) {
+            return { instruction,
+              blocker: 'В этой задаче меньше двух спикеров. Откройте задачу, где говорят двое или больше, или пропустите навык.' };
           }
-          return { instruction: 'Нажмите {speaker.first} — останется только спикер 1.', hint: '{speaker.second} — только спикер 2.' };
+          return { instruction, hint: `{speaker.${second}} — только спикер ${second}.` };
         },
         check: signal => ({ done: isEvent(signal, 'speaker:switched') })
       },
       {
         id: 'speaker-reset', role: 'practice', needs: [],
-        view: () => ({ instruction: 'Нажмите {speaker.reset} — снова оба спикера.' }),
+        view: () => ({ instruction: 'Нажмите {speaker.reset} — снова все спикеры.' }),
         check: signal => ({ done: isEvent(signal, 'speaker:reset') })
       }
     ]
@@ -691,8 +694,9 @@ export const QUESTS: readonly Quest[] = [
   }
 ];
 
-function hasTwoSpeakers(tracks: readonly QuestTrack[]): boolean {
-  return tracks.some(track => track.label === 'Speaker 1') && tracks.some(track => track.label === 'Speaker 2');
+/** Numbers of the task's `Speaker N` lanes, ascending. */
+function speakerNumbers(tracks: readonly QuestTrack[]): number[] {
+  return tracks.flatMap(track => /^Speaker (\d+)$/.exec(track.label)?.[1] ?? []).map(Number).sort((left, right) => left - right);
 }
 
 function previewStep(instruction: string): QuestStep {
@@ -730,7 +734,7 @@ export function shortcutLabel(shortcuts: ShortcutSettings | undefined, id: strin
 
 /** Replaces `{shortcut.id}` placeholders with the user's bindings. */
 export function questText(text: string, shortcuts: ShortcutSettings | undefined): string {
-  return text.replace(/\{([a-z]+\.[A-Za-z]+)\}/g, (_match, id: string) => shortcutLabel(shortcuts, id));
+  return text.replace(/\{([a-z]+\.[A-Za-z0-9]+)\}/g, (_match, id: string) => shortcutLabel(shortcuts, id));
 }
 
 /** Next quest to offer after `afterId`: the first available one not learned yet, in catalog order. */

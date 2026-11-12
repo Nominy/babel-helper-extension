@@ -16,7 +16,7 @@ const bundle = await build({ entryPoints: ['src/features/speaker-workflow.ts'], 
   }] });
 const { setSpeakerWorkflow } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
 
-function harness(t) {
+function harness(t, laneCount = 2) {
   const commits = new Set(), timers = new Map(), changes = [], events = new EventTarget();
   const f = { reads: 0, current: true, unsupported: false, commits, timers, changes,
     read() { this.reads++; return this.binding; },
@@ -30,7 +30,7 @@ function harness(t) {
   };
   f.binding = { reviewActionId: 'task-one', filterValue: 'all', tracks: [], isCurrent: () => f.current,
     setFilter(value) { changes.push(() => { f.binding.filterValue = value; }); } };
-  for (let index = 1; index <= 2; index++) {
+  for (let index = 1; index <= laneCount; index++) {
     const lane = { id: `recording-${index}`, label: `Speaker ${index}`, collapsed: false, muted: false };
     lane.toggleCollapsed = () => changes.push(() => { lane.collapsed = !lane.collapsed; });
     lane.toggleMuted = () => changes.push(() => { lane.muted = !lane.muted; });
@@ -113,4 +113,20 @@ test('speaker workflow retires same-task source ownership before accepting a com
   assert.deepEqual(await pending, { ok: false, reason: 'stale-source' });
   assert.equal(f.commits.size, 0);
   assert.equal(f.timers.size, 0);
+});
+
+test('speaker workflow solos one of three lanes by track id and reset restores every lane', async t => {
+  const f = harness(t, 3);
+  const solo = setSpeakerWorkflow('Speaker 3');
+  f.publish();
+  assert.deepEqual(await solo, { ok: true });
+  assert.equal(f.binding.filterValue, 'recording-3');
+  assert.deepEqual(f.binding.tracks.map(lane => [lane.collapsed, lane.muted]), [[true, true], [true, true], [false, false]]);
+  const reset = setSpeakerWorkflow(null);
+  f.publish();
+  assert.deepEqual(await reset, { ok: true });
+  assert.equal(f.binding.filterValue, 'all');
+  assert.deepEqual(f.binding.tracks.map(lane => [lane.collapsed, lane.muted]), [[false, false], [false, false], [false, false]]);
+  assert.deepEqual(await setSpeakerWorkflow('Speaker 4'), { ok: false, reason: 'speaker-unavailable' });
+  assert.equal(f.changes.length, 0, 'a speaker absent from the task changes nothing');
 });

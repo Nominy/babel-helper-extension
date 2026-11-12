@@ -1,3 +1,10 @@
+/** Speaker lanes one denoising session binds, mixes and installs: 1 through this many native tracks. */
+export const AUDIO_ENHANCEMENT_MAX_TRACKS = 8;
+
+export function isAudioEnhancementTrackCount(count: number): boolean {
+  return Number.isSafeInteger(count) && count >= 1 && count <= AUDIO_ENHANCEMENT_MAX_TRACKS;
+}
+
 export interface MixedAudioTrack {
   bytes: ArrayBuffer;
   blob: Blob;

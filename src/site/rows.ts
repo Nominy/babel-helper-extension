@@ -3,7 +3,7 @@ import { BABEL_TRANSCRIPT_ROW_SELECTOR, isBabelActiveRowClassList } from '../cor
 import { getEditorControl, getEditorControlFromTarget, readTurnState, readNativeRowIdentityIndex } from './editor-control';
 import type { RowModules } from '../services/row-service';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
-import { revealSplitRow } from '../core/split-layout';
+import { revealTilingRow } from '../core/tiling-layout';
 import { formatTimeLabel } from '../hooks/parsing';
 
 export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
@@ -13,7 +13,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
   let observer = null;
 
   const isVisibleRow = row => row instanceof HTMLElement &&
-    !row.closest('[data-babel-split-pane]')?.hasAttribute('hidden');
+    !row.closest('[data-babel-tiling-pane]')?.hasAttribute('hidden');
   function invalidate() {
     dirty = true;
     revision++;
@@ -88,7 +88,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     byRow = new Map();
     byAnnotation = new Map();
     const identities = new Map((snapshot?.identities || []).map(identity => [identity.annotationId, identity]));
-    if (rows.some(row => row.closest('[data-babel-split-pane]'))) {
+    if (rows.some(row => row.closest('[data-babel-tiling-pane]'))) {
       const nativeOrder = new Map((snapshot?.identities || []).map((identity, index) => [identity.annotationId, index]));
       rows.sort((left, right) => {
         const a = identities.get(left.dataset.annotationId), b = identities.get(right.dataset.annotationId);
@@ -367,7 +367,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
 
 
   helper.focusRow = function focusRow(row, options) {
-    if (!row || !revealSplitRow(row)) {
+    if (!row || !revealTilingRow(row)) {
       return false;
     }
 
@@ -407,9 +407,9 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
   /** Focuses the row `offset` rows away in the current pane; `edge` when there is no such row. */
   helper.moveFocus = function moveFocus(offset) {
     const currentRow = helper.getCurrentRow();
-    const pane = currentRow?.closest('[data-babel-split-pane]');
+    const pane = currentRow?.closest('[data-babel-tiling-pane]');
     const rows = pane
-      ? helper.getTranscriptRows().filter(row => row.closest('[data-babel-split-pane]') === pane)
+      ? helper.getTranscriptRows().filter(row => row.closest('[data-babel-tiling-pane]') === pane)
       : helper.getTranscriptRows().filter(isVisibleRow);
     if (!rows.length) {
       return { moved: false, edge: false };

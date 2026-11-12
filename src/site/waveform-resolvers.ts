@@ -340,7 +340,7 @@ export function isWaveformScaleSlider(slider) {
 /** The lane around a waveform height slider and its speaker heading. */
 export function getWaveformScaleLane(slider) {
   // The slider is now a sibling of the h-full label column. A higher h-full
-  // ancestor can contain both speakers, so it is not a lane ownership boundary.
+  // ancestor can contain every speaker, so it is not a lane ownership boundary.
   const lane = slider.closest('div.flex.self-stretch');
   const heading = lane?.querySelector('h3');
   return {

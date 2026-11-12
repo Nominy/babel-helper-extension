@@ -4,11 +4,10 @@ import { createNativeEditorAdapter, facade } from './native-render-editor';
 import { createClassicControls } from './classic-controls';
 import { createClassicRuntime, createClassicViewBoundary, classicAutocomplete, classicOrderedRows, assertClassicTranscript } from '../classic/runtime';
 import { createClassicScrollPolicy, isClassicNativeFollowEffect } from './classic-scroll';
-import { createSplitLayout, indexSplitComparison } from './split-layout';
+import { createTilingLayout, indexTilingComparison } from './tiling-layout';
 import { flushBabelClassicInputs, isNativeText, nativeText } from '@nominy/babel-babel-runtime';
-import { revealSplitRow } from '../core/split-layout';
+import { revealTilingRow } from '../core/tiling-layout';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
-import { isSplitEditorMode, type SplitEditorMode } from '../core/editor-mode';
 import { createClassicTagPanel } from './classic-tag-panel';
 import { formatTimeLabel } from '../hooks/parsing';
 import { showHelperNotice } from '../ui/helper-notice';
@@ -32,13 +31,12 @@ function sameCollection(left, right) {
 
 /** Only the current workbench's transcript callback is replaced. The original
  * panel still owns track filtering, action dialogs, save, Undo and all gates. */
-export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic' | SplitEditorMode = 'classic') {
+export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic' | 'tiling' = 'classic') {
   const native = createNativeEditorAdapter(report), imports = new WeakMap();
-  const split = isSplitEditorMode(mode);
-  const orientation = mode === 'split-vertical' ? 'vertical' : 'horizontal';
-  const label = split ? `Split (${orientation})` : 'Classic';
-  const boundary = split ? 'split-transcript' : 'classic-transcript';
-  let React, jsx, nativeJsx, ReactDOM, Context, ViewBoundary, SplitLayout, controls, runtime, portals, released = false, unsupportedReported = false;
+  const tiling = mode === 'tiling';
+  const label = tiling ? 'Tiling' : 'Classic';
+  const boundary = tiling ? 'tiling-transcript' : 'classic-transcript';
+  let React, jsx, nativeJsx, ReactDOM, Context, ViewBoundary, TilingLayout, controls, runtime, portals, released = false, unsupportedReported = false;
   const workbenches = new WeakMap(), panels = new WeakMap();
   const ghostTracks = new WeakMap(), indexedComparisons = new WeakSet();
   let panelScope = null;
@@ -61,12 +59,12 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     return null;
   };
   function revealJumpTarget(annotation) {
-    if (!split) return true;
+    if (!tiling) return true;
     const id = typeof annotation === 'string' ? annotation : annotation?.id;
     if (typeof id !== 'string') return false;
     const row = document.querySelector(`[data-babel-classic-row][data-annotation-id="${CSS.escape(id)}"]`);
     if (!row) return true;
-    if (!revealSplitRow(row)) return false;
+    if (!revealTilingRow(row)) return false;
     const viewport = row.closest('[data-transcript-scroll]');
     if (viewport) {
       const top = getClassicTranscriptScrollTop(viewport, row);
@@ -102,7 +100,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
         portal: child => ReactDOM.createPortal(child, getPortalRoot())
       })
     };
-    SplitLayout = createSplitLayout(React, jsx, ReactDOM.flushSync);
+    TilingLayout = createTilingLayout(React, jsx, ReactDOM.flushSync);
     runtime = createClassicRuntime({ React, jsx, ReactDOM, nativeRequire, controls,
       useAutocomplete: () => {
         const context = React.useContext(Context);
@@ -248,8 +246,8 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
             : jsx.jsx(runtime.view.GhostRow, { modifiedSegment: row.ghost, isRTL: props.isRTL, showAsAdded: props.ghostsAsAdded, showReviewers: panel.showReviewers, hideActions: props.lockSegments && props.turns.length <= 1 }, `ghost-${row.ghost.segmentInfo.annotationId}`))
             : jsx.jsx(table.SC, { children: jsx.jsx(table.pj, { colSpan: headers.length, className: 'py-4 text-center text-sm', children: 'No transcriptions yet. Click and drag on the waveform above to create a region, then add your transcription text.' }) }) })
         ] }) });
-    const content = split ? jsx.jsx(SplitLayout, {
-      reviewActionId: parent.reviewActionId, tracks: panel.tracks, rows: ordered, orientation,
+    const content = tiling ? jsx.jsx(TilingLayout, {
+      reviewActionId: parent.reviewActionId, tracks: panel.tracks, rows: ordered,
       visibility: parent.visibility, setVisibility: parent.setVisibility, renderTable,
       activeRegionByTrack: panel.activeRegionByTrack, playingState: panel.playingState, ghostTracks
     }) : renderTable(ordered, parent.scroll.setSurface);
@@ -271,7 +269,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     }
     return wrapper;
   }
-  function ClassicNativePanel({ nativeType, scroll, splitFilter, ...nativeProps }) {
+  function ClassicNativePanel({ nativeType, scroll, tilingFilter, ...nativeProps }) {
     React.useLayoutEffect(() => {
       scrollPolicies.add(scroll);
       return () => { scroll.release(); scrollPolicies.delete(scroll); };
@@ -281,8 +279,8 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       if (revealJumpTarget(annotation)) return nativeProps.onJumpToIssue(annotation);
     }, [nativeProps.onJumpToIssue]);
     const previous = panelScope;
-    panelScope = { scroll, playing: Boolean(nativeProps.isAnyPlaying), splitFilter };
-    try { return nativeType(split ? { ...nativeProps, onJumpToIssue: jumpToIssue } : nativeProps); }
+    panelScope = { scroll, playing: Boolean(nativeProps.isAnyPlaying), tilingFilter };
+    try { return nativeType(tiling ? { ...nativeProps, onJumpToIssue: jumpToIssue } : nativeProps); }
     finally { panelScope = previous; }
   }
   function panelFor(type) {
@@ -303,12 +301,12 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
           if (released || !parent.taskOwner.current || parent.taskOwner.current.reviewActionId !== parent.reviewActionId ||
               (trackId !== null && !nativeProps.tracks.some(track => track.id === trackId))) return false;
           if (!flushBabelClassicInputs()) return false;
-          const active = document.activeElement, pane = active?.closest?.('[data-babel-split-pane]');
-          if (trackId !== null && pane && pane.dataset.babelSplitPane !== trackId) active.blur();
+          const active = document.activeElement, pane = active?.closest?.('[data-babel-tiling-pane]');
+          if (trackId !== null && pane && pane.dataset.babelTilingPane !== trackId) active.blur();
           ReactDOM.flushSync(() => setSelection({ task: parent.reviewActionId, trackId }));
           return true;
         }, [parent.reviewActionId, parent.taskOwner, nativeProps.tracks]);
-        const splitFilter = split ? { value: visibility ?? 'all', onValueChange: value => setVisibility(value === 'all' ? null : value) } : null;
+        const tilingFilter = tiling ? { value: visibility ?? 'all', onValueChange: value => setVisibility(value === 'all' ? null : value) } : null;
         const original = nativeProps.renderTranscript;
         const renderTranscript = React.useCallback((...args) => {
           const element = original(...args);
@@ -316,7 +314,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
         }, [original]);
         const value = { ...parent, panelProps: nativeProps, scroll, visibility, setVisibility };
         return jsx.jsx(Context.Provider, { value, children: jsx.jsx(ClassicNativePanel, {
-          ...nativeProps, renderTranscript, nativeType, scroll, splitFilter
+          ...nativeProps, renderTranscript, nativeType, scroll, tilingFilter
         }) });
       };
       panels.set(type, wrapper);
@@ -366,15 +364,15 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
         const override = {};
         for (const name of ['jsx', 'jsxs']) override[name] = function(type, props, key) {
           if (released) return adapted[name](type, props, key);
-          if (split && Array.isArray(props?.diffResult?.speakerDiffs) && !indexedComparisons.has(props.diffResult)) {
-            indexSplitComparison(props.diffResult, ghostTracks);
+          if (tiling && Array.isArray(props?.diffResult?.speakerDiffs) && !indexedComparisons.has(props.diffResult)) {
+            indexTilingComparison(props.diffResult, ghostTracks);
             indexedComparisons.add(props.diffResult);
           }
           const scope = panelScope;
-          if (scope?.splitFilter && typeof props?.onValueChange === 'function' &&
+          if (scope?.tilingFilter && typeof props?.onValueChange === 'function' &&
               Array.isArray(props.children) && props.children.some(child => Array.isArray(child?.props?.children) &&
                 child.props.children.some(option => option?.props?.value === 'all'))) {
-            return adapted[name](type, { ...props, ...scope.splitFilter }, key);
+            return adapted[name](type, { ...props, ...scope.tilingFilter }, key);
           }
           if (props && typeof type === 'function') {
             if (typeof props.reviewActionId === 'string' && Array.isArray(props.annotations) && Array.isArray(props.transcriptionChunkProcessedRecordings) && Object.hasOwn(props, 'projectId')) {

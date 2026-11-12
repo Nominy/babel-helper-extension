@@ -209,9 +209,9 @@ export function initMagnifierBridge() {
     };
   }
 
-  // A "Speaker 1/2" lane is hidden only when its header's button offers to show the track.
+  // A "Speaker N" lane is hidden only when its header's button offers to show the track.
   function isTrackLaneSemanticallyVisible(trackLabel) {
-    const match = String(trackLabel ?? '').match(/\bspeaker\s*([12])\b/i);
+    const match = String(trackLabel ?? '').match(/\bspeaker\s*(\d+)\b/i);
     if (!match) {
       return true;
     }
@@ -2619,7 +2619,7 @@ export function initMagnifierBridge() {
       if (!active() || loop.restarting) return;
       loop.restarting = true;
       try {
-        // Invoke both native transports in the same turn, then await both.
+        // Invoke every native transport in the same turn, then await them all.
         loop.internalTransport = true;
         const plays = loop.waves.map((wave) => {
           loop.expectedSeeks.set(wave, startSeconds);

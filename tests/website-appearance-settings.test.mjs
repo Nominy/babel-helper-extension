@@ -68,7 +68,7 @@ const EXPECTED_DEFAULTS = {
   activeRowColor: '#f1f5f9',
   activeRowTextColor: '#0f172a',
   waveColor: '#94a3b8',
-  speakerColors: ['#64b5f6', '#b083ff', '#38bdf8'],
+  speakerColors: ['#64b5f6', '#b083ff', '#38bdf8', '#4db6ac', '#f48fb1', '#a1887f'],
   dangerColor: '#dc2626',
   warningColor: '#d97706',
   successColor: '#16a34a',
@@ -275,6 +275,9 @@ const EVERY_FIELD_INPUT = {
   customCss: '.transport { margin-block: 1rem; }'
 };
 
+// Speaker slots 4–6 default to Babel's own lane colours; three-colour records keep their three.
+const NATIVE_SPEAKER_SLOTS = ['#4db6ac', '#f48fb1', '#a1887f'];
+
 const EVERY_FIELD_EXPECTED = {
   enabled: true,
   textEnabled: true,
@@ -291,7 +294,7 @@ const EVERY_FIELD_EXPECTED = {
   activeRowColor: '#252627',
   activeRowTextColor: '#28292a',
   waveColor: '#2b2c2d',
-  speakerColors: ['#373839', '#3a3b3c', '#3d3e3f'],
+  speakerColors: ['#373839', '#3a3b3c', '#3d3e3f', ...NATIVE_SPEAKER_SLOTS],
   dangerColor: '#2e2f30',
   warningColor: '#313233',
   successColor: '#343536',
@@ -470,23 +473,24 @@ test('every palette entry normalizes strictly and in isolation', async () => {
   );
 });
 
-test('speakerColors is always exactly three lowercase hex slots', async () => {
+test('speakerColors is always exactly six lowercase hex slots', async () => {
   const {
     DEFAULT_WEBSITE_APPEARANCE_SETTINGS,
     WEBSITE_APPEARANCE_SPEAKER_SLOT_COUNT,
     normalizeWebsiteAppearanceSettings
   } = await settingsModule;
 
-  assert.equal(WEBSITE_APPEARANCE_SPEAKER_SLOT_COUNT, 3);
-  assert.equal(DEFAULT_WEBSITE_APPEARANCE_SETTINGS.speakerColors.length, 3);
+  assert.equal(WEBSITE_APPEARANCE_SPEAKER_SLOT_COUNT, 6);
+  assert.equal(DEFAULT_WEBSITE_APPEARANCE_SETTINGS.speakerColors.length, 6);
   assert.deepEqual(DEFAULT_WEBSITE_APPEARANCE_SETTINGS.speakerColors, [
     '#64b5f6',
     '#b083ff',
-    '#38bdf8'
+    '#38bdf8',
+    ...NATIVE_SPEAKER_SLOTS
   ]);
 
   for (let slot = 0; slot < WEBSITE_APPEARANCE_SPEAKER_SLOT_COUNT; slot += 1) {
-    const incoming = [undefined, undefined, undefined];
+    const incoming = Array(WEBSITE_APPEARANCE_SPEAKER_SLOT_COUNT).fill(undefined);
     incoming[slot] = '#ABCDEF';
     const expected = [...EXPECTED_DEFAULTS.speakerColors];
     expected[slot] = '#abcdef';
@@ -510,15 +514,20 @@ test('speakerColors is always exactly three lowercase hex slots', async () => {
 
   assert.deepEqual(
     normalizeWebsiteAppearanceSettings({
-      speakerColors: ['#111111', '#222222', '#333333', '#444444', '#555555']
+      speakerColors: ['#111111', '#222222', '#333333', '#444444', '#555555', '#666666', '#777777']
     }).speakerColors,
-    ['#111111', '#222222', '#333333'],
+    ['#111111', '#222222', '#333333', '#444444', '#555555', '#666666'],
     'extra slots are dropped instead of stored'
   );
   assert.deepEqual(
     normalizeWebsiteAppearanceSettings({ speakerColors: ['#111111'] }).speakerColors,
-    ['#111111', '#b083ff', '#38bdf8'],
+    ['#111111', '#b083ff', '#38bdf8', ...NATIVE_SPEAKER_SLOTS],
     'missing slots fall back to their own default'
+  );
+  assert.deepEqual(
+    normalizeWebsiteAppearanceSettings({ speakerColors: ['#111111', '#222222', '#333333'] }).speakerColors,
+    ['#111111', '#222222', '#333333', ...NATIVE_SPEAKER_SLOTS],
+    'a saved three-colour palette keeps its colours and gains Babel’s slots 4–6'
   );
   for (const source of [
     '#111111',
@@ -863,7 +872,7 @@ test('normalization hands back fresh mutable containers', async () => {
   first.gradientColors[0] = '#ffffff';
   first.speakerColors.length = 0;
   assert.deepEqual(second.gradientColors, ['#111111', '#222222', '#333333']);
-  assert.deepEqual(second.speakerColors, ['#444444', '#555555', '#666666']);
+  assert.deepEqual(second.speakerColors, ['#444444', '#555555', '#666666', ...NATIVE_SPEAKER_SLOTS]);
   assert.deepEqual(source.gradientColors, ['#111111', '#222222', '#333333']);
   assert.deepEqual(source.speakerColors, ['#444444', '#555555', '#666666']);
   assert.deepEqual(DEFAULT_WEBSITE_APPEARANCE_SETTINGS.gradientColors, [
@@ -874,7 +883,8 @@ test('normalization hands back fresh mutable containers', async () => {
   assert.deepEqual(DEFAULT_WEBSITE_APPEARANCE_SETTINGS.speakerColors, [
     '#64b5f6',
     '#b083ff',
-    '#38bdf8'
+    '#38bdf8',
+    ...NATIVE_SPEAKER_SLOTS
   ]);
 });
 
@@ -1266,7 +1276,17 @@ test('appearance share strings round-trip an identical normalized record', async
   assert.deepEqual(decodeWebsiteAppearanceShare(sanitized), {
     ...EXPECTED_DEFAULTS,
     textSizePx: 30,
-    speakerColors: ['#abcdef', '#b083ff', '#38bdf8']
+    speakerColors: ['#abcdef', '#b083ff', '#38bdf8', ...NATIVE_SPEAKER_SLOTS]
+  });
+
+  // A share string made when speakers had three colours still loads, keeping all three.
+  const threeColourShare = 'wa1.' + Buffer.from(JSON.stringify({
+    ...EXPECTED_DEFAULTS, themeEnabled: true, speakerColors: ['#111111', '#222222', '#333333']
+  })).toString('base64url');
+  assert.deepEqual(decodeWebsiteAppearanceShare(threeColourShare), {
+    ...EXPECTED_DEFAULTS,
+    themeEnabled: true,
+    speakerColors: ['#111111', '#222222', '#333333', ...NATIVE_SPEAKER_SLOTS]
   });
 
   const unicode = encodeWebsiteAppearanceShare({

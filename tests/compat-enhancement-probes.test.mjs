@@ -90,11 +90,11 @@ const listenerCount = wave => wave instanceof DecodedWave
   ? [...wave.events.values()].reduce((sum, set) => sum + set.size, 0)
   : Object.values(wave.listeners).reduce((sum, set) => sum + set.size, 0);
 
-/** Two streaming speakers loaded and downloaded like Babel's, a toolbar, a running denoising bridge. */
+/** Streaming speakers (two by default) loaded and downloaded like Babel's, a toolbar, a running denoising bridge. */
 async function liveTask(t, { streaming = true, trackCount = 2, readOnly = false, file = {}, status = 200, toolbar = true, bridge = { workerUrl: 'fixture-worker' } } = {}) {
   let waves, clock = null;
   if (streaming) {
-    const live = await fixture({ tracks: 2 });
+    const live = await fixture({ tracks: Math.max(1, trackCount) });
     clock = live.clock;
     t.after(() => clock.pause());
     waves = live.entries.map(entry => entry.wave);
@@ -103,7 +103,7 @@ async function liveTask(t, { streaming = true, trackCount = 2, readOnly = false,
       assert.ok(wave.getDecodedData()?.length, `lane ${index} decoded`);
     }
   } else {
-    waves = [new DecodedWave(3), new DecodedWave(3)];
+    waves = Array.from({ length: Math.max(1, trackCount) }, () => new DecodedWave(3));
   }
   const tracks = waves.map((wave, index) => ({
     id: `rec-${index}`, label: `Speaker ${index + 1}`,
@@ -203,10 +203,24 @@ test('compatible streaming task passes every denoising check without touching th
   assert.equal(worker.terminated, true, 'the private worker is released');
 });
 
-test('tasks without exactly two editable speakers skip with a plain reason', async t => {
-  const single = await liveTask(t, { trackCount: 1 });
-  for (const id of ['denoise-players', 'denoise-source']) {
-    assert.deepEqual(await probes[id](context(single)), { status: 'skip', detail: 'Denoising needs exactly two speakers.' });
+test('one, three and eight speakers bind every lane; no speakers or more than eight fail with a plain reason', async t => {
+  useWorker(t, AudioWorkerFixture);
+  for (const trackCount of [1, 3]) {
+    const task = await liveTask(t, { trackCount });
+    const outcomes = await runAll(task);
+    assert.deepEqual(Object.fromEntries(Object.entries(outcomes).map(([id, outcome]) => [id, outcome.status])), {
+      'denoise-players': 'pass', 'denoise-source': 'pass', 'denoise-mix': 'pass', 'denoise-controls': 'pass'
+    }, `${trackCount} speakers: ${JSON.stringify(outcomes)}`);
+    for (const track of task.tracks) assert.ok(task.server.requests.some(request => request.url === track.audioUrl), `${track.label} checked`);
+  }
+  const eight = await liveTask(t, { streaming: false, trackCount: 8 });
+  assert.deepEqual(await probes['denoise-players'](context(eight)), { status: 'pass', detail: 'Denoising can switch every speaker’s audio.' });
+  // Each task replaces the page the probes read, so check each before building the next.
+  for (const [trackCount, detail] of [[0, 'Babel didn’t list any speaker audio for this task.'], [9, 'Denoising supports up to 8 speakers.']]) {
+    const task = await liveTask(t, { streaming: false, trackCount });
+    for (const id of ['denoise-players', 'denoise-source']) {
+      assert.deepEqual(await probes[id](context(task)), { status: 'fail', detail }, `${trackCount} speakers: ${id}`);
+    }
   }
   const readOnly = await liveTask(t, { readOnly: true });
   assert.deepEqual(await probes['denoise-players'](context(readOnly)), { status: 'skip', detail: 'Denoising is off for read-only tasks.' });
@@ -267,8 +281,8 @@ test('source audio Helper cannot capture fails before the user asks for denoisin
 
 test('non-streaming players fall back to their decoded audio when the file can’t be read', async t => {
   const task = await liveTask(t, { streaming: false, status: 404 });
-  assert.deepEqual(await probes['denoise-players'](context(task)), { status: 'pass', detail: 'Denoising can switch both speakers’ audio.' });
-  assert.deepEqual(await probes['denoise-source'](context(task)), { status: 'pass', detail: 'Both speakers’ audio is ready for denoising.' });
+  assert.deepEqual(await probes['denoise-players'](context(task)), { status: 'pass', detail: 'Denoising can switch every speaker’s audio.' });
+  assert.deepEqual(await probes['denoise-source'](context(task)), { status: 'pass', detail: 'Every speaker’s audio is ready for denoising.' });
 });
 
 test('denoising mix and controls explain a blocked worker, a missing bridge and a missing toolbar', async t => {

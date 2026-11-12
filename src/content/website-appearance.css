@@ -347,6 +347,30 @@ html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme=
 
 html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
   :where(
+    div[data-babel-helper-lane-index][data-babel-helper-lane-slot='4'][data-babel-helper-speaker-label]
+  ) {
+  border-left-color: var(--bh-speaker-4) !important;
+  border-right-color: var(--bh-speaker-4) !important;
+}
+
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where(
+    div[data-babel-helper-lane-index][data-babel-helper-lane-slot='5'][data-babel-helper-speaker-label]
+  ) {
+  border-left-color: var(--bh-speaker-5) !important;
+  border-right-color: var(--bh-speaker-5) !important;
+}
+
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where(
+    div[data-babel-helper-lane-index][data-babel-helper-lane-slot='6'][data-babel-helper-speaker-label]
+  ) {
+  border-left-color: var(--bh-speaker-6) !important;
+  border-right-color: var(--bh-speaker-6) !important;
+}
+
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where(
     select[data-babel-helper-lane-index][data-babel-helper-lane-slot='1'][data-babel-helper-speaker-label]
   ) {
   color: var(--bh-speaker-1) !important;
@@ -364,6 +388,27 @@ html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme=
     select[data-babel-helper-lane-index][data-babel-helper-lane-slot='3'][data-babel-helper-speaker-label]
   ) {
   color: var(--bh-speaker-3) !important;
+}
+
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where(
+    select[data-babel-helper-lane-index][data-babel-helper-lane-slot='4'][data-babel-helper-speaker-label]
+  ) {
+  color: var(--bh-speaker-4) !important;
+}
+
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where(
+    select[data-babel-helper-lane-index][data-babel-helper-lane-slot='5'][data-babel-helper-speaker-label]
+  ) {
+  color: var(--bh-speaker-5) !important;
+}
+
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where(
+    select[data-babel-helper-lane-index][data-babel-helper-lane-slot='6'][data-babel-helper-speaker-label]
+  ) {
+  color: var(--bh-speaker-6) !important;
 }
 
 /* Gradient is last so it can reveal the page behind the token-themed shell. */

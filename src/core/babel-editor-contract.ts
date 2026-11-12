@@ -1,6 +1,6 @@
 export const BABEL_EDITOR_CONTRACT_VERSION = 'native-95009-2026-11-09';
 
-/** Helper's Classic/Split editor rows and their text inputs. */
+/** Helper's Classic/Tiling editor rows and their text inputs. */
 export const CLASSIC_ROW_SELECTOR = '[data-babel-classic-row="true"][data-annotation-id]';
 export const CLASSIC_INPUT_SELECTOR = 'textarea[data-babel-classic-input="true"]';
 export const BABEL_TRANSCRIPT_ROW_SELECTOR = `section[data-annotation-id], ${CLASSIC_ROW_SELECTOR}`;

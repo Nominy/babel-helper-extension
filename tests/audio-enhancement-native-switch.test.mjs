@@ -86,12 +86,12 @@ class NativeRegionPluginFixture {
 }
 
 class NativeEditorFixture {
-  constructor(waves) {
+  constructor(waves, laneIds) {
     this.waves = waves;
     this.writes = 0;
     this.syncing = true;
-    this.selected = Object.fromEntries(['lane-1', 'lane-2'].map(id => [id, { activeRegionId: `region-${id}` }]));
-    this.annotations = { current: ['lane-1', 'lane-2'].map(id => ({
+    this.selected = Object.fromEntries(laneIds.map(id => [id, { activeRegionId: `region-${id}` }]));
+    this.annotations = { current: laneIds.map(id => ({
       id: `region-${id}`, processedRecordingId: id, content: 'retained annotation', startTimeInSeconds: 0.2, endTimeInSeconds: 1.8
     })) };
     this.initial = structuredClone(this.annotations.current);
@@ -301,7 +301,8 @@ for (const scenario of [
   { name: 'native load promise still pending after ready', cache: {}, heldLoad: true },
   { name: 'unknown cache status', cache: { cacheStatus: 'future-status' }, invalid: true },
   { name: 'non-string cache status', cache: { cacheStatus: null }, invalid: true },
-  { name: 'non-string cache message', cache: { cacheStatus: 'hit', cacheMessage: {} }, invalid: true }
+  { name: 'non-string cache message', cache: { cacheStatus: 'hit', cacheMessage: {} }, invalid: true },
+  { name: 'three speaker lanes', cache: {}, lanes: 3 }
 ]) {
 // The ordinary result also runs all 99 intermediate strengths through the real worker DSP (~5s on an idle host).
 test(`real native split and paired selection remain correct with ${scenario.name}`, { timeout: 30000 }, async t => {
@@ -329,7 +330,8 @@ test(`real native split and paired selection remain correct with ${scenario.name
   const messages = [];
   const loading = [];
   let waves = [];
-  let editor = new NativeEditorFixture(waves);
+  const laneIds = Array.from({ length: scenario.lanes ?? 2 }, (_, index) => `lane-${index + 1}`);
+  let editor = new NativeEditorFixture(waves, laneIds);
   const originalWaves = waves, originalEditor = editor;
   let facade;
   const { promise: captured, resolve: resolveCaptured } = Promise.withResolvers();
@@ -362,7 +364,7 @@ test(`real native split and paired selection remain correct with ${scenario.name
   };
   const nativeFetch = window.fetch;
   let expectedFetchAfterDispose = nativeFetch;
-  for (const id of ['lane-1', 'lane-2']) waves.push(new NativeWaveFixture(id, () => originalWaves, wave => {
+  for (const id of laneIds) waves.push(new NativeWaveFixture(id, () => originalWaves, wave => {
     loading.push({ id: wave.id, state: facade.getState(), active: facade.getActiveAudio('capture', 'task-native').available,
       counterpartDecoded: originalWaves.filter(candidate => candidate !== wave).every(candidate => candidate.getDecodedData() !== null) });
   }, originalEditor));
@@ -529,7 +531,7 @@ test(`real native split and paired selection remain correct with ${scenario.name
     if (scenario.cache.cacheStatus === 'unavailable') {
       assert.ok(enhancedNotice.includes(scenario.cache.cacheMessage), 'Cache failure remains visible while valid Enhanced is usable');
     }
-    assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [190, 190], 'Inference and cached pairs both load real 90/10 samples');
+    assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), laneIds.map(() => 190), 'Inference and cached pairs both load real 90/10 samples');
     if (scenario.heldLoad) {
       const loadTimeouts = new Map();
       let nextLoadTimeout = 0;
@@ -568,7 +570,7 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.equal(defaultCapture.variantKey, await stream.audioSha256(new TextEncoder().encode(
       JSON.stringify(['zip-linear-pcm16-v1', 'b'.repeat(64), 90])).buffer));
     assert.equal(facade.getState().pairedVariantKey, 'b'.repeat(64));
-    assert.deepEqual(defaultCapture.tracks.map(track => track.bytes), [sourceWav(190), sourceWav(190)]);
+    assert.deepEqual(defaultCapture.tracks.map(track => track.bytes), laneIds.map(() => sourceWav(190)));
     assert.deepEqual(waves.map(wave => wave.loadedBytes), defaultCapture.tracks.map(track => track.bytes));
     assert.deepEqual(await (await window.fetch('https://babel.test/lane-1.wav')).arrayBuffer(), sourceWav(190));
     if (scenario.name === 'ordinary result') {
@@ -586,8 +588,8 @@ test(`real native split and paired selection remain correct with ${scenario.name
       assert.equal(beyond.headers.get('Content-Range'), `bytes */${bytes.byteLength}`);
     }
     assert.deepEqual(facade.getActiveAudio('default-original', 'task-native', 'original').tracks.map(track => track.bytes),
-      [sourceWav(100), sourceWav(100)], 'Default mixing never overwrites byte-exact Original');
-    assert.deepEqual(loading.map(value => value.id), ['lane-1', 'lane-2']);
+      laneIds.map(() => sourceWav(100)), 'Default mixing never overwrites byte-exact Original');
+    assert.deepEqual(loading.map(value => value.id), laneIds);
     const duplicateLoads = waves.map(wave => wave.loads.length);
     const workerRequests = AudioWorkerFixture.instances.flatMap(worker => worker.requests).length;
     await facade.selectStrength(90);
@@ -613,6 +615,21 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.equal(editor.selected['lane-1'].activeRegionId, 'new-region', 'Selection is restored onto its current same-ID region');
     for (const wave of waves) for (const region of wave.regions.getRegions()) {
       assert.equal(region.data.label, annotationsBefore.find(annotation => annotation.id === region.id).content);
+    }
+    if (scenario.lanes) {
+      // Every lane is bound, mixed and committed by its native track id, never a pair subset.
+      assert.deepEqual(defaultCapture.tracks.map(track => track.trackId), laneIds);
+      for (const [strength, marker] of [[50, 150], [0, 100], [100, 200]]) {
+        await facade.selectStrength(strength);
+        assert.equal(facade.getState().strength, strength);
+        assert.equal(facade.getState().status, 'ready');
+        assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), laneIds.map(() => marker), `${strength}% reaches every lane`);
+        const capture = facade.getActiveAudio(`lanes-${strength}`, 'task-native');
+        assert.equal(capture.available, true);
+        assert.deepEqual(capture.tracks.map(track => [track.trackId, track.bytes]), laneIds.map(id => [id, sourceWav(marker)]));
+      }
+      assert.equal(editor.writes, writesBefore, 'Audio-only replacement cannot write native annotations');
+      return;
     }
     const splitCurrent = async () => {
       for (const lane of waves) {
@@ -946,8 +963,8 @@ test(`real native split and paired selection remain correct with ${scenario.name
       // Native callbacks belong to the abandoned task's component/refs. Give
       // the next task independent editor and lane refs rather than mutating
       // the abandoned callback's scene into the new task.
-      const nextWaves = [], nextEditor = new NativeEditorFixture(nextWaves);
-      for (const id of ['lane-1', 'lane-2']) {
+      const nextWaves = [], nextEditor = new NativeEditorFixture(nextWaves, laneIds);
+      for (const id of laneIds) {
         nextWaves.push(new NativeWaveFixture(id, () => nextWaves, () => {}, nextEditor));
       }
       nextEditor.selectionHook = { memoizedState: nextEditor.selected, queue: { dispatch: update => {

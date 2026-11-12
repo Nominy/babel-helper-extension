@@ -16,8 +16,7 @@ export type HelperSettingsPort = Pick<SettingsChannel, 'load' | 'update'> & {
 const EDITOR_MODE_OPTIONS = [
   { value: 'native', label: 'Babel (по умолчанию)' },
   { value: 'classic', label: 'Классическая таблица' },
-  { value: 'split-vertical', label: 'Разделённый, друг под другом' },
-  { value: 'split-horizontal', label: 'Разделённый, рядом' }
+  { value: 'tiling', label: 'Плитки (расстановка дикторов)' }
 ];
 
 /** The hub speaks Russian; Options and the startup check keep the registry's English text. */

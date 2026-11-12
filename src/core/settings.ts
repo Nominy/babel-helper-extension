@@ -28,12 +28,15 @@ export interface GhostCursorSettings {
 export type WebsiteGradientSpeed = 'slow' | 'balanced' | 'fast';
 
 /**
- * Speaker lanes rotate over a fixed three-slot palette, so persisted speaker
- * colors are a tuple addressed by `(laneOrder - 1) % WEBSITE_APPEARANCE_SPEAKER_SLOT_COUNT`.
+ * Speaker lanes rotate over a fixed six-slot palette, like Babel's own lane palette, so
+ * persisted speaker colors are a tuple addressed by Babel's palette position
+ * (`speaker - 1`, or an unnumbered recording's sorted position) modulo
+ * `WEBSITE_APPEARANCE_SPEAKER_SLOT_COUNT`. Records saved with three colors keep them; the
+ * missing slots take their defaults.
  */
-export type WebsiteAppearanceSpeakerColors = [string, string, string];
+export type WebsiteAppearanceSpeakerColors = [string, string, string, string, string, string];
 
-export const WEBSITE_APPEARANCE_SPEAKER_SLOT_COUNT = 3;
+export const WEBSITE_APPEARANCE_SPEAKER_SLOT_COUNT = 6;
 
 /**
  * The stored appearance record is the core palette and nothing else: every
@@ -159,7 +162,8 @@ export const DEFAULT_WEBSITE_APPEARANCE_SETTINGS: WebsiteAppearanceSettings = {
   activeRowColor: '#f1f5f9',
   activeRowTextColor: '#0f172a',
   waveColor: '#94a3b8',
-  speakerColors: ['#64b5f6', '#b083ff', '#38bdf8'],
+  // Slots 4–6 are Babel's own lane colours (its palette's progress colours).
+  speakerColors: ['#64b5f6', '#b083ff', '#38bdf8', '#4db6ac', '#f48fb1', '#a1887f'],
   dangerColor: '#dc2626',
   warningColor: '#d97706',
   successColor: '#16a34a',

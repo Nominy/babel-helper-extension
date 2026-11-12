@@ -49,7 +49,7 @@ export function thrownCode(value: string | undefined): string | null {
   return value !== undefined && value.length <= MAX_CODE_LENGTH && THROWN_CODE.test(value) ? value : null;
 }
 
-/** A code-defined name ("Split (horizontal) rendering hooks") as a code ("split-horizontal-rendering-hooks"). */
+/** A code-defined name ("Tiling rendering hooks") as a code ("tiling-rendering-hooks"). */
 export function nameCode(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, MAX_CODE_LENGTH).replace(/-+$/, '');
 }

@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { findBabelEditorFiber, readBabelPlaybackBindings, subscribeBabelEditorCommits, readBabelTurnIdentity } from '@nominy/babel-babel-runtime';
-import { getActiveEditorMode, isSplitEditorMode } from '../../core/editor-mode';
+import { getActiveEditorMode } from '../../core/editor-mode';
 import {
   CLASSIC_SPEAKER_SELECTOR, NATIVE_SPEAKER_SELECT_SELECTOR,
   getRegionsPlugin, isObjectLike, isVisibleWaveHost, normalizeColor, readStyleValue, resolveWaveLane, safe
@@ -13,10 +13,12 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
 // page-world bridge reads the workbench's native WaveSurfer registry and drives only its
 // current instances, remembering every value it overwrites so a disable restores the page.
 //
-// The dashboard colours lanes from a three-slot palette rotated over the track array
-// (`palette[index % 3]`), so the bridge mirrors that shape: `detail.lanes` is three slots and
-// a lane picks `lanes[(laneIndex - 1) % 3]`. Registry recording IDs and the authoritative
-// recording array determine lane identity; DOM order never substitutes for missing identity.
+// The dashboard colours a lane `palette[(speaker === null ? sortedIndex : speaker - 1) % palette.length]`
+// over six colours (sortedIndex: its place among recordings sorted by speaker, unnumbered last).
+// The bridge applies the same rule to Helper's six slots: `detail.lanes` is six slots and a lane
+// picks `lanes[paletteIndex % 6]`, so Speakers 1 and 3 keep their own colours across a gap.
+// Registry recording IDs and the authoritative recording array determine lane identity; DOM
+// order never substitutes for missing identity.
 //
 // The payload is exactly `{ enabled, lanes }`: the runtime derives every slot colour from the
 // core palette (wave from the shared wave colour, progress/region from the speaker colour,
@@ -33,7 +35,7 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
   const CONFIG_EVENT = 'babel-helper-waveform-theme-config';
   const GLOBAL_KEY = WAVEFORM_THEME_BRIDGE_KEY;
   const RESCAN_DELAY_MS = 160;
-  const LANE_SLOT_COUNT = 3;
+  const LANE_SLOT_COUNT = 6;
   // The app renders its own region fill as `rgba(r, g, b, 0.25)`; a lane slot carries an
   // opaque hex, so the bridge reproduces that translucency instead of asking for a second dial.
   const REGION_FILL_ALPHA = 0.25;
@@ -143,8 +145,8 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
     return lanes.some(Boolean) ? lanes : null;
   }
 
-  // Both sides are already normalized: three slots, each either null or the five keys with a
-  // string-or-null value, so a fixed 15-comparison walk decides equality without allocating.
+  // Both sides are already normalized: six slots, each either null or the five keys with a
+  // string-or-null value, so a fixed 30-comparison walk decides equality without allocating.
   function lanesEqual(left, right) {
     if (left === right) {
       return true;
@@ -178,14 +180,15 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
   function laneAttributes(meta) {
     return {
       [LANE_INDEX_ATTRIBUTE]: String(meta.laneIndex),
-      [LANE_SLOT_ATTRIBUTE]: String(((meta.laneIndex - 1) % LANE_SLOT_COUNT) + 1),
+      [LANE_SLOT_ATTRIBUTE]: String((meta.paletteIndex % LANE_SLOT_COUNT) + 1),
       [LANE_LABEL_ATTRIBUTE]: meta.label
     };
   }
 
   function readWaveMetadata(instance, trackId, bindings) {
     const lane = resolveWaveLane(instance, trackId, bindings);
-    if (!lane) return null;
+    // Without Babel's palette position the lane's colour is unknown; it stays native.
+    if (!lane || lane.paletteIndex === null) return null;
     const previous = waveMetadata.get(instance);
     if (previous && Object.keys(lane).every((key) => previous[key] === lane[key])) return previous;
     waveMetadata.set(instance, lane);
@@ -275,7 +278,7 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
       if (attributes) stampTurn(attributes, [cell, cell.closest('section[data-annotation-id]')]);
     }
     const editorMode = getActiveEditorMode();
-    if (editorMode === 'classic' || isSplitEditorMode(editorMode)) for (const row of document.querySelectorAll(CLASSIC_ROW_SELECTOR)) {
+    if (editorMode === 'classic' || editorMode === 'tiling') for (const row of document.querySelectorAll(CLASSIC_ROW_SELECTOR)) {
       const identity = readBabelTurnIdentity(row.getAttribute('data-annotation-id'));
       const attributes = identity && laneByTrackId[identity.processedRecordingId];
       if (attributes) stampTurn(attributes, [row, row.querySelector(CLASSIC_SPEAKER_SELECTOR)]);
@@ -534,8 +537,8 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
       subscribe(instance, SOURCE_EVENTS, scheduleRescan, record.unsubscribes);
     }
 
-    // Lane indexes are 1-based recording positions; slots rotate over them like the dashboard palette.
-    const slot = config.lanes ? config.lanes[(meta.laneIndex - 1) % LANE_SLOT_COUNT] : null;
+    // Slots rotate over Babel's palette position, as the dashboard palette does.
+    const slot = config.lanes ? config.lanes[meta.paletteIndex % LANE_SLOT_COUNT] : null;
     const fill = slot && withRegionAlpha(slot.regionColor);
     const border = slot && slot.regionBorderColor;
     record.regionColors = fill || border ? { fill: fill || null, border: border || null } : null;

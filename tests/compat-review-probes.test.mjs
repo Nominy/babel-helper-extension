@@ -133,7 +133,7 @@ function babelTask({ toolbar = true, diffSwitch = toolbar } = {}) {
     debug: { feedbackDraftRestore: { enabled: true, effectiveEnabled: true, pendingHolds: 0, last: null, lastError: null } } };
   const lanes = ['rec-1', 'rec-2'].map(trackId => waveLane(trackId, calls));
   const playback = { waveTracks: lanes.map(({ wave }, index) => ({ wave, trackId: `rec-${index + 1}` })),
-    recordingTracks: [{ id: 'rec-1', label: 'Speaker 1' }, { id: 'rec-2', label: 'Speaker 2' }] };
+    recordingTracks: [{ id: 'rec-1', label: 'Speaker 1', speaker: 1 }, { id: 'rec-2', label: 'Speaker 2', speaker: 2 }] };
   const windowRef = Object.assign(new EventTarget(), {
     __babelHelperLinterBridge: bridge, [RENDER_LEASE]: { sources: () => ({ [nativeEditorModuleId]: EDITOR_SOURCE }) },
     __babelHelperWaveformThemeBridge: { getConfig: () => ({ enabled: true, lanes: null }), refresh: untouchable('refresh', calls) },

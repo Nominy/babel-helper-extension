@@ -15,10 +15,11 @@ import {
 } from '../services/audio-enhancement-stream';
 import { readSourceWavHeader } from './audio-enhancement-mix';
 import {
-  assertCapturedSourceTiming, isRegionsPlugin, nativeSnapshot, serveSelectedAudio,
+  assertCapturedSourceTiming, isRegionsPlugin, nativeSnapshot, readNativeTracksIssue, serveSelectedAudio,
   type NativeRegion, type NativeRegionsPlugin, type NativeSnapshot, type NativeWave
 } from './audio-enhancement-native';
 import { AudioEnhancementWorkerClient } from './audio-enhancement-worker-client';
+import { AUDIO_ENHANCEMENT_MAX_TRACKS } from './audio-enhancement-worker-protocol';
 import { acquireNativeSourceReadiness, acquireNativeZoomReadiness, type NativeSourceReadiness } from './native-waveform-readiness';
 import { readNativeStreamingSource, waitForNativeStreamingDownload, type NativeStreamingSource } from './native-streaming-source';
 
@@ -448,7 +449,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     }
     async function load(pair: SourcePair, followDesired = false): Promise<boolean> {
       // Streaming players own an immutable URL and a shared native clock.
-      // Decode both lanes before interrupting playback, then commit their PCM
+      // Decode every lane before interrupting playback, then commit their PCM
       // together. Never clear src: that releases a stream and aborts its reader.
       const streams = await Promise.all(entries.map(async ({ patch }, index) => {
         const stream = patch.stream;
@@ -471,7 +472,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
         throw error;
       }
       // Native ready callbacks synchronize zoom across lanes. Keep the other
-      // lane decoded until this load finishes; a failed lane is restored first.
+      // lanes decoded until this load finishes; a failed lane is restored first.
       const missingIndex = entries.findIndex(({ wave }) => !wave.getDecodedData());
       const firstIndex = Math.max(0, missingIndex);
       for (let index = 0; index < entries.length; index += 1) {
@@ -661,7 +662,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       await waitForNativeStreamingDownload(snapshot.tracks.map(native => native.wave!), target.captureAbort.signal,
         () => publish({ status: 'processing', message: 'Waiting for Babel to finish downloading…' }));
       if (!enabled || !current(target)) return;
-      // Preflight the complete pair before installing loaders or requesting
+      // Preflight every lane before installing loaders or requesting
       // enhancement. A native streaming waveform contains preview peaks, not
       // the full PCM, so it must never become the Original capture fallback.
       const streams = snapshot.tracks.map(native => readNativeStreamingSource(native.wave!));
@@ -793,7 +794,10 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
       try {
         const snapshot = nativeSnapshot(true);
         if (!snapshot && parseBabelRoute().isTranscriptionRoute && readBabelSessionState()?.readOnly === false) {
-          throw new Error('The native editor did not expose the required two-track source bindings');
+          const issue = readNativeTracksIssue(true);
+          throw new Error(issue === 'too-many-tracks' ? `Denoising supports up to ${AUDIO_ENHANCEMENT_MAX_TRACKS} speakers`
+            : issue === 'no-tracks' ? 'The native editor listed no speaker audio'
+              : 'The native editor did not expose the required speaker source bindings');
         }
         let changed = snapshot?.key !== lastNativeSnapshot?.key ||
           snapshot?.readOnly !== lastNativeSnapshot?.readOnly;
@@ -939,7 +943,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     if (!fetchInstalled) { window.fetch = selectedFetch; fetchInstalled = true; }
     publish({ desiredStrength: 90, status: 'processing', message: 'Waiting for audio…' });
     if (target.variantKey) await queueSwitch(target);
-    else if (target.tracks.length === 2) dispatchSources(target);
+    else if (target.tracks.length) dispatchSources(target);
     else await capture(target, snapshot);
   }
 
@@ -957,7 +961,7 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
     const target = session;
     const strength = selection === 'original' ? 0 : state.strength;
     const snapshot = nativeSnapshot();
-    const available = Boolean(!disposing && !disposed && target && current(target, snapshot) && target.taskId === taskId && target.tracks.length === 2 &&
+    const available = Boolean(!disposing && !disposed && target && current(target, snapshot) && target.taskId === taskId && target.tracks.length > 0 &&
       (selection === 'original' || (!target.switching && (state.desiredStrength === state.strength || state.status === 'error') &&
         target.selected?.strength === state.strength && nativeLoaded(target, snapshot, state.strength))));
     return {
@@ -1014,14 +1018,15 @@ export function initAudioEnhancementBridge(workerUrl = document.currentScript?.g
         ? data.message : "Couldn't denoise this task. Original audio still plays." });
       return;
     }
-    if (state.status === 'error' || target.variantKey || data.type !== 'install' || !Array.isArray(data.tracks) || data.tracks.length !== 2 ||
+    if (state.status === 'error' || target.variantKey || data.type !== 'install' || !Array.isArray(data.tracks) ||
+        !target.tracks.length || data.tracks.length !== target.tracks.length ||
         typeof data.variantKey !== 'string' || !/^[a-f0-9]{64}$/.test(data.variantKey)) return;
     publish({ status: 'processing', message: 'Checking denoised audio…' });
     try {
       if (!isEnhancementCacheMetadata(data)) throw new Error('Enhanced output cache metadata is invalid.');
       const tracks: unknown[] = data.tracks;
       if (!tracks.every(isEnhancementInstalledTrack)) throw new Error('Enhanced output metadata is invalid.');
-      if (new Set(tracks.map(track => track.trackId)).size !== 2) throw new Error('Enhanced track IDs are duplicated.');
+      if (new Set(tracks.map(track => track.trackId)).size !== tracks.length) throw new Error('Enhanced track IDs are duplicated.');
       const outputs: ArrayBuffer[] = [];
       for (const source of target.tracks) {
         const output = tracks.find(track => track.trackId === source.trackId);

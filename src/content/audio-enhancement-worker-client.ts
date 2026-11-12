@@ -3,6 +3,8 @@ import type { AudioWorkerRequest, AudioWorkerResponse, MixedAudioTrack } from '.
 type ResponseTo<T extends AudioWorkerRequest> = Extract<AudioWorkerResponse, { type: T['type'] }>;
 type PendingRequest = {
   type: AudioWorkerRequest['type'];
+  /** Mix lanes requested, in order; a mix response returns exactly as many. */
+  trackCount: number;
   resolve: (response: AudioWorkerResponse) => void;
   reject: (error: Error) => void;
 };
@@ -52,7 +54,7 @@ export class AudioEnhancementWorkerClient {
     }
     if (response.type !== pending.type ||
         response.type === 'encode' && !(response.bytes instanceof ArrayBuffer) ||
-        response.type === 'mix' && (!Array.isArray(response.tracks) || response.tracks.length !== 2 ||
+        response.type === 'mix' && (!Array.isArray(response.tracks) || response.tracks.length !== pending.trackCount ||
           response.tracks.some(track => !(track.bytes instanceof ArrayBuffer) || !(track.blob instanceof Blob) ||
             track.bytes.byteLength !== track.blob.size))) {
       this.fail(new Error('Audio worker returned invalid source bytes.'));
@@ -74,7 +76,8 @@ export class AudioEnhancementWorkerClient {
   private request<T extends AudioWorkerRequest>(request: T, transfer: ArrayBuffer[] = []): Promise<ResponseTo<T>> {
     if (this.closed || this.failure) return Promise.reject(this.failure ?? new Error('Audio source session was released.'));
     const { promise, resolve, reject } = Promise.withResolvers<ResponseTo<T>>();
-    this.pending.set(request.id, { type: request.type, resolve: resolve as PendingRequest['resolve'], reject });
+    this.pending.set(request.id, { type: request.type, trackCount: request.type === 'mix' ? request.tracks.length : 0,
+      resolve: resolve as PendingRequest['resolve'], reject });
     try {
       if (!this.worker) {
         if (!this.scriptUrl) throw new Error('Helper cannot locate its packaged audio processing worker.');

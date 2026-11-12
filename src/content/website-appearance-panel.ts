@@ -30,17 +30,15 @@ type NumberSettingKey = SettingKeyOfType<number>;
 type ColorSettingKey = Exclude<SettingKeyOfType<string>, 'gradientSpeed' | 'customCss'>;
 
 /** The two fixed-length colour tuples are edited slot by slot, like scalar dials. */
-type ColorListKey = 'gradientColors' | 'speakerColors';
-type ColorListIndex = 0 | 1 | 2;
+type GradientColorIndex = 0 | 1 | 2;
+type SpeakerColorIndex = 0 | 1 | 2 | 3 | 4 | 5;
 
 type DialBase = { label: string; aria?: string };
 type ColorDial = DialBase & { kind: 'color'; field: ColorSettingKey };
-type ListColorDial = DialBase & {
-  kind: 'list-color';
-  field: string;
-  list: ColorListKey;
-  index: ColorListIndex;
-};
+type ListColorDial = DialBase & { kind: 'list-color'; field: string } & (
+  | { list: 'gradientColors'; index: GradientColorIndex }
+  | { list: 'speakerColors'; index: SpeakerColorIndex }
+);
 type NumberDial = DialBase & {
   kind: 'number';
   field: NumberSettingKey;
@@ -70,7 +68,8 @@ type AppearanceGroup = {
   dials: readonly Dial[];
 };
 
-const COLOR_LIST_INDEXES: readonly ColorListIndex[] = [0, 1, 2];
+const GRADIENT_COLOR_INDEXES: readonly GradientColorIndex[] = [0, 1, 2];
+const SPEAKER_COLOR_INDEXES: readonly SpeakerColorIndex[] = [0, 1, 2, 3, 4, 5];
 
 const TEXT_GROUP: AppearanceGroup = {
   flag: 'textEnabled',
@@ -117,7 +116,7 @@ const THEME_GROUP: AppearanceGroup = {
     { kind: 'color', field: 'dangerColor', label: 'Danger' },
     { kind: 'color', field: 'warningColor', label: 'Warning' },
     { kind: 'color', field: 'successColor', label: 'Success' },
-    ...COLOR_LIST_INDEXES.map(
+    ...SPEAKER_COLOR_INDEXES.map(
       (index): ListColorDial => ({
         kind: 'list-color',
         field: `speakerColor${index}`,
@@ -134,7 +133,7 @@ const GRADIENT_GROUP: AppearanceGroup = {
   flag: 'gradientEnabled',
   legend: 'Gradient',
   dials: [
-    ...COLOR_LIST_INDEXES.map(
+    ...GRADIENT_COLOR_INDEXES.map(
       (index): ListColorDial => ({
         kind: 'list-color',
         field: `gradientColor${index}`,
@@ -384,14 +383,16 @@ export function createWebsiteAppearancePanel(
     const element = query<HTMLInputElement>(`[data-field="${dial.field}"]`);
 
     if (dial.kind === 'list-color') {
-      const { list, index } = dial;
       bindings.push({
         element,
         apply(next) {
-          next[list][index] = element.value;
+          if (dial.list === 'speakerColors') next.speakerColors[dial.index] = element.value;
+          else next.gradientColors[dial.index] = element.value;
         },
         render(settings) {
-          element.value = settings[list][index];
+          element.value = dial.list === 'speakerColors'
+            ? settings.speakerColors[dial.index]
+            : settings.gradientColors[dial.index];
         }
       });
       return element;

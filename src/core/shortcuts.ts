@@ -30,10 +30,10 @@ export const SHORTCUT_ACTIONS = [
   action('playback.rewind', 'Rewind playback one second', 'KeyX', { altKey: true }),
   action('playback.faster', 'Increase playback speed', 'Digit1', { shiftKey: true }),
   action('playback.slower', 'Decrease playback speed', 'Digit2', { shiftKey: true }),
-  action('speaker.first', 'Switch to Speaker 1', 'Digit1', { altKey: true }),
-  action('speaker.second', 'Switch to Speaker 2', 'Digit2', { altKey: true }),
+  ...Array.from({ length: 9 }, (_, index) =>
+    action(`speaker.${index + 1}`, `Switch to Speaker ${index + 1}`, `Digit${index + 1}`, { altKey: true })),
   action('speaker.reset', 'Reset speaker lanes', 'Backquote', { altKey: true, ignoreModifiers: ['shiftKey'] }),
-  action('split.swapPanes', 'Swap Split speaker panes', 'KeyI', { ctrlKey: true }),
+  action('tiling.rotate', 'Rotate speakers between tiling panes', 'KeyI', { ctrlKey: true }),
   action('text.previous', 'Move text to previous segment', 'BracketLeft', { altKey: true }),
   action('text.next', 'Move text to next segment', 'BracketRight', { altKey: true }),
   action('number.convert', 'Convert selected number to words', 'KeyA', { altKey: true, ignoreModifiers: ['ctrlKey'] }),
@@ -53,12 +53,20 @@ export const SHORTCUT_ACTIONS = [
 const MODIFIER_CODES = /^(?:Control|Alt|Shift|Meta)(?:Left|Right)$/;
 const VALID_CODE = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Left|Right|Up|Down)|Numpad(?:[0-9]|Add|Subtract|Multiply|Divide|Decimal|Enter|Equal|Comma)|Escape|Tab|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|IntlBackslash|IntlRo|IntlYen|Semicolon|Quote|Comma|Period|Slash|CapsLock|NumLock|ScrollLock|Pause|PrintScreen|ContextMenu)$/;
 const ACTIONS: Record<string, (typeof SHORTCUT_ACTIONS)[number]> = Object.fromEntries(SHORTCUT_ACTIONS.map(item => [item.id, item]));
+/** Saved records of renamed actions keep applying to their successor unless it has its own record. */
+const RENAMED_ACTIONS: Record<string, string> = {
+  'speaker.1': 'speaker.first',
+  'speaker.2': 'speaker.second',
+  'tiling.rotate': 'split.swapPanes'
+};
 export function normalizeShortcutSettings(source: unknown): ShortcutSettings {
   const result: ShortcutSettings = {};
   if (!source || typeof source !== 'object') return result;
+  const has = (key: string) => Object.prototype.hasOwnProperty.call(source, key);
   for (const { id } of SHORTCUT_ACTIONS) {
-    if (!Object.prototype.hasOwnProperty.call(source, id)) continue;
-    const value = (source as Record<string, unknown>)[id];
+    const key = has(id) ? id : RENAMED_ACTIONS[id];
+    if (!key || !has(key)) continue;
+    const value = (source as Record<string, unknown>)[key];
     if (value === null || (Array.isArray(value) && value.length === 0)) {
       result[id] = null;
       continue;

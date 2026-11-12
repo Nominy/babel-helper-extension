@@ -105,8 +105,7 @@ export function createClassicTagPanel(React: PanelReact, options: {
           // Only the owner's ancestor chain: never observe transcript subtrees.
           mutation.observe(node, {
             attributes: true,
-            attributeFilter: ['class', 'style', 'hidden', 'inert', 'aria-hidden', 'dir', 'open',
-              'data-babel-split-position'],
+            attributeFilter: ['class', 'style', 'hidden', 'inert', 'aria-hidden', 'dir', 'open'],
             childList: true,
           });
           node.addEventListener('scroll', schedule, { passive: true });

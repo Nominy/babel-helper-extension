@@ -1,6 +1,6 @@
 import { errorMessage } from '../core/error-message';
 import { createWav, mixEnhancementWav } from './audio-enhancement-mix';
-import type { AudioWorkerRequest, AudioWorkerResponse, MixedAudioTrack } from './audio-enhancement-worker-protocol';
+import { isAudioEnhancementTrackCount, type AudioWorkerRequest, type AudioWorkerResponse, type MixedAudioTrack } from './audio-enhancement-worker-protocol';
 
 const scope = globalThis as unknown as {
   addEventListener(type: 'message', listener: (event: MessageEvent<AudioWorkerRequest>) => void): void;
@@ -32,9 +32,9 @@ async function handle(request: AudioWorkerRequest): Promise<void> {
       scope.postMessage({ id: request.id, type: 'encode', bytes }, [bytes]);
       return;
     }
-    if (request.type !== 'mix' || request.tracks.length !== 2 ||
+    if (request.type !== 'mix' || !isAudioEnhancementTrackCount(request.tracks.length) ||
         !Number.isInteger(request.strength) || request.strength <= 0 || request.strength >= 100) {
-      throw new Error('Audio worker received an invalid paired mix request.');
+      throw new Error('Audio worker received an invalid mix request.');
     }
     const tracks: MixedAudioTrack[] = [];
     // Blobs are immutable structured-clone references. Read one lane at a time

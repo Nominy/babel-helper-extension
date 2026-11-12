@@ -365,7 +365,7 @@ const DEFAULTS = {
   activeRowColor: '#f1f5f9',
   activeRowTextColor: '#0f172a',
   waveColor: '#94a3b8',
-  speakerColors: ['#64b5f6', '#b083ff', '#38bdf8'],
+  speakerColors: ['#64b5f6', '#b083ff', '#38bdf8', '#4db6ac', '#f48fb1', '#a1887f'],
   dangerColor: '#dc2626',
   warningColor: '#d97706',
   successColor: '#16a34a',
@@ -391,7 +391,10 @@ const PALETTE_FIELDS = [
   'successColor',
   'speakerColor0',
   'speakerColor1',
-  'speakerColor2'
+  'speakerColor2',
+  'speakerColor3',
+  'speakerColor4',
+  'speakerColor5'
 ];
 
 const GROUP_DIALS = {
@@ -416,7 +419,7 @@ function expectedFields(settings) {
         return ['gradientColor0', 'gradientColor1', 'gradientColor2'];
       }
       if (key === 'speakerColors') {
-        return ['speakerColor0', 'speakerColor1', 'speakerColor2'];
+        return settings.speakerColors.map((_, index) => `speakerColor${index}`);
       }
       return [key];
     })
@@ -704,6 +707,9 @@ test('every control previews normalized complete settings and commits on debounc
   input(harness, 'speakerColor0', '#a0b0c0');
   input(harness, 'speakerColor1', '#b0c0d0');
   input(harness, 'speakerColor2', '#c0d0e0');
+  input(harness, 'speakerColor3', '#c1d1e1');
+  input(harness, 'speakerColor4', '#c2d2e2');
+  input(harness, 'speakerColor5', '#c3d3e3');
   input(harness, 'dangerColor', '#d0e0f0');
   input(harness, 'warningColor', '#e0f0a0');
   input(harness, 'successColor', '#f0a0b0');
@@ -734,7 +740,7 @@ test('every control previews normalized complete settings and commits on debounc
     activeRowColor: '#708090',
     activeRowTextColor: '#8090a0',
     waveColor: '#90a0b0',
-    speakerColors: ['#a0b0c0', '#b0c0d0', '#c0d0e0'],
+    speakerColors: ['#a0b0c0', '#b0c0d0', '#c0d0e0', '#c1d1e1', '#c2d2e2', '#c3d3e3'],
     dangerColor: '#d0e0f0',
     warningColor: '#e0f0a0',
     successColor: '#f0a0b0',
@@ -1170,17 +1176,18 @@ test('each speaker swatch edits only its own slot and previews live', () => {
   input(harness, 'enabled', true);
   input(harness, 'themeEnabled', true);
 
-  for (const index of [0, 1, 2]) {
+  for (const index of [0, 1, 2, 3, 4, 5]) {
     const swatch = control(harness, `speakerColor${index}`);
     assert.equal(swatch.disabled, false, `speaker ${index + 1} is ungated with the theme`);
     assert.equal(swatch.value, DEFAULTS.speakerColors[index]);
   }
 
   input(harness, 'speakerColor1', '#123456');
-  input(harness, 'speakerColor2', '#654321');
+  input(harness, 'speakerColor5', '#654321');
   assert.deepEqual(harness.previews.at(-1).speakerColors, [
-    DEFAULTS.speakerColors[0],
+    ...DEFAULTS.speakerColors.slice(0, 1),
     '#123456',
+    ...DEFAULTS.speakerColors.slice(2, 5),
     '#654321'
   ]);
 
@@ -1190,7 +1197,7 @@ test('each speaker swatch edits only its own slot and previews live', () => {
   assert.equal(harness.commits.at(-1).speakerColors[0], DEFAULTS.speakerColors[0]);
 
   input(harness, 'themeEnabled', false);
-  for (const index of [0, 1, 2]) {
+  for (const index of [0, 1, 2, 3, 4, 5]) {
     assert.equal(control(harness, `speakerColor${index}`).disabled, true, 'speakers regate with the theme');
   }
 });
@@ -1289,7 +1296,7 @@ test('importing a share string round-trips a theme, and an invalid string change
     pageColor: '#101418',
     activeRowColor: '#1d2735',
     activeRowTextColor: '#f8fafc',
-    speakerColors: ['#22d3ee', '#a78bfa', '#f472b6']
+    speakerColors: ['#22d3ee', '#a78bfa', '#f472b6', '#34d399', '#fbbf24', '#f87171']
   };
   const harness = createHarness(createWebsiteAppearancePanel);
   harness.panel.open();

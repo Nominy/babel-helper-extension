@@ -93,10 +93,10 @@ Guarded by:
 - `tests/community-feed.test.mjs` — `contract C-COMM-1: a damaged bundled feed is reported, never shown as empty news`
 
 ## C-MODE-1 — The chosen editor mode sticks
-Classic or Split, once chosen, survives browser/extension restarts and unrelated settings changes; if switching fails the user is told and Helper does not silently fall back to the native editor.
+Classic or Tiling, once chosen, survives browser/extension restarts and unrelated settings changes; if switching fails the user is told and Helper does not silently fall back to the native editor.
 Why: editor mode registration regressions (Classic/Split lost after restart).
 Guarded by:
-- `tests/editor-mode.test.mjs` — `contract C-MODE-1: both Split registrations persist across restart without duplicate scripts or unnecessary updates`
+- `tests/editor-mode.test.mjs` — `contract C-MODE-1: the Tiling registration persists across restart without duplicate scripts or unnecessary updates`
 - `tests/editor-mode.test.mjs` — `contract C-MODE-1: persistent Classic registration survives a worker restart and unrelated settings writes`
 - `tests/editor-mode.test.mjs` — `contract C-MODE-1: registration failure is explicit and never substitutes native or retries`
 

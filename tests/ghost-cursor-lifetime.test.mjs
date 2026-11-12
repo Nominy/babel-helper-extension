@@ -16,15 +16,15 @@ const { buildCurrentL0TimingTaskId } = await loadEntry('src/services/l0-timing-i
 const { createState } = await loadEntry('src/core/state-store.ts');
 const { getCurrentL0TimingIndex, parseL0TimingUpdate } = await loadEntry('src/content/l0-timing-listener.ts');
 const { registerAutoSegmentation } = await loadEntry('src/features/auto-segmentation.ts');
-const splitWorkflow = await loadEntry('src/features/speaker-workflow.ts', {
+const tilingWorkflow = await loadEntry('src/features/speaker-workflow.ts', {
   plugins: [{
-    name: 'split-workflow-native-bindings',
+    name: 'tiling-workflow-native-bindings',
     setup(build) {
-      build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'split-workflow' }));
-      build.onLoad({ filter: /.*/, namespace: 'split-workflow' }, () => ({ contents: `
-        export const readBabelTrackBindings = () => document.splitWorkflowFixture.readBindings();
-        export const flushBabelClassicInputs = () => document.splitWorkflowFixture.flushInputs();
-        export const subscribeBabelEditorCommits = callback => document.splitWorkflowFixture.subscribe(callback);
+      build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'tiling-workflow' }));
+      build.onLoad({ filter: /.*/, namespace: 'tiling-workflow' }, () => ({ contents: `
+        export const readBabelTrackBindings = () => document.tilingWorkflowFixture.readBindings();
+        export const flushBabelClassicInputs = () => document.tilingWorkflowFixture.flushInputs();
+        export const subscribeBabelEditorCommits = callback => document.tilingWorkflowFixture.subscribe(callback);
         export const readAudioEnhancementState = () => null;
       ` }));
     }
@@ -68,9 +68,12 @@ class ElementFixture {
     }
     return null;
   }
+  querySelectorAll(selector) {
+    return this.children.flatMap(child => [...(child.matches?.(selector) ? [child] : []), ...(child.querySelectorAll?.(selector) ?? [])]);
+  }
   matches(selector) {
-    if (selector === '[data-babel-split]' || selector === '[data-babel-split-pane]') return this.hasAttribute(selector.slice(1, -1));
-    if (selector === '[data-babel-split-pane][hidden]') return this.hasAttribute('data-babel-split-pane') && this.hidden;
+    if (selector === '[data-babel-tiling]' || selector === '[data-babel-tiling-pane]') return this.hasAttribute(selector.slice(1, -1));
+    if (selector === '[data-babel-tiling-pane][hidden]') return this.hasAttribute('data-babel-tiling-pane') && this.hidden;
     return (selector === '[data-transcript-scroll]' && this.hasAttribute('data-transcript-scroll')) || selector === this.tagName ||
       (selector.includes('section[data-annotation-id]') && this.tagName === 'section' && Boolean(this.dataset.annotationId)) ||
       (selector.includes('[data-slate-editor') && this.getAttribute('data-slate-editor') === 'true');
@@ -146,6 +149,7 @@ function createHarness(t) {
     createElement: (tagName) => new ElementFixture(tagName),
     createTextNode: (textContent) => ({ textContent, parentNode: null }),
     querySelector: (selector) => selector.startsWith('style[') ? head.children.find((child) => child.tagName === 'style') ?? null : body.querySelector(selector),
+    querySelectorAll: (selector) => body.querySelectorAll(selector),
     addEventListener(type, callback) {
       if (!documentListeners.has(type)) documentListeners.set(type, new Set());
       documentListeners.get(type).add(callback);
@@ -246,13 +250,13 @@ function createHarness(t) {
   Object.assign(harness, {
     helper, api, rows, body, root, window, sourceListeners, documentListeners, intervals, timers, playbackListeners,
     playbackCalls: () => playbackCalls,
-    split() {
+    tiling() {
       const layout = body.appendChild(new ElementFixture());
-      layout.setAttribute('data-babel-split', '');
-      layout.dataset.babelSplitVisibility = 'all';
+      layout.setAttribute('data-babel-tiling', '');
+      layout.dataset.babelTilingVisibility = 'all';
       const panes = rows.map(row => {
         const pane = layout.appendChild(new ElementFixture());
-        pane.setAttribute('data-babel-split-pane', row.identity.processedRecordingId);
+        pane.setAttribute('data-babel-tiling-pane', row.identity.processedRecordingId);
         pane.setAttribute('data-transcript-scroll', '');
         pane.clientTop = 0;
         pane.clientHeight = 24;
@@ -265,8 +269,8 @@ function createHarness(t) {
         const request = JSON.parse(event.detail);
         requests.push(request);
         if (layout.blocked) return true;
-        layout.dataset.babelSplitVisibility = request.trackId ?? 'all';
-        panes.forEach(pane => { pane.hidden = request.trackId !== null && pane.getAttribute('data-babel-split-pane') !== request.trackId; });
+        layout.dataset.babelTilingVisibility = request.trackId ?? 'all';
+        panes.forEach(pane => { pane.hidden = request.trackId !== null && pane.getAttribute('data-babel-tiling-pane') !== request.trackId; });
         return true;
       };
       return { layout, panes, requests };
@@ -315,29 +319,43 @@ function createHarness(t) {
 
 const words = (starts) => ['alpha', 'beta', 'gamma', 'delta'].map((text, index) => ({ id: text, text, startSeconds: starts[index], endSeconds: starts[index] + 1 }));
 
-test('Split passive ghost playback switches away from a hidden pane without revealing it', async t => {
-  const h = createHarness(t), split = h.split();
+test('Tiling passive ghost playback switches away from a hidden pane without revealing it', async t => {
+  const h = createHarness(t), tiling = h.tiling();
   await h.start();
-  split.panes[0].hidden = true;
-  split.layout.dataset.babelSplitVisibility = 'stable-2';
+  tiling.panes[0].hidden = true;
+  tiling.layout.dataset.babelTilingVisibility = 'stable-2';
   h.rows[0].editor.getCaretRect = () => { throw new Error('hidden pane geometry must not be sampled'); };
   await h.tick();
   assert.equal(h.helper.state.ghostCursorRow, h.rows[1]);
   assert.equal(h.helper.state.lastBlur.row, h.rows[1]);
   assert.equal(h.helper.state.ghostCursorLaneLock.speakerKey, 'stable-2');
-  assert.equal(split.panes[0].hidden, true);
-  assert.deepEqual(split.requests, [], 'passive playback cannot change pane visibility');
+  assert.equal(tiling.panes[0].hidden, true);
+  assert.deepEqual(tiling.requests, [], 'passive playback cannot change pane visibility');
   h.api.cursor.stopGhostCursor();
 });
 
-test('Split playback starting from a hidden earlier speaker shows the visible speaker ghost', async t => {
-  const h = createHarness(t), split = h.split();
+test('Tiling passive ghost playback follows the visible pane as each of three speakers is soloed in turn', async t => {
+  const h = createHarness(t), third = h.body.appendChild(new RowFixture('annotation-three', 3));
+  h.rows.push(third);
+  h.helper.invalidateRowTimeCache();
+  const tiling = h.tiling();
+  await h.start();
+  for (const visible of [1, 2, 0]) {
+    tiling.panes.forEach((pane, index) => { pane.hidden = index !== visible; });
+    await h.tick();
+    assert.equal(h.helper.state.ghostCursorRow, h.rows[visible], `Speaker ${visible + 1} is the only visible lane`);
+  }
+  h.api.cursor.stopGhostCursor();
+});
+
+test('Tiling playback starting from a hidden earlier speaker shows the visible speaker ghost', async t => {
+  const h = createHarness(t), tiling = h.tiling();
   Object.assign(h.rows[1].identity, { startSeconds: 5, endSeconds: 15, startText: '0:05', endText: '0:15' });
   h.helper.invalidateRowTimeCache();
   h.helper.bindRowTracking();
   h.playback = { ok: true, paused: true, currentTime: 6 };
   await h.tick();
-  h.bridge = async (_operation, { targetLabel }) => { split.panes[0].hidden = targetLabel !== null; return { ok: true }; };
+  h.bridge = async (_operation, { targetLabel }) => { tiling.panes[0].hidden = targetLabel !== null; return { ok: true }; };
   assert.equal(await h.helper.switchSpeakerWorkflow('Speaker 2'), true);
   const caretRect = h.rows[0].editor.getCaretRect;
   h.rows[0].editor.getCaretRect = () => { throw new Error('hidden pane geometry must not be sampled'); };
@@ -352,23 +370,23 @@ test('Split playback starting from a hidden earlier speaker shows the visible sp
   assert.equal(h.helper.getGhostCursorTarget()?.row, h.rows[0], 'An ended visible lane yields to the still-active speaker');
 });
 
-test('Split Tab switches visible lanes and scrolls only the destination pane without changing visibility', async t => {
-  const h = createHarness(t), split = h.split();
+test('Tiling Tab switches visible lanes and scrolls only the destination pane without changing visibility', async t => {
+  const h = createHarness(t), tiling = h.tiling();
   await h.start();
   h.body.scrollTop = 17;
   h.rows[1].editor.getCaretRect = offset => ({ top: 80, left: 10 + offset * 5, height: 24 });
   assert.equal(h.helper.toggleGhostCursorLane(), true);
   assert.equal(h.helper.state.ghostCursorRow, h.rows[1]);
-  assert.equal(split.layout.dataset.babelSplitVisibility, 'all');
-  assert.deepEqual(split.requests, []);
-  assert.equal(split.panes[0].scrollTop, 0);
-  assert.equal(split.panes[1].scrollTop, 70);
+  assert.equal(tiling.layout.dataset.babelTilingVisibility, 'all');
+  assert.deepEqual(tiling.requests, []);
+  assert.equal(tiling.panes[0].scrollTop, 0);
+  assert.equal(tiling.panes[1].scrollTop, 70);
   assert.equal(h.body.scrollTop, 17);
   h.api.cursor.stopGhostCursor();
 });
 
-test('Split focused Tab can reach a visible later-starting speaker without inventing a playback clock', t => {
-  const h = createHarness(t), split = h.split();
+test('Tiling focused Tab can reach a visible later-starting speaker without inventing a playback clock', t => {
+  const h = createHarness(t), tiling = h.tiling();
   h.rows[1].identity.startSeconds = 5;
   h.rows[1].identity.startText = '0:05';
   h.helper.invalidateRowTimeCache();
@@ -377,17 +395,17 @@ test('Split focused Tab can reach a visible later-starting speaker without inven
   assert.equal(h.helper.toggleGhostCursorLane(), true);
   assert.equal(h.focusedEditor, h.rows[1].editor);
   assert.equal(h.rows[1].editor.selectionStart, 0);
-  assert.equal(split.layout.dataset.babelSplitVisibility, 'all');
-  assert.deepEqual(split.requests, []);
+  assert.equal(tiling.layout.dataset.babelTilingVisibility, 'all');
+  assert.deepEqual(tiling.requests, []);
   assert.equal(h.playbackCalls(), 0, 'Focused navigation must not query or invent a playback clock');
   assert.equal(h.helper.state.ghostCursorPlaybackTime, null);
 });
 
 for (const focused of [false, true]) {
-  test(`Split Tab cannot reveal a hidden speaker with ${focused ? 'editor focus' : 'an active ghost'}`, async t => {
-    const h = createHarness(t), split = h.split();
-    split.panes[1].hidden = true;
-    split.layout.dataset.babelSplitVisibility = 'stable-1';
+  test(`Tiling Tab cannot reveal a hidden speaker with ${focused ? 'editor focus' : 'an active ghost'}`, async t => {
+    const h = createHarness(t), tiling = h.tiling();
+    tiling.panes[1].hidden = true;
+    tiling.layout.dataset.babelTilingVisibility = 'stable-1';
     h.rows[1].editor.getCaretRect = () => { throw new Error('Hidden speaker geometry must not be sampled'); };
     if (focused) {
       h.helper.focusRow(h.rows[0], { selectionStart: 4 });
@@ -398,15 +416,15 @@ for (const focused of [false, true]) {
     assert.equal(h.helper.toggleGhostCursorLane(), false);
     assert.deepEqual(h.helper.getGhostCursorTarget(), target);
     assert.equal(h.focusedEditor, editor);
-    assert.equal(split.layout.dataset.babelSplitVisibility, 'stable-1');
-    assert.equal(split.panes[1].hidden, true);
-    assert.deepEqual(split.requests, []);
+    assert.equal(tiling.layout.dataset.babelTilingVisibility, 'stable-1');
+    assert.equal(tiling.panes[1].hidden, true);
+    assert.deepEqual(tiling.requests, []);
   });
 }
 
-test('Split speaker workflow flushes native input before any filter, collapse or mute side effect', async t => {
+test('Tiling speaker workflow flushes native input before any filter, collapse or mute side effect', async t => {
   const h = createHarness(t), effects = [];
-  h.split();
+  h.tiling();
   const tracks = ['Speaker 1', 'Speaker 2'].map((label, index) => {
     const track = { id: `stable-${index + 1}`, label, collapsed: false, muted: false };
     track.toggleCollapsed = () => { effects.push(`collapse:${track.id}`); track.collapsed = !track.collapsed; };
@@ -418,30 +436,30 @@ test('Split speaker workflow flushes native input before any filter, collapse or
     setFilter(value) { effects.push(`filter:${value}`); bindings.filterValue = value; }
   };
   let composing = true;
-  document.splitWorkflowFixture = {
+  document.tilingWorkflowFixture = {
     flushInputs() { effects.push('flush'); return !composing; },
     readBindings() { effects.push('read'); return bindings; },
     subscribe() { return () => {}; }
   };
-  assert.deepEqual(await splitWorkflow.setSpeakerWorkflow('Speaker 1'), { ok: false, reason: 'native-input-pending' });
+  assert.deepEqual(await tilingWorkflow.setSpeakerWorkflow('Speaker 1'), { ok: false, reason: 'native-input-pending' });
   assert.deepEqual(effects, ['flush'], 'composition refusal causes no binding reads or workflow mutations');
   composing = false;
   effects.length = 0;
-  assert.deepEqual(await splitWorkflow.setSpeakerWorkflow('Speaker 1'), { ok: true });
+  assert.deepEqual(await tilingWorkflow.setSpeakerWorkflow('Speaker 1'), { ok: true });
   assert.deepEqual(effects, ['flush', 'read', 'collapse:stable-2', 'mute:stable-2', 'filter:stable-1', 'read']);
   effects.length = 0;
-  assert.deepEqual(await splitWorkflow.setSpeakerWorkflow(null), { ok: true });
+  assert.deepEqual(await tilingWorkflow.setSpeakerWorkflow(null), { ok: true });
   assert.deepEqual(effects, ['flush', 'read', 'collapse:stable-2', 'mute:stable-2', 'filter:all', 'read']);
 });
 
 for (const [name, currentTime, offset] of [['current segment', 51.5, 11], ['gap after the latest segment', 71.5, 22]]) {
   test(`speaker workflow reveals the time-matched caret in a ${name}, not the first segment`, async t => {
-    const h = createHarness(t), split = h.split();
+    const h = createHarness(t), tiling = h.tiling();
     const later = [1, 2].map((lane, index) => {
       const row = new RowFixture(`later-${lane}`, lane);
       Object.assign(row.identity, { startSeconds: 40, endSeconds: lane === 1 ? 90 : 60, startText: '0:40', endText: lane === 1 ? '1:30' : '1:00' });
       h.rows.push(row);
-      const pane = split.panes[index];
+      const pane = tiling.panes[index];
       pane.appendChild(row);
       pane.clientHeight = 200;
       pane.getBoundingClientRect = () => ({ top: 100, bottom: 300, left: 0, right: 300, width: 300, height: 200 });
@@ -456,32 +474,32 @@ for (const [name, currentTime, offset] of [['current segment', 51.5, 11], ['gap 
     await h.start();
     h.body.scrollTop = 17;
     h.bridge = async () => {
-      split.panes[0].hidden = true;
-      split.layout.dataset.babelSplitVisibility = 'stable-2';
+      tiling.panes[0].hidden = true;
+      tiling.layout.dataset.babelTilingVisibility = 'stable-2';
       return { ok: true };
     };
     assert.equal(await h.helper.switchSpeakerWorkflow('Speaker 2'), true);
     assert.deepEqual(h.helper.getGhostCursorTarget(), { row: later[1], offset });
     assert.equal(h.helper.state.currentRow, later[1], 'The bridge completion publishes the matched row before another clock event');
     assert.equal(h.helper.state.lastBlur.row, later[1]);
-    assert.equal(split.panes[1].scrollTop, 812, 'The current caret, including a completed segment in a gap, is centered');
+    assert.equal(tiling.panes[1].scrollTop, 812, 'The current caret, including a completed segment in a gap, is centered');
     assert.equal(h.helper.state.ghostCursorElement.style.display, '');
-    assert.equal(split.panes[0].scrollTop, 0, 'The other speaker retains its independent scroll position');
+    assert.equal(tiling.panes[0].scrollTop, 0, 'The other speaker retains its independent scroll position');
     assert.equal(h.body.scrollTop, 17);
     assert.equal(h.playback.currentTime, currentTime, 'Lane navigation must not seek playback');
-    split.panes[1].scrollTop = 300;
+    tiling.panes[1].scrollTop = 300;
     await h.tick();
-    assert.equal(split.panes[1].scrollTop, 300, 'Later samples do not undo manual scrolling after the explicit reveal');
+    assert.equal(tiling.panes[1].scrollTop, 300, 'Later samples do not undo manual scrolling after the explicit reveal');
   });
 }
 
 test('speaker workflow uses the latest pending sample and waits for its committed lane remount', async t => {
-  const h = createHarness(t), split = h.split();
+  const h = createHarness(t), tiling = h.tiling();
   const later = [1, 2].map((lane, index) => {
     const row = new RowFixture(`later-${lane}`, lane);
     Object.assign(row.identity, { startSeconds: 40, endSeconds: 60, startText: '0:40', endText: '1:00' });
     h.rows.push(row);
-    split.panes[index].appendChild(row);
+    tiling.panes[index].appendChild(row);
     return row;
   });
   h.helper.invalidateRowTimeCache();
@@ -502,7 +520,7 @@ test('speaker workflow uses the latest pending sample and waits for its committe
   assert.equal(h.helper.getGhostCursorTarget(), null, 'No other-lane or first-row target is exposed while the lane remounts');
   assert.equal(h.helper.state.ghostCursorElement.style.display, 'none');
   const replacement = h.replaceRow(later[1]);
-  split.panes[1].appendChild(replacement);
+  tiling.panes[1].appendChild(replacement);
   await h.tick();
   assert.deepEqual(h.helper.getGhostCursorTarget(), { row: replacement, offset: replacement.editor.value.length });
   assert.equal(h.helper.state.currentRow, replacement);
@@ -1372,10 +1390,10 @@ test('Classic caret restoration centers when reachable and preserves visible con
 });
 
 test('contract C-ESC-1: Escape without a rendered ghost restores the playback segment, not a stale first-row blur', async t => {
-  const h = createHarness(t), split = h.split();
+  const h = createHarness(t), tiling = h.tiling();
   const later = new RowFixture('later-second', 2);
   Object.assign(later.identity, { startSeconds: 40, endSeconds: 60 });
-  split.panes[1].appendChild(later);
+  tiling.panes[1].appendChild(later);
   h.rows.push(later);
   h.helper.invalidateRowTimeCache();
   h.playback.currentTime = 50;

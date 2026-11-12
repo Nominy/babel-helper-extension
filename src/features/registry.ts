@@ -94,11 +94,10 @@ export const FEATURE_REGISTRATIONS = [
       const rows: HotkeysHelpRow[] = [];
       const add = (id: string, description: string) => rows.push([formatShortcut(shortcuts, id), description]);
       if (featureSettings.speakerWorkflowHotkeys) {
-        add('speaker.first', 'Switch to Speaker 1');
-        add('speaker.second', 'Switch to Speaker 2');
-        add('speaker.reset', 'Show and unmute both speakers, select All Tracks');
+        for (let speaker = 1; speaker <= 9; speaker++) add(`speaker.${speaker}`, `Switch to Speaker ${speaker}`);
+        add('speaker.reset', 'Show and unmute all speakers, select All Tracks');
       }
-      add('split.swapPanes', 'Swap Split panes');
+      add('tiling.rotate', 'Rotate speakers between tiling panes');
       add('playback.rewind', 'Rewind 1 second');
       if (featureSettings.playbackSpeedHotkeys) {
         add('playback.faster', 'Increase playback speed');

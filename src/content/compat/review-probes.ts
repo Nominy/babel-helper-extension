@@ -342,6 +342,10 @@ function missingWaveLane(playback: Native): CompatProbeOutcome | null {
     if (!lane) {
       return fail('Helper can’t recolour Babel’s waveforms.', `Track ${trackId}: no WaveSurfer instance with setOptions/options/container on its host.`);
     }
+    if (lane.paletteIndex === null) {
+      const speaker = playback.recordingTracks.find((track: Native) => track.id === trackId)?.speaker;
+      return fail('Helper can’t match Babel’s speaker colours.', `Track ${trackId}: speaker ${JSON.stringify(speaker)} is neither a speaker number nor null.`);
+    }
     if (!readWaveHostScroll(lane.host)) {
       return fail('Helper can’t recolour Babel’s waveforms.', `Track ${trackId}: the waveform has no wrapper/scroll shadow parts.`);
     }

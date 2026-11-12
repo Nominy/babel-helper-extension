@@ -27,7 +27,7 @@ const LISTENING_DEADLINE = 30_000;
 const REPLACED = 'The task reloaded during the check. Run it again.';
 // Wave adapters bound when Babel creates each track (native-render-wave.ts).
 const WAVE_BOUNDARIES = ['wave-pause-clock', 'wave-scroll', 'wave-regions-viewport', 'wave-regions-events', 'wave-active-query'];
-const SPEAKERS = ['Speaker 1', 'Speaker 2'];
+const SPEAKER_LABEL = /^Speaker \d+$/;
 
 const playbackOf = (context: CompatProbeContext): Native => context.playback;
 
@@ -151,14 +151,14 @@ function probeSpeakerTracks(context: CompatProbeContext): CompatProbeOutcome {
   if (typeof bindings.setFilter !== 'function' || typeof bindings.filterValue !== 'string') {
     return fail('Helper couldn’t find Babel’s speaker filter.', 'Transcript filter select not found.');
   }
-  const lanes = SPEAKERS.map(label => bindings.tracks.find((track: Native) => track.label === label));
-  if (lanes.some(lane => !lane)) return skip('This task doesn’t have Speaker 1 and Speaker 2 lanes.');
+  const lanes = bindings.tracks.filter((track: Native) => SPEAKER_LABEL.test(track.label));
+  if (!lanes.length) return skip('This task doesn’t have speaker lanes.');
   const options = readFilterOptions(context.documentRef, bindings.setFilter);
-  const unlisted = lanes.filter(lane => !options?.includes(lane.id)).map(lane => lane.label);
+  const unlisted = lanes.filter((lane: Native) => !options?.includes(lane.id)).map((lane: Native) => lane.label);
   if (unlisted.length) {
     return fail('Helper can’t filter the transcript by speaker.', `Filter has no option for ${unlisted.join(', ')}: ${JSON.stringify(options)}`);
   }
-  return pass('Speaker lanes ready.');
+  return pass(`${lanes.length} speaker ${lanes.length === 1 ? 'lane' : 'lanes'} ready.`);
 }
 
 /** The download every streaming player reports, then Helper's streaming reader on each one. */

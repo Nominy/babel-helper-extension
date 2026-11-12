@@ -163,7 +163,7 @@ const HELPER_SECTIONS: readonly GuideSection[] = [
       { text: '{playback.rewind} — назад на секунду.', quest: 'rewind' },
       { text: '{playback.slower} — медленнее, {playback.faster} — быстрее.', quest: 'playback-speed' },
       { text: '{=Alt + щелчок} по слову — звук с этого слова (нужны таймкоды Gold).', quest: 'word-seek' },
-      '{ghost.lane} — серый курсор переходит на дорожку другого спикера.'
+      '{ghost.lane} — серый курсор переходит на дорожку следующего спикера.'
     ]
   },
   {
@@ -171,7 +171,7 @@ const HELPER_SECTIONS: readonly GuideSection[] = [
     lines: [
       { text: '{row.next} и {row.previous} — следующий и предыдущий сегмент.', quest: 'segment-nav' },
       { text: 'Мини-карта — узкая полоса со всей записью над волной: щелчок переносит в это место.', quest: 'minimap' },
-      { text: '{speaker.first} и {speaker.second} — только спикер 1 или 2, {speaker.reset} — снова оба.', quest: 'speakers' }
+      { text: '{speaker.1}, {speaker.2} … {speaker.9} — только спикер 1, 2 … 9, {speaker.reset} — снова все спикеры.', quest: 'speakers' }
     ]
   },
   {
@@ -206,7 +206,7 @@ const HELPER_SECTIONS: readonly GuideSection[] = [
   }
 ];
 
-const SHORTCUT_PLACEHOLDER = /\{(=[^}]+|[a-z]+\.[A-Za-z]+)\}/g;
+const SHORTCUT_PLACEHOLDER = /\{(=[^}]+|[a-z]+\.[A-Za-z0-9]+)\}/g;
 
 const GIB = 1024 ** 3;
 /** Gold's options page counts binary gigabytes ("2.6 GB"); people expect decimal ones. Both are given. */

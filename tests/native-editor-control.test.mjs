@@ -47,7 +47,7 @@ class ElementFixture {
   get hidden() { return this.hasAttribute('hidden'); }
   set hidden(value) { if (value) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); }
   matches(selector) {
-    if (selector === '[data-babel-split]' || selector === '[data-babel-split-pane]' || selector === '[data-transcript-scroll]') {
+    if (selector === '[data-babel-tiling]' || selector === '[data-babel-tiling-pane]' || selector === '[data-transcript-scroll]') {
       return this.hasAttribute(selector.slice(1, -1));
     }
     return this.tagName === 'section' ? selector.includes('section[data-annotation-id]')
@@ -321,18 +321,18 @@ test('focus restoration centers only the native transcript viewport and retains 
   assert.equal(outer.scrollTop, 17, 'a missing transcript viewport never falls back to document scrolling');
 });
 
-test('Split conversation rows are chronological while row moves and same-speaker adjacency stay in their pane', t => {
+test('Tiling conversation rows are chronological while row moves and same-speaker adjacency stay in their pane', t => {
   const h = harness(t);
   const first = h.turn('first'), later = h.turn('later');
   const other = h.turn('other', { lane: 'speaker-two' }), last = h.turn('last', { lane: 'speaker-two' });
   for (const [row, start] of [[first, 0], [later, 10], [other, 5], [last, 15]]) {
     Object.assign(row.state, { startSeconds: start, endSeconds: start + 2 });
   }
-  const split = new ElementFixture(), left = new ElementFixture(), right = new ElementFixture();
-  split.setAttribute('data-babel-split', '');
-  left.setAttribute('data-babel-split-pane', 'speaker-one');
-  right.setAttribute('data-babel-split-pane', 'speaker-two');
-  left.parentElement = right.parentElement = split;
+  const tiling = new ElementFixture(), left = new ElementFixture(), right = new ElementFixture();
+  tiling.setAttribute('data-babel-tiling', '');
+  left.setAttribute('data-babel-tiling-pane', 'speaker-one');
+  right.setAttribute('data-babel-tiling-pane', 'speaker-two');
+  left.parentElement = right.parentElement = tiling;
   first.parentElement = later.parentElement = left;
   other.parentElement = last.parentElement = right;
   const helper = { state: {} };
@@ -350,15 +350,15 @@ test('Split conversation rows are chronological while row moves and same-speaker
   assert.deepEqual(helper.getTranscriptRows(), [first, later, other, last], 'native timing commits reorder the shared index');
 });
 
-test('Split passive row targeting excludes hidden panes and explicit focus reveals before selecting', t => {
+test('Tiling passive row targeting excludes hidden panes and explicit focus reveals before selecting', t => {
   const h = harness(t), hiddenRow = h.turn('hidden'), visibleRow = h.turn('visible', { lane: 'speaker-two' });
-  const split = new ElementFixture(), hiddenPane = new ElementFixture(), visiblePane = new ElementFixture();
-  split.setAttribute('data-babel-split', '');
-  split.dataset.babelSplitVisibility = 'speaker-two';
-  hiddenPane.setAttribute('data-babel-split-pane', 'speaker-one');
-  visiblePane.setAttribute('data-babel-split-pane', 'speaker-two');
+  const tiling = new ElementFixture(), hiddenPane = new ElementFixture(), visiblePane = new ElementFixture();
+  tiling.setAttribute('data-babel-tiling', '');
+  tiling.dataset.babelTilingVisibility = 'speaker-two';
+  hiddenPane.setAttribute('data-babel-tiling-pane', 'speaker-one');
+  visiblePane.setAttribute('data-babel-tiling-pane', 'speaker-two');
   hiddenPane.hidden = true;
-  hiddenPane.parentElement = visiblePane.parentElement = split;
+  hiddenPane.parentElement = visiblePane.parentElement = tiling;
   hiddenRow.parentElement = hiddenPane;
   visibleRow.parentElement = visiblePane;
   hiddenRow.state.isActive = true;
@@ -371,11 +371,11 @@ test('Split passive row targeting excludes hidden panes and explicit focus revea
   assert.equal(helper.getCurrentRow(), visibleRow);
   assert.equal(helper.getCurrentActionRow(), null, 'timeline, playback and remembered rows cannot passively target a hidden pane');
   let request;
-  split.dispatchEvent = event => {
+  tiling.dispatchEvent = event => {
     request = JSON.parse(event.detail);
     assert.equal(hiddenRow.calls.some(call => call.operation === 'focus'), false);
     hiddenPane.hidden = false;
-    split.dataset.babelSplitVisibility = 'all';
+    tiling.dataset.babelTilingVisibility = 'all';
   };
   assert.equal(helper.focusRow(hiddenRow, { selectionStart: 2, scroll: false }), true);
   assert.deepEqual(request, { trackId: null, annotationId: hiddenRow.dataset.annotationId });
@@ -383,7 +383,7 @@ test('Split passive row targeting excludes hidden panes and explicit focus revea
   assert.equal(hiddenRow.state.start, 2);
 
   hiddenPane.hidden = true;
-  split.dispatchEvent = () => {};
+  tiling.dispatchEvent = () => {};
   h.doc.activeElement = visibleRow.nativeElement;
   assert.equal(helper.focusRow(hiddenRow), false, 'a blocked layout flush leaves focus and selection untouched');
   assert.equal(h.doc.activeElement, visibleRow.nativeElement);
@@ -702,12 +702,12 @@ test('arrow suppression runs after native handling, follows live settings, and l
   assert.equal(press(row.nativeElement).stopped, false, 'noninteractive sessions retain native behavior');
 });
 
-test('Split pane swap owns its configurable binding before native formatting without repeating or escaping input guards', t => {
+test('Tiling rotate owns its configurable binding before native formatting without repeating or escaping input guards', t => {
   const h = harness(t), row = h.turn('keep this selection');
   const layout = new ElementFixture();
   layout.ownerDocument = h.doc;
   let present = true, interactive = true, enabled = true, requests = 0, blocked = false;
-  h.doc.querySelector = selector => selector === '[data-babel-split]' && present ? layout : null;
+  h.doc.querySelector = selector => selector === '[data-babel-tiling]' && present ? layout : null;
   h.doc.defaultView.CustomEvent = class extends Event {
     constructor(type, options) { super(type, options); this.detail = options.detail; }
   };
@@ -737,13 +737,13 @@ test('Split pane swap owns its configurable binding before native formatting wit
   assert.equal(press({ keyCode: 229 }).defaultPrevented, true);
   assert.equal(requests, 1, 'held/composing keys cannot repeatedly change pane order');
   blocked = true;
-  assert.equal(press().defaultPrevented, true, 'a refused swap cannot fall through to native italics');
+  assert.equal(press().defaultPrevented, true, 'a refused rotation cannot fall through to native italics');
   blocked = false;
-  helper.config.shortcuts = { 'split.swapPanes': [{ code: 'KeyK', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false }] };
+  helper.config.shortcuts = { 'tiling.rotate': [{ code: 'KeyK', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false }] };
   assert.equal(press().defaultPrevented, false);
   assert.equal(press({ code: 'KeyK', key: 'k' }).immediate, true);
   assert.equal(requests, 3);
-  helper.config.shortcuts['split.swapPanes'] = null;
+  helper.config.shortcuts['tiling.rotate'] = null;
   assert.equal(press({ code: 'KeyK', key: 'k' }).defaultPrevented, false);
   helper.config.shortcuts = {};
   const dialog = new ElementFixture();

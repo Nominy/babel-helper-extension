@@ -75,9 +75,15 @@ const THEME_VARIABLES = [
   '--bh-speaker-1',
   '--bh-speaker-2',
   '--bh-speaker-3',
+  '--bh-speaker-4',
+  '--bh-speaker-5',
+  '--bh-speaker-6',
   '--bh-speaker-1-tint',
   '--bh-speaker-2-tint',
   '--bh-speaker-3-tint',
+  '--bh-speaker-4-tint',
+  '--bh-speaker-5-tint',
+  '--bh-speaker-6-tint',
   '--bh-scrollbar-thumb'
 ] as const;
 
@@ -338,7 +344,8 @@ function getChromeRuntime(): ChromeRuntimeHost | null {
 /**
  * Wavesurfer paints into a canvas and the regions plugin writes inline styles inside a
  * shadow root, so these five colors cannot be reached by CSS and cross into the page world
- * as plain data. Slots travel in order and a lane picks `lanes[(laneOrder - 1) % 3]`. The
+ * as plain data. Slots travel in order and a lane picks `lanes[paletteIndex % 6]`, Babel's own
+ * palette rule (`speaker - 1`, or the sorted position of an unnumbered recording). The
  * wave is shared by every slot, the speaker hue drives progress and both region colors, and
  * the cursor rides the palette text color so it stays visible against the page.
  */
@@ -360,7 +367,7 @@ function deriveSpeakerSlots(
 }
 
 /**
- * The whole `--bh-*` theme surface, derived from the fifteen stored palette values. Every
+ * The whole `--bh-*` theme surface, derived from the stored palette values. Every
  * value is a pure function of the palette, so the same palette always produces the same
  * declarations and a disable can restore the page byte for byte.
  */
@@ -369,7 +376,7 @@ function deriveThemeVariables(
 ): Record<(typeof THEME_VARIABLES)[number], string> {
   const surface = settings.surfaceColor;
   const text = settings.textColor;
-  const [speakerOne, speakerTwo, speakerThree] = settings.speakerColors;
+  const [speakerOne, speakerTwo, speakerThree, speakerFour, speakerFive, speakerSix] = settings.speakerColors;
   return {
     '--bh-page': settings.pageColor,
     '--bh-surface': surface,
@@ -404,9 +411,15 @@ function deriveThemeVariables(
     '--bh-speaker-1': speakerOne,
     '--bh-speaker-2': speakerTwo,
     '--bh-speaker-3': speakerThree,
+    '--bh-speaker-4': speakerFour,
+    '--bh-speaker-5': speakerFive,
+    '--bh-speaker-6': speakerSix,
     '--bh-speaker-1-tint': hexToRgba(speakerOne, SPEAKER_TINT_ALPHA),
     '--bh-speaker-2-tint': hexToRgba(speakerTwo, SPEAKER_TINT_ALPHA),
     '--bh-speaker-3-tint': hexToRgba(speakerThree, SPEAKER_TINT_ALPHA),
+    '--bh-speaker-4-tint': hexToRgba(speakerFour, SPEAKER_TINT_ALPHA),
+    '--bh-speaker-5-tint': hexToRgba(speakerFive, SPEAKER_TINT_ALPHA),
+    '--bh-speaker-6-tint': hexToRgba(speakerSix, SPEAKER_TINT_ALPHA),
     '--bh-scrollbar-thumb': mixHexColors(
       settings.borderColor,
       text,

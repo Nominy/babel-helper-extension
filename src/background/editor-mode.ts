@@ -3,7 +3,6 @@ import {
   EDITOR_MODE_SYNC_MESSAGE,
   SETTINGS_STORAGE_KEY,
   isEditorMode,
-  isSplitEditorMode,
   normalizeEditorMode,
   type EditorMode
 } from '../core/editor-mode';
@@ -133,7 +132,7 @@ export function installEditorModeBackground(api: EditorModeChrome): void {
           id: EDITOR_MODE_REGISTRATION_ID,
           matches,
           js: [`dist/content/${mode}-performance-entry.js`],
-          css: isSplitEditorMode(mode) ? ['dist/classic/editor.css', 'dist/split/editor.css'] : ['dist/classic/editor.css'],
+          css: mode === 'tiling' ? ['dist/classic/editor.css', 'dist/tiling/editor.css'] : ['dist/classic/editor.css'],
           runAt: 'document_start',
           world: 'MAIN',
           persistAcrossSessions: true,

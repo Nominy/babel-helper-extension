@@ -12,6 +12,7 @@ import {
   AudioEnhancementStreamAssembler, isAudioEnhancementState, isEnhancementSourceTrack, type EnhancementSourceTrack
 } from '../services/audio-enhancement-stream';
 import { findAudioEnhancementToolbar } from '../content/audio-enhancement-native';
+import { isAudioEnhancementTrackCount } from '../content/audio-enhancement-worker-protocol';
 import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
 import { errorMessage } from '../core/error-message';
 
@@ -469,7 +470,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
     if (!active || currentSession !== sessionId || currentTask !== taskId || broker ||
         !generationRequested || generationDispatched) return;
     generationDispatched = true;
-    if (tracks.length !== 2 || new Set(tracks.map(track => track.trackId)).size !== 2 ||
+    if (!isAudioEnhancementTrackCount(tracks.length) || new Set(tracks.map(track => track.trackId)).size !== tracks.length ||
         tracks.some(track => !track.trackId || !/^[a-f0-9]{64}$/.test(track.sourceSha256) ||
           !Number.isSafeInteger(track.frameCount) || track.frameCount <= 0 || !Number.isSafeInteger(track.sampleRate) || track.sampleRate <= 0)) {
       post('error', { sessionId, taskId, message: UNREADABLE_AUDIO_MESSAGE });

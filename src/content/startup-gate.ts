@@ -351,7 +351,7 @@ function denoisingStep(signals: StartupGateSignals, run: GateRun, settings: Gate
   const progress = audio.progress;
   if (audio.status === 'processing' && progress) {
     const phase = AUDIO_PHASE_LABELS[progress.phase] ?? 'Working';
-    // The whole denoise run (both speakers), not the current speaker's windows.
+    // The whole denoise run (every speaker), not the current speaker's windows.
     const fraction = audioEnhancementOverallFraction(progress);
     const speaker = progress.trackCount > 1 ? ` · speaker ${progress.trackIndex + 1}` : '';
     const percent = fraction === null ? null : Math.round(fraction * 100);

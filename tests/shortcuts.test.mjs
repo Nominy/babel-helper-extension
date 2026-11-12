@@ -29,3 +29,18 @@ test('contract C-KEYS-1: persisted overrides replace defaults, disable actions, 
   delete settings['speaker.reset'];
   assert.equal(matchesShortcut(settings, 'speaker.reset', key('Backquote', { altKey: true, shiftKey: true })), true);
 });
+
+test('saved remaps of renamed speaker and pane actions carry over unless the new action has its own record', () => {
+  const settings = normalizeShortcutSettings(JSON.parse(JSON.stringify({
+    'speaker.first': [key('KeyQ', { altKey: true })],
+    'speaker.second': null,
+    'split.swapPanes': [key('KeyK', { ctrlKey: true })],
+    'speaker.1': [key('KeyW', { altKey: true })]
+  })));
+  assert.equal(matchesShortcut(settings, 'speaker.1', key('KeyW', { altKey: true })), true);
+  assert.equal(matchesShortcut(settings, 'speaker.1', key('KeyQ', { altKey: true })), false);
+  assert.equal(matchesShortcut(settings, 'speaker.2', key('Digit2', { altKey: true })), false);
+  assert.equal(matchesShortcut(settings, 'tiling.rotate', key('KeyK', { ctrlKey: true })), true);
+  assert.equal(matchesShortcut(settings, 'speaker.9', key('Digit9', { altKey: true })), true);
+  assert.deepEqual(Object.keys(settings).sort(), ['speaker.1', 'speaker.2', 'tiling.rotate']);
+});

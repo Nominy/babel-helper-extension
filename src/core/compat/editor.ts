@@ -30,9 +30,9 @@ export const EDITOR_COMPAT_CHECKS = defineCompatChecks({
   },
   'classic-editor': {
     title: 'Classic editor',
-    impact: 'The Classic or Split editor may not work.',
+    impact: 'The Classic or Tiling editor may not work.',
     phase: 'editor',
-    modes: ['classic', 'split-horizontal', 'split-vertical']
+    modes: ['classic', 'tiling']
   },
   'annotation-transaction': {
     title: 'Segment changes and Undo',

@@ -368,7 +368,7 @@ const PALETTE = {
   activeRowColor: '#1d4ed8',
   activeRowTextColor: '#ffffff',
   waveColor: '#94a3b8',
-  speakerColors: ['#64b5f6', '#b083ff', '#38bdf8'],
+  speakerColors: ['#64b5f6', '#b083ff', '#38bdf8', '#4db6ac', '#f48fb1', '#a1887f'],
   dangerColor: '#dc2626',
   warningColor: '#d97706',
   successColor: '#16a34a'
@@ -1271,7 +1271,15 @@ test('the waveform bridge is injected once and carries the derived speaker slots
           cursorColor: '#ffffff',
           regionColor: '#333333',
           regionBorderColor: '#333333'
-        }
+        },
+        // A three-colour palette keeps Babel's own colours for slots 4–6.
+        ...['#4db6ac', '#f48fb1', '#a1887f'].map((speaker) => ({
+          waveColor: '#0f172a',
+          progressColor: speaker,
+          cursorColor: '#ffffff',
+          regionColor: speaker,
+          regionBorderColor: speaker
+        }))
       ]
     });
     assert.equal(configs.length, 2);
@@ -1366,7 +1374,7 @@ test('only the dials the lanes are made of reach the bridge', () => {
     assert.equal(configs.length, 3);
     assert.deepEqual(
       configs.at(-1).lanes.map((lane) => lane.progressColor),
-      ['#111111', '#222222', '#333333']
+      ['#111111', '#222222', '#333333', '#4db6ac', '#f48fb1', '#a1887f']
     );
 
     controller.apply(appearance(lanes));

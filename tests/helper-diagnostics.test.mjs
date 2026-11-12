@@ -69,7 +69,7 @@ test('contract C-DIAG-1: the report is built from an allow-list: versions, brows
   for (const text of ['Render lease missing.', `read request failed for ${TASK_ID}`, TASK_ID, 'transcript', undefined]) {
     assert.equal(thrownCode(text), null, `free text is not a reason: ${text}`);
   }
-  assert.equal(nameCode('Split (horizontal) rendering hooks'), 'split-horizontal-rendering-hooks');
+  assert.equal(nameCode('Tiling rendering hooks'), 'tiling-rendering-hooks');
   assert.equal(browserMajorVersion('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36'), 142);
   assert.equal(browserMajorVersion('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/141.0.7390.37 Safari/537.36'), 141);
   assert.equal(browserMajorVersion('Mozilla/5.0'), null);

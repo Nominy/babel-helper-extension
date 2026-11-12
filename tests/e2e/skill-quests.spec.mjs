@@ -206,13 +206,13 @@ test('quest speakers: two-speaker task, Alt+1 then Alt+` completes', async ({ pa
   await begin({ page, babel, context }, 'speakers');
   await leaveText(page);
   await waitForStep(page, 'speaker-one', { status: 'ready' });
-  await pressShortcut(page, 'speaker.first');
+  await pressShortcut(page, 'speaker.1');
   await waitForStep(page, 'speaker-reset');
   await pressShortcut(page, 'speaker.reset');
   await expectQuestComplete(page, babel, context, 'speakers');
 });
 
-test('quest speakers: one-speaker task shows the two-speaker blocker', async ({ page, babel, context }) => {
+test('quest speakers: one-speaker task shows the two-or-more-speakers blocker', async ({ page, babel, context }) => {
   const { action } = await babel.state();
   const track = action.transcriptionChunkProcessedRecordings[0];
   const overrides = {

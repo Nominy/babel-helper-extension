@@ -35,7 +35,8 @@ export interface SkillEventMap {
   'playback:word-seek': { rowId: string; targetSeconds: number };
   'row:navigated': { direction: 'next' | 'previous'; fromId: string | null; toId: string };
   'row:merged': { direction: 'next' | 'previous'; change: SkillChange };
-  'speaker:switched': { speaker: 'Speaker 1' | 'Speaker 2' };
+  /** `speaker` is the native lane label `Speaker N`. */
+  'speaker:switched': { speaker: string };
   'speaker:reset': Record<string, never>;
   'text:moved': { direction: 'next' | 'previous'; change: SkillChange };
   /** A number in a task row was written as `digits {СКАЗ: words}`. Other text fields do not emit. */

@@ -239,42 +239,48 @@ export function runIsolatedAudioSwitch(classes, probe) {
   });
 }
 
-/** Both speakers share one native clock: Helper's pitch-preserving speed, seek and play/pause stay paired. */
+/** Every speaker shares one native clock: Helper's pitch-preserving speed, seek and play/pause move all lanes together. */
 export function runIsolatedTransport(classes, probe) {
+  // One private lane per task speaker; a shared clock needs at least two lanes to prove anything.
+  const count = Math.max(2, probe.waves.length);
   return within(classes, probe, 'transport', async scenario => {
-    const [first, second] = await step('Babel\'s streaming player rejected the test recordings', async () =>
-      [await scenario.addLane(ORIGINAL), await scenario.addLane(SECOND_LANE)]);
+    const lanes = await step('Babel\'s streaming player rejected the test recordings', async () => {
+      const added = [];
+      for (let index = 0; index < count; index++) added.push(await scenario.addLane(index ? SECOND_LANE : ORIGINAL));
+      return added;
+    });
+    const first = lanes[0], last = lanes[count - 1];
     const sources = await step('Helper cannot read Babel\'s streaming audio',
-      () => [first, second].map(lane => readNativeStreamingSource(lane.wave)));
+      () => lanes.map(lane => readNativeStreamingSource(lane.wave)));
     expect(sources.every(Boolean), 'Helper no longer recognizes Babel\'s streaming player.');
-    expect(sources[0].clock === sources[1].clock && scenario.clock.members.size === 2,
-      'Babel no longer plays both speakers from one shared clock, so Helper cannot keep them in sync.');
+    expect(sources.every(source => source.clock === sources[0].clock) && scenario.clock.members.size === count,
+      'Babel no longer plays every speaker from one shared clock, so Helper cannot keep them in sync.');
     // Helper's speed commands always request pitch-preserving rate changes.
     await step('Changing playback speed failed', () => first.wave.setPlaybackRate(1.5, true));
-    expect(first.wave.getPlaybackRate() === 1.5 && second.wave.getPlaybackRate() === 1.5,
-      'Changing the speed on one speaker did not change it on the other.');
-    await step('Seeking failed', () => second.wave.setTime(1));
-    const positions = [first.wave.getCurrentTime(), second.wave.getCurrentTime()];
+    expect(lanes.every(lane => lane.wave.getPlaybackRate() === 1.5),
+      'Changing the speed on one speaker did not change it on the others.');
+    await step('Seeking failed', () => last.wave.setTime(1));
+    const positions = lanes.map(lane => lane.wave.getCurrentTime());
     expect(positions.every(position => position === 1),
-      `Seeking did not move both speakers to 1 s (they are at ${positions.map(position => position.toFixed(3)).join(' s and ')} s).`);
+      `Seeking did not move every speaker to 1 s (they are at ${positions.map(position => position.toFixed(3)).join(' s, ')} s).`);
     const from = scenario.context.sources.length;
     await step('Starting playback failed', () => first.wave.play());
-    expect(first.wave.isPlaying() && second.wave.isPlaying(), 'Starting playback on one speaker did not start the other.');
+    expect(lanes.every(lane => lane.wave.isPlaying()), 'Starting playback on one speaker did not start the others.');
     const scheduled = scenario.context.sources.slice(from);
-    const started = [first, second].map(lane => scheduled.find(source => lane.media.sources.includes(source)));
-    expect(started.every(Boolean) && started[0].started && started[1].started &&
-      started[0].started.when === started[1].started.when && started[0].started.offset === started[1].started.offset &&
-      started.every(source => source.playbackRate.value === 1.5),
-    'The two speakers were scheduled to start at different times or speeds.');
+    const started = lanes.map(lane => scheduled.find(source => lane.media.sources.includes(source)));
+    expect(started.every(source => source?.started) && started.every(source =>
+      source.started.when === started[0].started.when && source.started.offset === started[0].started.offset &&
+      source.playbackRate.value === 1.5),
+    'The speakers were scheduled to start at different times or speeds.');
     scenario.advance(0.4);
-    const times = [first.wave.getCurrentTime(), second.wave.getCurrentTime()];
-    expect(times[0] === times[1] && Math.abs(times[0] - (1 + 0.35 * 1.5)) < 1e-6,
-      `The speakers drifted apart during playback (${times[0].toFixed(3)} s vs ${times[1].toFixed(3)} s).`);
-    await step('Pausing playback failed', () => second.wave.pause());
-    expect(!first.wave.isPlaying() && !second.wave.isPlaying() &&
-      first.media.sources.length === 0 && second.media.sources.length === 0,
-    'Pausing one speaker did not stop the other.');
-    expect(first.wave.getCurrentTime() === second.wave.getCurrentTime(), 'The speakers paused at different positions.');
+    const times = lanes.map(lane => lane.wave.getCurrentTime());
+    expect(times.every(time => time === times[0]) && Math.abs(times[0] - (1 + 0.35 * 1.5)) < 1e-6,
+      `The speakers drifted apart during playback (${times.map(time => time.toFixed(3)).join(' s vs ')} s).`);
+    await step('Pausing playback failed', () => last.wave.pause());
+    expect(lanes.every(lane => !lane.wave.isPlaying() && lane.media.sources.length === 0),
+      'Pausing one speaker did not stop the others.');
+    const paused = lanes.map(lane => lane.wave.getCurrentTime());
+    expect(paused.every(time => time === paused[0]), 'The speakers paused at different positions.');
     return 'Speakers stay in sync.';
   });
 }

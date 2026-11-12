@@ -445,8 +445,8 @@ test('contract C-STARTUP-3: missing Gold Drafting fails timestamps and denoising
 test('contract C-DIAG-1: a finished check with failures is reported once per entry as codes only, and never with the setting off', async () => {
   const failing = { session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle'), goldVersion: null, documentComplete: true };
   const h = harness({ features: { sendDiagnostics: true }, signals: failing, reportedFailures: [{
-    feature: 'Split (horizontal) rendering hooks', reason: 'Cannot read properties of undefined (reading "content")',
-    title: 'Split (horizontal) editor stopped working.' }] });
+    feature: 'Tiling rendering hooks', reason: 'Cannot read properties of undefined (reading "content")',
+    title: 'Tiling editor stopped working.' }] });
   h.gate.start();
   bridgeResult(h.selfTests[0], [['transcript', 'fail', 'Helper can’t read segment text “11”.'], ['playback', 'pass']], false);
   await h.refresh();
@@ -460,7 +460,7 @@ test('contract C-DIAG-1: a finished check with failures is reported once per ent
     { id: 'playback', group: 'Helper', title: 'playback', status: 'pass', detail: '', impact: '' }] });
   await flush();
   assert.deepEqual(h.reports, [{ goldVersion: null, checks: [
-    { id: 'helper-runtime', status: 'failed', reason: 'split-horizontal-rendering-hooks' },
+    { id: 'helper-runtime', status: 'failed', reason: 'tiling-rendering-hooks' },
     { id: 'timestamps', status: 'failed', reason: 'gold-missing' },
     { id: 'denoising', status: 'failed', reason: 'gold-missing' },
     { id: 'transcript', status: 'failed', reason: 'check-failed' },

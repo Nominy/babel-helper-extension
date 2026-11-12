@@ -947,6 +947,8 @@ test('stream completion rejects invalid cache metadata before consuming usable a
     for (const track of completed.tracks) assert.deepEqual(new Uint8Array(track.bytes), new Uint8Array(bytes));
   }
   assert.equal(identities.size, 1, 'Cache outcomes cannot change the enhanced source/model identity');
+  // Fingerprint of the released two-lane pair; lane-list generalization must not change it.
+  assert.deepEqual([...identities], ['b23b0ae57a2e1631ef5e0b01f72ec33938346191facb0d25b48544ee41b30194']);
   for (const cache of [{ cacheStatus: 'future-status' }, { cacheStatus: 1 }, { cacheStatus: null },
     { cacheMessage: {} }, { cacheMessage: 1 }, { cacheMessage: null }]) {
     const assembler = createStream();
@@ -954,4 +956,25 @@ test('stream completion rejects invalid cache metadata before consuming usable a
     const recovered = await assembler.finish(result, 'task-1');
     assert.equal(identities.has(recovered.variantKey), true, 'Invalid cache metadata cannot consume or contaminate valid audio');
   }
+});
+
+test('stream completion installs every speaker lane by native track id, in source order', async () => {
+  const bytes = tinyWav();
+  const wavSha256 = await streamModule.audioSha256(bytes);
+  const sources = ['track-3', 'track-1', 'track-2'].map((trackId, index) => ({
+    trackId, speakerKey: trackId, trackLabel: `Speaker ${index + 1}`, sourceSha256: String(index + 1).repeat(64), sampleRate: 48000, frameCount: 2
+  }));
+  const assembler = new streamModule.AudioEnhancementStreamAssembler(sources);
+  for (const source of [...sources].reverse()) assembler.accept({ type: 'audio-chunk', trackId: source.trackId, chunkIndex: 0,
+    chunkCount: 1, totalBytes: bytes.byteLength, dataBase64: Buffer.from(bytes).toString('base64') });
+  const result = { ok: true, provider: 'swarm', taskId: 'task-1', model: 'zipr1', modelSha256: 'c'.repeat(64),
+    tracks: [...sources].reverse().map(source => ({ ...source, mimeType: 'audio/wav', wavSha256, totalBytes: bytes.byteLength, chunkCount: 1 })) };
+  const completed = await assembler.finish(result, 'task-1');
+  assert.deepEqual(completed.tracks.map(track => [track.trackId, track.trackLabel, track.sourceSha256]),
+    sources.map(source => [source.trackId, source.trackLabel, source.sourceSha256]));
+  const fingerprint = JSON.stringify({ model: 'c'.repeat(64),
+    sources: [['track-1', '2'.repeat(64)], ['track-2', '3'.repeat(64)], ['track-3', '1'.repeat(64)]] });
+  assert.equal(completed.variantKey, await streamModule.audioSha256(new TextEncoder().encode(fingerprint).buffer));
+  const missing = new streamModule.AudioEnhancementStreamAssembler(sources);
+  await assert.rejects(missing.finish({ ...result, tracks: result.tracks.slice(1) }, 'task-1'), /invalid audio enhancement result metadata/);
 });

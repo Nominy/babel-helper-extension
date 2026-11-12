@@ -7,6 +7,7 @@ import {
   readNativeTracksIssue, serveSelectedAudio, type NativeSnapshot, type NativeTracksIssue, type NativeWave
 } from '../audio-enhancement-native';
 import { AudioEnhancementWorkerClient } from '../audio-enhancement-worker-client';
+import { AUDIO_ENHANCEMENT_MAX_TRACKS } from '../audio-enhancement-worker-protocol';
 import { acquireNativeSourceReadiness, acquireNativeZoomReadiness } from '../native-waveform-readiness';
 import { readNativeStreamingSource, waitForNativeStreamingDownload, type NativeStreamingSource } from '../native-streaming-source';
 import { assignable } from './assignable';
@@ -34,7 +35,8 @@ const ignore = (): void => {};
 const TRACK_ISSUES: Record<Exclude<NativeTracksIssue, ''>, CompatProbeOutcome> = {
   route: skip('Denoising works only on transcription tasks.'),
   'read-only': skip('Denoising is off for read-only tasks.'),
-  'track-count': skip('Denoising needs exactly two speakers.'),
+  'no-tracks': fail('Babel didn’t list any speaker audio for this task.'),
+  'too-many-tracks': fail(`Denoising supports up to ${AUDIO_ENHANCEMENT_MAX_TRACKS} speakers.`),
   editor: fail('Helper couldn’t read this task’s speakers from Babel’s editor.'),
   task: fail('The editor is showing a different task. Reload the page.'),
   'track-source': fail('Babel didn’t give Helper an audio address for each speaker.')
@@ -52,7 +54,7 @@ function settle<T>(context: CompatProbeContext, work: Promise<T>, deadlineMs: nu
   });
 }
 
-/** Both speakers exactly as the bridge binds them (nativeSnapshot), or why it can't. */
+/** Every speaker exactly as the bridge binds them (nativeSnapshot), or why it can't. */
 function readTracks(): NativeSnapshot | CompatProbeOutcome {
   const snapshot = nativeSnapshot();
   if (snapshot) return snapshot;
@@ -128,7 +130,7 @@ function sessionError(context: CompatProbeContext): string | null {
 }
 
 /**
- * The bridge's binding of both speakers: their registry players (`isNativeWave`), everything it
+ * The bridge's binding of every speaker: their registry players (`isNativeWave`), everything it
  * patches and observes on them, Babel's editor commits and Helper's session publication.
  */
 function probePlayers(context: CompatProbeContext): CompatProbeOutcome {
@@ -144,7 +146,7 @@ function probePlayers(context: CompatProbeContext): CompatProbeOutcome {
   catch (error) { return fail('Helper can’t follow Babel’s editor, so denoising would stop.', errorMessage(error)); }
   const error = sessionError(context);
   if (error) return fail('Helper lost track of Babel’s editor, so denoising would stop.', error);
-  return pass('Denoising can switch both speakers’ audio.');
+  return pass('Denoising can switch every speaker’s audio.');
 }
 
 /** End of the data chunk (with its pad byte) when it starts within `bytes`. */
@@ -265,7 +267,7 @@ async function probeSource(context: CompatProbeContext): Promise<CompatProbeOutc
       !served ? 'No response.' : served.ok ? served.value : errorMessage(served.error));
   }
   if (nativeSnapshot()?.key !== snapshot.key) return fail(REPLACED);
-  return pass('Both speakers’ audio is ready for denoising.');
+  return pass('Every speaker’s audio is ready for denoising.');
 }
 
 function pcm16Wav(sample: number, frames: number, sampleRate: number): ArrayBuffer {
@@ -279,16 +281,16 @@ function pcm16Wav(sample: number, frames: number, sampleRate: number): ArrayBuff
   return bytes;
 }
 
-/** A private copy of the bridge's packaged worker (page CSP, packaged script) mixing and encoding a tiny pair. */
+/** A private copy of the bridge's packaged worker (page CSP, packaged script) mixing two tiny lanes and encoding one. */
 async function runPrivateWorker(workerUrl: string): Promise<void> {
   const frames = 4, sampleRate = 8000;
   const client = new AudioEnhancementWorkerClient(workerUrl);
   try {
-    const pair = () => ({
+    const lane = () => ({
       original: new Blob([pcm16Wav(8192, frames, sampleRate)], { type: 'audio/wav' }),
       enhanced: new Blob([pcm16Wav(24576, frames, sampleRate)], { type: 'audio/wav' })
     });
-    const mixed = await client.mix([pair(), pair()], 50);
+    const mixed = await client.mix([lane(), lane()], 50);
     for (const track of mixed) {
       const header = readSourceWavHeader(track.bytes);
       const view = new DataView(track.bytes);

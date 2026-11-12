@@ -44,7 +44,7 @@ export const AUDIO_COMPAT_CHECKS = defineCompatChecks({
   },
   'isolated-transport': {
     title: 'Speaker sync',
-    impact: 'The two speaker tracks may play out of sync.',
+    impact: 'The speaker tracks may play out of sync.',
     phase: 'audio'
   },
   'isolated-listening': {

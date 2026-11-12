@@ -146,58 +146,63 @@ when the feed has links.
     or unreadable is stored as `{ memoLost: true }`: an undo step then can't compare the
     task, so it never completes by itself and asks the user to undo and skip the step.
 
-## Transcript interface: Native, Classic or Split
+## Transcript interface: Native, Classic or Tiling
 
 Open **Babel Helper Settings → Editor → Layout** and choose **Babel (default)**
 (the current Babel interface), **Classic table** (the September 5 table and
-textarea layout), **Split, side by side** (Split (horizontal): side-by-side speaker panes), or
-**Split, stacked** (Split (vertical): speakers stacked top/bottom). Both Split modes use Classic
-editing controls.
+textarea layout), or **Tiling (arrange speakers)** (one pane per speaker track,
+using Classic editing controls).
 Wait for Settings to confirm that the mode is ready, finish or save pending work,
 then refresh the dashboard yourself. A mode change never switches or reloads an
-open editor. Login and project pages are unchanged.
+open editor. Login and project pages are unchanged. Saved or imported **Split**,
+**Split (horizontal)** and **Split (vertical)** settings become Tiling.
 
-Split keeps Babel's current task controller, audio, saving, validation and backend;
-it is a layout of the same Classic row runtime, not a separate editor fork.
+Tiling keeps Babel's current task controller, audio, saving, validation and backend;
+it is a layout of the same Classic row runtime, not a separate editor fork. It
+supports any number of speaker tracks; panes are identified by Babel's native
+track (processed recording) ID, never by position or label.
 
 - Each speaker has independently scrolling rows with compact metadata above full-width text.
-- In **Split (horizontal)**, drag the vertical divider left/right to adjust pane
-  widths. With the divider focused, use **Left/Right**.
-  When both panes are visible, the left pane's transcript text is right-aligned
-  toward the divider. Solo and vertical views keep the project's normal text
-  alignment; text direction, timestamps and controls are unchanged.
-- In **Split (vertical)**, drag the horizontal divider up/down to adjust pane
-  heights. With the divider focused, use **Up/Down**.
-- For either divider, **Shift** makes arrow-key adjustments larger, **Home/End**
-  selects the minimum/maximum ratio, and **Enter** or double-click resets to equal
-  panes. Each orientation remembers its own ratio on this browser/site; the
-  existing side-by-side width preference is preserved for Split (horizontal).
-  Existing saved or imported **Split** settings also become Split (horizontal).
-  Both dividers use a high-contrast line and turn blue on hover or keyboard focus.
-- Use Babel's existing transcript track dropdown to choose **Speaker 1** or
-  **Speaker 2** for the full transcript area; **All Tracks** restores both panes,
-  their previous orientation-specific ratio, and each pane's position. No extra
-  visibility toolbar is added. Split and solo views retain their own scroll
-  positions. Hidden rows and their input state remain mounted.
-- **Ctrl+I** swaps pane positions in either orientation: left/right or top/bottom.
-  The divider stays in place; each speaker retains their editor, focus, selection
-  and scroll position. Press again to swap back. In solo view, the new order is
-  used when both speakers are shown again. The left visual pane keeps the
-  right-aligned text treatment, whichever speaker occupies it.
-  Remap or disable **Swap Split speaker panes** in the shortcut editor.
-  Key repeats, active composition and keys inside dialogs cannot trigger swaps.
-- Existing hotkeys are unchanged in both orientations. The dropdown does not mute
-  audio. Existing **Alt+1 / Alt+2** speaker workflows
-  still collapse/mute the other waveform and also solo that transcript pane.
-  Switching reveals the current ghost caret in that lane, or its latest preceding
-  segment during a gap, without seeking playback or resetting to the first row.
-  **Alt+Backquote** restores both lanes and both panes.
+- Default arrangement: up to three speakers side by side in one row, four in a
+  2×2 grid, more in rows of ⌈√N⌉ panes.
+- Every boundary between panes has a divider: drag it, or focus it and use
+  **Left/Right** (side-by-side panes) or **Up/Down** (stacked panes). **Shift**
+  makes arrow-key adjustments larger, **Home/End** selects the minimum/maximum
+  size, and **Enter** or double-click makes all panes of that group equal.
+  Dividers use a high-contrast line and turn blue on hover or keyboard focus.
+- Drag a pane's title onto another pane: dropping near its left, right, top or
+  bottom edge docks the speaker on that side; dropping in its center swaps the two
+  speakers. The drop target is highlighted while dragging; **Escape** cancels.
+- The arrangement and sizes are remembered per speaker count on this
+  browser/site (speakers in Babel's track order); an unreadable saved layout uses
+  the default arrangement.
+- Text alignment: only when exactly two panes are side by side is the left pane's
+  transcript text right-aligned toward the divider. Every other arrangement, and
+  solo view, keep the project's normal text alignment; text direction, timestamps
+  and controls are unchanged.
+- Use Babel's existing transcript track dropdown to choose one speaker for the full
+  transcript area; **All Tracks** restores the arrangement and each pane's
+  position. No extra visibility toolbar is added. Tiled and solo views retain
+  their own scroll positions. Hidden rows and their input state remain mounted.
+- **Ctrl+I** (**Rotate speakers between tiling panes**) moves every speaker one
+  pane forward in arrangement order; the last speaker moves to the first pane.
+  Pane sizes stay in place; each speaker retains their editor, focus, selection and
+  scroll position. With two speakers this swaps them. Remap or disable it in the
+  shortcut editor. Key repeats, active composition and keys inside dialogs cannot
+  trigger it.
+- Existing hotkeys are unchanged. The dropdown does not mute audio.
+  **Alt+1 … Alt+9** (speaker workflows, Speaker 1…9; a speaker absent from the task
+  does nothing) collapse/mute every other waveform and solo that speaker's
+  transcript pane. Switching reveals the current ghost caret in that lane, or its
+  latest preceding segment during a gap, without seeking playback or resetting to
+  the first row. **Alt+Backquote** restores all lanes and all panes.
 - **Right Shift+Left/Right** moves between rows of the current speaker.
   **Tab** switches the cursor only between currently visible lanes; it never changes
   which speakers are displayed. Explicit issue jumps can still reveal and scroll
   the target pane; passive playback never reveals it.
 - Playback follow and manual-scroll suppression are independent per pane.
-  A pending composition blocks visibility/workflow changes until it finishes.
+  A pending composition blocks visibility/workflow changes, docking and rotation
+  until it finishes.
 
 Editing, native Save/Undo/Redo, lint actions, autocomplete, readonly checks and
 speaker colors remain shared with Classic. Comparison ghosts stay on the speaker
@@ -239,7 +244,7 @@ Slate editor's DOM mapping during input or blur.
 Track bindings use the current `muted` / `onToggleMute` native props; recording IDs
 remain the authority for lane-specific mute, collapse and vertical-scale commands.
 The height slider sits beside the speaker-label column inside the native
-`.flex.self-stretch` header. A higher `.flex.h-full` container can hold both speakers
+`.flex.self-stretch` header. A higher `.flex.h-full` container can hold every speaker
 and must not identify a slider's owner.
 
 
@@ -250,7 +255,7 @@ its exact history receipt, including failures, so rollback cannot undo a later u
 edit or touch a different task. Returned request-ID/annotation-ID mappings retain
 the request's order. Complete ID-bound edits do not scan isolated-world DOM rows.
 
-Classic and Split delegate to the current native handlers; they do not require the
+Classic and Tiling delegate to the current native handlers; they do not require the
 removed `onClearLowConfidence` callback or any confidence props. Typing and replacement
 preserve annotation metadata. Split forwards the original source text to native
 history, and across-gap merge retains native text joining and one-step Undo.
@@ -258,7 +263,7 @@ Row visuals do not rebuild solely because playback changes the native handlers
 object; input operations still resolve the latest committed owner.
 
 Error-categorization workbenches (`projectCategory === 'error-categorization'`)
-retain Babel's entire native transcript panel even when Classic or Split is saved.
+retain Babel's entire native transcript panel even when Classic or Tiling is saved.
 The category comes from the current workbench props, not its URL/name or read-only
 status. That panel owns the Human/Machine `textOverrideFor` highlights used by
 error labeling. The gate precedes custom transcript/scroll/input mounting and is
@@ -321,7 +326,7 @@ including wrap-around and native keyboard-opened tag menus. Already-visible
 options do not jump; the transcript, page and waveform scroll positions stay
 unchanged. Rapid keys share one post-key frame, with no background polling.
 
-Classic and both Split layouts anchor tag suggestions to the measured caret or
+Classic and Tiling layouts anchor tag suggestions to the measured caret or
 the center of the visible selected text, including wrapped and right-aligned
 text. The shared panel follows scrolling, pane swaps and layout changes, flips
 above the text when needed, and fits the actual menu inside the visual viewport.
@@ -351,7 +356,7 @@ Its committed lane reuses the latest native subscription clock and same-row
 offset floor immediately, including gaps and row remounts; an absent projection
 does not select the first row. Task or audio-source changes retire that snapshot.
 
-Classic/Split row subtrees depend on row-visible state, not the native handler
+Classic/Tiling row subtrees depend on row-visible state, not the native handler
 collection recreated on segment transitions. Navigation, edits and registered
 input ownership resolve handlers through the latest committed row owner; caching
 the old transcript context would invalidate otherwise healthy native inputs.
@@ -431,7 +436,7 @@ It reuses upstream word memoization instead of wrapping it again. Rate-aware
 bounded playback and its listener/timer cleanup remain native; timeline patches
 use the current viewport parameter order.
 
-Native, Classic and both Split layouts automatically preserve natural pitch at
+Native, Classic and Tiling layouts automatically preserve natural pitch at
 the selected playback speed on both tracks, including dropdown and hotkey changes.
 Current Babel playback supplies its own WebAudio/SoundTouch media; Helper retains
 that native backend rather than injecting HTML audio over it. Speed commands wait
@@ -468,7 +473,7 @@ remain authoritative. A browser/process crash can still lose the uncheckpointed
 interval; this does not bypass listening checks.
 The observer follows native `setMediaElement()` handoffs from the initial decoder
 to Babel's streaming PCM player. Shared-clock seek, pause, speed and loop boundaries
-sample/reset both speakers together. Streaming readiness uses the actual audio
+sample/reset every speaker together. Streaming readiness uses the actual audio
 context and stalled state, not HTML `readyState` or whole-file completion; audible
 partial streams count normally. Old media listeners and owned descriptors are
 released at handoff, and PCM selection changes reset the listening baseline.

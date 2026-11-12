@@ -55,10 +55,17 @@ const LANES = [
     cursorColor: '#333300',
     regionColor: '#3344ff',
     regionBorderColor: '#3355ff'
-  }
+  },
+  ...[4, 5, 6].map((slot) => ({
+    waveColor: `#${slot}${slot}${slot}${slot}${slot}${slot}`,
+    progressColor: `#${slot}${slot}22ff`,
+    cursorColor: `#${slot}${slot}3300`,
+    regionColor: `#${slot}${slot}44ff`,
+    regionBorderColor: `#${slot}${slot}55ff`
+  }))
 ];
 
-// The entire payload: an enabled flag and three slots. There are no global wave dials left.
+// The entire payload: an enabled flag and six slots. There are no global wave dials left.
 const THEME = { enabled: true, lanes: LANES };
 const DISABLED = { enabled: false, lanes: LANES };
 
@@ -375,6 +382,14 @@ function createRegion(id, trackId) {
 
 // The app's track descriptor shape: { id, label, description, audioUrl,
 // processedRecordingId, colors }.
+// Babel's recording speaker behind a fixture label: `Speaker N` is speaker N, `Track N` has none.
+function speakerOf(label) {
+  const match = /^Speaker (\d+)$/.exec(label);
+  if (match) return Number(match[1]);
+  if (/^Track \d+$/.test(label)) return null;
+  throw new Error(`Fixture label ${label} names no native speaker`);
+}
+
 function createTrack(index, label) {
   return {
     id: `rec-${index}`,
@@ -404,7 +419,7 @@ function createEnvironment() {
       get transcriptionChunkProcessedRecordings() {
         return tracks.map(track => ({
           processedRecordingId: track.id,
-          speaker: track.label.startsWith('Speaker ') ? track.label.slice(8) : null
+          speaker: speakerOf(track.label)
         }));
       }
     },
@@ -602,7 +617,7 @@ test('applies canvas colors only to native registry instances', async () => {
   bridge.dispose();
 });
 
-test('the payload is exactly an enabled flag and three lane slots', async () => {
+test('the payload is exactly an enabled flag and six lane slots', async () => {
   const env = createEnvironment();
   env.addReactPropsHost(NATIVE_COLORS);
   const bridge = await installBridge();
@@ -1044,33 +1059,46 @@ test('a teardown dispatched from inside our own write unwinds the pass cleanly',
 });
 
 
-test('lane slots rotate over lane order and repeat every three lanes', async () => {
+test('lane slots rotate over speaker numbers and repeat every six lanes, like Babel’s palette', async () => {
   const env = createEnvironment();
-  const stack = env.addLaneStack(['Speaker 1', 'Speaker 2', 'Speaker 3', 'Speaker 4']);
+  const labels = Array.from({ length: 7 }, (_, index) => `Speaker ${index + 1}`);
+  const stack = env.addLaneStack(labels);
   const bridge = await installBridge();
 
-  assert.equal(bridge.applyConfig(THEME), 4);
+  assert.equal(bridge.applyConfig(THEME), 7);
 
-  const expected = [LANES[0], LANES[1], LANES[2], LANES[0]];
   stack.lanes.forEach((lane, index) => {
-    const slot = expected[index];
+    const slot = LANES[index % 6];
     assert.equal(lane.wave.options.waveColor, slot.waveColor, `lane ${index + 1} wave`);
     assert.equal(lane.wave.options.progressColor, slot.progressColor, `lane ${index + 1} progress`);
     assert.equal(lane.wave.options.cursorColor, slot.cursorColor, `lane ${index + 1} cursor`);
 
     for (const element of [lane.host, lane.frame]) {
       assert.equal(element.getAttribute(LANE_INDEX_ATTRIBUTE), String(index + 1));
-      assert.equal(element.getAttribute(LANE_SLOT_ATTRIBUTE), String((index % 3) + 1));
+      assert.equal(element.getAttribute(LANE_SLOT_ATTRIBUTE), String((index % 6) + 1));
       assert.equal(element.getAttribute(LANE_LABEL_ATTRIBUTE), `Speaker ${index + 1}`);
     }
   });
 
-  assert.deepEqual(bridge.laneInfo(), [
-    { laneIndex: 1, label: 'Speaker 1', trackId: 'rec-1' },
-    { laneIndex: 2, label: 'Speaker 2', trackId: 'rec-2' },
-    { laneIndex: 3, label: 'Speaker 3', trackId: 'rec-3' },
-    { laneIndex: 4, label: 'Speaker 4', trackId: 'rec-4' }
-  ]);
+  assert.deepEqual(bridge.laneInfo(), labels.map((label, index) => ({ laneIndex: index + 1, label, trackId: `rec-${index + 1}` })));
+  bridge.dispose();
+});
+
+test('lane slots follow Babel’s speaker numbers across a gap, not lane positions', async () => {
+  const env = createEnvironment();
+  // Speakers 1 and 3 and an unnumbered recording: Babel colours them palette[0], palette[2] and,
+  // sorted after every numbered speaker, palette[2]. Positions alone would give slots 1, 2, 3.
+  const stack = env.addLaneStack(['Speaker 1', 'Speaker 3', 'Track 3']);
+  const bridge = await installBridge();
+
+  assert.equal(bridge.applyConfig(THEME), 3);
+
+  const expectedSlots = ['1', '3', '3'];
+  stack.lanes.forEach((lane, index) => {
+    assert.equal(lane.wave.options.progressColor, LANES[Number(expectedSlots[index]) - 1].progressColor, `lane ${index + 1}`);
+    assert.equal(lane.host.getAttribute(LANE_SLOT_ATTRIBUTE), expectedSlots[index]);
+    assert.equal(lane.host.getAttribute(LANE_INDEX_ATTRIBUTE), String(index + 1));
+  });
   bridge.dispose();
 });
 
@@ -1305,6 +1333,9 @@ test('a lane that moves up sheds its old stamp and takes the new slot', async ()
   const env = createEnvironment();
   const first = env.addReactPropsHost(NATIVE_COLORS);
   const second = env.addReactPropsHost(NATIVE_COLORS);
+  // Unnumbered recordings take Babel's palette by position, so removing the first moves the
+  // second up a slot (a numbered speaker keeps its colour; see the speaker-gap test).
+  env.tracks.forEach((track, index) => { track.label = `Track ${index + 1}`; });
   const bridge = await installBridge();
 
   bridge.applyConfig(THEME);
@@ -1326,7 +1357,8 @@ test('a lane that moves up sheds its old stamp and takes the new slot', async ()
 
 test('native speaker selects and turns follow recording identity, not label or colour', async () => {
   const env = createEnvironment();
-  env.addLaneStack(['Speaker same', 'Speaker same', 'Speaker 3']);
+  // Two recordings share Speaker 1, so label and colour cannot tell them apart.
+  env.addLaneStack(['Speaker 1', 'Speaker 1', 'Speaker 3']);
   const cellOne = env.addSpeakerCell('rec-1', 'Same speakerSame speakerSpeaker 3');
   const cellThree = env.addSpeakerCell('rec-3', 'Same speakerSame speakerSpeaker 3');
   const unrelated = env.addSpeakerCell('missing-recording', 'Same speaker');
@@ -1335,7 +1367,7 @@ test('native speaker selects and turns follow recording identity, not label or c
   bridge.applyConfig(THEME);
 
   assert.equal(cellOne.getAttribute(LANE_SLOT_ATTRIBUTE), '1');
-  assert.equal(cellOne.getAttribute(LANE_LABEL_ATTRIBUTE), 'Speaker same');
+  assert.equal(cellOne.getAttribute(LANE_LABEL_ATTRIBUTE), 'Speaker 1');
   assert.equal(
     cellThree.getAttribute(LANE_SLOT_ATTRIBUTE),
     '3',
@@ -1347,8 +1379,8 @@ test('native speaker selects and turns follow recording identity, not label or c
   assert.equal(cellOne.parentElement.getAttribute(LANE_SLOT_ATTRIBUTE), '1');
   cellOne.value = 'rec-2';
   assert.equal(bridge.refresh(), 3);
-  assert.equal(cellOne.getAttribute(LANE_SLOT_ATTRIBUTE), '2', 'a re-rendered cell follows its new speaker');
-  assert.equal(cellOne.parentElement.getAttribute(LANE_SLOT_ATTRIBUTE), '2');
+  assert.equal(cellOne.getAttribute(LANE_INDEX_ATTRIBUTE), '2', 'a re-rendered cell follows its new recording');
+  assert.equal(cellOne.parentElement.getAttribute(LANE_INDEX_ATTRIBUTE), '2');
   cellThree.value = 'missing-recording';
   bridge.refresh();
   assert.equal(cellThree.getAttribute(LANE_SLOT_ATTRIBUTE), null);
@@ -1633,13 +1665,14 @@ test('native commits discover late registry members and property-only speaker ch
   bridge.applyConfig(THEME);
   const second = stack.mount(1);
   cell.value = 'rec-2';
-  env.tracks[1].label = 'Speaker renamed';
+  // Speaker 8 takes palette position 7, which rotates onto slot 2 of six.
+  env.tracks[1].label = 'Speaker 8';
   env.root.current = { child: env.editor };
   await sleep(RESCAN_SETTLE_MS);
   assert.equal(second.wave.options.progressColor, LANES[1].progressColor);
-  assert.equal(second.host.getAttribute(LANE_LABEL_ATTRIBUTE), 'Speaker renamed');
+  assert.equal(second.host.getAttribute(LANE_LABEL_ATTRIBUTE), 'Speaker 8');
   assert.equal(cell.getAttribute(LANE_SLOT_ATTRIBUTE), '2');
-  assert.equal(cell.getAttribute(LANE_LABEL_ATTRIBUTE), 'Speaker renamed');
+  assert.equal(cell.getAttribute(LANE_LABEL_ATTRIBUTE), 'Speaker 8');
   bridge.dispose();
 });
 

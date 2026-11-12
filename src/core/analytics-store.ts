@@ -55,7 +55,7 @@ type AnalyticsEventType =
   // Keyboard shortcuts
   | 'hotkey:escape'                    // Esc pressed
   | 'hotkey:delete'                    // Delete/D pressed
-  | 'hotkey:speaker-switch'            // Alt+1/2 speaker switch
+  | 'hotkey:speaker-switch'            // Alt+1…9 speaker switch
   | 'hotkey:speaker-reset'             // Alt+~ reset
   | 'hotkey:text-move'                 // Alt+[/] text move
   | 'hotkey:merge'                     // Alt+Shift+Arrow merge

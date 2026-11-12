@@ -1,24 +1,18 @@
 import { errorMessage } from './error-message';
-export type SplitEditorMode = 'split-horizontal' | 'split-vertical';
-export type SplitOrientation = 'horizontal' | 'vertical';
-export type EditorMode = 'native' | 'classic' | SplitEditorMode;
+export type EditorMode = 'native' | 'classic' | 'tiling';
 
 export const SETTINGS_STORAGE_KEY = 'settings';
 const EDITOR_MODE_RUNTIME_KEY = '__babelHelperEditorMode';
 export const EDITOR_MODE_REGISTRATION_ID = 'babel-helper-editor-mode';
 export const EDITOR_MODE_SYNC_MESSAGE = 'babel-helper:sync-editor-mode';
 
-export function isSplitEditorMode(value: unknown): value is SplitEditorMode {
-  return value === 'split-horizontal' || value === 'split-vertical';
-}
-
 export function isEditorMode(value: unknown): value is EditorMode {
-  return value === 'native' || value === 'classic' || isSplitEditorMode(value);
+  return value === 'native' || value === 'classic' || value === 'tiling';
 }
 
-/** Normalize saved/imported preferences only; legacy modes are never live aliases. */
+/** Normalize saved/imported preferences only; the former Split modes are never live aliases. */
 export function normalizeEditorMode(value: unknown): EditorMode {
-  if (value === 'split') return 'split-horizontal';
+  if (value === 'split' || value === 'split-horizontal' || value === 'split-vertical') return 'tiling';
   return isEditorMode(value) ? value : 'native';
 }
 

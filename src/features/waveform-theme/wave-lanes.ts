@@ -11,7 +11,7 @@ const MAX_PLUGINS = 16;
 
 /** Native speaker column selects; their value is the turn's recording (track) id. */
 export const NATIVE_SPEAKER_SELECT_SELECTOR = 'section[data-annotation-id] select[id^="speaker-"]';
-/** Helper's Classic/Split speaker cell. */
+/** Helper's Classic/Tiling speaker cell. */
 export const CLASSIC_SPEAKER_SELECTOR = '[data-babel-classic-speaker="true"]';
 
 export function safe(callback, fallbackValue) {
@@ -142,8 +142,25 @@ export function getRegionsPlugin(instance) {
 }
 
 /**
+ * Babel's palette position for a recording: `(speaker === null ? sortedIndex : speaker - 1)`,
+ * where `sortedIndex` is its place after a stable sort by speaker with unnumbered recordings
+ * last. The binding keeps Babel's unsorted order. Null when the native speaker is neither a
+ * positive integer nor null.
+ */
+function nativePaletteIndex(recordingTracks, position) {
+  const { speaker } = recordingTracks[position];
+  if (speaker !== null) return Number.isInteger(speaker) && speaker > 0 ? speaker - 1 : null;
+  let sortedIndex = 0;
+  for (let index = 0; index < recordingTracks.length; index++) {
+    if (recordingTracks[index].speaker !== null || index < position) sortedIndex++;
+  }
+  return sortedIndex;
+}
+
+/**
  * The lane a registry track's WaveSurfer instance draws: its host, lane frame, recording
- * position and label, media and regions plugin. Null when the instance cannot be themed.
+ * position, palette position and label, media and regions plugin. Null when the instance
+ * cannot be themed.
  */
 export function resolveWaveLane(instance, trackId, bindings) {
   const position = bindings.recordingTracks.findIndex((track) => track.id === trackId);
@@ -159,6 +176,7 @@ export function resolveWaveLane(instance, trackId, bindings) {
     laneRoot: getLaneRoot(host),
     trackId,
     laneIndex: position + 1,
+    paletteIndex: nativePaletteIndex(bindings.recordingTracks, position),
     label: normalizeColor(bindings.recordingTracks[position].label),
     media,
     source: media?.currentSrc || media?.src || instance.options?.url || '',

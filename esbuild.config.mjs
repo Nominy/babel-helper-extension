@@ -16,15 +16,15 @@ const websiteAppearanceSource = path.join(rootDir, 'src/content/website-appearan
 const websiteAppearanceOutput = path.join(rootDir, 'dist/content/website-appearance.css');
 const classicAssetsSource = path.join(rootDir, 'assets/classic');
 const classicAssetsOutput = path.join(rootDir, 'dist/classic');
-const splitAssetsSource = path.join(rootDir, 'assets/split');
-const splitAssetsOutput = path.join(rootDir, 'dist/split');
+const tilingAssetsSource = path.join(rootDir, 'assets/tiling');
+const tilingAssetsOutput = path.join(rootDir, 'dist/tiling');
 
 await buildClassicEditor();
 
 async function copyEditorAssets() {
   await Promise.all([
     cp(classicAssetsSource, classicAssetsOutput, { recursive: true }),
-    cp(splitAssetsSource, splitAssetsOutput, { recursive: true })
+    cp(tilingAssetsSource, tilingAssetsOutput, { recursive: true })
   ]);
 }
 
@@ -33,13 +33,13 @@ function watchEditorAssets() {
   const enqueueCopy = () => {
     const copy = pendingCopy.then(copyEditorAssets);
     pendingCopy = copy.then(
-      () => console.log('Copied Classic and Split editor assets.'),
+      () => console.log('Copied Classic and Tiling editor assets.'),
       (error) => console.error('Failed to copy editor assets:', error)
     );
     return copy;
   };
   watchFileChanges(classicAssetsSource, { recursive: true }, enqueueCopy);
-  watchFileChanges(splitAssetsSource, { recursive: true }, enqueueCopy);
+  watchFileChanges(tilingAssetsSource, { recursive: true }, enqueueCopy);
   return enqueueCopy;
 }
 
@@ -103,13 +103,8 @@ const tasks = [
   },
   {
     ...shared,
-    entryPoints: ['src/content/split-horizontal-performance-entry.ts'],
-    outfile: 'dist/content/split-horizontal-performance-entry.js'
-  },
-  {
-    ...shared,
-    entryPoints: ['src/content/split-vertical-performance-entry.ts'],
-    outfile: 'dist/content/split-vertical-performance-entry.js'
+    entryPoints: ['src/content/tiling-performance-entry.ts'],
+    outfile: 'dist/content/tiling-performance-entry.js'
   },
   {
     ...shared,

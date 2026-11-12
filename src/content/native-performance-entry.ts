@@ -9,8 +9,7 @@ function reportFailure(boundary: string, reason: string): void {
   const mode = {
     native: 'Native',
     classic: 'Classic',
-    'split-horizontal': 'Split (horizontal)',
-    'split-vertical': 'Split (vertical)'
+    tiling: 'Tiling'
   }[getActiveEditorMode() ?? 'native'];
   reportCompatibilityFailure(`${mode} ${boundary.replace(/-/g, ' ')}`, reason,
     mode === 'Native' ? 'The editor stopped working.' : `${mode} editor stopped working.`);

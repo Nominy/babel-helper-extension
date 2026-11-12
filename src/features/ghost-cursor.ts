@@ -35,16 +35,18 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
   let timingRowsIndex = null;
   let timingRows = new WeakMap();
   let timingRowEntries = null;
-  let visibleEntriesSource = null, hiddenSplitPane = null, visibleEntries = null;
+  let visibleEntriesSource = null, hiddenTilingPanes: Element[] = [], visibleEntries = null;
   const isVisibleRow = row => row instanceof HTMLElement &&
-    !row.closest('[data-babel-split-pane]')?.hasAttribute('hidden');
+    !row.closest('[data-babel-tiling-pane]')?.hasAttribute('hidden');
 
   function getVisiblePlaybackEntries(entries) {
-    const hiddenPane = document.querySelector('[data-babel-split-pane][hidden]');
-    if (!hiddenPane) return entries;
-    if (entries !== visibleEntriesSource || hiddenPane !== hiddenSplitPane) {
+    // Soloing one of N speakers hides every other pane, so the whole hidden set keys the cache.
+    const hiddenPanes = document.querySelectorAll('[data-babel-tiling-pane][hidden]');
+    if (!hiddenPanes.length) return entries;
+    if (entries !== visibleEntriesSource || hiddenPanes.length !== hiddenTilingPanes.length ||
+        hiddenTilingPanes.some((pane, index) => pane !== hiddenPanes[index])) {
       visibleEntriesSource = entries;
-      hiddenSplitPane = hiddenPane;
+      hiddenTilingPanes = Array.from(hiddenPanes);
       visibleEntries = entries.filter(entry => isVisibleRow(entry.row));
     }
     return visibleEntries;
@@ -382,7 +384,8 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     refreshSpeakerProjection = null;
     resetTimingRows(null);
     timingRowEntries = null;
-    visibleEntriesSource = hiddenSplitPane = visibleEntries = null;
+    visibleEntriesSource = visibleEntries = null;
+    hiddenTilingPanes = [];
     window.removeEventListener(AUDIO_ENHANCEMENT_STATE_EVENT, onSourceChange);
     document.removeEventListener('visibilitychange', onSourceChange);
     unsubscribePlayback?.();
@@ -578,8 +581,8 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 
 
   function getGhostCursorToggleSpeakerKeys() {
-    if (recordingIds.size || !document.querySelector('[data-babel-split]')) return [...recordingIds];
-    // Before playback starts, Split's committed row identities already identify
+    if (recordingIds.size || !document.querySelector('[data-babel-tiling]')) return [...recordingIds];
+    // Before playback starts, Tiling's committed row identities already identify
     // its lanes. Navigation does not need to sample or start the audio transport.
     return [...new Set(api.time.getRowTimeEntries().map(entry => api.time.getRowSpeakerKeySafe(entry.row)).filter(Boolean))];
   }
@@ -673,7 +676,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
   function findGhostCursorProjectionEntryByPlaybackTime(currentTime, speakerKey) {
     const entries = api.time.getRowTimeEntries();
     return findLaneEntryByPlaybackTime(currentTime, speakerKey, entries) ||
-      entries.find(entry => entry.row.closest('[data-babel-split-pane]') &&
+      entries.find(entry => entry.row.closest('[data-babel-tiling-pane]') &&
         api.time.getRowSpeakerKeySafe(entry.row) === speakerKey);
   }
 
@@ -868,7 +871,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     stopGhostCursor(true); // clean up any previous instance
 
     if (!helper.config.features.proportionalCursorRestore) { return; }
-    // The seed row may sit in a hidden Split pane (playback/Escape pick it
+    // The seed row may sit in a hidden Tiling pane (playback/Escape pick it
     // without lane visibility). The first sample re-resolves to a visible lane.
     if (!(row instanceof HTMLElement) || !row.isConnected) { return; }
 
@@ -1168,7 +1171,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     if (entry && isVisibleRow(entry.row)) {
       return { row: entry.row, offset: (helper.getRowEditor(entry.row)?.value || '').length };
     }
-    // A speaker the user selected stays the only lane: never jump to the other speaker's row.
+    // A speaker the user selected stays the only lane: never jump to another speaker's row.
     const lock = getGhostCursorLaneLock();
     const selectedKey = lock?.source === 'manual' ? lock.speakerKey : null;
     let next = null;
@@ -1229,7 +1232,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     }
 
     let projection = getRememberedGhostCursorProjection(targetKey);
-    if (!projection && focusedProjection?.row.closest('[data-babel-split-pane]') &&
+    if (!projection && focusedProjection?.row.closest('[data-babel-tiling-pane]') &&
         !isSourceSwitching() && !helper.state.speakerSwitchPending) {
       const range = api.time.getRowTimeRange(focusedProjection.row);
       const entry = range && findGhostCursorProjectionEntryByPlaybackTime(range.startSeconds, targetKey);

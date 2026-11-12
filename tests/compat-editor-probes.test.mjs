@@ -144,9 +144,9 @@ test('editor: a healthy page passes; fallback rendering counts as working', asyn
   assert.match(result.debug, /turn-playhead/);
 });
 
-test('editor: Classic and Split do not require unmounted native row boundaries', async () => {
+test('editor: Classic and Tiling do not require unmounted native row boundaries', async () => {
   const states = { 'editor-imports': HEALTHY['editor-imports'], 'slate-history-import': HEALTHY['slate-history-import'] };
-  for (const mode of ['classic', 'split-horizontal', 'split-vertical']) {
+  for (const mode of ['classic', 'tiling']) {
     const task = nativeTask({ mode });
     assert.equal((await probe('native-editor', context(task, { renderLease: lease({ states }) }))).status, 'pass');
     task.editor.memoizedProps.projectCategory = 'error-categorization';

@@ -5,7 +5,7 @@ import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
 import { readBabelTrackBindings, flushBabelClassicInputs, subscribeBabelEditorCommits } from '@nominy/babel-babel-runtime';
 import { captureL0TaskGuard } from '../services/l0-timing-identity';
-import { requestSplitPaneSwap } from '../core/split-layout';
+import { requestTilingRotate } from '../core/tiling-layout';
 import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
 
 export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'playback' | 'cursor'>) {
@@ -17,8 +17,8 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
   };
 
   function normalizeSpeakerLabel(value) {
-    const match = String(value ?? '').match(/\bspeaker\s*([12])\b/i);
-    return match ? 'Speaker ' + match[1] : '';
+    const match = String(value ?? '').match(SPEAKER_LABEL);
+    return match ? 'Speaker ' + Number(match[1]) : '';
   }
 
   function recordSpeakerWorkflow(stage, details) {
@@ -31,7 +31,7 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
     helper.analytics?.record('speaker-workflow:state', data);
   }
 
-  /** `targetLabel === null` resets both lanes and restores automatic lane locking. */
+  /** `targetLabel === null` resets every lane and restores automatic lane locking. */
   async function runSpeakerWorkflow(targetLabel: string | null) {
     if (typeof helper.isFeatureEnabled === 'function' && !helper.isFeatureEnabled('speakerWorkflowHotkeys')) return false;
     if (typeof helper.runtime?.isSessionInteractive === 'function' && !helper.runtime.isSessionInteractive()) return false;
@@ -75,28 +75,34 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
   return { normalizeSpeakerLabel };
 }
 
-const SPEAKER_SHORTCUTS = [['speaker.first', 'Speaker 1'], ['speaker.second', 'Speaker 2'], ['speaker.reset', null]] as const;
+const SPEAKER_LABEL = /\bspeaker\s*(\d+)\b/i;
+const SPEAKER_SHORTCUTS = [
+  ...Array.from({ length: 9 }, (_, index) => [`speaker.${index + 1}`, `Speaker ${index + 1}`]),
+  ['speaker.reset', null]
+] as const;
 
 export function registerSpeakerInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
   const { isFeatureEnabled } = input;
   hooks.on('capture', event => {
     if (event.defaultPrevented || !isFeatureEnabled('rowActions') ||
         !helper.runtime?.isSessionInteractive() ||
-        !matchesHelperShortcut(helper, 'split.swapPanes', event)) return false;
-    const root = document.querySelector<HTMLElement>('[data-babel-split]');
+        !matchesHelperShortcut(helper, 'tiling.rotate', event)) return false;
+    const root = document.querySelector<HTMLElement>('[data-babel-tiling]');
     if (!root) return false;
     // Own the binding even when composition blocks the layout command, so a
     // native rich-text handler cannot apply italics as an accidental fallback.
-    if (!event.repeat && !event.isComposing && event.keyCode !== 229) requestSplitPaneSwap(root);
+    if (!event.repeat && !event.isComposing && event.keyCode !== 229) requestTilingRotate(root);
     event.preventDefault();
     event.stopImmediatePropagation();
     return true;
   }, 20);
 
-  SPEAKER_SHORTCUTS.forEach(([shortcut, speaker], index) => hooks.on('keydown', (event) => {
-    if (!isFeatureEnabled('rowActions') || !isFeatureEnabled('speakerWorkflowHotkeys') ||
-        !matchesHelperShortcut(helper, shortcut, event) ||
-        typeof helper[speaker === null ? 'resetSpeakerWorkflow' : 'switchSpeakerWorkflow'] !== 'function') return false;
+  hooks.on('keydown', (event) => {
+    if (!isFeatureEnabled('rowActions') || !isFeatureEnabled('speakerWorkflowHotkeys')) return false;
+    const match = SPEAKER_SHORTCUTS.find(([shortcut]) => matchesHelperShortcut(helper, shortcut, event));
+    if (!match) return false;
+    const speaker = match[1];
+    if (typeof helper[speaker === null ? 'resetSpeakerWorkflow' : 'switchSpeakerWorkflow'] !== 'function') return false;
     if (speaker === null) {
       void helper.resetSpeakerWorkflow();
       helper.analytics?.record('hotkey:speaker-reset', {});
@@ -107,21 +113,23 @@ export function registerSpeakerInput(helper: any, hooks: EditorHooks, input: Edi
     event.preventDefault();
     event.stopPropagation();
     return true;
-  }, 90 + index));
+  }, 90);
 }
 
+/** Solo `targetLabel`'s lane (collapse and mute every other lane), or restore all lanes when `targetLabel === null`. */
 export async function setSpeakerWorkflow(targetLabel) {
-  if (document.querySelector('[data-babel-split]') && !flushBabelClassicInputs()) {
+  if (document.querySelector('[data-babel-tiling]') && !flushBabelClassicInputs()) {
     return { ok: false, reason: 'native-input-pending' };
   }
   const bindings = readBabelTrackBindings();
   if (!bindings?.setFilter || !bindings.isCurrent()) return { ok: false, reason: 'track-controls-unavailable' };
-  const lanes = ['Speaker 1', 'Speaker 2'].map(label => bindings.tracks.find(track => track.label === label));
-  if (lanes.some(lane => !lane) || (targetLabel !== null && !lanes.some(lane => lane.label === targetLabel))) {
+  const lanes = bindings.tracks;
+  const target = targetLabel === null ? null : lanes.find(lane => lane.label === targetLabel);
+  if (targetLabel === null ? !lanes.some(lane => SPEAKER_LABEL.test(lane.label)) : !target) {
     return { ok: false, reason: 'speaker-unavailable' };
   }
-  const hidden = lanes.map(lane => targetLabel !== null && lane.label !== targetLabel);
-  const filterValue = targetLabel === null ? 'all' : lanes.find(lane => lane.label === targetLabel).id;
+  const hidden = lanes.map(lane => target !== null && lane.id !== target.id);
+  const filterValue = target === null ? 'all' : target.id;
   const { promise, resolve } = Promise.withResolvers();
   let unsubscribe = null;
   let timer = null;
