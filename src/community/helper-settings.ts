@@ -5,6 +5,7 @@ import {
   type ExtensionSettings, type LoadSettingsResult
 } from '../core/settings';
 import type { ShortcutSettings } from '../core/shortcuts';
+import { MAX_PLAYBACK_REWIND_MS, MIN_PLAYBACK_REWIND_MS } from '../core/rewind-amount';
 import type { SettingsChannel, SettingsField, SettingsResult, SettingsSchema, SettingsValue } from './settings-schema';
 
 /** Helper's settings in the hub; opening Helper's options page goes through its background. */
@@ -83,10 +84,17 @@ export function buildHelperSettingsSchema(settings: ExtensionSettings, version: 
       {
         id: 'features',
         title: 'Функции',
-        fields: FEATURE_KEYS.map((key): SettingsField => ({
-          key: `features.${key}`, type: 'boolean', label: FEATURE_TEXT_RU[key].label, help: FEATURE_TEXT_RU[key].help,
-          value: settings.features[key]
-        }))
+        fields: FEATURE_KEYS.flatMap((key): SettingsField[] => {
+          const toggle: SettingsField = {
+            key: `features.${key}`, type: 'boolean', label: FEATURE_TEXT_RU[key].label, help: FEATURE_TEXT_RU[key].help,
+            value: settings.features[key]
+          };
+          return key !== 'rowActions' ? [toggle] : [toggle, {
+            key: 'playbackRewindMs', type: 'number', label: 'Шаг перемотки назад', value: settings.playbackRewindMs,
+            min: MIN_PLAYBACK_REWIND_MS, max: MAX_PLAYBACK_REWIND_MS, step: 1, unit: 'мс',
+            help: `Насколько отматывает сочетание «Перемотка назад». 1000 мс = 1 секунда; от ${MIN_PLAYBACK_REWIND_MS} до ${MAX_PLAYBACK_REWIND_MS} мс.`
+          }];
+        })
       },
       {
         id: 'more',
@@ -128,7 +136,8 @@ export function applyHelperSettingsUpdate(
   if (!field || field.type === 'status') return { ok: false, error: 'В Helper нет такой настройки.' };
   if (field.disabled) return { ok: false, error: 'Сначала включите «Проверять перед каждой задачей».' };
   const valid = field.type === 'boolean' ? typeof value === 'boolean'
-    : field.type === 'select' ? field.options.some(option => option.value === value) : false;
+    : field.type === 'select' ? field.options.some(option => option.value === value)
+    : field.type === 'number' ? typeof value === 'number' : false;
   if (!valid) return { ok: false, error: 'Это значение недопустимо для этой настройки.' };
   const path = key.split('.');
   const next = structuredClone(settings) as unknown as Record<string, unknown>;

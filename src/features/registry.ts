@@ -1,6 +1,7 @@
 import type { FeatureModule } from '../core/types';
 import type { FeatureCompat } from '../core/compat';
 import { formatShortcut, type ShortcutSettings } from '../core/shortcuts';
+import { DEFAULT_PLAYBACK_REWIND_MS, formatPlaybackRewind } from '../core/rewind-amount';
 import { createAudioEnhancementFeature } from './audio-enhancement-feature';
 import { createBaselineResetFeature } from './baseline-reset-feature';
 import { createCustomLinterFeature } from './custom-linter/feature';
@@ -33,7 +34,7 @@ export type FeatureRegistration = {
   };
   createModule?: () => FeatureModule;
   moduleOrder?: number;
-  hotkeysHelp?: (featureSettings: FeatureSettingsLike, shortcuts?: ShortcutSettings) => HotkeysHelpRow[];
+  hotkeysHelp?: (featureSettings: FeatureSettingsLike, shortcuts?: ShortcutSettings, playbackRewindMs?: number) => HotkeysHelpRow[];
   hotkeysHelpOrder?: number;
 };
 
@@ -90,7 +91,7 @@ export const FEATURE_REGISTRATIONS = [
     moduleOrder: 20,
     createModule: createRowActionsFeature,
     hotkeysHelpOrder: 30,
-    hotkeysHelp: (featureSettings, shortcuts) => {
+    hotkeysHelp: (featureSettings, shortcuts, playbackRewindMs = DEFAULT_PLAYBACK_REWIND_MS) => {
       const rows: HotkeysHelpRow[] = [];
       const add = (id: string, description: string) => rows.push([formatShortcut(shortcuts, id), description]);
       if (featureSettings.speakerWorkflowHotkeys) {
@@ -98,7 +99,7 @@ export const FEATURE_REGISTRATIONS = [
         add('speaker.reset', 'Show and unmute all speakers, select All Tracks');
       }
       add('tiling.rotate', 'Rotate speakers between tiling panes');
-      add('playback.rewind', 'Rewind 1 second');
+      add('playback.rewind', `Rewind ${formatPlaybackRewind(playbackRewindMs)}`);
       if (featureSettings.playbackSpeedHotkeys) {
         add('playback.faster', 'Increase playback speed');
         add('playback.slower', 'Decrease playback speed');
@@ -458,12 +459,13 @@ export function getRegisteredFeatureModules(featureSettings: FeatureSettingsLike
 
 export function getRegisteredHotkeysHelpRows(
   featureSettings: FeatureSettingsLike,
-  shortcuts?: ShortcutSettings
+  shortcuts?: ShortcutSettings,
+  playbackRewindMs?: number
 ): HotkeysHelpRow[] {
   return [
     [formatShortcut(shortcuts, 'appearance.toggle'), 'Toggle Website Appearance editor'],
     ...REGISTRATIONS.filter((entry) => entry.hotkeysHelp && featureSettings[entry.setting.key])
       .sort((left, right) => (left.hotkeysHelpOrder || 0) - (right.hotkeysHelpOrder || 0))
-      .flatMap((entry) => entry.hotkeysHelp?.(featureSettings, shortcuts) ?? [])
+      .flatMap((entry) => entry.hotkeysHelp?.(featureSettings, shortcuts, playbackRewindMs) ?? [])
   ];
 }

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { matchesHelperShortcut } from '../core/shortcuts';
+import { DEFAULT_PLAYBACK_REWIND_MS } from '../core/rewind-amount';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
 
@@ -9,11 +10,12 @@ export function registerPlaybackRewindInput(helper: any, hooks: EditorHooks, inp
     if (!isFeatureEnabled('rowActions') || !matchesHelperShortcut(helper, 'playback.rewind', event)) {
       return;
     }
-    const seek = typeof helper.seekPlayback === 'function' ? helper.seekPlayback(-1) : null;
+    const seconds = (helper.config?.playbackRewindMs ?? DEFAULT_PLAYBACK_REWIND_MS) / 1000;
+    const seek = typeof helper.seekPlayback === 'function' ? helper.seekPlayback(-seconds) : null;
     if (seek) {
       event.preventDefault();
       event.stopPropagation();
-      helper.analytics?.record('hotkey:rewind', { seconds: 1, code: event.code });
+      helper.analytics?.record('hotkey:rewind', { seconds, code: event.code });
       void Promise.resolve(seek).then((result) => {
         if (result?.ok !== true || !helper.skillEvents?.listening) return;
         const { from, to } = result;

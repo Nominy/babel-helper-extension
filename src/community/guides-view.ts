@@ -160,7 +160,7 @@ const HELPER_SECTIONS: readonly GuideSection[] = [
     title: 'Слушать и печатать',
     lines: [
       { text: '{focus.toggle} — пауза, и курсор встаёт в текст туда, где остановился звук. Ещё раз — звук продолжается.', quest: 'esc-pause' },
-      { text: '{playback.rewind} — назад на секунду.', quest: 'rewind' },
+      { text: '{playback.rewind} — назад на секунду; шаг меняется в «Настройки» → «Функции».', quest: 'rewind' },
       { text: '{playback.slower} — медленнее, {playback.faster} — быстрее.', quest: 'playback-speed' },
       { text: '{=Alt + щелчок} по слову — звук с этого слова (нужны таймкоды Gold).', quest: 'word-seek' },
       '{ghost.lane} — серый курсор переходит на дорожку следующего спикера.'

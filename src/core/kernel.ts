@@ -91,7 +91,7 @@ function getChromeApi(): ChromeRuntimeHost | null {
 export function createHelperKernel() {
   const state = createState();
   let settings = normalizeExtensionSettings(DEFAULT_EXTENSION_SETTINGS);
-  const config = createConfig(settings.features, settings.shortcuts);
+  const config = createConfig(settings.features, settings.shortcuts, settings.playbackRewindMs);
   const analytics = createAnalyticsStore();
   const skillEvents = createSkillEventBus();
   const perf = createPerfRuntime();
@@ -271,7 +271,7 @@ export function createHelperKernel() {
     // panel preview, so an open editor must adopt what the storage layer just handed us.
     websiteAppearancePanel.sync(settings.websiteAppearance);
 
-    Object.assign(helper.config, createConfig(settings.features, settings.shortcuts));
+    Object.assign(helper.config, createConfig(settings.features, settings.shortcuts, settings.playbackRewindMs));
     reconcileKernelViewServices();
     startupGate?.refresh();
     communityCenter?.refresh();

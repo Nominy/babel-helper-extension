@@ -25,6 +25,7 @@ import {
   type ShortcutModifier,
   type ShortcutSettings
 } from '../core/shortcuts';
+import { MAX_PLAYBACK_REWIND_MS, MIN_PLAYBACK_REWIND_MS } from '../core/rewind-amount';
 
 type InputMap = Record<FeatureSettingKey, HTMLInputElement>;
 type RuleInputMap = Record<string, HTMLInputElement>;
@@ -252,7 +253,35 @@ function createShortcutEditor(onChange: () => void) {
   };
 }
 
-function renderFeatureCards(list: HTMLElement): InputMap {
+/** Number field for the rewind step, shown inside the Segment shortcuts card. */
+function createPlaybackRewindField(): { field: HTMLElement; input: HTMLInputElement } {
+  const field = document.createElement('div');
+  field.className = 'feature-actions bui-stack';
+  const caption = document.createElement('span');
+  caption.className = 'bui-label';
+  caption.id = 'playback-rewind-ms-label';
+  caption.textContent = 'Rewind step (ms)';
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.className = 'bui-input';
+  input.min = String(MIN_PLAYBACK_REWIND_MS);
+  input.max = String(MAX_PLAYBACK_REWIND_MS);
+  input.step = '1';
+  input.setAttribute('aria-labelledby', caption.id);
+  input.setAttribute('aria-describedby', 'playback-rewind-ms-help');
+  const hint = document.createElement('span');
+  hint.className = 'bui-hint';
+  hint.id = 'playback-rewind-ms-help';
+  hint.textContent = `How far Rewind playback jumps back. 1000 ms = 1 second; ${MIN_PLAYBACK_REWIND_MS} to ${MAX_PLAYBACK_REWIND_MS} ms.`;
+  field.append(caption, input, hint);
+  // The card is a <label>: clicks on the caption or hint must not toggle the feature.
+  field.addEventListener('click', (event) => {
+    if (event.target !== input) event.preventDefault();
+  });
+  return { field, input };
+}
+
+function renderFeatureCards(list: HTMLElement, playbackRewindField: HTMLElement): InputMap {
   const inputs = {} as InputMap;
   const fragment = document.createDocumentFragment();
 
@@ -291,6 +320,7 @@ function renderFeatureCards(list: HTMLElement): InputMap {
       actions.appendChild(actionButton);
       details.appendChild(actions);
     }
+    if (key === 'rowActions') details.appendChild(playbackRewindField);
 
     card.appendChild(input);
     card.appendChild(details);
@@ -406,7 +436,8 @@ async function boot() {
   const importShareButton = requireElement<HTMLButtonElement>('[data-role="ghost-cursor-import-share-button"]');
   const backToSettingsButton = requireElement<HTMLButtonElement>('[data-role="back-to-settings"]');
 
-  const inputs = renderFeatureCards(featureList);
+  const { field: playbackRewindField, input: playbackRewindMsInput } = createPlaybackRewindField();
+  const inputs = renderFeatureCards(featureList, playbackRewindField);
   const customizeGhostCursorButton = requireElement<HTMLButtonElement>('[data-role="customize-ghost-cursor"]');
   const manageZipEnhancerButton = requireElement<HTMLButtonElement>('[data-role="manage-zipenhancer"]');
   const ruleInputs = renderCustomLinterRuleCards(customLinterRuleList);
@@ -420,6 +451,8 @@ async function boot() {
   };
   const applySettingsToForm = (settings: ExtensionSettings) => {
     editorModeInput.value = settings.editorMode;
+    playbackRewindMsInput.value = String(settings.playbackRewindMs);
+    playbackRewindMsInput.disabled = !settings.features.rowActions;
     autoGenerateInput.checked = settings.zipEnhancer.autoGenerate;
     for (const key of Object.keys(startupCheckInputs) as (keyof StartupCheckSettings)[]) {
       startupCheckInputs[key].checked = settings.startupCheck[key];
@@ -488,7 +521,8 @@ async function boot() {
         thickness: Number.parseInt(ghostCursorInputs.thickness.value, 10),
         motion: ghostCursorInputs.motion.value as GhostCursorSettings['motion']
       },
-      shortcuts: shortcutEditor.getSettings()
+      shortcuts: shortcutEditor.getSettings(),
+      playbackRewindMs: playbackRewindMsInput.valueAsNumber
     };
     const run = async () => {
       setStatus('Saving…');
@@ -545,6 +579,7 @@ async function boot() {
     ...CUSTOM_LINTER_RULE_SETTINGS.map((rule) => ruleInputs[rule.id]),
     highlightedWordsInput,
     highlightedWordsEnabledInput,
+    playbackRewindMsInput,
     ghostCursorInputs.gradientEnabled,
     ghostCursorInputs.color,
     ghostCursorInputs.gradientColor,
@@ -555,6 +590,9 @@ async function boot() {
       void save();
     });
   }
+  inputs.rowActions.addEventListener('change', () => {
+    playbackRewindMsInput.disabled = !inputs.rowActions.checked;
+  });
   ghostCursorInputs.thickness.addEventListener('input', () => {
     ghostCursorInputs.thicknessValue.textContent = `${ghostCursorInputs.thickness.value} px`;
   });

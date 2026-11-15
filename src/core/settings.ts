@@ -1,6 +1,7 @@
 import { FEATURE_REGISTRATIONS } from '../features/registry';
 import { DEFAULT_HIGHLIGHTED_WORDS, normalizeHighlightedWords } from './highlighted-words';
 import { normalizeShortcutSettings, type ShortcutSettings } from './shortcuts';
+import { DEFAULT_PLAYBACK_REWIND_MS, normalizePlaybackRewindMs } from './rewind-amount';
 import { normalizeEditorMode, SETTINGS_STORAGE_KEY, type EditorMode } from './editor-mode';
 
 export { SETTINGS_STORAGE_KEY } from './editor-mode';
@@ -75,6 +76,8 @@ export interface ExtensionSettings {
   editorMode: EditorMode;
   features: FeatureSettings;
   shortcuts: ShortcutSettings;
+  /** How far `playback.rewind` jumps back, in whole milliseconds. */
+  playbackRewindMs: number;
   highlightedWordsEnabled: boolean;
   highlightedWords: string[];
   customLinterDefaultsVersion: number;
@@ -345,6 +348,7 @@ export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
   editorMode: 'native',
   features: DEFAULT_FEATURE_SETTINGS,
   shortcuts: {},
+  playbackRewindMs: DEFAULT_PLAYBACK_REWIND_MS,
   highlightedWordsEnabled: true,
   highlightedWords: normalizeHighlightedWords(DEFAULT_HIGHLIGHTED_WORDS),
   customLinterDefaultsVersion: CUSTOM_LINTER_DEFAULTS_VERSION,
@@ -938,6 +942,7 @@ export function normalizeExtensionSettings(source: unknown): ExtensionSettings {
     editorMode: normalizeEditorMode(incoming.editorMode),
     features,
     shortcuts: normalizeShortcutSettings(incoming.shortcuts),
+    playbackRewindMs: normalizePlaybackRewindMs(incoming.playbackRewindMs),
     highlightedWordsEnabled: readBoolean(
       incoming.highlightedWordsEnabled,
       DEFAULT_EXTENSION_SETTINGS.highlightedWordsEnabled

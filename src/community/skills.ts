@@ -368,17 +368,17 @@ export const QUESTS: readonly Quest[] = [
   },
   {
     id: 'rewind', feature: 'row-actions', settings: ['rowActions'], xp: 10, safety: 'safe',
-    title: 'Назад на секунду',
+    title: 'Перемотка назад',
     why: 'Переслушайте слово, не отрываясь от текста.',
     steps: [{
       id: 'rewind', role: 'practice', needs: ['playback'], noop: ['rewind'],
       view(live) {
         const time = live.playback?.time ?? null;
         if (time !== null && time < 1) {
-          return { instruction: 'Нажмите {playback.rewind} — звук вернётся на секунду назад.',
+          return { instruction: 'Нажмите {playback.rewind} — звук вернётся немного назад.',
             blocker: 'Вы в самом начале записи. Сначала включите звук на пару секунд или щёлкните дальше по волне.' };
         }
-        return { instruction: 'Нажмите {playback.rewind} — звук вернётся на секунду назад.',
+        return { instruction: 'Нажмите {playback.rewind} — звук вернётся немного назад.',
           hint: 'Работает и в тексте, и во время воспроизведения.' };
       },
       check(signal) {

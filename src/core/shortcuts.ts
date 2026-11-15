@@ -27,7 +27,7 @@ export const SHORTCUT_ACTIONS = [
   action('row.mergeNext', 'Merge with next segment', 'ArrowDown', { key: 'ArrowDown', altKey: true, shiftKey: true }),
   action('row.previous', 'Focus previous segment', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true, rightShift: true }),
   action('row.next', 'Focus next segment', 'ArrowRight', { key: 'ArrowRight', shiftKey: true, rightShift: true }),
-  action('playback.rewind', 'Rewind playback one second', 'KeyX', { altKey: true }),
+  action('playback.rewind', 'Rewind playback', 'KeyX', { altKey: true }),
   action('playback.faster', 'Increase playback speed', 'Digit1', { shiftKey: true }),
   action('playback.slower', 'Decrease playback speed', 'Digit2', { shiftKey: true }),
   ...Array.from({ length: 9 }, (_, index) =>

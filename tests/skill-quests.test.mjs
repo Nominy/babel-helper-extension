@@ -392,7 +392,7 @@ test('the guide shows only while the session is active and the startup check is 
   const model = h.shown.at(-1);
   assert.equal(model.kind, 'step');
   assert.equal(model.stepId, 'rewind', 'actions while hidden do not count');
-  assert.equal(model.instruction, 'Нажмите Alt + X — звук вернётся на секунду назад.');
+  assert.equal(model.instruction, 'Нажмите Alt + X — звук вернётся немного назад.');
   h.guide.setSessionActive(false);
   assert.ok(h.hidden() > 0);
   h.guide.dispose();

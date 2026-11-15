@@ -33,7 +33,10 @@ test('Helper\'s schema lists every registered feature and its user-facing settin
   const schema = buildHelperSettingsSchema(settings, '1.0.316');
   assert.equal(schema.extension, 'helper');
   const features = schema.groups.find(group => group.id === 'features').fields;
-  assert.deepEqual(features.map(field => field.key), FEATURE_KEYS.map(key => `features.${key}`));
+  const toggles = features.filter(field => field.type === 'boolean').map(field => field.key);
+  assert.deepEqual(toggles, FEATURE_KEYS.map(key => `features.${key}`));
+  const rowActions = features.findIndex(field => field.key === 'features.rowActions');
+  assert.equal(features[rowActions + 1].key, 'playbackRewindMs', 'the rewind step sits under Segment shortcuts');
   assert.ok(FEATURE_KEYS.includes('communityCenter'));
   assert.equal(fieldOf(schema, 'features.minimap').value, false);
   assert.equal(fieldOf(schema, 'features.communityCenter').value, true, 'the card is on by default');
@@ -56,6 +59,12 @@ test('Helper updates go through the normalizer; unknown keys, wrong types and lo
   assert.equal(applyHelperSettingsUpdate(settings, 'editorMode', 'split').ok, false);
   const off = normalizeExtensionSettings({ startupCheck: { enabled: false } });
   assert.equal(applyHelperSettingsUpdate(off, 'startupCheck.waitForTimestamps', false).ok, false);
+  const rewind = applyHelperSettingsUpdate(settings, 'playbackRewindMs', 1250);
+  assert.equal(rewind.ok, true);
+  assert.equal(rewind.settings.playbackRewindMs, 1250);
+  assert.equal(applyHelperSettingsUpdate(settings, 'playbackRewindMs', 99).ok, false, 'below the minimum');
+  assert.equal(applyHelperSettingsUpdate(settings, 'playbackRewindMs', 1250.5).ok, false, 'whole milliseconds only');
+  assert.equal(applyHelperSettingsUpdate(settings, 'playbackRewindMs', '1250').ok, false);
 });
 
 test('Helper\'s port rereads the stored record before each save and returns the fresh schema', async () => {

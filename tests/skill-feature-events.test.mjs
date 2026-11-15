@@ -112,6 +112,15 @@ test('rewind reports the native clock before and after the seek, or that it was 
   ]);
 });
 
+test('rewind jumps back by the configured milliseconds', () => {
+  const deltas = [];
+  const hooks = createEditorHooks();
+  registerPlaybackRewindInput({ config: { playbackRewindMs: 250 }, seekPlayback(delta) { deltas.push(delta); return Promise.resolve({ ok: true }); } },
+    hooks, input);
+  hooks.dispatch('keydown', key({ code: 'KeyX', altKey: true }));
+  assert.deepEqual(deltas, [-0.25]);
+});
+
 test('segment navigation reports the rows it moved between, and the edge', () => {
   const { bus, seen } = recorder();
   const hooks = createEditorHooks();
