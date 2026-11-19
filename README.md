@@ -20,7 +20,8 @@ Load `babel-helper-extension/` unpacked in `chrome://extensions`. Run `npm run b
 
 ## Startup check
 
-**Check before each task** is on by default. On an editable transcription task,
+**Check before each task** is on by default. On a transcription task, and on a review
+page edited as a local copy ("Read-only: edits are not saved"),
 Babel's own loading screen stays up from the start of task loading until Babel's
 task and audio, Helper's feature checks, Gold Drafting timestamps and ZipEnhancer
 denoising are ready, then goes by itself; Babel stays mounted underneath and takes
@@ -51,7 +52,11 @@ Tips live in `src/core/loading-tips.ts`: Russian, one line each, `{action.id}`
 replaced by the user's binding, lines naming a disabled action left out.
 
 The feature checks always run, on every task, even with the startup check off or on
-a read-only task; then nothing is held and a dialog appears only if a check fails.
+a page Babel blocks editing on (read-only without a local copy); then nothing is held
+and a dialog appears only if a check fails. A review URL does not say whether the page
+is blocked, so it is covered from the start, waits for timestamps and denoising only
+once Babel's session shows a local copy, and is released at once when the session
+shows a blocked page.
 The failure dialog is Helper's own modal in an isolated shadow root and does not
 depend on Babel's loader.
 Each registered feature declares its checks next to its registration
@@ -443,8 +448,9 @@ select and time fields, and regions locked in Diff View; Helper's commands use t
 native handlers and are not limited to that UI. Tasks Babel blocks (read-only
 without `localEdits`: an assessment's read-only phase, a workbench without the
 editing feature, a TTS transcript still loading its script) reject Helper editing
-operations and run no session features. A review page's startup check never holds
-the page and still covers only the linter, comparison and appearance checks.
+operations and run no session features. A review page with a local copy is held by
+the startup check like a task, timestamps and denoising included; its feature checks
+still cover only the linter, comparison and appearance.
 Gold Drafting reads the same shared-runtime rule. Writable feedback routes and
 empty transcripts remain supported. Task navigation, live feature toggles and
 speaker filtering retain their own lifecycle boundaries.

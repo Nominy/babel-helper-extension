@@ -347,16 +347,33 @@ test('closing the editor ends the entry without covering Babel\'s project page; 
   assert.equal(h.view.open, true, 'a task entered from elsewhere is still covered before Babel publishes it');
 });
 
-test('review pages, a disabled setting and non-task routes are checked without being held', async () => {
-  const review = harness({ signals: { route: 'review' }, checks: [{ id: 'linter-bridge', group: 'Custom linter' }] });
+test('a review page edited as a local copy is held like a task; a page Babel blocks, a disabled setting and non-task routes are checked without being held', async () => {
+  const checks = [{ id: 'linter-bridge', group: 'Custom linter' }];
+  const review = harness({ signals: { route: 'review' }, startupCheck: { waitForDenoising: false }, checks });
   review.gate.start();
-  assert.equal(review.view.shows, 0, 'review pages are never held');
-  await review.change({ session: { ...editable(), readOnly: true } });
+  assert.equal(review.view.open, true, 'held from the start: the URL does not say whether Babel blocks the page');
+  assert.equal(review.step('timestamps').status, 'skip', 'nothing is waited for before Babel\'s session');
+  await review.change({ session: { ...editable(), readOnly: true, localEdits: true } });
   assert.equal(review.selfTests.length, 1, 'review checks start with Babel\'s session, without Helper\'s task features');
   assert.deepEqual(review.selections, [{ route: 'review', readOnly: true }]);
   passAll(review.selfTests[0]);
   await flush();
-  assert.equal(review.view.shows, 0, 'a passing review page shows nothing');
+  assert.equal(review.view.open, true, 'timestamps hold a review page too');
+  assert.equal(review.step('timestamps').status, 'waiting');
+  await review.change({ timing: timing('running') });
+  assert.equal(review.view.open, true);
+  await review.change({ timing: timing('available', { revision: 2 }) });
+  assert.equal(review.view.open, false, 'released once the timestamps are ready');
+
+  // Read-only without a local copy: Helper runs no features there, with or without Gold.
+  const blocked = harness({ signals: { route: 'review' }, checks });
+  blocked.gate.start();
+  await blocked.change({ session: { ...editable(), readOnly: true, localEdits: false }, documentComplete: true, goldVersion: null });
+  assert.equal(blocked.view.open, false, 'a page Babel blocks editing on is released as soon as its session says so');
+  assert.equal(blocked.selfTests.length, 1);
+  passAll(blocked.selfTests[0]);
+  await flush();
+  assert.equal(blocked.view.open, false, 'a passing blocked page shows nothing');
   const failing = harness({ signals: { route: 'review', session: { ...editable(), readOnly: true } },
     checks: [{ id: 'linter-bridge', group: 'Custom linter' }] });
   failing.gate.start();
@@ -399,7 +416,7 @@ test('review pages are transcription routes Babel never saves; the session decid
   assert.equal(readCompatRoute(true, null, params('reviewActionId=a&readOnly=true')), 'review');
   assert.equal(readCompatRoute(true, { ...editable(), readOnly: true }, params('reviewActionId=a')), 'review');
   assert.equal(readCompatRoute(true, { ...editable(), localEdits: true }, params('reviewActionId=a&readOnly=true')), 'review',
-    'a review page editable as a local copy stays a review page: nothing is held');
+    'a review page editable as a local copy stays a review page');
   assert.equal(readCompatRoute(true, editable(), params('readOnly=true')), 'task');
 });
 

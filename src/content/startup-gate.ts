@@ -61,7 +61,10 @@ export interface SelfTestResult {
 }
 
 export interface StartupGateSignals {
-  /** Kind of Babel page: a task (held while checks run), a review page (checked, never held), or neither. */
+  /**
+   * Kind of Babel page: a task or a review page (both held while checks run, except a page Babel
+   * blocks editing on), or neither.
+   */
   route: CompatRoute | null;
   /** pathname + search; identifies the task only until a review action id is known. */
   routeKey: string;
@@ -631,11 +634,15 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
       close(target);
       return;
     }
-    // Checks always run; the task is held only on editable task pages with the startup check on,
-    // and not on the project page a closed editor leaves on the same URL.
-    // Otherwise the dialog appears only when something fails.
-    const holding = settings.startupCheck.enabled && target.route === 'task' && !target.awaitingReentry;
-    const effective: GateSettings = holding ? settings : {
+    // Checks always run. With the startup check on, the page is held where Helper works: tasks and
+    // review pages edited as a local copy. A page Babel blocks editing on (read-only, no local copy)
+    // runs no Helper features and is not held, nor is the project page a closed editor leaves on
+    // the same URL. Otherwise the dialog appears only when something fails.
+    const blocked = session?.readOnly === true && !session.localEdits;
+    const holding = settings.startupCheck.enabled && !blocked && !target.awaitingReentry;
+    // A review URL does not say whether the page is blocked: its waits start with Babel's session.
+    const waiting = holding && (target.route === 'task' || session !== null);
+    const effective: GateSettings = waiting ? settings : {
       ...settings, startupCheck: { ...settings.startupCheck, waitForTimestamps: false, waitForDenoising: false }
     };
     // Task checks cover Helper's own bridges, so they run once Helper's session features (and,

@@ -1,8 +1,9 @@
 import type { EditorMode } from '../editor-mode';
 
 /**
- * Where a check applies. `task`: transcription task pages (the startup check holds the task).
- * `review`: review/feedback pages (failures still open the startup dialog; nothing is held).
+ * Where a check applies. `task`: transcription task pages. `review`: review/feedback pages.
+ * The startup check holds both, except a page Babel blocks editing on; failures always open the
+ * startup dialog.
  */
 export type CompatRoute = 'task' | 'review';
 
