@@ -484,3 +484,17 @@ test('loading screen: passes once Babel’s loader was recognised among the edit
   assert.equal(missing.detail, 'Helper couldn’t attach to Babel’s loading screen.');
   assert.equal((await probe('loading-screen', context(nativeTask(), { renderLease: null }))).status, 'fail');
 });
+
+test('Tiling: every pane carries Babel’s track colour, because speaker names are no longer on screen', async () => {
+  const task = nativeTask({ mode: 'tiling' });
+  const ctx = context(task, { renderLease: lease({ states: { ...HEALTHY, 'tiling-transcript': { state: 'installed' } } }) });
+  pageDocument.queries['[data-babel-classic-row="true"][data-annotation-id]'] = task.rows;
+  for (const row of task.rows) task.classicInputs.set(row.getAttribute('data-annotation-id'), { row });
+  const pane = color => Object.assign(new Element(), { style: { getPropertyValue: name => name === '--babel-tiling-speaker' ? color : '' } });
+  pageDocument.queries['[data-babel-tiling-pane]'] = [pane('#64B5F6'), pane('#B083FF')];
+  assert.equal((await probe('classic-editor', ctx)).status, 'pass');
+  pageDocument.queries['[data-babel-tiling-pane]'] = [pane('#64B5F6'), pane('')];
+  const result = await probe('classic-editor', ctx);
+  assert.equal(result.status, 'fail');
+  assert.equal(result.detail, 'Tiling can’t show the speakers’ colours.');
+});

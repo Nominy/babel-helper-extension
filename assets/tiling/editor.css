@@ -22,19 +22,26 @@
   border-radius: 5px;
 }
 [data-babel-tiling] .babel-tiling-pane[data-babel-tiling-dragging] { opacity: 0.6; }
-[data-babel-tiling] .babel-tiling-heading {
-  flex-shrink: 0;
-  margin: 0;
-  padding: 6px 10px;
-  border-bottom: 1px solid #dedede;
-  background: #fafafa;
-  font-size: 12px;
-  font-weight: 600;
+/* All that is left of the pane's title bar: a slim strip to drag the speaker to another pane. */
+[data-babel-tiling] .babel-tiling-grip {
+  position: relative;
+  flex: none;
+  height: 6px;
+  background: #f3f3f3;
   cursor: grab;
   touch-action: none;
-  user-select: none;
 }
-[data-babel-tiling-visibility]:not([data-babel-tiling-visibility="all"]) .babel-tiling-heading { cursor: default; }
+[data-babel-tiling] .babel-tiling-grip::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: calc(50% - 16px);
+  width: 32px;
+  height: 2px;
+  border-radius: 1px;
+  background: #8a8a8a;
+}
+[data-babel-tiling] .babel-tiling-grip:hover::after { background: #3877ce; }
 [data-babel-tiling] .babel-tiling-scroll { flex: 1; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; }
 [data-babel-tiling] .babel-tiling-divider { touch-action: none; background: #f3f3f3; border-radius: 3px; }
 [data-babel-tiling] .babel-tiling-divider::after { content: ''; position: absolute; background: #8a8a8a; border-radius: 2px; }
@@ -56,8 +63,9 @@
   --babel-tiling-text-align: right;
   --babel-tiling-text-justify: flex-end;
 }
-/* Classic's row owns every input/action. Tiling changes only cell layout: compact
-   metadata above full-width text, so a narrow pane needs no horizontal table. */
+/* Classic's row owns every input/action. Tiling shows none of Babel's timestamp columns (ID,
+   speaker, start, end) and puts the rest on one line: the text takes the width, the linter mark
+   and the row actions follow it. */
 [data-babel-tiling] [data-babel-classic-surface] table,
 [data-babel-tiling] [data-babel-classic-surface] tbody { display: block; width: 100%; }
 [data-babel-tiling] [data-babel-classic-surface] thead {
@@ -71,24 +79,26 @@
 }
 [data-babel-tiling] [data-babel-classic-surface] tbody > tr {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 0 4px;
-  padding: 5px 2px !important;
+  padding: 2px !important;
   border-bottom: 1px solid #e5e5e5;
 }
-[data-babel-tiling] [data-babel-classic-surface] td { display: block; width: auto !important; min-width: 0; }
-[data-babel-tiling] [data-babel-classic-surface] td:has([data-babel-classic-lint-status]) { margin-left: auto; }
-[data-babel-tiling] [data-babel-classic-surface]:not([data-hide-timestamps]):not([data-show-reviewers]) td:nth-child(5),
-[data-babel-tiling] [data-babel-classic-surface]:not([data-hide-timestamps])[data-show-reviewers] td:nth-child(6),
-[data-babel-tiling] [data-babel-classic-surface][data-hide-timestamps]:not([data-show-reviewers]) tr[data-babel-classic-row] td:nth-child(1),
-[data-babel-tiling] [data-babel-classic-surface][data-hide-timestamps][data-show-reviewers] tr[data-babel-classic-row] td:nth-child(2),
-[data-babel-tiling] [data-babel-classic-surface][data-hide-timestamps]:not([data-show-reviewers]) tr[data-babel-classic-ghost] td:nth-child(5),
-[data-babel-tiling] [data-babel-classic-surface][data-hide-timestamps][data-show-reviewers] tr[data-babel-classic-ghost] td:nth-child(6) {
-  flex: 1 0 100%;
-  order: 1;
+[data-babel-tiling] [data-babel-classic-surface] td { display: block; flex: none; width: auto !important; min-width: 0; }
+[data-babel-tiling] [data-babel-classic-surface]:not([data-show-reviewers]) tr[data-babel-classic-row] td:nth-child(1),
+[data-babel-tiling] [data-babel-classic-surface][data-show-reviewers] tr[data-babel-classic-row] td:nth-child(2),
+[data-babel-tiling] [data-babel-classic-surface]:not([data-show-reviewers]) tr[data-babel-classic-ghost] td:nth-child(5),
+[data-babel-tiling] [data-babel-classic-surface][data-show-reviewers] tr[data-babel-classic-ghost] td:nth-child(6) {
+  flex: 1 1 0;
   box-sizing: border-box;
-  padding-top: 3px !important;
+}
+/* A comparison ghost row always renders four leading cells: its ++/-- mark, then speaker,
+   start and end. The mark stays. */
+[data-babel-tiling] [data-babel-classic-surface] tr[data-babel-classic-ghost] td:nth-child(n+2):nth-child(-n+4) { display: none; }
+/* The speaker is told by colour: a faint tint of Babel's track colour (set on the pane; the
+   website theme sets its own). The hovered and the active row keep their own highlight. */
+[data-babel-tiling] .babel-tiling-pane tr[data-babel-classic-row]:not(:hover):not([data-babel-classic-active='true']) {
+  background-color: color-mix(in srgb, var(--babel-tiling-speaker, transparent) 7%, var(--babel-tiling-row, transparent));
 }
 [data-babel-tiling] textarea { max-width: 100%; }
 [data-babel-tiling] td > div { max-width: 100%; }

@@ -251,6 +251,10 @@ const classicEditor: CompatProbe = async context => {
     }
     const unowned = rows.filter(row => readBabelClassicInput(row.getAttribute('data-annotation-id'), context.documentRef)?.row !== row);
     if (unowned.length) return fail('Some Classic text boxes aren’t connected.', `${unowned.length} of ${rows.length} rows`);
+    // Tiling has no speaker names on screen: each pane carries Babel's track colour (colors.progress).
+    const uncoloured = [...context.documentRef.querySelectorAll('[data-babel-tiling-pane]')]
+      .filter(pane => !pane.style?.getPropertyValue('--babel-tiling-speaker'));
+    if (uncoloured.length) return fail('Tiling can’t show the speakers’ colours.', `${uncoloured.length} panes have no track colour`);
     return pass('Ready.');
   };
   return untilFinal(context, BOUNDARY_DEADLINE, evaluate);

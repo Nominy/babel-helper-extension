@@ -204,7 +204,19 @@ it is a layout of the same Classic row runtime, not a separate editor fork. It
 supports any number of speaker tracks; panes are identified by Babel's native
 track (processed recording) ID, never by position or label.
 
-- Each speaker has independently scrolling rows with compact metadata above full-width text.
+- Each speaker has independently scrolling rows of full-width text. A row is one line:
+  the text, then the linter mark and the row actions. Babel's timestamp columns (ID,
+  speaker, start, end) are not shown: Tiling passes the captured row Babel's own
+  `hideTimestamps` option, so the speaker select and the time fields are not in
+  Tiling (they remain in Classic and in Babel's layout). Comparison ghost rows always
+  render four leading cells; the stylesheet keeps their ++/-- mark and hides the
+  speaker, start and end.
+- Panes have no title bar. The speaker is told by colour: each pane carries Babel's
+  track colour (`colors.progress` of `trackColorsMap[trackId] ?? track.colors`) as
+  `--babel-tiling-speaker`, and every row that is neither hovered nor active is tinted
+  with 7% of it. Under the website theme the tint sits on the themed surface and a
+  row stamped with a lane slot takes that slot's colour. The **Classic editor**
+  startup check fails when a pane has no colour.
 - Default arrangement: up to three speakers side by side in one row, four in a
   2×2 grid, more in rows of ⌈√N⌉ panes.
 - Every boundary between panes has a divider: drag it, or focus it and use
@@ -212,7 +224,7 @@ track (processed recording) ID, never by position or label.
   makes arrow-key adjustments larger, **Home/End** selects the minimum/maximum
   size, and **Enter** or double-click makes all panes of that group equal.
   Dividers use a high-contrast line and turn blue on hover or keyboard focus.
-- Drag a pane's title onto another pane: dropping near its left, right, top or
+- Drag the slim strip at the top of a pane onto another pane: dropping near its left, right, top or
   bottom edge docks the speaker on that side; dropping in its center swaps the two
   speakers. The drop target is highlighted while dragging; **Escape** cancels.
 - The arrangement and sizes are remembered per speaker count on this

@@ -114,7 +114,8 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     });
     return runtime;
   }
-  function ClassicRowHost({ turn, handlers, readOnly, index, issueIndex }) {
+  /** `hideTimestamps`: the layout shows no timestamp columns, whatever Babel's own option says. */
+  function ClassicRowHost({ turn, handlers, readOnly, index, issueIndex, hideTimestamps }) {
     const context = React.useContext(Context), transcript = context.transcriptProps, panel = context.panelProps;
     const actions = transcript.renderActions(turn), actionProps = actions?.props;
     const owner = React.useRef({ context, turn, handlers, readOnly });
@@ -170,7 +171,8 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       onDelete: action('onDelete'), onMergeAbove: action('onMergeAbove'), onMergeBelow: action('onMergeBelow'),
       canMergeAbove: !readOnly && Boolean(actionProps?.canMergeAbove), canMergeBelow: !readOnly && Boolean(actionProps?.canMergeBelow),
       onInsertRegionAbove: action('onInsertAbove'), onInsertRegionBelow: action('onInsertBelow'),
-      isReadOnly: readOnly, isRTL: transcript.isRTL, hideTimestamps: transcript.hideTimestamps, lockSegments: transcript.lockSegments,
+      // Babel's own row option leaves out the ID, speaker, start and end cells.
+      isReadOnly: readOnly, isRTL: transcript.isRTL, hideTimestamps: hideTimestamps || transcript.hideTimestamps, lockSegments: transcript.lockSegments,
       linterErrors: errors, lintWarnings: warnings, lintVersion: transcript.lintVersion,
       assertedWarningKeys: panel.assertedWarningKeys, answeredPromptKeys: panel.answeredPromptKeys,
       onToggleAssertion: mutation('onConfirmWarnings'), onAnswerSignalPrompt: mutation('onAnswerPrompt'),
@@ -200,7 +202,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     }, [turn, readOnly, index, transcript.activeIds.has(turn.id),
       transcript.editingId === turn.id, Boolean(panel.playingState[turn.processedRecordingId]),
       colors, panel.tracks, regionRowRef, Boolean(actions), Boolean(actionProps?.canMergeAbove),
-      Boolean(actionProps?.canMergeBelow), transcript.isRTL, transcript.hideTimestamps, transcript.lockSegments,
+      Boolean(actionProps?.canMergeBelow), transcript.isRTL, hideTimestamps || transcript.hideTimestamps, transcript.lockSegments,
       errors, warnings, transcript.lintVersion, panel.assertedWarningKeys, panel.answeredPromptKeys,
       Boolean(transcript.diffMap), transcript.diffMap?.get(turn.id),
       context.workbenchProps.projectId, context.workbenchProps.settingsProjectId, panel.showReviewers,
@@ -235,28 +237,34 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       Array.isArray(parent.panelProps.linterErrors) && Array.isArray(parent.panelProps.lintWarnings) ? null : props.lintIssues]);
     const ordered = React.useMemo(() => classicOrderedRows(props.turns, props.ghosts), [props.turns, props.ghosts]);
     const table = runtime.view.Table, panel = parent.panelProps;
-    const headers = props.hideTimestamps ? [] : ['ID', 'Speaker', 'Start (mm:ss)', 'End (mm:ss)'];
+    const hideTimestamps = tiling || props.hideTimestamps;
+    const headers = hideTimestamps ? [] : ['ID', 'Speaker', 'Start (mm:ss)', 'End (mm:ss)'];
     if (panel.showReviewers) headers.push('Reviewer');
     headers.push('Text', 'Linter');
     if (!props.lockSegments || props.turns.length > 1) headers.push('Actions');
     const renderTable = (rows, setSurface) =>
-      jsx.jsx('div', { ref: setSurface, 'data-babel-classic-surface': '', 'data-hide-timestamps': props.hideTimestamps ? '' : undefined,
+      jsx.jsx('div', { ref: setSurface, 'data-babel-classic-surface': '', 'data-hide-timestamps': hideTimestamps ? '' : undefined,
         'data-show-reviewers': panel.showReviewers ? '' : undefined,
         children: jsx.jsxs(table.iA, { noWrapper: true, children: [
           jsx.jsx(table.xD, { className: 'sticky top-0 z-10 bg-white', children: jsx.jsx(table.SC, { className: 'hover:bg-white', children: headers.map((label, index) => jsx.jsx(table.ss, { className: '!px-2 !py-1 text-xs', children: label }, index)) }) }),
           jsx.jsx(table.RM, { children: rows.length ? rows.map(row => row.turn
-            ? jsx.jsx(ClassicRowHost, { turn: row.turn, handlers: props.handlers, readOnly: blocksEdits(props, panel), index: row.index, issueIndex }, `${parent.reviewActionId}:${row.turn.id}`)
+            ? jsx.jsx(ClassicRowHost, { turn: row.turn, handlers: props.handlers, readOnly: blocksEdits(props, panel), index: row.index, issueIndex, hideTimestamps }, `${parent.reviewActionId}:${row.turn.id}`)
             : jsx.jsx(runtime.view.GhostRow, { modifiedSegment: row.ghost, isRTL: props.isRTL, showAsAdded: props.ghostsAsAdded, showReviewers: panel.showReviewers, hideActions: props.lockSegments && props.turns.length <= 1 }, `ghost-${row.ghost.segmentInfo.annotationId}`))
             : jsx.jsx(table.SC, { children: jsx.jsx(table.pj, { colSpan: headers.length, className: 'py-4 text-center text-sm', children: 'No transcriptions yet. Click and drag on the waveform above to create a region, then add your transcription text.' }) }) })
         ] }) });
     // Babel's own notice for a review page; this layout replaces the transcript that shows it.
     const notice = props.localEdits ? jsx.jsx('p', { 'data-babel-classic-local-edits': '',
       className: 'px-3 text-xs text-neutral-500', children: 'Read-only: edits are not saved' }) : null;
+    // Babel's palette entry of each track; `progress` is the colour its waveform plays in.
+    const speakerColors = React.useMemo(() => Object.fromEntries(panel.tracks.flatMap(track => {
+      const color = (panel.trackColorsMap?.[track.id] ?? track.colors)?.progress;
+      return typeof color === 'string' ? [[track.id, color]] : [];
+    })), [panel.tracks, panel.trackColorsMap]);
     const content = tiling ? jsx.jsx(TilingLayout, {
       reviewActionId: parent.reviewActionId, tracks: panel.tracks, rows: ordered,
       visibility: parent.visibility, setVisibility: parent.setVisibility, renderTable, notice,
       activeRegionByTrack: panel.activeRegionByTrack, playingState: panel.playingState,
-      recordings: parent.workbenchProps.transcriptionChunkProcessedRecordings
+      recordings: parent.workbenchProps.transcriptionChunkProcessedRecordings, speakerColors
     }) : jsx.jsxs(React.Fragment, { children: [notice, renderTable(ordered, parent.scroll.setSurface)] });
     return jsx.jsx(Context.Provider, { value: context, children:
       jsx.jsx(runtime.view.TooltipProvider, { delayDuration: 0, children: content }) });

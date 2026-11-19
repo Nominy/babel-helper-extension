@@ -39,6 +39,8 @@ type LayoutProps = {
   activeRegionByTrack: Record<string, string | null>;
   playingState: Record<string, boolean>;
   recordings: BabelComparisonRecording[];
+  /** Babel's own colour of each speaker's track, by track ID. */
+  speakerColors: Record<string, string>;
   /** Host element shown above the panes, or null. */
   notice: unknown;
 };
@@ -300,8 +302,8 @@ type HeaderHandlers = {
 
 /** Host React is injected, just as for the shared captured Classic views. */
 export function createTilingLayout(React: any, jsx: any, flushSync: (callback: () => void) => void) {
-  function Pane({ track, rows, visible, solo, rect, slot, alignEnd, dragging, header, snapshots, renderTable, activeId, playing }: {
-    track: TilingTrack; rows: TilingOrderedRow[]; visible: boolean; solo: boolean; rect: Rect; slot: number;
+  function Pane({ track, color, rows, visible, solo, rect, slot, alignEnd, dragging, header, snapshots, renderTable, activeId, playing }: {
+    track: TilingTrack; color: string | undefined; rows: TilingOrderedRow[]; visible: boolean; solo: boolean; rect: Rect; slot: number;
     alignEnd: boolean; dragging: boolean; header: HeaderHandlers;
     snapshots: PanePositionSnapshots; renderTable: LayoutProps['renderTable']; activeId: string | null; playing: boolean;
   }) {
@@ -340,13 +342,14 @@ export function createTilingLayout(React: any, jsx: any, flushSync: (callback: (
       'data-babel-tiling-pane': track.id, hidden: !visible, 'aria-label': `${track.label} transcript`,
       'data-babel-tiling-align': alignEnd ? 'end' : undefined,
       'data-babel-tiling-dragging': dragging ? '' : undefined,
-      style: rectStyle(rect), className: 'babel-tiling-pane', children: [
-        jsx.jsx('h3', {
-          className: 'babel-tiling-heading', title: 'Drag to another pane to move this speaker',
+      // The speaker is told by colour: rows carry a faint tint of it and the grip a stronger one.
+      style: { ...rectStyle(rect), ...(color ? { '--babel-tiling-speaker': color } : {}) }, className: 'babel-tiling-pane', children: [
+        // No title bar: a slim strip is all that is left of it, to drag the speaker to another pane.
+        jsx.jsx('div', {
+          className: 'babel-tiling-grip', hidden: solo, title: `${track.label}: drag to another pane to move this speaker`,
           onPointerDown: (event: PointerInput) => header.down(event, track.id),
           onPointerMove: header.move, onPointerUp: header.up,
-          onPointerCancel: header.cancel, onLostPointerCapture: header.cancel,
-          children: track.label
+          onPointerCancel: header.cancel, onLostPointerCapture: header.cancel
         }),
         jsx.jsx('div', {
           ref: viewport, 'data-transcript-scroll': true, className: 'babel-tiling-scroll',
@@ -537,7 +540,7 @@ export function createTilingLayout(React: any, jsx: any, flushSync: (callback: (
       className: 'babel-tiling', children: [props.notice,
         jsx.jsxs('div', { ref: panes, className: 'babel-tiling-panes', children: [
           ...tracks.map(track => jsx.jsx(Pane, {
-            track, rows: partition.get(track.id) ?? [], visible: !solo || visibility === track.id, solo,
+            track, color: props.speakerColors[track.id], rows: partition.get(track.id) ?? [], visible: !solo || visibility === track.id, solo,
             rect: solo ? full : layout.panes.get(track.id) ?? full, slot: slots.get(track.id) ?? 0,
             alignEnd: !solo && layout.alignEnd === track.id, dragging: draggedId === track.id,
             header: headerHandlers, snapshots,

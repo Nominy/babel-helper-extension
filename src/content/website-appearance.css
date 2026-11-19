@@ -163,6 +163,26 @@ html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme=
   background-color: var(--bh-surface-hover);
 }
 
+/* Tiling tints each row with its speaker's colour (assets/tiling/editor.css). Under the theme the
+ * tint sits on the themed surface, and a row stamped with a lane slot takes that slot's colour. */
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where([data-babel-tiling]) {
+  --babel-tiling-row: var(--bh-surface);
+}
+
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where([data-babel-tiling] [data-babel-classic-row='true'][data-babel-helper-lane-slot='1']) { --babel-tiling-speaker: var(--bh-speaker-1); }
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where([data-babel-tiling] [data-babel-classic-row='true'][data-babel-helper-lane-slot='2']) { --babel-tiling-speaker: var(--bh-speaker-2); }
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where([data-babel-tiling] [data-babel-classic-row='true'][data-babel-helper-lane-slot='3']) { --babel-tiling-speaker: var(--bh-speaker-3); }
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where([data-babel-tiling] [data-babel-classic-row='true'][data-babel-helper-lane-slot='4']) { --babel-tiling-speaker: var(--bh-speaker-4); }
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where([data-babel-tiling] [data-babel-classic-row='true'][data-babel-helper-lane-slot='5']) { --babel-tiling-speaker: var(--bh-speaker-5); }
+html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
+  :where([data-babel-tiling] [data-babel-classic-row='true'][data-babel-helper-lane-slot='6']) { --babel-tiling-speaker: var(--bh-speaker-6); }
+
 /* Banners and diff fragments use the dashboard's hardcoded status tints. */
 html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
   :where([class~='bg-red-50'], [class~='bg-red-50/50'], [class~='bg-red-100']) {
