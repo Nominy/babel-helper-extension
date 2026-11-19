@@ -28,12 +28,12 @@ test('every bundled tip names real shortcuts and has a category the loading scre
 });
 
 test('tips show the user’s own keys, leave out disabled or unknown actions and keep one order for the page', () => {
-  const rewind = TIPS.findIndex(tip => tip.text.includes('{playback.rewind}'));
-  const defaults = resolveLoadingTips(TIPS, [rewind], {});
-  assert.match(defaults[0].text, /^Alt \+ X — назад/);
+  // The tests own their lines: the bundled wording is edited in Template Lab.
+  const rewind = [{ category: 'tip', text: '{playback.rewind} rewinds.' }];
+  assert.equal(resolveLoadingTips(rewind, [0], {})[0].text, 'Alt + X rewinds.');
   const custom = { 'playback.rewind': [{ code: 'KeyQ', ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }] };
-  assert.match(resolveLoadingTips(TIPS, [rewind], custom)[0].text, /^Ctrl \+ Q — назад/);
-  assert.deepEqual(resolveLoadingTips(TIPS, [rewind], { 'playback.rewind': null }), []);
+  assert.equal(resolveLoadingTips(rewind, [0], custom)[0].text, 'Ctrl + Q rewinds.');
+  assert.deepEqual(resolveLoadingTips(rewind, [0], { 'playback.rewind': null }), []);
   assert.deepEqual(resolveLoadingTips([{ category: 'tip', text: '{no.suchAction} does nothing' }], [0], {}), [],
     'a tip edited to name an action Helper does not have is not shown');
 
@@ -185,8 +185,10 @@ test('a failed check releases the loading screen and goes to the failure dialog'
 
 test('changed key bindings reach the published tips; dispose withdraws the publication', () => {
   const h = page();
-  const rewind = () => h.read().tips.find(tip => tip.text.includes('назад на секунду'));
-  assert.match(rewind().text, /^Alt \+ X/);
+  h.setTips([{ category: 'tip', text: '{playback.rewind} rewinds.' }, { category: 'fact', text: 'No keys here.' }]);
+  h.screen.refresh();
+  const rewind = () => h.read().tips.find(tip => tip.text.endsWith('rewinds.'));
+  assert.equal(rewind().text, 'Alt + X rewinds.');
   h.setShortcuts({ 'playback.rewind': null });
   h.screen.refresh();
   assert.equal(rewind(), undefined);
