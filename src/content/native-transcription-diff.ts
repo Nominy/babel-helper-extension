@@ -49,6 +49,17 @@ export function matchesCurrentTranscriptionDiffResult(data, action, reviewAction
   return comparesTask(data, action.id, reviewActionId);
 }
 
+/**
+ * The current task's recordings with Babel's speaker numbers, which its comparison names speakers
+ * by (`babelComparisonTracks`); null when an entry lacks a recording ID or a known speaker shape.
+ */
+export function readComparisonRecordings() {
+  const recordings = findBabelEditorFiber()?.memoizedProps?.transcriptionChunkProcessedRecordings;
+  if (!Array.isArray(recordings) || !recordings.every(row => typeof row?.processedRecordingId === 'string' &&
+      row.processedRecordingId && (row.speaker === null || typeof row.speaker === 'number'))) return null;
+  return recordings.map(({ processedRecordingId, speaker }) => ({ processedRecordingId, speaker }));
+}
+
 /** tRPC procedure path of a query key (`[['transcriptions','getTranscriptionDiff'], {input}]`). */
 export function queryKeyProcedure(key) {
   return Array.isArray(key) && Array.isArray(key[0]) ? key[0].join('.') : '';

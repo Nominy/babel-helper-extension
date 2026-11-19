@@ -31,6 +31,28 @@ export const BABEL_HOTKEYS_DIALOG_PATTERNS: readonly RegExp[] = [
 /** Babel's comparison (diff) mode switch, rendered by its comparison toolbar. */
 export const BABEL_DIFF_SWITCH_SELECTOR = '#diff-mode[role="switch"], #show-answer[role="switch"]';
 
+/** A `transcriptionChunkProcessedRecordings` entry as Babel's comparison refers to it. */
+export type BabelComparisonRecording = { processedRecordingId: string; speaker: number | null };
+
+/**
+ * Babel's comparison names each speaker `speaker-N` in `speakerDiffs[].processedRecordingId` and on
+ * its ghost rows: N is the recording's `speaker` number, not a recording ID. Maps every key a
+ * comparison may use to its recording ID. A recording ID names itself (Babel's own ghost-row
+ * lookup); a number shared by two recordings names neither. Never guess by time, position or label.
+ */
+export function babelComparisonTracks(recordings: readonly BabelComparisonRecording[]): Map<string, string> {
+  const tracks = new Map<string, string>(), shared = new Set<string>();
+  for (const { speaker, processedRecordingId } of recordings) {
+    if (typeof speaker !== 'number') continue;
+    const key = `speaker-${speaker}`;
+    if (tracks.has(key)) shared.add(key);
+    else tracks.set(key, processedRecordingId);
+  }
+  for (const key of shared) tracks.delete(key);
+  for (const { processedRecordingId } of recordings) tracks.set(processedRecordingId, processedRecordingId);
+  return tracks;
+}
+
 /**
  * Babel's own rule for a transcript's or a turn's props. Review pages are read-only with
  * `localEdits` ("Read-only: edits are not saved"): their turns, segments and Undo change a local

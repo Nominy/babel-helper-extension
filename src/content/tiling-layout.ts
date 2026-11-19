@@ -2,9 +2,9 @@ import { createClassicScrollPolicy, type ClassicScrollPolicy } from './classic-s
 import { TILING_LAYOUT_EVENT } from '../core/tiling-layout';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
 import { flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
+import { babelComparisonTracks, type BabelComparisonRecording } from '../core/babel-editor-contract';
 
 export type TilingTrack = { id: string; label: string };
-export type TilingRecording = { speaker: number | null; processedRecordingId: string };
 export type TilingOrderedRow = {
   turn?: { id: string; processedRecordingId: string };
   ghost?: { processedRecordingId: string; segmentInfo: { annotationId: string } };
@@ -38,7 +38,7 @@ type LayoutProps = {
   renderTable(rows: TilingOrderedRow[], setSurface: (element: HTMLElement | null) => void): unknown;
   activeRegionByTrack: Record<string, string | null>;
   playingState: Record<string, boolean>;
-  recordings: TilingRecording[];
+  recordings: BabelComparisonRecording[];
   /** Host element shown above the panes, or null. */
   notice: unknown;
 };
@@ -275,20 +275,13 @@ function saveTilingTree(tree: TilingNode, trackIds: string[]) {
   } catch { /* session-only layout */ }
 }
 
-/** Babel's comparison names a speaker `speaker-N`, the recording's native `speaker` number, in the
- * field its ghost rows carry as `processedRecordingId`. Never guess by time, position or label. */
-export function partitionTilingRows(tracks: TilingTrack[], rows: TilingOrderedRow[], recordings: TilingRecording[]) {
+/** A comparison ghost row carries Babel's speaker key, not a recording ID: see `babelComparisonTracks`. */
+export function partitionTilingRows(tracks: TilingTrack[], rows: TilingOrderedRow[], recordings: BabelComparisonRecording[]) {
   const byTrack = new Map(tracks.map(track => [track.id, [] as TilingOrderedRow[]]));
-  const bySpeaker = new Map<string, TilingOrderedRow[] | undefined>();
-  for (const { speaker, processedRecordingId } of recordings) {
-    if (typeof speaker !== 'number') continue;
-    const key = `speaker-${speaker}`;
-    // A number shared by two recordings identifies neither.
-    bySpeaker.set(key, bySpeaker.has(key) ? undefined : byTrack.get(processedRecordingId));
-  }
+  const comparisonTracks = babelComparisonTracks(recordings);
   for (const row of rows) {
-    const bucket = row.turn ? byTrack.get(row.turn.processedRecordingId)
-      : row.ghost && (byTrack.get(row.ghost.processedRecordingId) ?? bySpeaker.get(row.ghost.processedRecordingId));
+    const id = row.turn ? row.turn.processedRecordingId : row.ghost && comparisonTracks.get(row.ghost.processedRecordingId);
+    const bucket = id && byTrack.get(id);
     if (!bucket) throw new Error('Tiling segment has no current speaker track');
     bucket.push(row);
   }

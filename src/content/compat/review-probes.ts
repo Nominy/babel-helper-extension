@@ -1,7 +1,7 @@
 import {
   findBabelEditorFiber, inspectFeedbackDraftCommit, readBabelTranscriptBindings, readBabelTurnIdentity, readFeedbackDraftHooks
 } from '@nominy/babel-babel-runtime';
-import { BABEL_DIFF_SWITCH_SELECTOR, BABEL_HOTKEYS_DIALOG_PATTERNS, CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
+import { BABEL_DIFF_SWITCH_SELECTOR, BABEL_HOTKEYS_DIALOG_PATTERNS, CLASSIC_ROW_SELECTOR, babelComparisonTracks } from '../../core/babel-editor-contract';
 import type { REVIEW_COMPAT_CHECKS } from '../../core/compat/review';
 import {
   getNativeReviewHooks, isLintIssueLike, readStringProp, hasAnnotationText, LINT_ANNOTATION_ID_KEYS
@@ -10,7 +10,7 @@ import { NATIVE_INLINE_ISSUES_SELECTOR, NATIVE_TURN_SELECTOR } from '../../featu
 import { LINTER_BRIDGE_SCRIPT_ATTRIBUTE, readLinterBridgeStatus, type LinterBridgeStatus } from '../../features/custom-linter/bridge-status';
 import {
   TRANSCRIPTION_DIFF_PROCEDURE, findCurrentTranscriptionDiffObserver, findEditorQueryObserver,
-  getTranscriptionDiffToolbarProps, queryKeyProcedure, readQueryObserverKey
+  getTranscriptionDiffToolbarProps, queryKeyProcedure, readComparisonRecordings, readQueryObserverKey
 } from '../native-transcription-diff';
 import { missingNativeWarningAssertionContract } from '../native-warning-actions';
 import { MAGNIFIER_BRIDGE_READY_EVENT, queryWaveformLane } from '../../site/waveform-query';
@@ -236,14 +236,28 @@ async function probeExtendedDiff(context: CompatProbeContext): Promise<CompatPro
 const SCALE_TOLERANCE = 0.15;
 
 /**
- * Where the extended diff view draws overlays: for each rendered lane, the lane query names the
- * same recording MAIN resolves (`readWaveformLane`), the overlay layer exists, and the timeline
- * notches give the lane's real time scale (otherwise overlays fall back to a guessed scale).
+ * Where the extended diff view draws overlays: the comparison's speakers name current recordings
+ * (`babelComparisonTracks`), and for each rendered lane the lane query names the same recording
+ * MAIN resolves (`readWaveformLane`), the overlay layer exists, and the timeline notches give the
+ * lane's real time scale (otherwise overlays fall back to a guessed scale).
  */
 async function probeExtendedDiffLanes(context: CompatProbeContext): Promise<CompatProbeOutcome> {
   if (!await waitForWaveformResponder(context)) {
     return fail('Helper’s comparison marks can’t tell the speakers apart.',
       `magnifier-bridge.js (the waveform lane responder) did not load within ${WAVEFORM_BRIDGE_DEADLINE / 1000} seconds.`);
+  }
+  const recordings = readComparisonRecordings();
+  if (!recordings) {
+    return fail('Helper’s comparison marks can’t tell the speakers apart.',
+      'transcriptionChunkProcessedRecordings entries need a processedRecordingId and a speaker number or null.');
+  }
+  // A comparison is loaded only while Babel's diff switch is on.
+  const speakers: Native = getTranscriptionDiffToolbarProps()?.diffResult?.speakerDiffs;
+  const tracks = babelComparisonTracks(recordings);
+  const unknown = Array.isArray(speakers) && speakers.find((speaker: Native) => !tracks.has(speaker?.processedRecordingId));
+  if (unknown) {
+    return fail('Helper’s comparison marks can’t tell the speakers apart.',
+      `Comparison speaker ${JSON.stringify(unknown.processedRecordingId)} names no current recording.`);
   }
   const playback: Native = context.playback;
   let rendered = 0;

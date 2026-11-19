@@ -8,7 +8,8 @@ import {
 } from './native-transcript';
 import { formatTimeLabel } from '../hooks/parsing';
 import {
-  getRootFiber, getTranscriptionDiffToolbarProps, matchesCurrentTranscriptionDiffResult, findCurrentTranscriptionDiffObserver
+  getRootFiber, getTranscriptionDiffToolbarProps, matchesCurrentTranscriptionDiffResult, findCurrentTranscriptionDiffObserver,
+  readComparisonRecordings
 } from './native-transcription-diff';
 import { SEGMENT_CLICK_SEEK_ATTRIBUTE, SEGMENT_CLICK_SEEK_HANDLER_KEYS } from '../features/page-switch-features';
 import { handleNativeTagDropdownKeydown } from './native-tag-dropdown-keyboard';
@@ -454,7 +455,9 @@ export function initRecoveredEditorBridge() {
     const fetched = isCurrentExtendedDiffPatch(extendedDiffPatch)
       ? readFetchedDiffOriginal(data, extendedDiffPatch) : null;
     const payload = fetched || (record?.applied === data ? record.original : data);
-    return { ...state, status: 'ready', payload };
+    const recordings = readComparisonRecordings();
+    if (!recordings) return { ...state, ok: false, reason: 'transcription-recordings-unsupported' };
+    return { ...state, status: 'ready', payload, recordings };
   }
 
   function isCurrentExtendedDiffPatch(patch) {

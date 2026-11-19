@@ -211,7 +211,11 @@ deleted turns, stay in their speaker's pane. Babel's comparison names each speak
 key: N is the `speaker` number of a `transcriptionChunkProcessedRecordings` entry,
 not a recording ID. Tiling resolves the pane through that number, never by time,
 position or label; a ghost whose speaker names no current track stops the Tiling
-transcript with an error.
+transcript with an error. The extended diff view places its waveform marks by the
+same rule (`babelComparisonTracks`): each comparison speaker resolves to a
+recording, and a mark is drawn only on the lane the MAIN waveform responder names
+as that recording. A lane not yet named shows no speaker's marks, and a comparison
+speaker without a recording stops the extended diff with a reported failure.
 
 ## Current Babel editor
 

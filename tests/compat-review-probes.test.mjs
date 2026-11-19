@@ -120,7 +120,8 @@ function babelTask({ toolbar = true, diffSwitch = toolbar } = {}) {
   };
   const root = { stateNode: null, child: null, memoizedProps: null };
   root.stateNode = { current: root };
-  const editor = { return: root, memoizedProps: { reviewActionId: TASK }, memoizedState: hooks[0], child: null };
+  const editor = { return: root, memoizedState: hooks[0], child: null, memoizedProps: { reviewActionId: TASK,
+    transcriptionChunkProcessedRecordings: [{ processedRecordingId: 'rec-1', speaker: 1 }, { processedRecordingId: 'rec-2', speaker: 2 }] } };
   root.child = editor;
   if (toolbar) editor.child = { return: editor, memoizedProps: toolbarProps, memoizedState: null };
   const transcript = {
@@ -407,6 +408,19 @@ test('comparison marks need the MAIN lane responder, the same recording per lane
   task.mainLanes.set(task.lanes[0].host, { trackId: 'rec-1', pixelsPerSecond: 50 });
   outcome = await run('extended-diff-lanes', task);
   assert.match(outcome.debug, /notches give 100\.00 px\/s, the waveform 50\.00 px\/s/);
+
+  task = babelTask();
+  task.editor.memoizedProps.transcriptionChunkProcessedRecordings[1].speaker = 'two';
+  outcome = await run('extended-diff-lanes', task);
+  assert.match(outcome.debug, /speaker number or null/);
+
+  // Babel names comparison speakers by speaker number; one that names no recording cannot be placed.
+  task = babelTask();
+  task.toolbarProps.diffResult = { speakerDiffs: [{ processedRecordingId: 'speaker-2' }, { processedRecordingId: 'rec-1' }] };
+  assert.equal((await run('extended-diff-lanes', task)).status, 'pass');
+  task.toolbarProps.diffResult.speakerDiffs.push({ processedRecordingId: 'speaker-3' });
+  outcome = await run('extended-diff-lanes', task);
+  assert.match(outcome.debug, /Comparison speaker "speaker-3" names no current recording/);
   assertUntouched(task);
 });
 

@@ -80,7 +80,8 @@ function harness({ status = 'ready', observeFailure = false, read, url = 'https:
     emit(name) { if (this.connected) this.callback({ getEntries: () => [{ name }] }); }
   }
   let native = { ok: true, status, generation: 1, editorGeneration: 1, routeKey: `${window.location.pathname}${window.location.search}`, reviewActionId: 'task',
-    selectedCompareActionId: 'comparison', availableReviewActions: [{ id: 'comparison', level: 1 }], payload: payload() };
+    selectedCompareActionId: 'comparison', availableReviewActions: [{ id: 'comparison', level: 1 }], payload: payload(),
+    recordings: [{ processedRecordingId: 'rec-1', speaker: 1 }, { processedRecordingId: 'rec-2', speaker: 2 }] };
   let reads = 0, clears = 0;
   const helper = {
     state: {},
@@ -96,7 +97,7 @@ function harness({ status = 'ready', observeFailure = false, read, url = 'https:
   vm.runInNewContext(bundled.outputFiles[0].text, context);
   context.diffFeature.registerExtendedDiffViewService(helper);
   return {
-    window, document, toggle, helper, observers, performanceObservers, calls, fetches,
+    window, document, toggle, helper, observers, performanceObservers, calls, fetches, feature: context.diffFeature,
     get native() { return native; }, set native(value) { native = value; },
     get reads() { return reads; }, get clears() { return clears; },
     get reloads() { return reloads; },
@@ -343,4 +344,24 @@ test('a Compare label without the page review action never reads native diff sta
     assert.equal(h.reads, 0, bodyText);
     h.helper.unbindExtendedDiffView();
   }
+});
+
+test('comparison marks belong to the lane of the recording Babel’s speaker number names, never to a label or position', async () => {
+  const h = harness();
+  await h.settle();
+  const split = speaker => ({ processedRecordingId: speaker, segmentMappings: [{ relationship: 'split', referenceText: 'one two', hypothesisText: 'one two',
+    segmentsA: [{ startTimeInSeconds: 0, endTimeInSeconds: 2 }],
+    segmentsB: [{ startTimeInSeconds: 0, endTimeInSeconds: 1 }, { startTimeInSeconds: 1, endTimeInSeconds: 2 }] }] });
+  // Recording order is not speaker order, and the comparison lists speaker 2 first.
+  const recordings = [{ processedRecordingId: 'rec-b', speaker: 2 }, { processedRecordingId: 'rec-a', speaker: 1 }];
+  const diff = h.feature.buildLoadedDiff({ ...payload(), speakerDiffs: [split('speaker-2'), split('speaker-1')] }, recordings);
+  const marks = trackId => h.feature.getLaneOverlayItems({ trackId }, diff.overlays, 'fusion').map(item => item.id);
+  assert.equal(marks('rec-b').length, 3);
+  assert.ok(marks('rec-b').every(id => /-0-0-\d$/.test(id)), 'speaker 2’s marks are the first speaker diff’s');
+  assert.equal(marks('rec-a').length, 3);
+  assert.ok(marks('rec-a').every(id => /-1-0-\d$/.test(id)));
+  assert.equal(marks('').length, 0, 'a lane the MAIN responder has not named yet shows no speaker’s marks');
+  assert.throws(() => h.feature.buildLoadedDiff({ ...payload(), speakerDiffs: [split('speaker-3')] }, recordings),
+    /Comparison speaker "speaker-3" names no current recording/);
+  h.helper.unbindExtendedDiffView();
 });

@@ -1,7 +1,7 @@
 import { themeRoot, applyComponent } from '@nominy/babel-extension-frontend';
 import { parseBabelRoute } from '@nominy/babel-babel-runtime';
 import { reportCompatibilityFailure } from '../ui/native-automation-failure';
-import { BABEL_DIFF_SWITCH_SELECTOR } from '../core/babel-editor-contract';
+import { BABEL_DIFF_SWITCH_SELECTOR, babelComparisonTracks, type BabelComparisonRecording } from '../core/babel-editor-contract';
 import { queryWaveformLane } from '../site/waveform-query';
 import { createMagnifierBridgeClient } from '../services/bridge-client-service';
 import { getTimelinePixelsPerSecond, getWaveformOverlayContainer } from './extended-diff-lanes';
@@ -57,7 +57,8 @@ type Side = 'reference' | 'current';
 
 type OverlayItem = {
   id: string;
-  speakerKeys: string[];
+  /** The recording whose lane shows the mark; null for a timestamp shift no mapping claims. */
+  trackId: string | null;
   side: Side;
   changeKind: 'segmentation' | 'timestamp';
   startSeconds: number;
@@ -67,7 +68,7 @@ type OverlayItem = {
 };
 
 type TimestampAnchor = {
-  speakerKeys: string[];
+  trackId: string;
   texts: Record<Side, string>;
   segments: Record<Side, SegmentRecord[]>;
 };
@@ -86,8 +87,8 @@ type LoadedDiff = {
 
 
 type WaveformLane = {
-  speakerLabel: string;
-  speakerKeys: string[];
+  /** The lane's recording; '' until the MAIN waveform responder names it. */
+  trackId: string;
   container: HTMLElement;
   pxPerSecond: number;
 };
@@ -147,37 +148,9 @@ function getSegments(value: unknown): SegmentRecord[] {
   return asArray(value).map((item) => asRecord(item) || {});
 }
 
-function getDomSpeakerLabelForHost(host: HTMLElement): string {
-  let current: HTMLElement | null = host;
-  let depth = 0;
-  while (current && depth < 8) {
-    const text = normalizeText(current.innerText || current.textContent || '');
-    const matches = Array.from(text.matchAll(/\bSpeaker\s*([0-9]+)/gi));
-    const uniqueLabels = Array.from(new Set(matches.map((match) => `Speaker ${match[1]}`)));
-    if (uniqueLabels.length === 1) return uniqueLabels[0];
-    current = current.parentElement;
-    depth += 1;
-  }
-  return '';
-}
-
 function formatMs(value: unknown): string {
   const number = asNumber(value) || 0;
   return `${number > 0 ? '+' : ''}${number}ms`;
-}
-
-function speakerIdToLabel(value: unknown, fallbackIndex: number): string {
-  const match = asString(value).match(/speaker-(\d+)/i);
-  return match ? `Speaker ${match[1]}` : `Speaker ${fallbackIndex + 1}`;
-}
-
-function collectSpeakerKeys(...values: unknown[]): string[] {
-  const keys = new Set<string>();
-  for (const value of values) {
-    const key = normalizeText(asString(value)).toLowerCase();
-    if (key) keys.add(key);
-  }
-  return Array.from(keys);
 }
 
 function getTimestampDetails(payload: DiffPayload): TimestampDetail[] {
@@ -301,7 +274,7 @@ function payloadMentionsPageAction(payload: DiffPayload): boolean {
   );
 }
 
-function buildLoadedDiff(payload: DiffPayload): LoadedDiff {
+export function buildLoadedDiff(payload: DiffPayload, recordings: readonly BabelComparisonRecording[]): LoadedDiff {
   let textPatchCount = 0;
   const overlays: OverlayItem[] = [];
   const timestampAnchors: TimestampAnchor[] = [];
@@ -313,14 +286,16 @@ function buildLoadedDiff(payload: DiffPayload): LoadedDiff {
   const levelLabel = `L${referenceLevel ?? '?'}->L${currentLevel ?? '?'}`;
   const pageIsCurrent = currentReviewActionId === getCurrentReviewActionId();
   const comparisonKey = `${referenceReviewActionId.slice(0, 8)}-${currentReviewActionId.slice(0, 8)}`;
+  const tracks = babelComparisonTracks(recordings);
 
   (asArray(payload.speakerDiffs) as SpeakerDiff[]).forEach((speaker, speakerIndex) => {
-    const speakerKeys = collectSpeakerKeys(speaker.processedRecordingId, speakerIdToLabel(speaker.processedRecordingId, speakerIndex));
+    const trackId = tracks.get(asString(speaker.processedRecordingId));
+    if (!trackId) throw new Error(`Comparison speaker ${JSON.stringify(speaker.processedRecordingId)} names no current recording`);
     (asArray(speaker.segmentMappings) as SegmentMapping[]).forEach((mapping, mappingIndex) => {
       const texts = { reference: asString(mapping.referenceText), current: asString(mapping.hypothesisText) };
       const segments = { reference: getSegments(mapping.segmentsA), current: getSegments(mapping.segmentsB) };
       const relationship = asString(mapping.relationship) || 'modified';
-      timestampAnchors.push({ speakerKeys, texts, segments });
+      timestampAnchors.push({ trackId, texts, segments });
       const sameSegmentCount = segments.reference.length === segments.current.length;
       const edits =
         (asNumber(mapping.substitutions) || 0) +
@@ -340,7 +315,7 @@ function buildLoadedDiff(payload: DiffPayload): LoadedDiff {
         segments[side].forEach((segment, segmentIndex) => {
           addSegmentOverlay(overlays, {
             id: `seg-${key}-${comparisonKey}-${speakerIndex}-${mappingIndex}-${segmentIndex}`,
-            speakerKeys,
+            trackId,
             side,
             changeKind: 'segmentation',
             startSeconds: asNumber(segment.startTimeInSeconds),
@@ -370,7 +345,7 @@ function buildLoadedDiff(payload: DiffPayload): LoadedDiff {
       const end = asNumber(segment?.endTimeInSeconds) ?? ends[sideIndex];
       addSegmentOverlay(overlays, {
         id: `time-${key}-${comparisonKey}-${index}`,
-        speakerKeys: anchor?.speakerKeys || [],
+        trackId: anchor?.trackId ?? null,
         side,
         changeKind: 'timestamp',
         startSeconds: start,
@@ -572,18 +547,14 @@ function getShadowRoots(): ShadowRoot[] {
 }
 
 function getWaveformLanes(): WaveformLane[] {
-  return getShadowRoots().flatMap((root, index) => {
+  return getShadowRoots().flatMap((root) => {
     const container = getWaveformOverlayContainer(root);
     if (!container) return [];
     const pxPerSecond = getTimelinePixelsPerSecond(root, container);
     if (!(pxPerSecond > 0)) return [];
-    const host = root.host as HTMLElement;
     // React fibers are MAIN-world expandos this content script cannot read; the MAIN
     // waveform responder names the lane's recording when it is installed.
-    const trackId = queryWaveformLane(host)?.trackId ?? '';
-    const domLabel = getDomSpeakerLabelForHost(host);
-    const speakerLabel = domLabel || `Speaker ${index + 1}`;
-    return [{ speakerLabel, speakerKeys: collectSpeakerKeys(trackId, domLabel, speakerLabel), container, pxPerSecond }];
+    return [{ trackId: queryWaveformLane(root.host)?.trackId ?? '', container, pxPerSecond }];
   });
 }
 
@@ -594,19 +565,15 @@ function clearWaveformOverlays() {
   }
 }
 
-function getLaneOverlayItems(lane: WaveformLane, overlays: OverlayItem[], mode: ExtendedDiffState['overlayMode']): OverlayItem[] {
-  const laneKeys = new Set(lane.speakerKeys);
-  return overlays.filter((item) => {
-    // Timestamp shifts no mapping claims belong to every lane.
-    const speakerMatches = !item.speakerKeys.length || item.speakerKeys.some((key) => laneKeys.has(key));
-    return speakerMatches && (mode === 'fusion' || item.side === mode);
-  });
+export function getLaneOverlayItems(lane: Pick<WaveformLane, 'trackId'>, overlays: OverlayItem[], mode: ExtendedDiffState['overlayMode']): OverlayItem[] {
+  // Timestamp shifts no mapping claims belong to every lane.
+  return overlays.filter((item) => (item.trackId === null || item.trackId === lane.trackId) &&
+    (mode === 'fusion' || item.side === mode));
 }
 
 function getOverlaySignature(lane: WaveformLane, items: OverlayItem[], mode: ExtendedDiffState['overlayMode']): string {
   return [
-    lane.speakerLabel,
-    lane.speakerKeys.join(','),
+    lane.trackId,
     mode,
     Math.round(lane.pxPerSecond * 100) / 100,
     ...items.map((item) =>
@@ -746,11 +713,7 @@ function renderDiffAugmentations(state: ExtendedDiffState) {
     textDiff,
     textMode: state.overlayMode,
     visibleCompareLevel: getVisibleCompareLevel(),
-    lanes: lanes.map((lane) => ({
-      speakerLabel: lane.speakerLabel,
-      speakerKeys: lane.speakerKeys,
-      pxPerSecond: Math.round(lane.pxPerSecond * 100) / 100
-    })),
+    lanes: lanes.map((lane) => ({ trackId: lane.trackId, pxPerSecond: Math.round(lane.pxPerSecond * 100) / 100 })),
     diff: diff && {
       referenceReviewActionId: diff.referenceReviewActionId,
       currentReviewActionId: diff.currentReviewActionId,
@@ -813,7 +776,7 @@ async function loadAvailableDiffs(state: ExtendedDiffState) {
     const signature = JSON.stringify(payload);
     if (signature !== state.nativeDiffSignature) {
       state.nativeDiffSignature = signature;
-      state.diff = buildLoadedDiff(payload);
+      state.diff = buildLoadedDiff(payload, asArray(native.recordings) as BabelComparisonRecording[]);
     }
     renderDiffAugmentations(state);
   } catch (error) {
