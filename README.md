@@ -48,8 +48,21 @@ and announces changes with `babel-helper:loading-change`
 `babel-helper:loading-continue`. Tips are published from page start, so Babel's own
 loading shows them on any editor route. The **Loading screen** startup check fails
 when no editor import has that shape; the task is then not covered while it loads.
-Tips live in `src/core/loading-tips.ts`: Russian, one line each, `{action.id}`
-replaced by the user's binding, lines naming a disabled action left out.
+Tips are Russian lines, one each, in four categories (contract `babel-loading-tips-v1`).
+The review backend serves the current set at
+`https://reviewgen.ovh/community/loading-tips.json`; it is edited in Template Lab
+("Loading tips"). The loading screen is up before anything can be fetched, so a page
+shows the set an earlier page stored in `chrome.storage.local`
+(`babel-helper:loading-tips`), or the bundled `src/community/loading-tips.json` when
+nothing is stored, and never swaps sets mid-screen. When the stored set is older than
+six hours the content script fetches the current one (8 s timeout, no credentials, no
+user data) and stores it for the next page; offline, blocked or invalid answers leave
+the stored set in place. Lines that are not one known category and one line of text
+are dropped one by one (`src/core/loading-tips.ts`,
+`src/content/loading-tips-source.ts`). `{action.id}` is replaced by the user's
+binding; a line naming a disabled or unknown action is left out.
+`node scripts/sync-community-feed.mjs` copies the feed and the built-in tips from
+review-backend, their single source, into the bundled copies.
 
 The feature checks always run, on every task, even with the startup check off or on
 a page Babel blocks editing on (read-only without a local copy); then nothing is held

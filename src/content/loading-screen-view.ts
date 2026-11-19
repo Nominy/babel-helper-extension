@@ -8,7 +8,7 @@ import type { StartupGateActions, StartupGateView } from './startup-gate';
 const KEY_EVENTS = ['keydown', 'keypress', 'keyup'];
 
 export interface LoadingScreenView extends StartupGateView {
-  /** Publishes again after the user's key bindings changed. */
+  /** Publishes again after the user's key bindings or the set of tips changed. */
   refresh(): void;
 }
 
@@ -23,20 +23,25 @@ export function createLoadingScreenView(options: {
   actions: StartupGateActions;
   /** Shows failed checks. */
   dialog: StartupGateView;
+  /** The current set, before the user's bindings are applied. */
+  getTips(): readonly LoadingTip[];
   getShortcuts(): ShortcutSettings;
   random?: () => number;
 }): LoadingScreenView {
   const { doc, actions, dialog } = options;
   const view = doc.defaultView;
-  const order = shuffleLoadingTips(options.random);
   let holding = false, stage = '', percent: number | null = null, published = '';
+  // One shuffled order per set, so later publications keep the tip on screen.
+  let source: readonly LoadingTip[] | null = null, order: number[] = [];
   let tips: LoadingTip[] = [], tipsShortcuts: ShortcutSettings | null = null;
 
   function publish(): void {
-    const shortcuts = options.getShortcuts();
-    if (shortcuts !== tipsShortcuts) {
+    const current = options.getTips(), shortcuts = options.getShortcuts();
+    if (current !== source || shortcuts !== tipsShortcuts) {
+      if (current !== source) order = shuffleLoadingTips(current.length, options.random);
+      source = current;
       tipsShortcuts = shortcuts;
-      tips = resolveLoadingTips(order, shortcuts);
+      tips = resolveLoadingTips(current, order, shortcuts);
     }
     const state: LoadingScreenState = { holding, stage, percent, tips };
     const next = JSON.stringify(state);

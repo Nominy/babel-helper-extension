@@ -17,6 +17,7 @@ import { audioEnhancementOverallFraction } from '../core/overall-progress';
 import { FEATURE_REGISTRATIONS } from '../features/registry';
 import { createStartupGateDialog } from '../ui/startup-gate-dialog';
 import { createLoadingScreenView, type LoadingScreenView } from './loading-screen-view';
+import { createLoadingTipsSource } from './loading-tips-source';
 import { requestL0TimingReplay, type TimingState } from './l0-timing-listener';
 import { BABEL_MOD_CONTROLLER_EVENT } from '../mod-platform/protocol';
 import { SELF_TEST_EVENTS } from '../core/window-bridge';
@@ -888,6 +889,10 @@ export function createStartupGate(options: {
 }): StartupGate {
   const runtime = getChromeRuntime();
   let loadingScreen: LoadingScreenView | null = null;
+  const loadingTips = createLoadingTipsSource({
+    fetch: (url, init) => window.fetch(url, init),
+    onChange: () => loadingScreen?.refresh()
+  });
   const gate = createStartupGateController({
     getSettings: options.getSettings,
     readSignals() {
@@ -942,7 +947,7 @@ export function createStartupGate(options: {
     reloadPage: () => window.location.reload(),
     createView: actions => loadingScreen = createLoadingScreenView({
       doc: document, actions, dialog: createStartupGateDialog(document, actions),
-      getShortcuts: () => options.getSettings().shortcuts
+      getTips: loadingTips.tips, getShortcuts: () => options.getSettings().shortcuts
     }),
     watchAutomationFailures(onFailure) {
       for (const failure of readCompatibilityFailures(document)) onFailure(failure);
