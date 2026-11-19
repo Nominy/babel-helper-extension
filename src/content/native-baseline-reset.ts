@@ -3,6 +3,7 @@ import { errorMessage } from '../core/error-message';
 import { findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput, flushBabelClassicInputs, subscribeBabelEditorCommits, isNativeText, nativeText } from '@nominy/babel-babel-runtime';
 import { findNativeDescendant, findNativeTurnFiber, getNativeSlateEditor, serializeNativeSlate, TRANSCRIPT_EDITOR_SELECTOR } from './native-transcript';
 import { resolveNativeAnnotationTransaction } from './native-annotation-transaction';
+import { isBabelEditBlocked } from '../core/babel-editor-contract';
 
 let prepared = null;
 let loading = null;
@@ -85,7 +86,7 @@ function context(expectedReviewActionId) {
   const root = findBabelEditorFiber(), binding = readBabelTranscriptBindings();
   if (!root || !binding || !expectedReviewActionId || binding.reviewActionId !== expectedReviewActionId ||
       root.memoizedProps.reviewActionId !== expectedReviewActionId || !Array.isArray(binding.annotations)) fail('baseline-task-changed');
-  if (binding.readOnly || binding.panel?.readOnly || binding.transcript?.readOnly) fail('baseline-read-only');
+  if (binding.readOnly) fail('baseline-read-only');
   if (binding.panel?.lockSegments || binding.transcript?.lockSegments) fail('baseline-segments-locked');
   if (root.memoizedProps.mode !== 'transcription' || binding.panel?.mode !== 'transcription') fail('baseline-mode-unsupported');
   if (root.memoizedProps.onboarding !== undefined || binding.panel?.assessment?.phase != null ||
@@ -106,7 +107,7 @@ function source(context) {
       if (!isNativeText(annotation.content)) fail('baseline-current-source-invalid');
       const classic = readBabelClassicInput(annotation.id);
       const turn = findNativeTurnFiber(annotation.id);
-      if (turn?.memoizedProps?.readOnly || classic?.readOnly) fail('baseline-read-only');
+      if (isBabelEditBlocked(turn?.memoizedProps) || classic?.readOnly) fail('baseline-read-only');
       let live = nativeText(annotation.content);
       if (classic) {
         const state = classic.input.read();

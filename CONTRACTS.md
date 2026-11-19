@@ -100,6 +100,21 @@ Guarded by:
 - `tests/editor-mode.test.mjs` — `contract C-MODE-1: persistent Classic registration survives a worker restart and unrelated settings writes`
 - `tests/editor-mode.test.mjs` — `contract C-MODE-1: registration failure is explicit and never substitutes native or retries`
 
+## C-TILE-1 — Diff View works in Tiling
+In Tiling, Babel's comparison (Diff View) shows every added or deleted segment in its own speaker's pane. A comparison speaker that matches no current track stops the Tiling transcript with an error; it is never placed by time, position or label.
+Why: Babel names comparison speakers `speaker-N`, not by recording ID; Tiling 1.0.323–1.0.324 failed with "Tiling segment has no current speaker track" on every comparison with an added or deleted segment.
+Guarded by:
+- `tests/tiling-layout.test.mjs` — `contract C-TILE-1: Tiling puts comparison ghosts in their speaker’s pane through Babel’s speaker number, never by time, order or display labels`
+- `tests/tiling-layout.test.mjs` — `contract C-TILE-1: unknown or ambiguous comparison speakers and foreign turns are never guessed or silently discarded`
+
+## C-REVIEW-1 — Helper works on Babel's review pages
+On a review page where Babel shows "Read-only: edits are not saved", Helper's features run as on a task and its edits change Babel's local copy, which is never saved. A task Babel blocks (read-only without local edits) still rejects Helper's edits.
+Why: Helper retired its whole session on every read-only page and refused edits Babel itself allows there; changed at the user's request (2026-11-19).
+Guarded by:
+- `tests/native-transcript.test.mjs` — `contract C-REVIEW-1: Babel’s review page (read-only with localEdits) keeps pending Slate text readable and takes Helper writes to its local copy`
+- `tests/native-find-replace.test.mjs` — `contract C-REVIEW-1: Babel’s review page turns (read-only with localEdits) are replaced and recovered on the local copy; a read-only transition retires recovery`
+- `tests/classic-current-contract.test.mjs` — `contract C-REVIEW-1: Classic rows refuse edits on a blocked read-only task and take them on Babel’s review page (localEdits)`
+
 ## C-PREFS-1 — Settings are never reset behind the user's back
 Saving one preference after a failed settings read writes nothing rather than resetting everything to defaults; unset preferences stay unset instead of becoming minimum values.
 Why: workflow preferences were overwritten with defaults/minimums.

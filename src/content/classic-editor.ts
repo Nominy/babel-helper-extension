@@ -4,7 +4,7 @@ import { createNativeEditorAdapter, facade } from './native-render-editor';
 import { createClassicControls } from './classic-controls';
 import { createClassicRuntime, createClassicViewBoundary, classicAutocomplete, classicOrderedRows, assertClassicTranscript } from '../classic/runtime';
 import { createClassicScrollPolicy, isClassicNativeFollowEffect } from './classic-scroll';
-import { createTilingLayout, indexTilingComparison } from './tiling-layout';
+import { createTilingLayout } from './tiling-layout';
 import { flushBabelClassicInputs, isNativeText, nativeText } from '@nominy/babel-babel-runtime';
 import { revealTilingRow } from '../core/tiling-layout';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
@@ -14,6 +14,10 @@ import { showHelperNotice } from '../ui/helper-notice';
 
 const objectLike = value => value !== null && (typeof value === 'object' || typeof value === 'function');
 const emptyIssues = Object.freeze([]);
+/** Babel's own turn rule: a read-only transcript with `localEdits` (review pages) still edits its local copy. */
+function blocksEdits(transcript, panel) {
+  return Boolean(transcript.readOnly || panel.readOnly || panel.assessment?.isAssessmentReadOnly) && transcript.localEdits !== true;
+}
 function sameCollection(left, right) {
   if (left === right) return true;
   if (Array.isArray(left) && Array.isArray(right)) {
@@ -38,7 +42,6 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
   const boundary = tiling ? 'tiling-transcript' : 'classic-transcript';
   let React, jsx, nativeJsx, ReactDOM, Context, ViewBoundary, TilingLayout, controls, runtime, portals, released = false, unsupportedReported = false;
   const workbenches = new WeakMap(), panels = new WeakMap();
-  const ghostTracks = new WeakMap(), indexedComparisons = new WeakSet();
   let panelScope = null;
   const scrollPolicies = new Set();
   const unsupported = error => {
@@ -120,7 +123,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     const owned = (write = true) => {
       const state = owner.current;
       if (released || !state || !state.context.taskOwner.current || state.context.reviewActionId !== state.context.taskOwner.current.reviewActionId) return refuse('The task changed. Try again.');
-      if (write && (state.readOnly || state.context.panelProps.readOnly || state.context.panelProps.assessment?.isAssessmentReadOnly)) return refuse('This task is read-only.');
+      if (write && (state.readOnly || blocksEdits(state.context.transcriptProps, state.context.panelProps))) return refuse('This task is read-only.');
       const current = state.context.annotationById.get(turn.id);
       if (!current || current.processedRecordingId !== state.turn.processedRecordingId) return refuse('That segment changed. Try again.');
       return state;
@@ -242,15 +245,19 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
         children: jsx.jsxs(table.iA, { noWrapper: true, children: [
           jsx.jsx(table.xD, { className: 'sticky top-0 z-10 bg-white', children: jsx.jsx(table.SC, { className: 'hover:bg-white', children: headers.map((label, index) => jsx.jsx(table.ss, { className: '!px-2 !py-1 text-xs', children: label }, index)) }) }),
           jsx.jsx(table.RM, { children: rows.length ? rows.map(row => row.turn
-            ? jsx.jsx(ClassicRowHost, { turn: row.turn, handlers: props.handlers, readOnly: Boolean(props.readOnly || panel.readOnly || panel.assessment?.isAssessmentReadOnly), index: row.index, issueIndex }, `${parent.reviewActionId}:${row.turn.id}`)
+            ? jsx.jsx(ClassicRowHost, { turn: row.turn, handlers: props.handlers, readOnly: blocksEdits(props, panel), index: row.index, issueIndex }, `${parent.reviewActionId}:${row.turn.id}`)
             : jsx.jsx(runtime.view.GhostRow, { modifiedSegment: row.ghost, isRTL: props.isRTL, showAsAdded: props.ghostsAsAdded, showReviewers: panel.showReviewers, hideActions: props.lockSegments && props.turns.length <= 1 }, `ghost-${row.ghost.segmentInfo.annotationId}`))
             : jsx.jsx(table.SC, { children: jsx.jsx(table.pj, { colSpan: headers.length, className: 'py-4 text-center text-sm', children: 'No transcriptions yet. Click and drag on the waveform above to create a region, then add your transcription text.' }) }) })
         ] }) });
+    // Babel's own notice for a review page; this layout replaces the transcript that shows it.
+    const notice = props.localEdits ? jsx.jsx('p', { 'data-babel-classic-local-edits': '',
+      className: 'px-3 text-xs text-neutral-500', children: 'Read-only: edits are not saved' }) : null;
     const content = tiling ? jsx.jsx(TilingLayout, {
       reviewActionId: parent.reviewActionId, tracks: panel.tracks, rows: ordered,
-      visibility: parent.visibility, setVisibility: parent.setVisibility, renderTable,
-      activeRegionByTrack: panel.activeRegionByTrack, playingState: panel.playingState, ghostTracks
-    }) : renderTable(ordered, parent.scroll.setSurface);
+      visibility: parent.visibility, setVisibility: parent.setVisibility, renderTable, notice,
+      activeRegionByTrack: panel.activeRegionByTrack, playingState: panel.playingState,
+      recordings: parent.workbenchProps.transcriptionChunkProcessedRecordings
+    }) : jsx.jsxs(React.Fragment, { children: [notice, renderTable(ordered, parent.scroll.setSurface)] });
     return jsx.jsx(Context.Provider, { value: context, children:
       jsx.jsx(runtime.view.TooltipProvider, { delayDuration: 0, children: content }) });
   }
@@ -364,10 +371,6 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
         const override = {};
         for (const name of ['jsx', 'jsxs']) override[name] = function(type, props, key) {
           if (released) return adapted[name](type, props, key);
-          if (tiling && Array.isArray(props?.diffResult?.speakerDiffs) && !indexedComparisons.has(props.diffResult)) {
-            indexTilingComparison(props.diffResult, ghostTracks);
-            indexedComparisons.add(props.diffResult);
-          }
           const scope = panelScope;
           if (scope?.tilingFilter && typeof props?.onValueChange === 'function' &&
               Array.isArray(props.children) && props.children.some(child => Array.isArray(child?.props?.children) &&

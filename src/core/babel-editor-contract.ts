@@ -31,6 +31,15 @@ export const BABEL_HOTKEYS_DIALOG_PATTERNS: readonly RegExp[] = [
 /** Babel's comparison (diff) mode switch, rendered by its comparison toolbar. */
 export const BABEL_DIFF_SWITCH_SELECTOR = '#diff-mode[role="switch"], #show-answer[role="switch"]';
 
+/**
+ * Babel's own rule for a transcript's or a turn's props. Review pages are read-only with
+ * `localEdits` ("Read-only: edits are not saved"): their turns, segments and Undo change a local
+ * copy that is never saved, so they are editable.
+ */
+export function isBabelEditBlocked(props: { readOnly?: boolean; localEdits?: boolean } | null | undefined): boolean {
+  return Boolean(props?.readOnly) && props?.localEdits !== true;
+}
+
 type BabelRowActionName = keyof typeof BABEL_ROW_ACTION_LABELS;
 
 export function getBabelRowActionLabel(actionName: string): string | null {

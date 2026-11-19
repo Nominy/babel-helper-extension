@@ -142,7 +142,8 @@ function fixture(t) {
   } });
   const runtime = { view: { Row: 'captured-row' }, applyLintFix: lintExports.C1 };
   const host = evaluate(declaration(adapterSource, 'ClassicRowHost'), { React, Context, fail, refuse, released: false,
-    emptyIssues: [], runtime, jsx, revealJumpTarget: () => true, isNativeText, nativeText });
+    emptyIssues: [], runtime, jsx, revealJumpTarget: () => true, isNativeText, nativeText,
+    blocksEdits: evaluate(declaration(adapterSource, 'blocksEdits'), {}) });
   const debounceExports = {}, require = id => { assert.equal(id, 24289); return React; };
   require.d = (target, values) => { for (const [key, value] of Object.entries(values)) Object.defineProperty(target, key, { get: value }); };
   classicFactories[52906]({}, debounceExports, require);
@@ -222,4 +223,17 @@ test('Classic current row handlers keep committed owner and readonly contracts',
   assert.deepEqual(f.notices.at(-1), 'The task changed. Try again.');
   assert.equal(f.calls.length, callCount, 'no native handler runs for a stale task');
   assert.equal(f.annotation, f.original);
+});
+
+test('contract C-REVIEW-1: Classic rows refuse edits on a blocked read-only task and take them on Babel’s review page (localEdits)', t => {
+  const f = fixture(t);
+  Object.assign(f.context.panelProps, { readOnly: true });
+  Object.assign(f.context.transcriptProps, { readOnly: true });
+  assert.equal(f.props.onToggleAssertion('turn', 'reason'), undefined);
+  assert.deepEqual(f.notices, ['This task is read-only.']);
+  assert.deepEqual(f.calls, []);
+  f.context.transcriptProps.localEdits = true;
+  f.props.onToggleAssertion('turn', 'reason');
+  assert.deepEqual(f.calls.map(call => call[0]), ['onConfirmWarnings']);
+  assert.equal(f.notices.length, 1);
 });

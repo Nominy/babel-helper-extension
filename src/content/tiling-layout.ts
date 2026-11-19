@@ -4,9 +4,10 @@ import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/t
 import { flushBabelClassicInputs } from '@nominy/babel-babel-runtime';
 
 export type TilingTrack = { id: string; label: string };
+export type TilingRecording = { speaker: number | null; processedRecordingId: string };
 export type TilingOrderedRow = {
   turn?: { id: string; processedRecordingId: string };
-  ghost?: { segmentInfo: { annotationId: string; processedRecordingId?: string }; segmentMapping: object };
+  ghost?: { processedRecordingId: string; segmentInfo: { annotationId: string } };
   index?: number;
 };
 export type TilingDirection = 'row' | 'column';
@@ -37,7 +38,9 @@ type LayoutProps = {
   renderTable(rows: TilingOrderedRow[], setSurface: (element: HTMLElement | null) => void): unknown;
   activeRegionByTrack: Record<string, string | null>;
   playingState: Record<string, boolean>;
-  ghostTracks: WeakMap<object, string>;
+  recordings: TilingRecording[];
+  /** Host element shown above the panes, or null. */
+  notice: unknown;
 };
 
 export const TILING_LAYOUT_STORAGE_PREFIX = 'babel-helper:tiling-layout:';
@@ -272,22 +275,20 @@ function saveTilingTree(tree: TilingNode, trackIds: string[]) {
   } catch { /* session-only layout */ }
 }
 
-/** Native ghost segments omit their recording ID; their mapping retains its
- * identity inside the speaker-scoped comparison graph. Never guess by time. */
-export function indexTilingComparison(comparison: {
-  speakerDiffs: { processedRecordingId: string; segmentMappings: object[] }[];
-}, index: WeakMap<object, string>) {
-  for (const speaker of comparison.speakerDiffs) {
-    for (const mapping of speaker.segmentMappings) index.set(mapping, speaker.processedRecordingId);
-  }
-}
-
-export function partitionTilingRows(tracks: TilingTrack[], rows: TilingOrderedRow[], ghostTracks: WeakMap<object, string>) {
+/** Babel's comparison names a speaker `speaker-N`, the recording's native `speaker` number, in the
+ * field its ghost rows carry as `processedRecordingId`. Never guess by time, position or label. */
+export function partitionTilingRows(tracks: TilingTrack[], rows: TilingOrderedRow[], recordings: TilingRecording[]) {
   const byTrack = new Map(tracks.map(track => [track.id, [] as TilingOrderedRow[]]));
+  const bySpeaker = new Map<string, TilingOrderedRow[] | undefined>();
+  for (const { speaker, processedRecordingId } of recordings) {
+    if (typeof speaker !== 'number') continue;
+    const key = `speaker-${speaker}`;
+    // A number shared by two recordings identifies neither.
+    bySpeaker.set(key, bySpeaker.has(key) ? undefined : byTrack.get(processedRecordingId));
+  }
   for (const row of rows) {
-    const id = row.turn?.processedRecordingId ?? row.ghost?.segmentInfo.processedRecordingId ??
-      (row.ghost && ghostTracks.get(row.ghost.segmentMapping));
-    const bucket = id && byTrack.get(id);
+    const bucket = row.turn ? byTrack.get(row.turn.processedRecordingId)
+      : row.ghost && (byTrack.get(row.ghost.processedRecordingId) ?? bySpeaker.get(row.ghost.processedRecordingId));
     if (!bucket) throw new Error('Tiling segment has no current speaker track');
     bucket.push(row);
   }
@@ -387,8 +388,8 @@ export function createTilingLayout(React: any, jsx: any, flushSync: (callback: (
       setState({ key: tracksKey, tree: next });
       if (persist) saveTilingTree(next, trackIds);
     };
-    const partition = React.useMemo(() => partitionTilingRows(tracks, rows, props.ghostTracks),
-      [tracks, rows, props.ghostTracks]) as Map<string, TilingOrderedRow[]>;
+    const partition = React.useMemo(() => partitionTilingRows(tracks, rows, props.recordings),
+      [tracks, rows, props.recordings]) as Map<string, TilingOrderedRow[]>;
     const solo = visibility !== null && tracks.some(track => track.id === visibility);
     const layout = React.useMemo(() => layoutTilingTree(tree), [tree]) as TilingGeometry;
     const slots = React.useMemo(() => new Map(tilingLeaves(tree).map((id, slot) => [id, slot])), [tree]) as Map<string, number>;
@@ -538,9 +539,9 @@ export function createTilingLayout(React: any, jsx: any, flushSync: (callback: (
       }, `${separator.path.join('.')}:${separator.index}`);
     });
     const full: Rect = { left: { f: 0, px: 0 }, top: { f: 0, px: 0 }, width: { f: 1, px: 0 }, height: { f: 1, px: 0 } };
-    return jsx.jsx('div', {
+    return jsx.jsxs('div', {
       ref: root, 'data-babel-tiling': '', 'data-babel-tiling-visibility': solo ? visibility : 'all',
-      className: 'babel-tiling', children:
+      className: 'babel-tiling', children: [props.notice,
         jsx.jsxs('div', { ref: panes, className: 'babel-tiling-panes', children: [
           ...tracks.map(track => jsx.jsx(Pane, {
             track, rows: partition.get(track.id) ?? [], visible: !solo || visibility === track.id, solo,
@@ -555,7 +556,7 @@ export function createTilingLayout(React: any, jsx: any, flushSync: (callback: (
             className: 'babel-tiling-drop', 'data-babel-tiling-drop-edge': dropZone.edge, 'aria-hidden': 'true',
             style: { position: 'absolute', left: dropZone.left, top: dropZone.top, width: dropZone.width, height: dropZone.height }
           }, 'drop')] : [])
-        ] })
+        ] })]
     });
   };
 }

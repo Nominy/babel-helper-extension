@@ -639,7 +639,7 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     };
     // Task checks cover Helper's own bridges, so they run once Helper's session features (and,
     // with denoising on, ZipEnhancer's native audio bridge) are attached to this task. Review
-    // pages run no session features; their checks start with Babel's session.
+    // checks need neither; they start with Babel's session.
     if (session && !target.selfTest && (target.route === 'review' ||
         (signals.helperSessionReviewActionId === session.reviewActionId &&
           (!settings.features.audioEnhancement || signals.audio?.taskId === session.reviewActionId)))) {
@@ -754,14 +754,15 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
 }
 
 /**
- * Review/feedback pages are transcription routes whose editor is read-only. Babel's session is
- * authoritative; before it publishes, the URL's `readOnly=true` keeps the run from flipping.
+ * Review/feedback pages are transcription routes Babel never saves: read-only, or editable only
+ * as a local copy (`localEdits`). Babel's session is authoritative; before it publishes, the
+ * URL's `readOnly=true` keeps the run from flipping.
  */
 export function readCompatRoute(
   transcriptionRoute: boolean, session: NativeSessionPublication | null, search: URLSearchParams
 ): CompatRoute | null {
   if (!transcriptionRoute) return null;
-  if (session?.status === 'ready' && session.readOnly !== null) return session.readOnly ? 'review' : 'task';
+  if (session?.status === 'ready' && session.readOnly !== null) return session.readOnly || session.localEdits ? 'review' : 'task';
   return search.get('readOnly') === 'true' ? 'review' : 'task';
 }
 

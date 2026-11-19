@@ -99,23 +99,32 @@ test('current turn permission changes block static text writes without discardin
   assert.deepEqual(f.annotation, before);
 });
 
-test('pending Slate text and local Undo remain readable without granting read-only localEdits write authority', t => {
+test('contract C-REVIEW-1: Babel’s review page (read-only with localEdits) keeps pending Slate text readable and takes Helper writes to its local copy', t => {
   const f = fixture(t);
   const localHistory = { undos: [{ operations: ['insert_text'] }], redos: [] };
   const slate = { children: [{ children: [{ text: 'Pending ' }, { type: 'tag', raw: '[laugh]', children: [{ text: '' }] }] }],
-    history: localHistory, selection: null, apply() { assert.fail('read-only Slate mutation'); }, insertData() { assert.fail('read-only paste'); } };
-  f.transcript.child = { memoizedProps: { turn: f.annotation, handlers: f.transcript.memoizedProps.handlers },
+    history: localHistory, selection: null, apply() { assert.fail('a read must not change Slate'); }, insertData() { assert.fail('a read must not paste'); } };
+  const turn = { memoizedProps: { turn: f.annotation, handlers: f.transcript.memoizedProps.handlers, readOnly: true, localEdits: true },
     child: { memoizedProps: { editor: slate } } };
+  f.transcript.child = turn;
   Object.assign(f.transcript.memoizedProps, { editingId: 'turn', localEdits: true, readOnly: true });
   const state = readNativeTurn('turn');
   assert.equal(state.text, 'Pending [laugh]');
   assert.equal(state.isEditing, true);
   assert.equal(state.isActive, false);
-  assert.equal(state.readOnly, true);
-  assert.equal(replaceNativeTurn('turn', 'Not permitted'), false);
+  assert.equal(state.readOnly, false);
   assert.equal(slate.history, localHistory);
+  // The same page without localEdits is blocked.
+  f.transcript.memoizedProps.localEdits = turn.memoizedProps.localEdits = false;
+  assert.equal(readNativeTurn('turn').readOnly, true);
+  assert.equal(replaceNativeTurn('turn', 'Not permitted'), false);
   assert.equal(f.annotation.content, 'Saved [laugh]');
   assert.deepEqual(f.writes, []);
+  // A static review-page turn writes through the native handler.
+  f.transcript.memoizedProps.localEdits = turn.memoizedProps.localEdits = true;
+  turn.child = null;
+  assert.equal(replaceNativeTurn('turn', 'Local copy'), true);
+  assert.deepEqual(f.writes, [['turn', 'Local copy']]);
 });
 
 test('missing native history refuses a Helper replacement before changing live text or selection', t => {

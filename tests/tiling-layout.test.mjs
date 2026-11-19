@@ -5,41 +5,43 @@ import { build } from 'esbuild';
 const bundle = await build({ entryPoints: ['src/content/tiling-layout.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
 const {
-  indexTilingComparison, partitionTilingRows, defaultTilingTree, dockTilingPane, rotateTilingTree, resizeTilingSplit,
+  partitionTilingRows, defaultTilingTree, dockTilingPane, rotateTilingTree, resizeTilingSplit,
   equalizeTilingSplit, tilingLeaves, layoutTilingTree, parseTilingLayout, serializeTilingLayout, minTilingFraction
 } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
 
+// Live Babel: tracks are recording IDs, while the comparison and its ghost rows name speakers `speaker-N`.
 const tracks = [{ id: 'one', label: 'Same label' }, { id: 'two', label: 'Same label' }];
+const recordings = [{ speaker: 1, processedRecordingId: 'one' }, { speaker: 2, processedRecordingId: 'two' }];
+const ghost = (processedRecordingId, annotationId) =>
+  ({ ghost: { processedRecordingId, segmentInfo: { annotationId, startTimeInSeconds: 2 } } });
 const ids = count => Array.from({ length: count }, (_, index) => `t${index + 1}`);
 const leaf = trackId => ({ trackId });
 const equal = count => Array.from({ length: count }, () => 1 / count);
 const shape = node => 'trackId' in node ? node.trackId : { [node.direction]: node.children.map(shape) };
 
-test('Tiling assigns deleted comparison ghosts through speaker mapping, never overlapping time or display labels', () => {
-  const firstMapping = { relationship: 'deleted' }, secondMapping = { relationship: 'added' };
-  const ghostTracks = new WeakMap();
-  indexTilingComparison({ speakerDiffs: [
-    { processedRecordingId: 'two', segmentMappings: [firstMapping] },
-    { processedRecordingId: 'one', segmentMappings: [secondMapping] }
-  ] }, ghostTracks);
+test('contract C-TILE-1: Tiling puts comparison ghosts in their speaker’s pane through Babel’s speaker number, never by time, order or display labels', () => {
   const live = { turn: { id: 'live', processedRecordingId: 'one' }, index: 7 };
-  const deleted = { ghost: { segmentInfo: { annotationId: 'deleted', startTimeInSeconds: 2 }, segmentMapping: firstMapping } };
-  const added = { ghost: { segmentInfo: { annotationId: 'added', startTimeInSeconds: 2 }, segmentMapping: secondMapping } };
-  const result = partitionTilingRows(tracks, [live, deleted, added], ghostTracks);
+  const deleted = ghost('speaker-2', 'deleted'), added = ghost('speaker-1', 'added');
+  const result = partitionTilingRows(tracks, [live, deleted, added], [...recordings].reverse());
   assert.deepEqual(result.get('one'), [live, added]);
   assert.deepEqual(result.get('two'), [deleted]);
   assert.equal(result.get('one')[0], live);
   assert.equal(result.get('one')[0].index, 7);
   assert.equal(result.get('two')[0], deleted);
+  const direct = ghost('two', 'direct');
+  assert.deepEqual(partitionTilingRows(tracks, [direct], recordings).get('two'), [direct],
+    'a comparison that names the recording itself needs no translation');
 });
 
-test('a new comparison cannot reuse a previous mapping by annotation ID or silently discard unknown speakers', () => {
-  const mapping = {}, ghostTracks = new WeakMap();
-  indexTilingComparison({ speakerDiffs: [{ processedRecordingId: 'one', segmentMappings: [mapping] }] }, ghostTracks);
-  const unknown = { ghost: { segmentInfo: { annotationId: 'same-id' }, segmentMapping: {} } };
-  assert.throws(() => partitionTilingRows(tracks, [unknown], ghostTracks), /no current speaker track/);
-  const foreign = { turn: { id: 'foreign', processedRecordingId: 'removed-track' }, index: 0 };
-  assert.throws(() => partitionTilingRows(tracks, [foreign], ghostTracks), /no current speaker track/);
+test('contract C-TILE-1: unknown or ambiguous comparison speakers and foreign turns are never guessed or silently discarded', () => {
+  const unresolved = (row, list = recordings) =>
+    assert.throws(() => partitionTilingRows(tracks, [row], list), /no current speaker track/);
+  unresolved(ghost('speaker-3', 'same-id'));
+  unresolved(ghost('speaker-1', 'same-id'), [{ speaker: null, processedRecordingId: 'one' }]);
+  unresolved(ghost('speaker-1', 'same-id'),
+    [{ speaker: 1, processedRecordingId: 'one' }, { speaker: 1, processedRecordingId: 'two' }]);
+  unresolved(ghost('speaker-1', 'same-id'), [{ speaker: 1, processedRecordingId: 'removed-track' }]);
+  unresolved({ turn: { id: 'foreign', processedRecordingId: 'removed-track' }, index: 0 });
 });
 
 test('default layouts: one row up to three speakers, 2×2 for four, then rows of ⌈√N⌉ columns', () => {

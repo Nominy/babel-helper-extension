@@ -392,12 +392,14 @@ test('a page with nothing to check finishes without running the bridge', async (
   assert.equal(h.view.open, false);
 });
 
-test('review pages are read-only transcription routes; the session decides once it is published', () => {
+test('review pages are transcription routes Babel never saves; the session decides once it is published', () => {
   const params = query => new URLSearchParams(query);
   assert.equal(readCompatRoute(false, editable(), params('')), null);
   assert.equal(readCompatRoute(true, null, params('reviewActionId=a')), 'task');
   assert.equal(readCompatRoute(true, null, params('reviewActionId=a&readOnly=true')), 'review');
   assert.equal(readCompatRoute(true, { ...editable(), readOnly: true }, params('reviewActionId=a')), 'review');
+  assert.equal(readCompatRoute(true, { ...editable(), localEdits: true }, params('reviewActionId=a&readOnly=true')), 'review',
+    'a review page editable as a local copy stays a review page: nothing is held');
   assert.equal(readCompatRoute(true, editable(), params('readOnly=true')), 'task');
 });
 

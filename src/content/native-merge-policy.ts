@@ -33,7 +33,7 @@ function joinNativeMergeText(left, right) {
 }
 
 export function readSameLaneMerge(binding, annotationId, direction) {
-  if (!binding || binding.readOnly || binding.panel?.readOnly || binding.transcript?.readOnly) return { reason: 'read-only' };
+  if (!binding || binding.readOnly) return { reason: 'read-only' };
   if (binding.panel?.lockSegments || binding.transcript?.lockSegments) return { reason: 'segments-locked' };
   if (binding.panel?.mode && binding.panel.mode !== 'transcription') return { reason: 'unsupported-mode' };
   if (direction !== 'above' && direction !== 'below') return { reason: 'invalid-direction' };

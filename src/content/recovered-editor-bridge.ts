@@ -196,12 +196,13 @@ export function initRecoveredEditorBridge() {
     if (disposed) return;
     const href = window.location.href;
     const reviewActionId = state?.reviewActionId || '';
-    const readOnly = state?.readOnly ?? null;
+    const readOnly = state?.readOnly ?? null, localEdits = state?.localEdits ?? null;
     const status = sessionError ? 'error' : state ? 'ready' : 'unmounted';
     if (publishedSession?.href === href && publishedSession.generation === sessionGeneration &&
         publishedSession.reviewActionId === reviewActionId && publishedSession.readOnly === readOnly &&
+        publishedSession.localEdits === localEdits &&
         publishedSession.status === status && publishedSession.error === sessionError) return;
-    const publication = { href, generation: sessionGeneration, reviewActionId, readOnly, status, error: sessionError };
+    const publication = { href, generation: sessionGeneration, reviewActionId, readOnly, localEdits, status, error: sessionError };
     const payload = JSON.stringify(publication);
     retireNativeCompatibility();
     invalidateBaselineReset();

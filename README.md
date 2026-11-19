@@ -205,8 +205,13 @@ track (processed recording) ID, never by position or label.
   until it finishes.
 
 Editing, native Save/Undo/Redo, lint actions, autocomplete, readonly checks and
-speaker colors remain shared with Classic. Comparison ghosts stay on the speaker
-identified by the native comparison mapping, including deleted turns.
+speaker colors remain shared with Classic. Comparison (Diff View) ghosts, including
+deleted turns, stay in their speaker's pane. Babel's comparison names each speaker
+`speaker-N` in `speakerDiffs[].processedRecordingId`, and its ghost rows carry that
+key: N is the `speaker` number of a `transcriptionChunkProcessedRecordings` entry,
+not a recording ID. Tiling resolves the pane through that number, never by time,
+position or label; a ghost whose speaker names no current track stops the Tiling
+transcript with an error.
 
 ## Current Babel editor
 
@@ -398,11 +403,23 @@ from punctuation ending the preceding text. Diagnostics and autofix share this
 boundary check so the following word's ellipsis stays outside the tag. Segment
 starts with an ellipsis accept either letter case without case-changing autofix.
 
-Readonly status comes from the current native task, not `displayFeedback` URL
-flags. Writable feedback routes and empty transcripts remain supported; actual
-readonly tasks reject Helper editing operations, including when Babel offers
-local-only edits. Task navigation, live feature toggles and speaker filtering
-retain their own lifecycle boundaries.
+Readonly status comes from the current native task, not `displayFeedback` or
+`readOnly` URL flags, and follows Babel's own turn rule: `readOnly && !localEdits`.
+Babel's review pages set `readOnly` on the workbench, panel, transcript and turns
+together with `localEdits` ("Read-only: edits are not saved"): their turns,
+segments and Undo change a local copy that is never saved. Such a page is
+editable, so every Helper feature, editing commands included, runs there as on a
+task, and Classic and Tiling show Babel's notice above the rows. Babel's own
+review-page UI stays narrower: no row menu, Save or Submit, a disabled speaker
+select and time fields, and regions locked in Diff View; Helper's commands use the
+native handlers and are not limited to that UI. Tasks Babel blocks (read-only
+without `localEdits`: an assessment's read-only phase, a workbench without the
+editing feature, a TTS transcript still loading its script) reject Helper editing
+operations and run no session features. A review page's startup check never holds
+the page and still covers only the linter, comparison and appearance checks.
+Gold Drafting reads the same shared-runtime rule. Writable feedback routes and
+empty transcripts remain supported. Task navigation, live feature toggles and
+speaker filtering retain their own lifecycle boundaries.
 Guarded transcript mutations and rollback bind the complete row snapshot, pending
 local text and exact native undo-command identity. An undo/redo fork at the same
 history depth cannot authorize an old replacement receipt.

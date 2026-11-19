@@ -260,7 +260,7 @@ test('commit success is not published until native model, history and regions ar
   assert.equal(result.ok, true, result.reason); assert.equal(f.writes, 1);
 });
 
-for (const transition of ['root', 'read-only', 'panel-read-only', 'transcript-read-only', 'source', 'lock', 'panel-lock']) {
+for (const transition of ['root', 'read-only', 'source', 'lock', 'panel-lock']) {
   test(`pending baseline flush rejects ${transition} transitions before reset history or annotation writes`, async t => {
     const f = fixture(t);
     f.classic.existing = { readOnly: false, input: { read: () => ({ text: 'pending text', composing: false }) } };
@@ -268,8 +268,6 @@ for (const transition of ['root', 'read-only', 'panel-read-only', 'transcript-re
     f.onFlush = () => {
       if (transition === 'root') f.root = { ...f.root };
       if (transition === 'read-only') f.binding.readOnly = true;
-      if (transition === 'panel-read-only') f.binding.panel.readOnly = true;
-      if (transition === 'transcript-read-only') f.binding.transcript.readOnly = true;
       if (transition === 'lock') f.binding.transcript.lockSegments = true;
       if (transition === 'panel-lock') f.binding.panel.lockSegments = true;
       if (transition === 'source') f.binding.annotations[0].metadata.assertedWarnings = ['new-native-warning'];

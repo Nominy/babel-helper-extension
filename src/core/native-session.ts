@@ -11,7 +11,10 @@ export const NATIVE_ROUTE_EVENT = 'babel-helper:native-route-change';
 export interface NativeSessionPublication {
   status: 'ready' | 'unmounted' | 'error';
   reviewActionId: string;
+  /** Babel blocks editing. */
   readOnly: boolean | null;
+  /** Babel's "Read-only: edits are not saved" review page: editable, and nothing is saved. */
+  localEdits: boolean | null;
   error: string;
   /** MAIN's session generation, bumped on each editor (re)subscription. */
   generation: number;
@@ -23,12 +26,13 @@ export function parseNativeSessionPublication(raw: string | null, href: string):
   let value: unknown;
   try { value = JSON.parse(raw); } catch { return null; }
   if (!value || typeof value !== 'object') return null;
-  const { href: publishedHref, status, reviewActionId, readOnly, error, generation } = value as Record<string, unknown>;
+  const { href: publishedHref, status, reviewActionId, readOnly, localEdits, error, generation } = value as Record<string, unknown>;
   if (publishedHref !== href || (status !== 'ready' && status !== 'unmounted' && status !== 'error')) return null;
   return {
     status,
     reviewActionId: typeof reviewActionId === 'string' ? reviewActionId : '',
     readOnly: typeof readOnly === 'boolean' ? readOnly : null,
+    localEdits: typeof localEdits === 'boolean' ? localEdits : null,
     error: typeof error === 'string' ? error : '',
     generation: typeof generation === 'number' ? generation : 0
   };

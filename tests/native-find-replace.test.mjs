@@ -224,7 +224,7 @@ test('Recover targets only the latest successful non-noop run', t => {
 });
 
 for (const drift of ['source', 'removed', 'added', 'order', 'recording', 'time', 'unaffected-time', 'task', 'root', 'route',
-  'readonly', 'panel-readonly', 'transcript-readonly', 'turn-readonly', 'disabled', 'composition', 'pending', 'slate', 'focused', 'capability', 'metadata']) {
+  'readonly', 'turn-readonly', 'disabled', 'composition', 'pending', 'slate', 'focused', 'capability', 'metadata']) {
   test(`Recover rejects ${drift} before any annotation, history or confidence mutation`, t => {
     const f = fixture(t), id = sessionId();
     run(id);
@@ -239,8 +239,6 @@ for (const drift of ['source', 'removed', 'added', 'order', 'recording', 'time',
     if (drift === 'root') f.root = { fibers: [] };
     if (drift === 'route') window.location.href += '/other';
     if (drift === 'readonly') f.binding.readOnly = true;
-    if (drift === 'panel-readonly') f.binding.panel.readOnly = true;
-    if (drift === 'transcript-readonly') f.binding.transcript.readOnly = true;
     if (drift === 'turn-readonly') { f.attach('two'); f.turns.two.memoizedProps.readOnly = true; }
     if (drift === 'disabled') f.enabled = false;
     if (drift === 'composition') { f.attach('two'); f.states.two.editor.isComposing = true; }
@@ -271,13 +269,18 @@ for (const drift of ['task', 'root', 'route', 'readonly', 'disabled', 'mode', 'c
   });
 }
 
-test('native read-only localEdits cannot authorize bulk replacement or a retained recovery receipt', t => {
-  const f = fixture(t), id = sessionId();
+test('contract C-REVIEW-1: Babel’s review page turns (read-only with localEdits) are replaced and recovered on the local copy; a read-only transition retires recovery', t => {
+  const f = fixture(t), id = sessionId(), originalText = f.binding.annotations.map(row => row.content);
+  f.attach('two');
+  Object.assign(f.turns.two.memoizedProps, { readOnly: true, localEdits: true });
   run(id);
-  Object.assign(f.binding.transcript, { readOnly: true, localEdits: true, editingId: 'one' });
-  assertNoMutation(f, () => run(id));
+  assert.equal(f.binding.annotations[1].content, 'done');
+  recover(id);
+  assert.deepEqual(f.binding.annotations.map(row => row.content), originalText);
+  run(id);
+  f.binding.readOnly = true;
   assertNoMutation(f, () => recover(id));
-  f.binding.transcript.readOnly = false;
+  f.binding.readOnly = false;
   assert.equal(api.getNativeReplacementStatus().canRecover, false,
     'read-only transition retires recovery ownership rather than preserving a writable capability');
 });

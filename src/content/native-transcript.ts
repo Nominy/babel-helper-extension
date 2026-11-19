@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput, flushBabelClassicInputs, nativeText } from '@nominy/babel-babel-runtime';
-import { BABEL_TRANSCRIPT_ROW_SELECTOR, BABEL_ROW_EDITOR_SELECTOR } from '../core/babel-editor-contract';
+import { BABEL_TRANSCRIPT_ROW_SELECTOR, BABEL_ROW_EDITOR_SELECTOR, isBabelEditBlocked } from '../core/babel-editor-contract';
 import { resolveNativeAnnotationTransaction } from './native-annotation-transaction';
 
 export const TRANSCRIPT_ROW_SELECTOR = BABEL_TRANSCRIPT_ROW_SELECTOR;
@@ -206,7 +206,7 @@ export function readNativeTurn(annotationId, bindings = readBabelTranscriptBindi
     direction: anchor == null || anchor === focus ? 'none' : anchor > focus ? 'backward' : 'forward',
     isActive: bindings.transcript.activeIds?.has(annotationId) === true,
     isEditing: bindings.transcript.editingId === annotationId,
-    readOnly: bindings.readOnly || turnFiber?.memoizedProps?.readOnly === true };
+    readOnly: bindings.readOnly || isBabelEditBlocked(turnFiber?.memoizedProps) };
 }
 
 export function replaceNativeTurn(annotationId, text, options = {}) {

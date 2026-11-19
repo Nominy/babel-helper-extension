@@ -88,7 +88,7 @@ export async function acceptAllNativeWarnings(payload: { reviewActionId: string 
         window.location.href !== route || !payload?.reviewActionId || binding?.reviewActionId !== payload.reviewActionId) {
       throw new WarningOutcome('The native task changed during warning acknowledgement', 'changed');
     }
-    if (binding.readOnly || binding.panel.readOnly || binding.transcript.readOnly) {
+    if (binding.readOnly) {
       throw new WarningOutcome('Native warning acknowledgement is unavailable in read-only mode', 'read-only');
     }
     if (typeof binding.controller?.toggleWarningAssertion !== 'function') {

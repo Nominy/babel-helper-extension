@@ -4,13 +4,14 @@ import {
 } from '@nominy/babel-babel-runtime';
 import { findNativeDescendant, findNativeTurnFiber, getNativeSlateEditor, serializeNativeSlate, TRANSCRIPT_EDITOR_SELECTOR } from './native-transcript';
 import { resolveNativeAnnotationTransaction } from './native-annotation-transaction';
+import { isBabelEditBlocked } from '../core/babel-editor-contract';
 import {
   compileReplacementRules, replaceTextWithRules,
   type ReplacementRule, type ReplacementResult, type ReplacementStatus
 } from '../core/replacement-rules';
 
 interface NativeRoot { alternate?: unknown }
-interface NativeFiber { stateNode?: unknown; memoizedProps?: { readOnly?: boolean; editor?: NativeSlateEditor; 'data-babel-classic-row'?: string } }
+interface NativeFiber { stateNode?: unknown; memoizedProps?: { readOnly?: boolean; localEdits?: boolean; editor?: NativeSlateEditor; 'data-babel-classic-row'?: string } }
 interface NativeSlateEditor {
   isComposing?: boolean;
   children: { children?: { text?: string; raw?: string }[] }[];
@@ -101,7 +102,7 @@ function currentContext(): ReplacementContext {
       (session.root !== nativeRoot && nativeRoot.alternate !== session.root && session.root.alternate !== nativeRoot)) {
     session = { id: crypto.randomUUID(), root: nativeRoot, route, reviewActionId: binding.reviewActionId, recovery: null };
   }
-  if (binding.readOnly || binding.panel?.readOnly || binding.transcript?.readOnly) {
+  if (binding.readOnly) {
     session.recovery = null;
     throw new Error('native-find-replace-read-only');
   }
@@ -165,7 +166,7 @@ function readSource(annotation: BabelNativeAnnotation, binding: BabelNativeTrans
 }
 
 function requireCommittedSource(source: NativeSource): void {
-  if (source.turn?.memoizedProps?.readOnly) throw new Error('native-find-replace-turn-read-only');
+  if (isBabelEditBlocked(source.turn?.memoizedProps)) throw new Error('native-find-replace-turn-read-only');
   if (source.pending || source.live !== source.model) throw new Error('native-find-replace-pending-text-requires-blur');
   const active = document.activeElement?.closest(TRANSCRIPT_EDITOR_SELECTOR);
   if (active && source.turn && findNativeDescendant(source.turn, (fiber: NativeFiber) => fiber.stateNode === active)) {
@@ -187,7 +188,7 @@ function requireRecoverable(context: ReplacementContext, receipt: RecoveryReceip
     if (!annotation) throw new Error('native-find-replace-source-changed');
     const source = readSource(annotation, context.binding);
     if (source.model !== nativeText(change.after) || source.live !== nativeText(change.after)) throw new Error('native-find-replace-source-changed');
-    if (source.turn?.memoizedProps?.readOnly) throw new Error('native-find-replace-turn-read-only');
+    if (isBabelEditBlocked(source.turn?.memoizedProps)) throw new Error('native-find-replace-turn-read-only');
     if (requireBlur) requireCommittedSource(source);
   }
 }

@@ -39,7 +39,6 @@ export function initTimestampBridge() {
   };
   const failure = (backend, reason) => ({ ok: false, backend, reason });
   const isLocked = binding => binding.transcript?.lockSegments || binding.panel?.lockSegments;
-  const isReadOnly = binding => binding.readOnly || binding.panel?.readOnly || binding.transcript?.readOnly;
   const hasPendingText = binding => Object.keys(binding.pendingTextById || {}).length > 0;
   const historyEpoch = crypto.randomUUID();
   const commandIds = new WeakMap();
@@ -178,7 +177,7 @@ export function initTimestampBridge() {
   function begin(payload, backend, execution) {
     const binding = readBabelTranscriptBindings(), root = findBabelEditorFiber();
     if (!root || !binding || disposed) return { error: failure(backend, 'binding-not-found') };
-    if (isReadOnly(binding)) return { error: failure(backend, 'read-only') };
+    if (binding.readOnly) return { error: failure(backend, 'read-only') };
     const taskId = payload?.expectedReviewActionId || payload?.reviewActionId || payload?.rowIdentity?.reviewActionId;
     if ((taskId && taskId !== binding.reviewActionId) || (payload?.routeKey && payload.routeKey !== routeKey())) {
       return { error: failure(backend, 'stale-task') };
@@ -197,7 +196,7 @@ export function initTimestampBridge() {
     const binding = readBabelTranscriptBindings(), root = findBabelEditorFiber();
     return !disposed && sameRoot(root, context.root) && location.href === context.href &&
       routeKey() === context.route && binding?.reviewActionId === context.taskId &&
-      !isReadOnly(binding) ? binding : null;
+      !binding.readOnly ? binding : null;
   }
 
   function settle(context, predicate, command = null) {
