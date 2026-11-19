@@ -940,7 +940,8 @@ test('magnifier keeps visible overlay nodes during drag and discards stale async
   await draw();
   assert.notEqual(magnifier.bridgeInstanceId, retiredInstance);
   assert.equal(magnifier.regionNodes.get('turn-one').node, firstNode);
-  assert.match(magnifier.badge.textContent, /2\.750s/);
+  assert.equal(magnifier.element.getAttribute('data-babel-helper-magnifier-state'), 'shown');
+  assert.equal(magnifier.unavailable.style.display, 'none', 'a drawn lens carries no text');
 
   let resolveUpdate;
   pendingUpdate = new Promise(resolve => { resolveUpdate = resolve; });

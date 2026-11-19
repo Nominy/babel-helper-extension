@@ -357,7 +357,7 @@ export async function dragRegionEdge(page, { lane = 0, index = 0, side = 'right'
   await pressEdge(page, { lane, index, side });
   const target = await waveformPoint(page, to, lane);
   await page.mouse.move(target.x, target.y, { steps: 12 });
-  await expect(page.locator(MAGNIFIER)).toContainText(/@\s*[\d.]+s/);
+  await expect(page.locator(MAGNIFIER)).toHaveAttribute('data-babel-helper-magnifier-state', 'shown');
   await page.mouse.up();
   await expect(page.locator(MAGNIFIER)).toHaveCount(0);
 }
@@ -365,8 +365,8 @@ export async function dragRegionEdge(page, { lane = 0, index = 0, side = 'right'
 /** Presses and holds a region edge without moving until the magnifier shows, then releases. */
 export async function holdRegionEdge(page, { lane = 0, index = 0, side = 'right' } = {}) {
   await pressEdge(page, { lane, index, side });
-  // The lens element appears first; it is "shown" once the bridge rendered it ("3x @ 1.234s").
-  try { await expect(page.locator(MAGNIFIER)).toContainText(/@\s*[\d.]+s/); } finally { await page.mouse.up(); }
+  // The lens element appears first; it is "shown" once the bridge rendered it.
+  try { await expect(page.locator(MAGNIFIER)).toHaveAttribute('data-babel-helper-magnifier-state', 'shown'); } finally { await page.mouse.up(); }
   await expect(page.locator(MAGNIFIER)).toHaveCount(0);
 }
 

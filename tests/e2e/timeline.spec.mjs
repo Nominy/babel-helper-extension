@@ -149,7 +149,7 @@ test('edge drag shows a decoded 3x magnifier and commits the native timestamp', 
       const target = await pointAt(page, seconds);
       await page.mouse.move(target.x, target.y, { steps: 12 });
       await expect(magnifier).toBeVisible();
-      await expect(magnifier).toContainText(/3x @/);
+      await expect(magnifier).toHaveAttribute('data-babel-helper-magnifier-state', 'shown');
       await expect(magnifier.locator('canvas').first()).toBeVisible();
       // Both live updates happen before pointerup. Annotation times and native
       // tooltip labels still describe the committed region during this drag.

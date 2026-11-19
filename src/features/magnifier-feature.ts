@@ -14,6 +14,7 @@ export function registerMagnifierService(helper: any) {
   helper.__magnifierRegistered = true;
 
   const MAGNIFIER_ATTR = "data-babel-helper-magnifier";
+  const STATE_ATTR = "data-babel-helper-magnifier-state";
   const HOST_MARKER_ATTR = "data-babel-helper-magnifier-host";
   const MOUNT_MARKER_ATTR = "data-babel-helper-magnifier-mount";
   const SCALE = 3;
@@ -163,6 +164,12 @@ export function registerMagnifierService(helper: any) {
     }
   }
 
+  /** `shown` once the lens has drawn, `unavailable` when it cannot; absent while it is being prepared. */
+  function setLensState(magnifier, state) {
+    magnifier.element.setAttribute(STATE_ATTR, state);
+    magnifier.unavailable.style.display = state === "unavailable" ? "block" : "none";
+  }
+
   function createMagnifier(context) {
     const element = createStyled("div", {
       position: "absolute", top: INSET + "px", left: INSET + "px", width: WIDTH + "px", height: "80px",
@@ -178,13 +185,13 @@ export function registerMagnifierService(helper: any) {
     viewport.appendChild(regionsLayer);
     element.appendChild(viewport);
 
-    const badge = createStyled("div", {
-      position: "absolute", left: "6px", top: "5px", padding: "2px 6px",
-      fontFamily: "ui-monospace, SFMono-Regular, Consolas, monospace", zIndex: "5",
+    // The lens shows the waveform only. Text appears in it only when it cannot be drawn.
+    const unavailable = createStyled("div", {
+      position: "absolute", left: "6px", top: "5px", padding: "2px 6px", zIndex: "5", display: "none",
     });
-    applyComponent(badge, "badge");
-    badge.textContent = `${SCALE}x`;
-    element.appendChild(badge);
+    applyComponent(unavailable, "badge");
+    unavailable.textContent = "Magnifier unavailable";
+    element.appendChild(unavailable);
 
     context.container.appendChild(element);
     // Theme after mounting so the UI styles land in the waveform's shadow root.
@@ -202,7 +209,7 @@ export function registerMagnifierService(helper: any) {
       mount,
       regionsLayer,
       regionNodes: new Map(),
-      badge,
+      unavailable,
       hostMarker,
       mountMarker,
       bridgeInstanceId: null,
@@ -256,7 +263,6 @@ export function registerMagnifierService(helper: any) {
 
       const containerRect = magnifier.container.getBoundingClientRect();
       if (!drag.handle.isConnected || !drag.region.isConnected || containerRect.width <= 0 || containerRect.height <= 0) {
-        magnifier.badge.textContent = `${SCALE} waiting`;
         return;
       }
 
@@ -297,7 +303,7 @@ export function registerMagnifierService(helper: any) {
         }
 
         if (!ensureResult?.ok || !ensureResult.id) {
-          magnifier.badge.textContent = `${SCALE} unavailable`;
+          setLensState(magnifier, "unavailable");
           return;
         }
 
@@ -322,11 +328,11 @@ export function registerMagnifierService(helper: any) {
           if (isStale()) return;
           // The next drag event acquires current ownership; other failures are not retried.
         }
-        magnifier.badge.textContent = `${SCALE} unavailable`;
+        setLensState(magnifier, "unavailable");
         return;
       }
 
-      magnifier.badge.textContent = `${SCALE}x @ ${updateResult.time.toFixed(3)}s`;
+      setLensState(magnifier, "shown");
       renderRegions(magnifier, updateResult, width, height);
       if (!drag.lensShown) {
         drag.lensShown = true;
