@@ -21,15 +21,39 @@ Load `babel-helper-extension/` unpacked in `chrome://extensions`. Run `npm run b
 ## Startup check
 
 **Check before each task** is on by default. On an editable transcription task,
-Helper covers Babel from the start of task loading with a modal check while Babel
-stays mounted underneath. It waits for Babel's task and audio, Helper's feature
-checks, Gold Drafting timestamps and ZipEnhancer denoising, then closes by itself.
-Waiting for denoising starts ZipEnhancer automatically with Gold's configured
-processing choice; Remote processing uploads the Original audio. **Continue now**
-is always available. Babel may already have claimed the task and started its clock.
+Babel's own loading screen stays up from the start of task loading until Babel's
+task and audio, Helper's feature checks, Gold Drafting timestamps and ZipEnhancer
+denoising are ready, then goes by itself; Babel stays mounted underneath and takes
+no input. Under Babel's animation Helper shows the one thing loading now, a thin
+bar for the whole task, and a tip with its category (Совет, История, Факт, Юмор)
+that changes every 8 seconds. Waiting for denoising starts ZipEnhancer
+automatically with Gold's configured processing choice; Remote processing uploads
+the Original audio. **Continue now** is always available. Babel may already have
+claimed the task and started its clock.
+
+The loading screen is Babel's component, not a Helper window. Babel's editor module
+imports its loader as a module with one export, a zero-prop component rendering
+`div.flex.h-screen.w-full.items-center.justify-center` around the animated
+`/babel-branding/animated-main-waveform.gif` (modules `93907` → `1457` in the captured
+`tests/fixtures/native-factories.json`); the page component returns it while permissions, queues and the task
+claim load, then renders the workbench. `src/content/native-loading-screen.ts`
+(MAIN world) recognizes that module by this shape among the editor's imports,
+renders the same component with a caption below it, and renders it again in a fixed
+layer after the workbench while the gate holds the task, with the workbench `inert`.
+The startup gate (isolated world) decides everything: it publishes
+`{ holding, stage, percent, tips }` as JSON in `<html data-babel-helper-loading>`
+and announces changes with `babel-helper:loading-change`
+(`src/core/loading-screen.ts`); **Continue now** answers with
+`babel-helper:loading-continue`. Tips are published from page start, so Babel's own
+loading shows them on any editor route. The **Loading screen** startup check fails
+when no editor import has that shape; the task is then not covered while it loads.
+Tips live in `src/core/loading-tips.ts`: Russian, one line each, `{action.id}`
+replaced by the user's binding, lines naming a disabled action left out.
 
 The feature checks always run, on every task, even with the startup check off or on
-a read-only task; then nothing is held and the dialog appears only if a check fails.
+a read-only task; then nothing is held and a dialog appears only if a check fails.
+The failure dialog is Helper's own modal in an isolated shadow root and does not
+depend on Babel's loader.
 Each registered feature declares its checks next to its registration
 (`compat` in `src/features/registry.ts`; specs in `src/core/compat/`, probes in
 `src/content/compat/`). A new feature must declare checks or say why it needs none.

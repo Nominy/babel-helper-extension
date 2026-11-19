@@ -96,5 +96,10 @@ export const EDITOR_COMPAT_CHECKS = defineCompatChecks({
     title: 'Error focus',
     impact: 'Error tasks may not jump to the error.',
     phase: 'audio'
+  },
+  'loading-screen': {
+    title: 'Loading screen',
+    impact: 'Loading progress and tips won’t show, and the editor is visible while Helper gets the task ready.',
+    phase: 'editor'
   }
 });

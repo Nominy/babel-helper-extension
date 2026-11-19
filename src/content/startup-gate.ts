@@ -16,6 +16,7 @@ import type { EditorMode } from '../core/editor-mode';
 import { audioEnhancementOverallFraction } from '../core/overall-progress';
 import { FEATURE_REGISTRATIONS } from '../features/registry';
 import { createStartupGateDialog } from '../ui/startup-gate-dialog';
+import { createLoadingScreenView, type LoadingScreenView } from './loading-screen-view';
 import { requestL0TimingReplay, type TimingState } from './l0-timing-listener';
 import { BABEL_MOD_CONTROLLER_EVENT } from '../mod-platform/protocol';
 import { SELF_TEST_EVENTS } from '../core/window-bridge';
@@ -869,9 +870,9 @@ export function createSelfTestPort(runtime: ChromeRuntime | null, preparePlaybac
 
 type NavigationTarget = { navigation?: EventTarget };
 
-/** Production gate: page publications, chrome runtime messaging and the modal dialog. */
+/** Production gate: page publications, chrome runtime messaging, Babel's loading screen and the failure dialog. */
 export function createStartupGate(options: {
-  getSettings(): GateSettings;
+  getSettings(): GateSettings & Pick<ExtensionSettings, 'shortcuts'>;
   timingState: TimingState;
   /** Review action Helper's session features are active for, or ''. */
   readHelperSessionReviewActionId(): string;
@@ -879,7 +880,8 @@ export function createStartupGate(options: {
   onOpenChange?(open: boolean): void;
 }): StartupGate {
   const runtime = getChromeRuntime();
-  return createStartupGateController({
+  let loadingScreen: LoadingScreenView | null = null;
+  const gate = createStartupGateController({
     getSettings: options.getSettings,
     readSignals() {
       const route = parseBabelRoute(window.location.href);
@@ -931,7 +933,10 @@ export function createStartupGate(options: {
     },
     copyText: text => navigator.clipboard.writeText(text),
     reloadPage: () => window.location.reload(),
-    createView: actions => createStartupGateDialog(document, actions),
+    createView: actions => loadingScreen = createLoadingScreenView({
+      doc: document, actions, dialog: createStartupGateDialog(document, actions),
+      getShortcuts: () => options.getSettings().shortcuts
+    }),
     watchAutomationFailures(onFailure) {
       for (const failure of readCompatibilityFailures(document)) onFailure(failure);
       const listener = (event: Event) => {
@@ -961,4 +966,11 @@ export function createStartupGate(options: {
     },
     onOpenChange: options.onOpenChange
   });
+  return {
+    ...gate,
+    refresh() {
+      loadingScreen?.refresh();
+      gate.refresh();
+    }
+  };
 }

@@ -39,7 +39,8 @@ function harness() {
       return snapshot();
     },
     memo(render, compare) { return { render, compare }; },
-    forwardRef(render) { return { render: props => render(props, props.ref) }; }
+    forwardRef(render) { return { render: props => render(props, props.ref) }; },
+    createContext(value) { return { value }; }
   };
   React.useEffect = React.useLayoutEffect;
   return { React, instance(type) {
@@ -295,4 +296,114 @@ test('namespace discovery does not probe dynamic RPC members or invoke unrelated
   assert.deepEqual(reads, ['query', 'query']);
   assert.deepEqual(requests, [{ id: 'native-task' }, { id: 'next-task' }]);
   adapter.release();
+});
+
+/** Babel's loader as its editor module imports it: one export, no props, a full-screen centred box. */
+function loadingPage(t) {
+  const saved = { window: globalThis.window, document: globalThis.document, now: Date.now };
+  t.after(() => { globalThis.window = saved.window; globalThis.document = saved.document; Date.now = saved.now; });
+  const page = { published: null, now: 1_000, continues: 0 };
+  Date.now = () => page.now;
+  globalThis.window = new EventTarget();
+  globalThis.document = { documentElement: { getAttribute: () => page.published } };
+  window.addEventListener('babel-helper:loading-continue', () => { page.continues++; });
+  page.publish = state => {
+    page.published = state && JSON.stringify(state);
+    window.dispatchEvent(new Event('babel-helper:loading-change'));
+  };
+  function a() { return jsx('div', { className: 'flex h-screen w-full items-center justify-center', children: jsx('img', {}) }); }
+  page.run = setup();
+  page.nativeLoader = a;
+  page.loader = page.run.adapter.adaptImport({ Z: a });
+  return page;
+}
+const TIPS = [{ category: 'tip', text: 'Press Escape.' }, { category: 'fact', text: 'Fifty checks.' }];
+function strings(node, found = []) {
+  if (typeof node === 'string') found.push(node);
+  else if (Array.isArray(node)) for (const child of node) strings(child, found);
+  else if (node?.props) strings(node.props.children, found);
+  return found;
+}
+function find(node, match) {
+  if (Array.isArray(node)) { for (const child of node) { const hit = find(child, match); if (hit) return hit; } return null; }
+  if (!node?.props) return null;
+  return match(node) ? node : find(node.props.children, match);
+}
+
+test('Babel’s loading screen keeps Babel’s animation and shows only the current stage and one tip with its category', t => {
+  const page = loadingPage(t), { run } = page;
+  assert.deepEqual(run.reports.filter(item => item.boundary === 'loading-screen'), [{ boundary: 'loading-screen', state: 'installed' }]);
+  const other = { Z() { return 'flex h-screen'; } };
+  assert.equal(run.adapter.adaptImport(other), other, 'only Babel’s loader module is replaced');
+  const screen = run.instance(page.loader.Z).render({});
+  const [animation, captionElement] = run.instance(screen.type).render(screen.props).props.children;
+  assert.equal(animation.type, page.nativeLoader, 'the animation is Babel’s own component');
+  const caption = run.instance(captionElement.type);
+  assert.equal(caption.render({}), null, 'nothing is added before Helper publishes');
+
+  page.publish({ holding: false, stage: '', percent: null, tips: TIPS });
+  let shown = caption.render({});
+  assert.deepEqual(strings(shown), ['Loading the task…', 'Совет', 'Press Escape.'], 'Babel alone is loading: no Continue');
+  assert.equal(find(shown, node => node.props.role === 'progressbar').props.style.visibility, 'hidden');
+
+  page.now += 8_000;
+  assert.deepEqual(strings(caption.render({})), ['Loading the task…', 'Факт', 'Fifty checks.'], 'the tip changes after 8 seconds');
+  page.now += 8_000;
+  assert.deepEqual(strings(caption.render({})).slice(1), ['Совет', 'Press Escape.'], 'and comes round again');
+
+  page.publish({ holding: true, stage: 'Creating timestamps… 40%', percent: 55, tips: TIPS });
+  shown = caption.render({});
+  assert.deepEqual(strings(shown), ['Creating timestamps… 40%', 'Совет', 'Press Escape.', 'Continue now', 'Babel’s timer may already be running.']);
+  const bar = find(shown, node => node.props.role === 'progressbar');
+  assert.equal(bar.props['aria-valuenow'], 55);
+  assert.equal(bar.props.children.props.style.width, '55%');
+  find(shown, node => node.type === 'button').props.onClick();
+  assert.equal(page.continues, 1, 'Continue now asks the gate to continue');
+  caption.release();
+  run.adapter.release();
+});
+
+test('while Helper holds the task, Babel’s loader covers the mounted workbench and the workbench takes no input', t => {
+  const page = loadingPage(t), { run } = page;
+  function Workbench() { return null; }
+  const props = { reviewActionId: 'task', annotations: [], transcriptionChunkProcessedRecordings: [], projectId: 'project' };
+  const element = run.jsx(Workbench, props, 'workbench');
+  assert.equal(element.key, 'workbench');
+  const [workbench, holdElement] = run.instance(element.type).render(element.props).props.children;
+  assert.equal(workbench.props.nativeType, Workbench, 'Babel’s workbench renders as before');
+  assert.equal(workbench.props.nativeProps, props);
+  const hold = run.instance(holdElement.type);
+  assert.equal(hold.render({}), null, 'not held: nothing over the editor');
+
+  const editor = { inert: false };
+  page.publish({ holding: true, stage: 'Checking Helper…', percent: 10, tips: TIPS });
+  const layer = hold.render({}, false);
+  assert.equal(layer.props.style.position, 'fixed');
+  assert.equal(layer.props.children.props.loader, page.nativeLoader, 'the layer shows Babel’s own loader');
+  layer.props.ref.current = { previousElementSibling: editor };
+  hold.commit();
+  assert.equal(editor.inert, true);
+
+  page.publish({ holding: false, stage: '', percent: null, tips: TIPS });
+  assert.equal(hold.render({}), null, 'released: the editor shows');
+  assert.equal(editor.inert, false, 'and takes input again');
+
+  page.publish({ holding: true, stage: 'Checking Helper…', percent: 10, tips: TIPS });
+  hold.render({}, false).props.ref.current = { previousElementSibling: editor };
+  hold.commit();
+  assert.equal(editor.inert, true);
+  run.adapter.release();
+  assert.equal(hold.render({}), null, 'Helper going away never leaves the task covered');
+  assert.equal(editor.inert, false);
+  hold.release();
+});
+
+test('without Babel’s loader among the imports the workbench is left exactly as it was', () => {
+  const run = setup();
+  function Workbench() { return null; }
+  const props = { reviewActionId: 'task', annotations: [], transcriptionChunkProcessedRecordings: [], projectId: 'project' };
+  const element = run.jsx(Workbench, props);
+  assert.equal(element.props.nativeType, Workbench, 'only the error-focus wrapper, which renders the workbench itself');
+  assert.equal(run.reports.some(item => item.boundary === 'loading-screen'), false);
+  run.adapter.release();
 });

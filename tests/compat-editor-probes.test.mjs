@@ -475,3 +475,12 @@ test('contract C-TEXT-1: reset to earlier version: numeric segment content in th
   assert.notEqual(outcome.debug, 'baseline-current-source-invalid');
   assert.equal(outcome.status, 'pass', `${outcome.detail} ${outcome.debug ?? ''}`);
 });
+
+test('loading screen: passes once Babel’s loader was recognised among the editor’s imports, fails otherwise', async () => {
+  const attached = { ...HEALTHY, 'loading-screen': { state: 'installed' } };
+  assert.equal((await probe('loading-screen', context(nativeTask(), { renderLease: lease({ states: attached }) }))).status, 'pass');
+  const missing = await probe('loading-screen', context(nativeTask()));
+  assert.equal(missing.status, 'fail');
+  assert.equal(missing.detail, 'Helper couldn’t attach to Babel’s loading screen.');
+  assert.equal((await probe('loading-screen', context(nativeTask(), { renderLease: null }))).status, 'fail');
+});

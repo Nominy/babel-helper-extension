@@ -471,6 +471,15 @@ const errorFocus: CompatProbe = context => {
   return untilFinal(context, BOUNDARY_DEADLINE, evaluate);
 };
 
+/** src/content/native-loading-screen.ts reports the boundary when Babel's editor imports its loader component. */
+const loadingScreen: CompatProbe = context => {
+  const lease = readRenderLease(context.windowRef);
+  if (!lease) return fail(RECONNECT, 'The render lease is missing.');
+  return working(boundaryStates(lease).get('loading-screen')) ? pass('Ready.')
+    : fail('Helper couldn’t attach to Babel’s loading screen.',
+      'No editor import is a single component with Babel’s full-screen loader markup.');
+};
+
 export const EDITOR_COMPAT_PROBES: Record<keyof typeof EDITOR_COMPAT_CHECKS, CompatProbe> = {
   'native-editor': nativeEditor,
   'editor-commits': editorCommits,
@@ -488,5 +497,6 @@ export const EDITOR_COMPAT_PROBES: Record<keyof typeof EDITOR_COMPAT_CHECKS, Com
   'tag-dropdown-keyboard': tagDropdownKeyboard,
   'arrow-seek': arrowSeek,
   'segment-click-seek': segmentClickSeek,
-  'error-focus': errorFocus
+  'error-focus': errorFocus,
+  'loading-screen': loadingScreen
 };

@@ -3,6 +3,7 @@ import { NativeIntervalIndex, NativeRenderPlayhead } from './native-render-algor
 import { bindNativeSlateHistory, useNativeSlateBeforeInput } from './native-transcript';
 import { createNativeWaveAdapters } from './native-render-wave';
 import { createNativeErrorFocus } from './native-error-focus';
+import { createNativeLoadingScreen } from './native-loading-screen';
 
 const ownFunctions = (value, keys) => keys.every(key => Object.hasOwn(value, key) && typeof value[key] === 'function');
 const objectLike = value => value !== null && (typeof value === 'object' || typeof value === 'function');
@@ -42,6 +43,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
   };
   const wave = createNativeWaveAdapters(report);
   const errorFocus = createNativeErrorFocus(report);
+  const loading = createNativeLoadingScreen(report);
 
   function bridgeFor(playhead) {
     let bridge = bridges.get(playhead);
@@ -147,14 +149,16 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
         const child = native(known || scopedTurn(type), props, ...rest);
         return namespace.jsx('div', { className: 'babel-helper-native-turn', children: child }, rest[0]);
       };
-      overrides[name] = errorFocus.wrap(render);
+      overrides[name] = loading.wrap(errorFocus.wrap(render));
     }
+    loading.setJsx(namespace);
     return facade(namespace, overrides);
   }
 
   function adaptReact(namespace) {
     React = namespace;
     errorFocus.setReact(namespace);
+    loading.setReact(namespace);
     return facade(namespace, {
       useCallback(callback, dependencies) { return wave.adaptCallback(namespace.useCallback(callback, dependencies)); },
       useMemo(calculate, dependencies) {
@@ -221,7 +225,11 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
       let result;
       if (ownFunctions(namespace, ['useMemo', 'useSyncExternalStore', 'memo', 'forwardRef'])) result = adaptReact(namespace);
       else if (ownFunctions(namespace, ['jsx', 'jsxs'])) result = adaptJsx(namespace);
-      else result = adaptHistory(namespace, moduleId);
+      else {
+        result = adaptHistory(namespace, moduleId);
+        const loader = result === namespace ? loading.override(namespace) : null;
+        if (loader) result = facade(namespace, loader);
+      }
       result = wave.adaptImport(result);
       imports.set(namespace, result);
       return result;
@@ -239,6 +247,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
       liveBridges.clear();
       wave.release();
       errorFocus.release();
+      loading.release();
     }
   };
 }

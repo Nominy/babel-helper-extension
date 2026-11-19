@@ -18,7 +18,7 @@ export type FeatureCompat = CompatDeclaration<CompatCheckId>;
 /** Checks for Helper itself (editor connection, playback, listening), whatever features are on. */
 export const CORE_COMPAT_CHECKS: readonly CompatCheckId[] = [
   'native-editor', 'editor-commits', 'transcript', 'helper-bridges', 'text-editing', 'classic-editor', 'error-focus', 'segment-edits',
-  'playback', 'waveform-hooks', 'listening-progress', 'isolated-transport', 'isolated-listening'
+  'loading-screen', 'playback', 'waveform-hooks', 'listening-progress', 'isolated-transport', 'isolated-listening'
 ];
 
 /** Group shown in the startup dialog for core checks. */
