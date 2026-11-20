@@ -33,8 +33,9 @@ export interface EditorInputState {
 // notices are not among them; only an actual dialog is.
 const FOREIGN_SURFACES = '[role="dialog"], [role="alertdialog"], dialog[open], [data-babel-helper-audio-enhancement]';
 
-// Only ordering and shared event eligibility belong here; shortcuts are owned
-// by their feature modules and subscribe to the same hook surface.
+// Only shared event eligibility belongs here: which surface a key press came from, whether the
+// session takes input, and the situation shortcuts ask about. Shortcuts are owned by their feature
+// modules, which register them with `onShortcut` (src/core/shortcut-hooks.ts).
 export function createEditorInput(helper: any) {
   let composing = false;
   function isFeatureEnabled(featureKey: string) {
@@ -47,7 +48,7 @@ export function createEditorInput(helper: any) {
       (typeof helper.isEditable === 'function' && helper.isEditable(element))
     );
   }
-  function isTypingInTextControl(event: KeyboardEvent) {
+  function readTyping(event: KeyboardEvent) {
     return isEditableTextTarget(event.target instanceof HTMLElement ? event.target : null) ||
       isEditableTextTarget(document.activeElement);
   }
@@ -78,9 +79,12 @@ export function createEditorInput(helper: any) {
       let contexts: ShortcutContext[] | null = null, typing: boolean | null = null;
       known = {
         get contexts() {
-          return contexts ??= keyContexts({ surface: surfaceOf(event), session: helper.runtime.isSessionInteractive(), preview: Boolean(helper.state.cutPreview) });
+          return contexts ??= keyContexts({
+            // These hooks listen only while a task page is up.
+            surface: surfaceOf(event), task: true, session: helper.runtime.isSessionInteractive(), preview: Boolean(helper.state.cutPreview)
+          });
         },
-        get typing() { return typing ??= isTypingInTextControl(event); }
+        get typing() { return typing ??= readTyping(event); }
       };
       situations.set(event, known);
     }
@@ -98,6 +102,8 @@ export function createEditorInput(helper: any) {
     return Boolean(control && !control.matches(helper.config.rowEditorSelector));
   }
   const hooks = createEditorHooks();
+  // One answer per key press, however many shortcuts ask.
+  const isTypingInTextControl = (event: KeyboardEvent) => situation(event).typing;
   const input = { isFeatureEnabled, isTypingInTextControl, situation };
   hooks.on('keydown', event => event.defaultPrevented, 20);
   registerTimelineInput(helper, hooks, input);

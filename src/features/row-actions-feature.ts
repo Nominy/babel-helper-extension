@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { matchesHelperShortcut } from '../core/shortcuts';
+import { onShortcut } from '../core/shortcut-hooks';
 import type { FeatureModule } from '../core/types';
 import { getBabelRowActionLabel } from '../core/babel-editor-contract';
 import type { RowModules } from '../services/row-service';
@@ -322,11 +322,7 @@ export function createRowActionsFeature(): FeatureModule {
 }
 
 export function registerRowActionInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  const { isFeatureEnabled, isTypingInTextControl } = input;
-  const consume = (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-  };
+  const features = ['rowActions'];
   let acceptingWarnings = false;
 
   async function acceptAllWarnings() {
@@ -364,57 +360,34 @@ export function registerRowActionInput(helper: any, hooks: EditorHooks, input: E
     }
   }
 
-  hooks.on('keydown', (event) => {
-    if (!isFeatureEnabled('rowActions') ||
-        !helper.runtime.isSessionInteractive() ||
-        !matchesHelperShortcut(helper, 'warnings.acceptAll', event)) {
-      return false;
-    }
-    if (event.isComposing || event.keyCode === 229) return false;
-    consume(event);
-    if (!event.repeat && !acceptingWarnings) {
-      void acceptAllWarnings();
-    }
+  // The key is taken on every press, also on a repeat and while a run is under way.
+  onShortcut(helper, hooks, input, 'warnings.acceptAll', (event) => {
+    if (!event.repeat && !acceptingWarnings) void acceptAllWarnings();
     return true;
-  }, 94);
+  }, { features, skipComposing: true });
 
-  hooks.on('keydown', (event) => {
-    if (!isFeatureEnabled('rowActions') || !matchesHelperShortcut(helper, 'row.delete', event) || isTypingInTextControl(event)) {
-      return false;
-    }
+  onShortcut(helper, hooks, input, 'row.delete', () => {
     const row = getActionRow(helper, false);
-    if (!row) {
-      return false;
-    }
-    consume(event);
+    if (!row) return false;
     void helper.runRowAction('deleteSegment', { row, allowFallback: false });
     helper.analytics?.record('hotkey:delete', { key: 'D' });
     return true;
-  }, 60);
+  }, { features });
 
-  for (const [order, actionName, direction] of [[95, 'mergePrevious', 'previous'], [96, 'mergeNext', 'next']]) {
-    hooks.on('keydown', (event) => {
-      if (!isFeatureEnabled('rowActions') || !matchesHelperShortcut(helper, `row.${actionName}`, event)) {
-        return false;
-      }
-      void helper.runRowAction(actionName);
-      helper.analytics?.record('hotkey:merge', { direction });
-      consume(event);
-      return true;
-    }, order);
-  }
+  const MERGE_DIRECTIONS = { 'row.mergePrevious': 'previous', 'row.mergeNext': 'next' };
+  onShortcut(helper, hooks, input, Object.keys(MERGE_DIRECTIONS), (_event, id) => {
+    void helper.runRowAction(id.slice('row.'.length));
+    helper.analytics?.record('hotkey:merge', { direction: MERGE_DIRECTIONS[id] });
+    return true;
+  }, { features });
 
-  hooks.on('capture', (event) => {
-    if (!isFeatureEnabled('rowActions')) return false;
-    const offset = matchesHelperShortcut(helper, 'row.next', event) ? 1 : matchesHelperShortcut(helper, 'row.previous', event) ? -1 : 0;
-    if (!offset) return false;
-
+  // Ahead of Babel's own arrow handling; the key is taken even at the first or last segment.
+  onShortcut(helper, hooks, input, ['row.next', 'row.previous'], (_event, id) => {
+    const offset = id === 'row.next' ? 1 : -1;
     const listening = helper.skillEvents?.listening === true;
     // moveFocus starts from the current row and makes the row it focuses current.
     const fromId = listening ? helper.getRowIdentity(helper.getCurrentRow())?.annotationId ?? null : null;
     const move = helper.moveFocus?.(offset);
-    event.preventDefault();
-    event.stopImmediatePropagation();
     const direction = offset > 0 ? 'next' : 'previous';
     if (move?.moved) {
       helper.analytics?.record('hotkey:segment-nav', { direction, via: 'right-shift-arrow' });
@@ -424,5 +397,5 @@ export function registerRowActionInput(helper: any, hooks: EditorHooks, input: E
       helper.skillEvents.emit('skill:noop', { action: 'row-nav', reason: 'edge' });
     }
     return true;
-  }, 30);
+  }, { features, capture: true });
 }

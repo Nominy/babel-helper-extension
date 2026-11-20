@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { matchesHelperShortcut } from '../core/shortcuts';
+import { onShortcut } from '../core/shortcut-hooks';
 import type { RowModules } from '../services/row-service';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
@@ -76,32 +76,25 @@ export function registerSpeakerWorkflow(helper: any, api: Pick<RowModules, 'play
 }
 
 const SPEAKER_LABEL = /\bspeaker\s*(\d+)\b/i;
-const SPEAKER_SHORTCUTS = [
-  ...Array.from({ length: 9 }, (_, index) => [`speaker.${index + 1}`, `Speaker ${index + 1}`]),
-  ['speaker.reset', null]
-] as const;
+const SPEAKER_SHORTCUTS: Record<string, string | null> = {
+  ...Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`speaker.${index + 1}`, `Speaker ${index + 1}`])),
+  'speaker.reset': null
+};
 
 export function registerSpeakerInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  const { isFeatureEnabled } = input;
-  hooks.on('capture', event => {
-    if (event.defaultPrevented || !isFeatureEnabled('rowActions') ||
-        !helper.runtime?.isSessionInteractive() ||
-        !matchesHelperShortcut(helper, 'tiling.rotate', event)) return false;
+  // Ahead of Babel's rich-text handler, which would take the default Ctrl+I as italics.
+  onShortcut(helper, hooks, input, 'tiling.rotate', (event) => {
+    if (event.defaultPrevented) return false;
     const root = document.querySelector<HTMLElement>('[data-babel-tiling]');
     if (!root) return false;
-    // Own the binding even when composition blocks the layout command, so a
-    // native rich-text handler cannot apply italics as an accidental fallback.
+    // The key is taken even when composition blocks the layout command, so that handler
+    // cannot apply italics as an accidental fallback.
     if (!event.repeat && !event.isComposing && event.keyCode !== 229) requestTilingRotate(root);
-    event.preventDefault();
-    event.stopImmediatePropagation();
     return true;
-  }, 20);
+  }, { features: ['rowActions'], capture: true });
 
-  hooks.on('keydown', (event) => {
-    if (!isFeatureEnabled('rowActions') || !isFeatureEnabled('speakerWorkflowHotkeys')) return false;
-    const match = SPEAKER_SHORTCUTS.find(([shortcut]) => matchesHelperShortcut(helper, shortcut, event));
-    if (!match) return false;
-    const speaker = match[1];
+  onShortcut(helper, hooks, input, Object.keys(SPEAKER_SHORTCUTS), (_event, id) => {
+    const speaker = SPEAKER_SHORTCUTS[id];
     if (typeof helper[speaker === null ? 'resetSpeakerWorkflow' : 'switchSpeakerWorkflow'] !== 'function') return false;
     if (speaker === null) {
       void helper.resetSpeakerWorkflow();
@@ -110,10 +103,8 @@ export function registerSpeakerInput(helper: any, hooks: EditorHooks, input: Edi
       void helper.switchSpeakerWorkflow(speaker);
       helper.analytics?.record('hotkey:speaker-switch', { speaker });
     }
-    event.preventDefault();
-    event.stopPropagation();
     return true;
-  }, 90);
+  }, { features: ['rowActions', 'speakerWorkflowHotkeys'] });
 }
 
 /** Solo `targetLabel`'s lane (collapse and mute every other lane), or restore all lanes when `targetLabel === null`. */

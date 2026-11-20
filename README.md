@@ -758,13 +758,18 @@ Recording prompts and results appear inside the action's row; the active recordi
 Every shortcut belongs to one **context** and says whether it acts while the caret is in a text field (`context` and `typing` on each entry of `SHORTCUT_ACTIONS`, `src/core/shortcuts.ts`); each row of the editor shows both. The contexts:
 
 - **lookup**: a key pressed inside the word lookup panel. Exclusive: only the panel's own four actions (use the suggestion, next, previous, close) act there, and they are rebindable like any other.
-- **preview**: a task is open and a timeline selection is on screen. It sits inside **session**: a key bound in both goes to the timeline selection while it is there (Escape cancels the selection before it pauses and leaves the editor).
-- **session**: a task is open and editable.
+- **preview**: an editable task with a timeline selection on screen. It sits inside **session**: a key bound in both goes to the timeline selection while it is there (Escape cancels the selection before it pauses and leaves the editor).
+- **session**: a task that is open for editing.
+- **task**: a task page, also one Babel shows read-only (moving between segments, the ghost cursor's lane).
 - **page**: any dashboard page (Website Appearance).
 
 A dialog and the audio-strength control are no context: no shortcut acts on a key pressed there. One place resolves this per key press (`situation` in `src/features/editor-input.ts`: the surface the event came from, whether the session is interactive, whether a timeline selection exists, and, only when asked, whether the caret is in text). A new surface with its own keys is a new context there, not an entry in someone else's selector list.
 
-The editor warns about two shortcuts on one key only when one press can mean both (`shortcutClash`): the same context, or the page against a task, with overlapping typing rules. A timeline-selection shortcut sharing a key with a task shortcut is reported as taking the key while the selection is open, not as a conflict; the lookup panel's keys clash with nothing outside it; a shortcut that acts only while typing does not clash with one that never does.
+A feature registers a shortcut with `onShortcut(helper, hooks, input, id, run, options)` (`src/core/shortcut-hooks.ts`) and writes only what the action does. The registration reads the rest from the action table: the user's key for it, the typing rule, and, in the window's capture pass, the context; it checks the feature's settings, and takes the key from Babel and the page when `run` did the action. `run` returning false leaves the key alone. The document's keydown pass is entered only inside an editable session and outside foreign surfaces, which is the context of everything registered for it; the capture pass (`capture: true`, for keys Babel would otherwise take first) sees every key press of the page, so there the context is checked per shortcut. Shortcuts run in the order they were registered, after the timeline's own hooks.
+
+Three key handlers are not table shortcuts and stay plain hooks: the timeline's (`handleCutPreviewKeydown`: its five `timeline.*` and four `preview.*` actions together with what a visible selection swallows — Delete, Alt combinations, and its own keys while a cut is being committed), a digit typed over a selection (Number to SKAZ), and the suppression of Babel's arrow-key seek.
+
+The editor warns about two shortcuts on one key only when one press can mean both (`shortcutClash`): the same context, or two contexts with no set order between them (the page against a task, a read-only-capable key against an editing one), with overlapping typing rules. A timeline-selection shortcut sharing a key with an editing shortcut is reported as taking the key while the selection is open, not as a conflict; the lookup panel's keys clash with nothing outside it; a shortcut that acts only while typing does not clash with one that never does.
 
 These settings cover Helper keyboard actions, not native Babel/browser shortcuts, ordinary text editing, or mouse gestures. Browser/OS-reserved combinations may never reach the page. Auto-insert still defaults to `Alt+C`, now handled by the same configurable page input path rather than a separately reserved Chrome command.
 

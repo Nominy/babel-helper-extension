@@ -1,32 +1,16 @@
 // @ts-nocheck
-import { matchesHelperShortcut } from '../core/shortcuts';
+import { onShortcut } from '../core/shortcut-hooks';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
 import { readBabelPlaybackBindings } from '@nominy/babel-babel-runtime';
 
-const SPEED_SHORTCUTS = [['playback.faster', 1], ['playback.slower', -1]];
+const SPEED_DIRECTIONS = { 'playback.faster': 1, 'playback.slower': -1 };
 
 export function registerPlaybackSpeedInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  const { isFeatureEnabled, isTypingInTextControl } = input;
-  hooks.on('keydown', (event) => {
-    if (
-      !isFeatureEnabled('rowActions') ||
-      !isFeatureEnabled('playbackSpeedHotkeys') ||
-      typeof helper.adjustPlaybackSpeed !== 'function'
-    ) {
-      return;
-    }
-    const direction = SPEED_SHORTCUTS.find(([shortcut]) =>
-      matchesHelperShortcut(helper, shortcut, event)
-    )?.[1];
-    if (!direction) return;
-    if (isTypingInTextControl(event)) {
-      // The key belongs to the text control; only tell a listening guide why the speed stayed.
-      if (helper.skillEvents?.listening) helper.skillEvents.emit('skill:noop', { action: 'speed', reason: 'in-text' });
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
+  const available = () => typeof helper.adjustPlaybackSpeed === 'function';
+  onShortcut(helper, hooks, input, Object.keys(SPEED_DIRECTIONS), (event, id) => {
+    if (!available()) return false;
+    const direction = SPEED_DIRECTIONS[id];
     void helper.adjustPlaybackSpeed(direction).then((result) => {
       helper.analytics?.record('hotkey:playback-speed', {
         key: event.key,
@@ -43,7 +27,13 @@ export function registerPlaybackSpeedInput(helper: any, hooks: EditorHooks, inpu
       }
     });
     return true;
-  }, 30);
+  }, {
+    features: ['rowActions', 'playbackSpeedHotkeys'],
+    // The key belongs to the text control; only tell a listening guide why the speed stayed.
+    refused() {
+      if (available() && helper.skillEvents?.listening) helper.skillEvents.emit('skill:noop', { action: 'speed', reason: 'in-text' });
+    }
+  });
 }
 
 export function installNativeSpeedFix() {

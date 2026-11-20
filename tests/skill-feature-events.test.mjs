@@ -16,7 +16,8 @@ const { registerTimelineSelection } = await bundle('src/features/timeline-select
 const { createEditorInput } = await bundle('src/features/editor-input.ts');
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
-const input = { isFeatureEnabled: () => true, isTypingInTextControl: () => false };
+const input = { isFeatureEnabled: () => true, isTypingInTextControl: () => false,
+  situation: () => ({ contexts: ['session', 'task', 'page'], typing: false }) };
 
 /** A listening guide (the bus reports `listening` only while someone subscribes). */
 function recorder() {

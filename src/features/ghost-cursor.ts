@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { matchesHelperShortcut } from '../core/shortcuts';
+import { onShortcut } from '../core/shortcut-hooks';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
 import { getCurrentL0PlaybackTimingIndex } from '../content/l0-timing-listener';
 import {
@@ -1264,30 +1264,10 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
 }
 
 export function registerGhostCursorInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  const { isFeatureEnabled } = input;
-  // Both hooks claim the shortcut even when the toggle declines it.
-  function handleGhostLaneShortcut(event, viaCapture) {
-    if (!isFeatureEnabled('rowActions') ||
-      !matchesHelperShortcut(helper, 'ghost.lane', event) ||
-      typeof helper.toggleGhostCursorLane !== 'function') {
-      return undefined;
-    }
-    if (helper.toggleGhostCursorLane()) {
-      event.preventDefault();
-      if (!viaCapture) {
-        event.stopPropagation();
-      } else {
-        event.stopImmediatePropagation();
-        if (helper.analytics) {
-          helper.analytics.record('hotkey:ghost-lane-toggle', {
-            via: 'window-capture',
-            defaultPrevented: event.defaultPrevented
-          });
-        }
-      }
-    }
+  // Ahead of Babel and of the browser's own Tab; the key stays theirs when there is no lane to switch to.
+  onShortcut(helper, hooks, input, 'ghost.lane', () => {
+    if (typeof helper.toggleGhostCursorLane !== 'function' || !helper.toggleGhostCursorLane()) return false;
+    helper.analytics?.record('hotkey:ghost-lane-toggle', { via: 'window-capture' });
     return true;
-  }
-  hooks.on('keydown', (event) => handleGhostLaneShortcut(event, false), 40);
-  hooks.on('capture', (event) => handleGhostLaneShortcut(event, true), 10);
+  }, { features: ['rowActions'], capture: true });
 }

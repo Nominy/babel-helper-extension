@@ -1,7 +1,7 @@
 // @ts-nocheck
 import type { EditorHooks } from '../core/editor-hooks';
 import { lookupRange, wordAt } from '../core/lookup';
-import { matchesHelperShortcut } from '../core/shortcuts';
+import { onShortcut } from '../core/shortcut-hooks';
 import { getEditorControlFromTarget } from '../site/editor-control';
 import type { EditorInputState } from './editor-input';
 
@@ -11,20 +11,15 @@ import type { EditorInputState } from './editor-input';
  * accepted the selection.
  */
 export function registerLookupInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  hooks.on('keydown', (event) => {
-    if (event.isComposing || event.keyCode === 229) return false;
-    if (!input.isFeatureEnabled('wordLookup') || !matchesHelperShortcut(helper, 'lookup.selection', event)) return;
+  onShortcut(helper, hooks, input, 'lookup.selection', (event) => {
     const editor = getEditorControlFromTarget(event.target) ?? getEditorControlFromTarget(document.activeElement);
     // One read of the editor: its text and selection as they are at the key press.
     const state = editor?.state;
-    if (!editor || !state || state.readOnly !== false || typeof helper.lookupSelection !== 'function') return;
+    if (!editor || !state || state.readOnly !== false || typeof helper.lookupSelection !== 'function') return false;
     const [start, end] = state.start === state.end
       ? wordAt(state.text, state.start)
       : [Math.min(state.start, state.end), Math.max(state.start, state.end)];
     const range = lookupRange(state.text, start, end);
-    if (!range || !helper.lookupSelection({ editor, value: state.text, start: range[0], end: range[1] })) return;
-    event.preventDefault();
-    event.stopPropagation();
-    return true;
-  }, 80);
+    return Boolean(range) && helper.lookupSelection({ editor, value: state.text, start: range[0], end: range[1] });
+  }, { features: ['wordLookup'], skipComposing: true });
 }

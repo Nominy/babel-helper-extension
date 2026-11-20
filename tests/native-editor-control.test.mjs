@@ -463,9 +463,13 @@ test('text moves target only same-speaker native controls and refuse a readonly 
 test('selected-number hotkeys leave composing input untouched', (t) => {
   const h = harness(t), row = h.turn('пять');
   Object.assign(row.state, { start: 0, end: 4 });
-  let keydown;
-  api.registerSelectedNumberInput({}, { on: (_phase, callback) => { keydown = callback; } }, { isFeatureEnabled: () => true });
-  assert.equal(keydown({ isComposing: true, target: row.nativeElement, code: 'Digit5', key: '5' }), false);
+  const handlers = [];
+  api.registerSelectedNumberInput({}, { on: (_phase, callback) => { handlers.push(callback); } },
+    { isFeatureEnabled: () => true, isTypingInTextControl: () => true });
+  for (const event of [{ code: 'Digit5', key: '5' }, { code: 'KeyA', key: 'a', altKey: true }]) {
+    const composing = { isComposing: true, target: row.nativeElement, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...event };
+    assert.deepEqual(handlers.map(handler => handler(composing)), [false, false], event.code);
+  }
   assert.equal(row.state.text, 'пять');
   assert.equal(row.calls.length, 0);
 });
@@ -593,9 +597,10 @@ test('accept-all uses native task authority without rendered cards, gates repeat
       return new Promise(resolve => { finish = resolve; });
     }
   };
-  let accept;
-  api.registerRowActionInput(helper, { on(_phase, handler, order) { if (order === 94) accept = handler; } },
+  const handlers = [];
+  api.registerRowActionInput(helper, { on(phase, handler) { if (phase === 'keydown') handlers.push(handler); } },
     { isFeatureEnabled: () => true, isTypingInTextControl: () => false });
+  const accept = pressed => handlers.some(handler => handler(pressed) === true);
   const event = { key: 'A', code: 'KeyA', altKey: true, shiftKey: true, ctrlKey: false, metaKey: false,
     preventDefault() {}, stopPropagation() {} };
   assert.equal(accept(event), true);
@@ -817,18 +822,19 @@ test('one situation per key press: where it happened is read once, and whether t
   const dialog = Object.assign(new ElementFixture(), { matches: selector => selector.includes('[role="dialog"]') });
 
   const plain = press([new ElementFixture()]);
-  assert.deepEqual(input.situation(plain).contexts, ['session', 'page']);
+  assert.deepEqual(input.situation(plain).contexts, ['session', 'task', 'page']);
   state.cutPreview = {};
   interactive = false;
-  assert.deepEqual(input.situation(plain).contexts, ['session', 'page'], 'the same press keeps its answer through capture, keydown and bubble');
+  assert.deepEqual(input.situation(plain).contexts, ['session', 'task', 'page'], 'the same press keeps its answer through capture, keydown and bubble');
+  assert.deepEqual(input.situation(press([new ElementFixture()])).contexts, ['task', 'page'], 'a read-only task');
   interactive = true;
-  assert.deepEqual(input.situation(press([new ElementFixture()])).contexts, ['preview', 'session', 'page']);
+  assert.deepEqual(input.situation(press([new ElementFixture()])).contexts, ['preview', 'session', 'task', 'page']);
   assert.deepEqual(input.situation(press([new ElementFixture(), panel])).contexts, ['lookup']);
   assert.deepEqual(input.situation(press([new ElementFixture(), dialog])).contexts, []);
 
   row.calls.length = 0;
   const inEditor = press([row.nativeElement]);
-  assert.deepEqual(input.situation(inEditor).contexts, ['preview', 'session', 'page']);
+  assert.deepEqual(input.situation(inEditor).contexts, ['preview', 'session', 'task', 'page']);
   assert.equal(row.calls.length, 0, 'the contexts alone ask the editor nothing');
   assert.equal(input.situation(inEditor).typing, true);
   assert.equal(input.situation(press([new ElementFixture()])).typing, false);

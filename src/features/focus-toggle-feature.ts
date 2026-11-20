@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { matchesHelperShortcut } from '../core/shortcuts';
+import { onShortcut } from '../core/shortcut-hooks';
 import type { RowModules } from '../services/row-service';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
@@ -534,15 +534,5 @@ export function registerFocusToggle(helper: any, api: Pick<RowModules, 'cursor' 
 }
 
 export function registerFocusInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  const { isFeatureEnabled } = input;
-
-  hooks.on('keydown', (event) => {
-    if (isFeatureEnabled('focusToggle') && matchesHelperShortcut(helper, 'focus.toggle', event)) {
-      if (helper.handleEscapeWorkflow?.()) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-      return true;
-    }
-  }, 50);
+  onShortcut(helper, hooks, input, 'focus.toggle', () => helper.handleEscapeWorkflow?.(), { features: ['focusToggle'] });
 }

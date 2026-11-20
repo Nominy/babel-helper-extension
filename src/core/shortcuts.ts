@@ -15,18 +15,20 @@ export type ShortcutSettings = Record<string, ShortcutBinding[] | null>;
 /**
  * Where a key press happens. A shortcut belongs to one context and acts only there:
  * - `lookup`: inside the word lookup panel. Exclusive: nothing else of Helper's acts on its keys.
- * - `preview`: a task is open and a timeline selection is on screen. It sits inside `session`:
+ * - `preview`: an editable task with a timeline selection on screen. It sits inside `session`:
  *   a key bound in both goes to `preview` while the selection is there.
- * - `session`: a task is open and editable.
+ * - `session`: a task that is open for editing.
+ * - `task`: a task page, also one Babel shows read-only.
  * - `page`: any dashboard page.
  * A dialog, the audio-strength control and other surfaces with their own keys are no context at
  * all: no shortcut acts there.
  */
-export type ShortcutContext = 'lookup' | 'preview' | 'session' | 'page';
+export type ShortcutContext = 'lookup' | 'preview' | 'session' | 'task' | 'page';
 /** Whether the shortcut acts while the caret is in a text field: either way, never, or only then. */
 export type ShortcutTyping = 'any' | 'never' | 'only';
 export const SHORTCUT_CONTEXT_LABELS: Record<ShortcutContext, string> = {
-  lookup: 'In the lookup panel', preview: 'While a timeline selection is open', session: 'In a task', page: 'On any dashboard page'
+  lookup: 'In the lookup panel', preview: 'While a timeline selection is open', session: 'In a task you can edit',
+  task: 'On a task page, also a read-only one', page: 'On any dashboard page'
 };
 export interface ShortcutAction {
   id: string;
@@ -51,12 +53,12 @@ const PREVIEW = { context: 'preview' } as const, LOOKUP = { context: 'lookup' } 
 export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   action('appearance.toggle', 'Toggle Website Appearance', 'KeyP', { altKey: true, shiftKey: true }, { context: 'page' }),
   action('focus.toggle', 'Pause and leave editor', 'Escape', { key: 'Escape', ignoreModifiers: MODIFIERS }),
-  action('ghost.lane', 'Switch ghost cursor lane', 'Tab'),
+  action('ghost.lane', 'Switch ghost cursor lane', 'Tab', {}, { context: 'task' }),
   action('row.delete', 'Delete current segment', 'KeyD', {}, NOT_TYPING),
   action('row.mergePrevious', 'Merge with previous segment', 'ArrowUp', { key: 'ArrowUp', altKey: true, shiftKey: true }),
   action('row.mergeNext', 'Merge with next segment', 'ArrowDown', { key: 'ArrowDown', altKey: true, shiftKey: true }),
-  action('row.previous', 'Focus previous segment', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true, rightShift: true }),
-  action('row.next', 'Focus next segment', 'ArrowRight', { key: 'ArrowRight', shiftKey: true, rightShift: true }),
+  action('row.previous', 'Focus previous segment', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true, rightShift: true }, { context: 'task' }),
+  action('row.next', 'Focus next segment', 'ArrowRight', { key: 'ArrowRight', shiftKey: true, rightShift: true }, { context: 'task' }),
   action('playback.rewind', 'Rewind playback', 'KeyX', { altKey: true }),
   action('playback.faster', 'Increase playback speed', 'Digit1', { shiftKey: true }, NOT_TYPING),
   action('playback.slower', 'Decrease playback speed', 'Digit2', { shiftKey: true }, NOT_TYPING),
@@ -98,11 +100,13 @@ export interface KeySituation {
 /**
  * The contexts of a key press from the facts of the page. `surface`: where it came from, when that
  * is the lookup panel or a foreign surface with its own keys (a dialog, the audio-strength control).
+ * `task`: Helper's task runtime is listening; `session`: the task is open for editing.
  */
-export function keyContexts(facts: { surface: 'lookup' | 'foreign' | null; session: boolean; preview: boolean }): ShortcutContext[] {
+export function keyContexts(facts: { surface: 'lookup' | 'foreign' | null; task: boolean; session: boolean; preview: boolean }): ShortcutContext[] {
   if (facts.surface === 'lookup') return ['lookup'];
   if (facts.surface === 'foreign') return [];
-  return [...(facts.session && facts.preview ? ['preview' as const] : []), ...(facts.session ? ['session' as const] : []), 'page'];
+  const session = facts.task && facts.session;
+  return [...(session && facts.preview ? ['preview' as const] : []), ...(session ? ['session' as const] : []), ...(facts.task ? ['task' as const] : []), 'page'];
 }
 
 /** The action may act in this situation (its key bindings aside). */
@@ -110,6 +114,13 @@ export function shortcutApplies(id: string, situation: KeySituation): boolean {
   const item = ACTIONS[id];
   return Boolean(item) && situation.contexts.includes(item.context) &&
     (item.typing === 'any' || (item.typing === 'only') === situation.typing);
+}
+
+/** The action's entry in the table; an unknown id is a programming error. */
+export function shortcutAction(id: string): ShortcutAction {
+  const item = ACTIONS[id];
+  if (!item) throw new Error(`Unknown shortcut action: ${id}`);
+  return item;
 }
 
 /** Two bindings some key press satisfies both of. */
@@ -137,7 +148,8 @@ export function shortcutClash(settings: ShortcutSettings | undefined, id: string
   if (a.context === 'lookup' || b.context === 'lookup') return null;
   if (a.context === 'preview' && b.context === 'session') return 'overrides';
   if (a.context === 'session' && b.context === 'preview') return 'overridden';
-  // The page's shortcut is handled apart from a task's: nothing decides between them.
+  // Only a timeline selection inside its task has a set order. Elsewhere (the page against a
+  // task, a read-only-capable key against an editing one) nothing promises which acts.
   return 'conflict';
 }
 
@@ -195,12 +207,14 @@ export function matchesShortcut(settings: ShortcutSettings | undefined, id: stri
   ));
 }
 
+/** What a shortcut is matched against: the user's bindings and the tracked Right Shift state. */
+export interface ShortcutHelper {
+  config?: { shortcuts?: ShortcutSettings };
+  state?: { rightShiftPressed?: boolean };
+}
+
 /** Matches against the helper's configured bindings and its tracked Right Shift state. */
-export function matchesHelperShortcut(
-  helper: { config?: { shortcuts?: ShortcutSettings }; state?: { rightShiftPressed?: boolean } },
-  id: string,
-  event: KeyboardEvent
-): boolean {
+export function matchesHelperShortcut(helper: ShortcutHelper, id: string, event: KeyboardEvent): boolean {
   return matchesShortcut(helper.config?.shortcuts, id, event, helper.state?.rightShiftPressed);
 }
 

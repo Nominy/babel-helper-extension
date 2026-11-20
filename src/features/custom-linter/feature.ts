@@ -1,4 +1,4 @@
-import { matchesHelperShortcut } from '../../core/shortcuts';
+import { onShortcut } from '../../core/shortcut-hooks';
 import type { FeatureContext, FeatureModule } from '../../core/types';
 import { normalizeHighlightedWords } from '../../core/highlighted-words';
 import { BABEL_MOD_CONTROLLER_EVENT, isControllerTransition } from '../../mod-platform/protocol';
@@ -205,49 +205,37 @@ function isTextFacts(value: unknown): value is { id: string; text: string } {
     'id' in value && typeof value.id === 'string' && 'text' in value && typeof value.text === 'string';
 }
 
-export function registerLinterInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  const { isFeatureEnabled } = input;
+const LINT_SCOPES: Record<string, 'all' | 'current'> = { 'lint.all': 'all', 'lint.current': 'current' };
 
-  hooks.on('keydown', (event) => {
-    if (!isFeatureEnabled('customLinter')) return false;
-    const scope = matchesHelperShortcut(helper, 'lint.all', event)
-      ? 'all'
-      : matchesHelperShortcut(helper, 'lint.current', event)
-        ? 'current'
-        : null;
-    let handled = false;
-    if (scope) {
-      handled = true;
-      const requestAutoFix =
-        typeof helper.requestAutoFix === 'function'
-          ? helper.requestAutoFix
-          : null;
-      void (requestAutoFix
-        ? requestAutoFix(scope)
-        : Promise.resolve({ ok: false, reason: 'linter-not-ready' })
-      ).then((result: Record<string, unknown>) => {
-        // Change facts are for the skill guide only, not analytics.
-        const { rowsBefore, ...details } = result;
-        if (helper.analytics) {
-          helper.analytics.record('hotkey:lint-autofix', { scope, ...details });
-        }
-        const skillEvents = helper.skillEvents;
-        if (result?.ok !== true || !skillEvents?.listening) return;
-        // ok alone is also a no-op; only changed text counts.
-        const fixed = scope === 'current'
-          ? result.fixed === true
-          : typeof result.fixedCount === 'number' && result.fixedCount > 0;
-        if (!fixed) {
-          skillEvents.emit('skill:noop', { action: 'lint', reason: 'nothing-to-fix' });
-          return;
-        }
-        // MAIN reports each fixed row's text right before its fix; without them there are no exact facts.
-        if (Array.isArray(rowsBefore) && rowsBefore.length > 0 && rowsBefore.every(isTextFacts)) {
-          skillEvents.emit('lint:fixed', { scope, change: { before: rowsBefore, created: [] } });
-        }
-      });
-    }
-    if (handled) { event.preventDefault(); event.stopPropagation(); }
-    return handled;
-  }, 97);
+export function registerLinterInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
+  // The key is taken also when the linter is not ready: the answer says so.
+  onShortcut(helper, hooks, input, Object.keys(LINT_SCOPES), (_event, id) => {
+    const scope = LINT_SCOPES[id];
+    const requestAutoFix = typeof helper.requestAutoFix === 'function' ? helper.requestAutoFix : null;
+    void (requestAutoFix
+      ? requestAutoFix(scope)
+      : Promise.resolve({ ok: false, reason: 'linter-not-ready' })
+    ).then((result: Record<string, unknown>) => {
+      // Change facts are for the skill guide only, not analytics.
+      const { rowsBefore, ...details } = result;
+      if (helper.analytics) {
+        helper.analytics.record('hotkey:lint-autofix', { scope, ...details });
+      }
+      const skillEvents = helper.skillEvents;
+      if (result?.ok !== true || !skillEvents?.listening) return;
+      // ok alone is also a no-op; only changed text counts.
+      const fixed = scope === 'current'
+        ? result.fixed === true
+        : typeof result.fixedCount === 'number' && result.fixedCount > 0;
+      if (!fixed) {
+        skillEvents.emit('skill:noop', { action: 'lint', reason: 'nothing-to-fix' });
+        return;
+      }
+      // MAIN reports each fixed row's text right before its fix; without them there are no exact facts.
+      if (Array.isArray(rowsBefore) && rowsBefore.length > 0 && rowsBefore.every(isTextFacts)) {
+        skillEvents.emit('lint:fixed', { scope, change: { before: rowsBefore, created: [] } });
+      }
+    });
+    return true;
+  }, { features: ['customLinter'] });
 }

@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { matchesHelperShortcut } from '../core/shortcuts';
+import { onShortcut } from '../core/shortcut-hooks';
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
 import { replaceClassicEditorValues } from '../site/editor-control';
@@ -64,16 +64,13 @@ export function registerTextMove(helper: any) {
   };
 }
 
-const TEXT_MOVE_SHORTCUTS = [['text.previous', -1, 'left'], ['text.next', 1, 'right']] as const;
+const TEXT_MOVES = { 'text.previous': [-1, 'left'], 'text.next': [1, 'right'] } as const;
 
 export function registerTextMoveInput(helper: any, hooks: EditorHooks, input: EditorInputState) {
-  const { isFeatureEnabled } = input;
-  TEXT_MOVE_SHORTCUTS.forEach(([shortcut, offset, direction], index) => hooks.on('keydown', (event) => {
-    if (!isFeatureEnabled('textMove') || !matchesHelperShortcut(helper, shortcut, event) ||
-        !helper.moveTextToAdjacentSegment(offset)) return false;
+  onShortcut(helper, hooks, input, Object.keys(TEXT_MOVES), (_event, id) => {
+    const [offset, direction] = TEXT_MOVES[id];
+    if (!helper.moveTextToAdjacentSegment(offset)) return false;
     helper.analytics?.record('hotkey:text-move', { direction });
-    event.preventDefault();
-    event.stopPropagation();
     return true;
-  }, 93 + index));
+  }, { features: ['textMove'] });
 }

@@ -47,20 +47,25 @@ test('saved remaps of renamed speaker and pane actions carry over unless the new
 });
 
 test('a shortcut acts only in its context: the lookup panel alone, a timeline selection inside a task, nothing in a dialog', () => {
-  assert.deepEqual(keyContexts({ surface: null, session: true, preview: true }), ['preview', 'session', 'page']);
-  assert.deepEqual(keyContexts({ surface: null, session: true, preview: false }), ['session', 'page']);
-  assert.deepEqual(keyContexts({ surface: null, session: false, preview: true }), ['page'], 'no task, no timeline selection either');
-  assert.deepEqual(keyContexts({ surface: 'lookup', session: true, preview: true }), ['lookup']);
-  assert.deepEqual(keyContexts({ surface: 'foreign', session: true, preview: true }), []);
+  const page = { surface: null, task: true, session: true, preview: true };
+  assert.deepEqual(keyContexts(page), ['preview', 'session', 'task', 'page']);
+  assert.deepEqual(keyContexts({ ...page, preview: false }), ['session', 'task', 'page']);
+  assert.deepEqual(keyContexts({ ...page, session: false }), ['task', 'page'], 'a read-only task has no timeline selection to act on');
+  assert.deepEqual(keyContexts({ ...page, task: false }), ['page']);
+  assert.deepEqual(keyContexts({ ...page, surface: 'lookup' }), ['lookup']);
+  assert.deepEqual(keyContexts({ ...page, surface: 'foreign' }), []);
 
-  const inTask = typing => ({ contexts: ['session', 'page'], typing });
+  const inTask = typing => ({ contexts: ['session', 'task', 'page'], typing });
+  const readOnly = { contexts: ['task', 'page'], typing: false };
   const applies = (id, situation) => shortcutApplies(id, situation);
   assert.deepEqual([applies('row.delete', inTask(false)), applies('row.delete', inTask(true))], [true, false], 'D is a letter while typing');
   assert.deepEqual([applies('number.convert', inTask(false)), applies('number.convert', inTask(true))], [false, true]);
   assert.deepEqual([applies('playback.rewind', inTask(false)), applies('playback.rewind', inTask(true))], [true, true]);
+  assert.deepEqual([applies('row.next', readOnly), applies('ghost.lane', readOnly), applies('row.delete', readOnly)], [true, true, false],
+    'moving between segments works on a page Babel shows read-only; editing it does not');
   assert.equal(applies('preview.cancel', inTask(false)), false, 'no timeline selection');
-  assert.equal(applies('preview.cancel', { contexts: ['preview', 'session', 'page'], typing: true }), true);
-  assert.equal(applies('preview.commit', { contexts: ['preview', 'session', 'page'], typing: true }), false, 'S is a letter while typing');
+  assert.equal(applies('preview.cancel', { contexts: ['preview', 'session', 'task', 'page'], typing: true }), true);
+  assert.equal(applies('preview.commit', { contexts: ['preview', 'session', 'task', 'page'], typing: true }), false, 'S is a letter while typing');
   assert.equal(applies('appearance.toggle', { contexts: ['page'], typing: false }), true);
   for (const { id } of SHORTCUT_ACTIONS) {
     assert.equal(applies(id, { contexts: ['lookup'], typing: false }), id.startsWith('lookup.') && id !== 'lookup.selection', id);
