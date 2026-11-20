@@ -1,8 +1,8 @@
-import { parseBabelRoute } from '@nominy/babel-babel-runtime';
 import { BABEL_TRANSCRIPT_ROW_SELECTOR } from '../core/babel-editor-contract';
 import { lookupQuery, runLookup, type LookupState } from '../core/lookup';
 import { NATIVE_ROUTE_EVENT, NATIVE_SESSION_EVENT } from '../core/native-session';
-import { createLookupPanelView, type LookupPanelView } from '../ui/lookup-panel';
+import { findTranscriptCard } from '../site/transcript-card';
+import { createLookupPanelView, LOOKUP_PANEL_ATTRIBUTE, type LookupPanelView } from '../ui/lookup-panel';
 
 const STORAGE_KEY = 'babel-helper:lookup';
 const PAGE_EVENTS = [NATIVE_SESSION_EVENT, NATIVE_ROUTE_EVENT, 'popstate', 'pageshow'];
@@ -61,12 +61,26 @@ export function createLookupService(options: { storage?: LookupStorage; fetch?: 
   let settle: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   const cache = new Map<string, LookupState>();
+  let card: HTMLElement | null = null;
+  let observer: MutationObserver | null = null;
+  let checking = false;
 
-  const available = () => parseBabelRoute(window.location.href).isTranscriptionRoute;
   function render(): void {
     if (!active) return;
+    card = findTranscriptCard(document);
     view ??= createLookupPanelView(document, actions);
-    view.render({ available: available(), open, state });
+    view.render({ card, open, state });
+  }
+  /** Babel builds the card after the page event and rebuilds it for the next task: the panel follows it. */
+  function onMutation(): void {
+    if (checking) return;
+    checking = true;
+    queueMicrotask(() => {
+      checking = false;
+      const current = findTranscriptCard(document);
+      // A new card, or the same card after React put its own children back without the panel.
+      if (active && (current !== card || (current && !current.firstElementChild?.hasAttribute(LOOKUP_PANEL_ATTRIBUTE)))) render();
+    });
   }
   const save = () => storage.set({ [STORAGE_KEY]: { open, install } });
 
@@ -98,7 +112,7 @@ export function createLookupService(options: { storage?: LookupStorage; fetch?: 
   }
 
   function onSelection(): void {
-    if (!open || !available()) return;
+    if (!open || !card) return;
     clearTimeout(settle);
     settle = setTimeout(() => {
       const selected = readSelection(document);
@@ -132,6 +146,8 @@ export function createLookupService(options: { storage?: LookupStorage; fetch?: 
     storage = options.storage ?? extensionStorage();
     document.addEventListener('selectionchange', onSelection);
     for (const event of PAGE_EVENTS) window.addEventListener(event, render);
+    observer = new MutationObserver(onMutation);
+    observer.observe(document.documentElement, { childList: true, subtree: true });
     const stored = (await storage.get(STORAGE_KEY))[STORAGE_KEY] as { open?: unknown; install?: unknown } | undefined;
     if (run !== generation) return;
     open = stored?.open === true;
@@ -147,6 +163,9 @@ export function createLookupService(options: { storage?: LookupStorage; fetch?: 
     request = null;
     document.removeEventListener('selectionchange', onSelection);
     for (const event of PAGE_EVENTS) window.removeEventListener(event, render);
+    observer?.disconnect();
+    observer = null;
+    card = null;
     view?.dispose();
     view = null;
   }

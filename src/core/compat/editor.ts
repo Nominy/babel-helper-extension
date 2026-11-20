@@ -81,6 +81,11 @@ export const EDITOR_COMPAT_CHECKS = defineCompatChecks({
     phase: 'editor',
     modes: ['classic', 'tiling']
   },
+  'lookup-panel': {
+    title: 'Word lookup',
+    impact: 'The lookup panel can’t take its place beside the transcript.',
+    phase: 'editor'
+  },
   'quick-region-autocomplete': {
     title: 'Quick region tags',
     impact: 'Tag suggestions may not appear in the region text box.',

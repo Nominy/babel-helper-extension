@@ -550,3 +550,19 @@ test('faulty task: the workbench names the review level as a number and the task
   assert.equal(result.status, 'fail');
   assert.equal(result.detail, 'Helper can’t number this task’s segments.');
 });
+
+test('word lookup: the transcript column’s parent is a flex row, where the panel becomes the left column', async t => {
+  const card = new Element(), column = Object.assign(new Element(), { parentElement: card });
+  const wrapper = Object.assign(new Element(), { parentElement: column }), scroll = Object.assign(new Element(), { parentElement: wrapper });
+  let style = { display: 'flex', flexDirection: 'row' };
+  pageDocument.defaultView = { getComputedStyle: element => element === card ? style : {} };
+  t.after(() => { delete pageDocument.defaultView; });
+  const ctx = context(nativeTask());
+  assert.equal((await probe('lookup-panel', ctx)).status, 'fail', 'no transcript on the page');
+  pageDocument.queries['[data-transcript-scroll]'] = [scroll];
+  assert.equal((await probe('lookup-panel', ctx)).status, 'pass');
+  style = { display: 'flex', flexDirection: 'column' };
+  const result = await probe('lookup-panel', ctx);
+  assert.equal(result.status, 'fail');
+  assert.equal(result.detail, 'Helper can’t find the card around the transcript.');
+});

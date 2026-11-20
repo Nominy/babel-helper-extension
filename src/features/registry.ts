@@ -447,7 +447,7 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'word-lookup',
-    compat: ['transcript'],
+    compat: ['transcript', 'lookup-panel'],
     setting: {
       key: 'wordLookup',
       defaultEnabled: true,

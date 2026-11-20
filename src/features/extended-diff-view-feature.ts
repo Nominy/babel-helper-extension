@@ -906,7 +906,7 @@ function bindMutationObserver(state: ExtendedDiffState) {
   if (typeof MutationObserver !== 'function') throw new Error('Native diff DOM notifications are unavailable');
   state.mutationObserver = new MutationObserver((mutations) => {
     const owned = '#bh-segmentation-mode-controls, .bh-waveform-overlay-layer, [id^="babel-helper-native-failure-"], ' +
-      '#babel-helper-appeal-marks, [data-babel-helper-appeal-panel]';
+      '#babel-helper-appeal-marks, [data-babel-helper-appeal-panel], [data-babel-helper-lookup-panel]';
     const relevant = mutations.some((mutation) => {
       const target = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
       if (target?.closest(owned)) return false;

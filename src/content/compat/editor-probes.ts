@@ -30,6 +30,7 @@ import { assignable } from './assignable';
 import { boundaryStates, readEditorSources, readRenderLease } from './render-lease';
 import { babelAppealRows } from '../../core/appeal';
 import { readReviewLevel } from '../fault-request';
+import { findTranscriptCard } from '../../site/transcript-card';
 import { fail, pass, skip, type CompatProbe } from './types';
 
 const SESSION_ATTRIBUTE = 'data-babel-helper-native-session';
@@ -518,6 +519,12 @@ const faultReport: CompatProbe = context => {
   return pass('Ready.');
 };
 
+/** The lookup panel is the left column of Babel's transcript card, found as the feature finds it. */
+const lookupPanel: CompatProbe = context => findTranscriptCard(context.documentRef)
+  ? pass('Ready.')
+  : fail('Helper can’t find the card around the transcript.',
+    'The parent of the transcript column ([data-transcript-scroll] → wrapper → column) is not a flex row.');
+
 export const EDITOR_COMPAT_PROBES: Record<keyof typeof EDITOR_COMPAT_CHECKS, CompatProbe> = {
   'native-editor': nativeEditor,
   'editor-commits': editorCommits,
@@ -533,6 +540,7 @@ export const EDITOR_COMPAT_PROBES: Record<keyof typeof EDITOR_COMPAT_CHECKS, Com
   'baseline-reset': baselineReset,
   'play-controls': playControls,
   'fault-report': faultReport,
+  'lookup-panel': lookupPanel,
   'quick-region-autocomplete': quickRegionAutocomplete,
   'tag-dropdown-keyboard': tagDropdownKeyboard,
   'arrow-seek': arrowSeek,
