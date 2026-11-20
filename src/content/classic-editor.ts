@@ -397,7 +397,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
           if (released) return adapted[name](type, props, key);
           const scope = panelScope;
           if (tiling && props && typeof type === 'function' && isDiffRow(props) && tilingToolbar()) {
-            return adapted[name](tilingToolbar().TopRow, { nativeType: type, nativeProps: props }, key);
+            return adapted[name](tilingToolbar().topRowFor(type), props, key);
           }
           if (scope?.tilingFilter && typeof props?.onValueChange === 'function' &&
               Array.isArray(props.children) && props.children.some(child => Array.isArray(child?.props?.children) &&

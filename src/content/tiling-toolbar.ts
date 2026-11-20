@@ -54,21 +54,32 @@ export function createTilingToolbar(React, jsx, createPortal) {
       createPortal(children, node)
     ] });
   }
-  /** Babel's row component has no hooks; it is called here to add the slot inside its root. */
-  function TopRow({ nativeType, nativeProps }) {
-    const element = nativeType(nativeProps);
-    const known = React.isValidElement(element) && element.type === 'div' && Array.isArray(element.props.children);
-    const hide = known && hidesToolbar(nativeProps);
-    React.useLayoutEffect(() => {
-      placement.setHidden(hide);
-      return () => placement.setHidden(false);
-    }, [hide]);
-    if (!known) return element;
-    return React.cloneElement(element, null, ...element.props.children,
-      jsx.jsx('div', { ref: placement.setSlot, 'data-babel-tiling-toolbar-slot': '' }, 'babel-tiling-toolbar-slot'));
+  const rows = new WeakMap();
+  /** The component rendered in place of Babel's row component `nativeType`. It takes Babel's
+   * props as they are, so the row's fiber still carries them: the Diff View bridge
+   * (native-transcription-diff.ts) finds the row by those props. Babel's component has no
+   * hooks; it is called here to add the slot inside its root. */
+  function topRowFor(nativeType) {
+    let row = rows.get(nativeType);
+    if (!row) {
+      row = function TilingTopRow(props) {
+        const element = nativeType(props);
+        const known = React.isValidElement(element) && element.type === 'div' && Array.isArray(element.props.children);
+        const hide = known && hidesToolbar(props);
+        React.useLayoutEffect(() => {
+          placement.setHidden(hide);
+          return () => placement.setHidden(false);
+        }, [hide]);
+        if (!known) return element;
+        return React.cloneElement(element, null, ...element.props.children,
+          jsx.jsx('div', { ref: placement.setSlot, 'data-babel-tiling-toolbar-slot': '' }, 'babel-tiling-toolbar-slot'));
+      };
+      rows.set(nativeType, row);
+    }
+    return row;
   }
   return {
-    TopRow,
+    topRowFor,
     /** Babel's panel is a card whose first child is a column: the toolbar, the transcript, then
      * its dialogs. A panel of another shape is returned as it is: the toolbar stays where Babel
      * put it and the startup check reports it. */

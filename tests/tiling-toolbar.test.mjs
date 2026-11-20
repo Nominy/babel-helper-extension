@@ -77,9 +77,20 @@ test('the toolbar is taken from the head of Babel’s panel column; a panel of a
 test('the Diff View row gets a slot as its last child; a row of another shape is left as Babel rendered it', () => {
   const toolbar = createTilingToolbar(React, jsx, () => null);
   const group = element('div', {});
-  const row = toolbar.TopRow({ nativeType: () => element('div', { children: [false, group, false] }), nativeProps: { isDiffMode: false } });
+  const row = toolbar.topRowFor(() => element('div', { children: [false, group, false] }))({ isDiffMode: false });
   assert.deepEqual(row.props.children.slice(0, 3), [false, group, false]);
   assert.equal(row.props.children[3].props['data-babel-tiling-toolbar-slot'], '');
   const unknown = element('section', { children: [group] });
-  assert.equal(toolbar.TopRow({ nativeType: () => unknown, nativeProps: {} }), unknown);
+  assert.equal(toolbar.topRowFor(() => unknown)({}), unknown);
+});
+
+test('the row is rendered with Babel’s own props, by one component per Babel component: the Diff View bridge finds the row by those props', () => {
+  const toolbar = createTilingToolbar(React, jsx, () => null);
+  const received = [];
+  const native = props => { received.push(props); return element('div', { children: [] }); };
+  const props = { isDiffMode: true, onToggleDiffMode() {}, availableReviewActions: [], diffResult: {} };
+  const row = toolbar.topRowFor(native);
+  row(props);
+  assert.equal(received[0], props, 'Babel’s component gets the props object Babel passed');
+  assert.equal(toolbar.topRowFor(native), row, 'a new component each render would remount the row');
 });

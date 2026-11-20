@@ -228,7 +228,9 @@ track (processed recording) ID, never by position or label.
   portalled into a node Helper owns (`[data-babel-tiling-toolbar]`), and that node is
   put into a slot appended to the root of Babel's Diff View row component (recognised
   by its `onToggleDiffMode`, `availableReviewActions` and `assessmentPhase` props; it
-  has no hooks and is called directly) or back into the panel. The toolbar is never
+  has no hooks and is called directly) or back into the panel. The component Helper
+  renders in that row's place takes Babel's props unchanged: Extended Diff View finds
+  the row's fiber by those props (`native-transcription-diff.ts`). The toolbar is never
   remounted, so buttons added to it (appearance, reset, enhancement, Gold) stay. A
   panel or row of another shape is left as Babel rendered it and the **Classic
   editor** startup check reports the toolbar that did not move. The annotation diff
