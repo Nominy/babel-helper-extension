@@ -446,6 +446,17 @@ export const FEATURE_REGISTRATIONS = [
     }
   }),
   defineFeature({
+    id: 'word-lookup',
+    compat: ['transcript'],
+    setting: {
+      key: 'wordLookup',
+      defaultEnabled: true,
+      label: 'Word lookup',
+      description:
+        'A "Справка" tab on the left of a task. While its panel is open, a word or name you select is looked up at once: spelling, proper names, the project’s rules. The selection is sent to reviewgen.ovh and from there to Yandex Speller, Wikipedia and a language model; nothing is sent while the panel is closed.'
+    }
+  }),
+  defineFeature({
     id: 'feedback-draft-restore',
     compat: ['linter-bridge', 'feedback-draft'],
     setting: {

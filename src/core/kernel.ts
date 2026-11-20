@@ -22,6 +22,7 @@ import { createAnalyticsStore } from './analytics-store';
 import { createPerfRuntime } from './perf';
 import { registerExtendedDiffViewService } from '../features/extended-diff-view-feature';
 import { createFaultReportService, type FaultReportService } from '../features/fault-report-feature';
+import { createLookupService, type LookupService } from '../features/lookup-feature';
 import { registerRecoveredEditorSnapshotService } from '../services/recovered-editor-snapshot-service';
 import type * as SessionRuntimeModule from '../content/lazy-session';
 import { createModController } from '../content/mod-controller';
@@ -254,6 +255,7 @@ export function createHelperKernel() {
   });
 
   let faultReport: FaultReportService | null = null;
+  let lookup: LookupService | null = null;
   function reconcileKernelViewServices() {
     if (!kernelViewServicesReady || kernelScope.disposed) {
       return;
@@ -268,6 +270,12 @@ export function createHelperKernel() {
       void faultReport.enable();
     } else {
       faultReport?.disable();
+    }
+    if (helper.isFeatureEnabled('wordLookup')) {
+      lookup ??= createLookupService();
+      void lookup.enable();
+    } else {
+      lookup?.disable();
     }
   }
 
@@ -513,6 +521,7 @@ export function createHelperKernel() {
           kernelViewServicesReady = false;
           helper.unbindExtendedDiffView?.();
           faultReport?.disable();
+          lookup?.disable();
         });
         reconcileKernelViewServices();
         modController.ready('kernel-ready');
