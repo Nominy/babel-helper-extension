@@ -799,6 +799,15 @@ On a feedback page with Diff View on, the comparison controls get a **Разбо
 - Picks, points and wordings are kept per task in `chrome.storage.local` (the newest twenty tasks). Picked rows are marked on the page.
 - The **Appeal helper** startup check (feedback pages only) reads the project, the rows, the WER field and the style guide with the same code. A project whose Library has no style guide skips it; the panel then works without points.
 
+## Faulty task («Брак в задании»)
+
+In Classic and Tiling, a row's three-dot menu has **Брак в задании…**. It asks for the cause (three presets from the project's rules, or free text) and the review level, and marks the task. The task is still worked through; the mark is a small card in the bottom-left corner. Once the worker is on any other dashboard page, the card offers **Открыть форму**: Babel's "Брак в задании" Google Form with the level, the cause, the task ID and "задание проверено: Да." filled in. Helper sends nothing to Google.
+
+- **The menu item.** Helper's Classic/Tiling rows render the captured row menu (`nj` in `classic-editor.generated.ts`, a hook-less component). The classic runtime gives the captured code a JSX runtime that renders that component through one taking the same props and appending the item to the menu's content (`createRowMenuJsx`, `src/classic/runtime.ts`). Babel's own layout is not touched: its menu is Babel's live component, which the merge policy and the row shortcuts read by its items, so the item is not offered there.
+- **What a mark holds:** the task (`reviewActionId`, the value **Copy Support ID** copies), Babel's review level (the workbench's `reviewActionLevel`, 1 or 2), the row's ID in Babel's numbering, its speaker and start, and the cause. The page's world sends it to the extension's as a JSON `babel-helper:fault-request` event; marks live in `chrome.storage.local` (`babel-helper:fault-report`) so they survive the task being submitted.
+- **The form** is opened by Google's prefill link; field ids are in `faultFormUrl` (as of 2026-11-20: level `273116006`, cause `289213621`, ID `1943736684`, confirmation `1634785409`). The form's e-mail checkbox cannot be prefilled. Helper cannot see whether a task was submitted, so the card says to open the form once the task is done; **Готово** or **Снять отметку** removes the mark.
+- The **Faulty task** startup check (Classic and Tiling) requires the review level and numberable rows.
+
 ## Checks
 
 ```sh

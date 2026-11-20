@@ -21,6 +21,7 @@ import { createScope } from '../mod-platform/scope';
 import { createAnalyticsStore } from './analytics-store';
 import { createPerfRuntime } from './perf';
 import { registerExtendedDiffViewService } from '../features/extended-diff-view-feature';
+import { createFaultReportService, type FaultReportService } from '../features/fault-report-feature';
 import { registerRecoveredEditorSnapshotService } from '../services/recovered-editor-snapshot-service';
 import type * as SessionRuntimeModule from '../content/lazy-session';
 import { createModController } from '../content/mod-controller';
@@ -252,6 +253,7 @@ export function createHelperKernel() {
     websiteAppearanceController.dispose();
   });
 
+  let faultReport: FaultReportService | null = null;
   function reconcileKernelViewServices() {
     if (!kernelViewServicesReady || kernelScope.disposed) {
       return;
@@ -260,6 +262,12 @@ export function createHelperKernel() {
       registerExtendedDiffViewService(helper);
     } else {
       helper.unbindExtendedDiffView?.();
+    }
+    if (helper.isFeatureEnabled('faultReport')) {
+      faultReport ??= createFaultReportService();
+      void faultReport.enable();
+    } else {
+      faultReport?.disable();
     }
   }
 
@@ -504,6 +512,7 @@ export function createHelperKernel() {
         kernelScope.defer(() => {
           kernelViewServicesReady = false;
           helper.unbindExtendedDiffView?.();
+          faultReport?.disable();
         });
         reconcileKernelViewServices();
         modController.ready('kernel-ready');

@@ -534,3 +534,19 @@ test('play buttons: Babel’s toolbar has jump back, play/pause, jump forward an
   assert.equal(result.detail, 'Helper can’t find Babel’s play buttons.');
   assert.match(result.debug, /Jump forward/);
 });
+
+test('faulty task: the workbench names review level 1 or 2 and the task’s rows can be numbered', async () => {
+  const task = nativeTask({ mode: 'tiling' });
+  const ctx = context(task);
+  let result = await probe('fault-report', ctx);
+  assert.equal(result.status, 'fail');
+  assert.equal(result.detail, 'Helper can’t read this task’s review level.');
+  task.editor.memoizedProps.reviewActionLevel = 'L1';
+  assert.equal((await probe('fault-report', ctx)).status, 'fail', 'only Babel’s numbers 1 and 2 are a level');
+  task.editor.memoizedProps.reviewActionLevel = 2;
+  assert.equal((await probe('fault-report', ctx)).status, 'pass');
+  for (const annotation of task.binding.annotations) annotation.processedRecordingId = null;
+  result = await probe('fault-report', ctx);
+  assert.equal(result.status, 'fail');
+  assert.equal(result.detail, 'Helper can’t number this task’s segments.');
+});

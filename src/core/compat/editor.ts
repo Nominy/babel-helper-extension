@@ -75,6 +75,12 @@ export const EDITOR_COMPAT_CHECKS = defineCompatChecks({
     impact: 'The toolbar’s play buttons may still show.',
     phase: 'editor'
   },
+  'fault-report': {
+    title: 'Faulty task',
+    impact: 'A faulty-task mark may lack the review level or the segment number.',
+    phase: 'editor',
+    modes: ['classic', 'tiling']
+  },
   'quick-region-autocomplete': {
     title: 'Quick region tags',
     impact: 'Tag suggestions may not appear in the region text box.',

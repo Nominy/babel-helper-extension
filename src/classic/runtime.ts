@@ -1,5 +1,37 @@
 // @ts-nocheck
 import { classicFactories } from './classic-editor.generated';
+import { facade } from '../content/native-render-editor';
+
+/**
+ * The captured row menu (Add Above/Below, Merge, Delete) is a hook-less component. It is rendered
+ * through a component that takes the same props and appends Helper's own item to the menu's
+ * content; a menu of another shape, or a row without an item, is left as it is.
+ * `rowMenuItem(annotationId)` gives the item's label and action, `item()` the menu-item component.
+ */
+export function createRowMenuJsx(React, jsx, rowMenuItem, item) {
+  const menus = new WeakMap();
+  function menuFor(type) {
+    let menu = menus.get(type);
+    if (!menu) {
+      menu = function ClassicRowMenu(props) {
+        const element = type(props);
+        const extra = rowMenuItem?.(props.annotationId);
+        const parts = React.isValidElement(element) && Array.isArray(element.props.children) ? element.props.children : null;
+        const content = parts?.length === 2 ? parts[1] : null;
+        if (!extra || !React.isValidElement(content) || !Array.isArray(content.props.children)) return element;
+        return React.cloneElement(element, null, parts[0], React.cloneElement(content, null, ...content.props.children,
+          jsx.jsx(item(), { className: '!text-xs hover:text-foreground focus:text-foreground',
+            'data-babel-helper-row-menu-item': '', onClick: extra.onClick, children: extra.label }, 'babel-helper-row-menu-item')));
+      };
+      menus.set(type, menu);
+    }
+    return menu;
+  }
+  const isRowMenu = (type, props) => typeof type === 'function' && props && typeof props.annotationId === 'string' &&
+    typeof props.onDelete === 'function' && typeof props.onMergeAbove === 'function' && Object.hasOwn(props, 'canMergeAbove');
+  const override = name => (type, props, key) => jsx[name](isRowMenu(type, props) ? menuFor(type) : type, props, key);
+  return facade(jsx, { jsx: override('jsx'), jsxs: override('jsxs') });
+}
 
 /** A private synchronous module graph. No factories enter the host registry. */
 export function createClassicRuntime({ React, jsx, ReactDOM, nativeRequire, controls, useAutocomplete, portalRoot }) {
@@ -11,7 +43,8 @@ export function createClassicRuntime({ React, jsx, ReactDOM, nativeRequire, cont
       ? { configurable: true, enumerable: descriptor.enumerable, value(children, _container, key) { return ReactDOM.createPortal(children, portalRoot(), key); } }
       : { ...descriptor, configurable: true });
   }
-  const host = new Map([[24289, React], [92827, jsx], [91284, dom]]);
+  // 33958 is the captured dropdown-menu module; `Xi` is its item.
+  const host = new Map([[24289, React], [92827, createRowMenuJsx(React, jsx, controls.rowMenuItem, () => require(33958).Xi)], [91284, dom]]);
   function require(id) {
     id = Number(id);
     if (host.has(id)) return host.get(id);

@@ -6,6 +6,7 @@ import { createClassicRuntime, createClassicViewBoundary, classicAutocomplete, c
 import { createClassicScrollPolicy, isClassicNativeFollowEffect } from './classic-scroll';
 import { createTilingLayout } from './tiling-layout';
 import { createTilingToolbar, isDiffRow } from './tiling-toolbar';
+import { faultMenuItem } from './fault-request';
 import { flushBabelClassicInputs, isNativeText, nativeText } from '@nominy/babel-babel-runtime';
 import { revealTilingRow } from '../core/tiling-layout';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
@@ -113,7 +114,8 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       TagPanel: createClassicTagPanel(React, {
         useContext: () => React.useContext(Context),
         portal: child => ReactDOM.createPortal(child, getPortalRoot())
-      })
+      }),
+      rowMenuItem: faultMenuItem
     };
     TilingLayout = createTilingLayout(React, jsx, ReactDOM.flushSync);
     runtime = createClassicRuntime({ React, jsx, ReactDOM, nativeRequire, controls,

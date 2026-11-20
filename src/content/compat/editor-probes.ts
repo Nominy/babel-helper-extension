@@ -28,6 +28,8 @@ import {
 } from '../native-transcript';
 import { assignable } from './assignable';
 import { boundaryStates, readEditorSources, readRenderLease } from './render-lease';
+import { babelAppealRows } from '../../core/appeal';
+import { readReviewLevel } from '../fault-request';
 import { fail, pass, skip, type CompatProbe } from './types';
 
 const SESSION_ATTRIBUTE = 'data-babel-helper-native-session';
@@ -503,6 +505,19 @@ const playControls: CompatProbe = context => {
     : pass('Play buttons can be hidden.');
 };
 
+/** What a faulty-task mark records: Babel's review level of the task and the row's ID. */
+const faultReport: CompatProbe = context => {
+  if (readReviewLevel(context.documentRef) === null) {
+    return fail('Helper can’t read this task’s review level.', 'The workbench’s reviewActionLevel is neither 1 nor 2.');
+  }
+  const { binding, result } = taskBindings(context);
+  if (result) return result;
+  if (transcriptionCount(binding) && !babelAppealRows(binding.annotations).length) {
+    return fail('Helper can’t number this task’s segments.', 'No transcription annotation has id, processedRecordingId and both bounds.');
+  }
+  return pass('Ready.');
+};
+
 export const EDITOR_COMPAT_PROBES: Record<keyof typeof EDITOR_COMPAT_CHECKS, CompatProbe> = {
   'native-editor': nativeEditor,
   'editor-commits': editorCommits,
@@ -517,6 +532,7 @@ export const EDITOR_COMPAT_PROBES: Record<keyof typeof EDITOR_COMPAT_CHECKS, Com
   'find-replace': findReplace,
   'baseline-reset': baselineReset,
   'play-controls': playControls,
+  'fault-report': faultReport,
   'quick-region-autocomplete': quickRegionAutocomplete,
   'tag-dropdown-keyboard': tagDropdownKeyboard,
   'arrow-seek': arrowSeek,

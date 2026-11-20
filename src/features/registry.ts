@@ -435,6 +435,17 @@ export const FEATURE_REGISTRATIONS = [
     }
   }),
   defineFeature({
+    id: 'fault-report',
+    compat: ['fault-report'],
+    setting: {
+      key: 'faultReport',
+      defaultEnabled: true,
+      label: 'Faulty task',
+      description:
+        'In Classic and Tiling, a row’s menu marks the task as faulty with a cause. After you leave the task, Helper offers the "Брак в задании" form filled in; you send it.'
+    }
+  }),
+  defineFeature({
     id: 'feedback-draft-restore',
     compat: ['linter-bridge', 'feedback-draft'],
     setting: {

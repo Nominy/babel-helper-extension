@@ -73,6 +73,10 @@ async function importKernelHarness({ realController = false } = {}) {
       `export const registerExtendedDiffViewService = () => {};`
     ],
     [
+      '../features/fault-report-feature',
+      `export const createFaultReportService = () => ({ enable: async () => {}, disable() {} });`
+    ],
+    [
       '../services/recovered-editor-snapshot-service',
       `export const registerRecoveredEditorSnapshotService = () => {};`
     ],
