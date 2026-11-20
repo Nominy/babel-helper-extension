@@ -53,22 +53,23 @@ test('only Babel’s Diff View row is recognised: the annotation diff row carrie
   assert.equal(isDiffRow({ ...row, onToggleDiffMode: undefined }), false);
 });
 
-test('the toolbar is taken from Babel’s [toolbar, transcript] column; a panel of another shape is left as Babel rendered it', () => {
+test('the toolbar is taken from the head of Babel’s panel column; a panel of another shape is left as Babel rendered it', () => {
   const toolbar = createTilingToolbar(React, jsx, (children, node) => ({ portal: children, node }));
   const bar = element('div', { children: 'toolbar' }), transcript = element('div', { children: 'transcript' });
-  const aside = element('button', {});
-  const panel = element('card', { children: [element('div', { children: [bar, transcript] }), aside] });
+  const aside = element('button', {}), dialog = element(() => null, {});
+  // Live Babel: card > [column > [toolbar, transcript, null, dialog], side button, false].
+  const panel = element('card', { children: [element('div', { children: [bar, transcript, null, dialog] }), aside, false] });
   const moved = toolbar.relocate(panel);
-  const [column, kept] = moved.props.children;
-  assert.equal(kept, aside);
+  const [column, ...kept] = moved.props.children;
+  assert.deepEqual(kept, [aside, false]);
   assert.equal(column.props.children[0].props.children, bar, 'Babel’s own toolbar element is what gets shown');
   assert.equal(column.props.children[0].key, 'babel-tiling-toolbar');
-  assert.equal(column.props.children[1], transcript);
+  assert.deepEqual(column.props.children.slice(1), [transcript, null, dialog]);
   for (const other of [
     null,
     element('card', { children: element('div', {}) }),
     element('card', { children: [element('div', { children: [bar] }), aside] }),
-    element('card', { children: [element('div', { children: [bar, transcript, aside] })] }),
+    element('card', { children: [element('section', { children: [bar, transcript] }), aside] }),
     element('card', { children: [element('div', { children: [null, transcript] })] })
   ]) assert.equal(toolbar.relocate(other), other);
 });

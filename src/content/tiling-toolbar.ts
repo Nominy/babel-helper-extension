@@ -69,15 +69,15 @@ export function createTilingToolbar(React, jsx, createPortal) {
   }
   return {
     TopRow,
-    /** Babel's panel is a card whose first child is a column of [toolbar, transcript]. A panel
-     * of another shape is returned as it is: the toolbar stays where Babel put it and the
-     * startup check reports it. */
+    /** Babel's panel is a card whose first child is a column: the toolbar, the transcript, then
+     * its dialogs. A panel of another shape is returned as it is: the toolbar stays where Babel
+     * put it and the startup check reports it. */
     relocate(panel) {
       const column = React.isValidElement(panel) && Array.isArray(panel.props.children) ? panel.props.children[0] : null;
       const parts = React.isValidElement(column) && column.type === 'div' && Array.isArray(column.props.children) ? column.props.children : null;
-      if (parts?.length !== 2 || !React.isValidElement(parts[0]) || parts[0].type !== 'div') return panel;
+      if (!parts || parts.length < 2 || !React.isValidElement(parts[0]) || parts[0].type !== 'div') return panel;
       return React.cloneElement(panel, null,
-        React.cloneElement(column, null, jsx.jsx(Toolbar, { children: parts[0] }, 'babel-tiling-toolbar'), parts[1]),
+        React.cloneElement(column, null, jsx.jsx(Toolbar, { children: parts[0] }, 'babel-tiling-toolbar'), ...parts.slice(1)),
         ...panel.props.children.slice(1));
     }
   };
