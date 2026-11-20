@@ -35,8 +35,6 @@ export interface ShortcutAction {
   label: string;
   defaults: ShortcutBinding[];
   context: ShortcutContext;
-  /** Never acts while the caret is in text, whatever key it is bound to. */
-  keepsOutOfText?: true;
 }
 
 const MODIFIERS: ShortcutModifier[] = ['ctrlKey', 'altKey', 'shiftKey', 'metaKey'];
@@ -49,8 +47,6 @@ function action(
 ): ShortcutAction {
   return { id, label, defaults: [binding(code, modifiers), ...also], context };
 }
-// Contract C-KEYS-2: while typing, the speed keys are left to Babel, not only when they type a character.
-const SPEED = { keepsOutOfText: true } as const;
 export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   action('appearance.toggle', 'Toggle Website Appearance', 'KeyP', { altKey: true, shiftKey: true }, 'page'),
   action('focus.toggle', 'Pause and leave editor', 'Escape', { key: 'Escape', ignoreModifiers: MODIFIERS }),
@@ -61,8 +57,8 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   action('row.previous', 'Focus previous segment', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true, rightShift: true }, 'task'),
   action('row.next', 'Focus next segment', 'ArrowRight', { key: 'ArrowRight', shiftKey: true, rightShift: true }, 'task'),
   action('playback.rewind', 'Rewind playback', 'KeyX', { altKey: true }),
-  { ...action('playback.faster', 'Increase playback speed', 'Digit1', { shiftKey: true }), ...SPEED },
-  { ...action('playback.slower', 'Decrease playback speed', 'Digit2', { shiftKey: true }), ...SPEED },
+  action('playback.faster', 'Increase playback speed', 'Digit1', { shiftKey: true }),
+  action('playback.slower', 'Decrease playback speed', 'Digit2', { shiftKey: true }),
   ...Array.from({ length: 9 }, (_, index) =>
     action(`speaker.${index + 1}`, `Switch to Speaker ${index + 1}`, `Digit${index + 1}`, { altKey: true })),
   action('speaker.reset', 'Reset speaker lanes', 'Backquote', { altKey: true, ignoreModifiers: ['shiftKey'] }),

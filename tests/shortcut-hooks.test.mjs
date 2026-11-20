@@ -84,12 +84,11 @@ test('which keys the text owns follows the user’s bindings, not the action', (
   h.hooks.dispatch('keydown', press('KeyD', { altKey: true }));
   assert.deepEqual(ran, ['row.delete'], 'delete moved to Alt+D: it takes no character, so it acts in text too');
   h.hooks.dispatch('keydown', press('Digit1', { altKey: true }));
-  assert.deepEqual([ran, refused.at(-1)], [['row.delete'], 'playback.faster'], 'the speed keys stay out of text whatever they are bound to');
+  assert.deepEqual(ran, ['row.delete', 'playback.faster'], 'the speed keys are no exception: Alt+1 types nothing');
 
   h.state.typing = false;
   h.hooks.dispatch('keydown', press('KeyJ'));
-  h.hooks.dispatch('keydown', press('Digit1', { altKey: true }));
-  assert.deepEqual(ran, ['row.delete', 'playback.rewind', 'playback.faster']);
+  assert.deepEqual(ran, ['row.delete', 'playback.faster', 'playback.rewind']);
 });
 
 test('settings, the user’s own keys and composition are checked before the action', () => {

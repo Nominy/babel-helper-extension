@@ -764,8 +764,6 @@ Every shortcut belongs to one **context** (`context` on each entry of `SHORTCUT_
 - **task**: a task page, also one Babel shows read-only (moving between segments, the ghost cursor's lane).
 - **page**: any dashboard page (Website Appearance).
 
-One action carries an exception: the two speed shortcuts never act while the caret is in text, whatever they are bound to (`keepsOutOfText`), because contract C-KEYS-2 promises exactly that.
-
 A dialog and the audio-strength control are no context: no shortcut acts on a key pressed there. One place resolves this per key press (`situation` in `src/features/editor-input.ts`: the surface the event came from, whether the session is interactive, whether a timeline selection exists, and, only when asked, whether the caret is in text). A new surface with its own keys is a new context there, not an entry in someone else's selector list.
 
 A feature registers a shortcut with `onShortcut(helper, hooks, input, id, run, options)` (`src/core/shortcut-hooks.ts`) and writes only what the action does. The registration reads the rest from the action table: the user's key for it and its context; it checks the feature's settings, leaves a character key to the text, and takes the key from Babel and the page when `run` did the action. `run` returning false leaves the key alone. The document's keydown pass is entered only inside an editable session and outside foreign surfaces, which covers session, task and page; the capture pass (`capture: true`, for keys Babel would otherwise take first) sees every key press of the page, so there the context is checked per shortcut. Shortcuts run in the order they were registered, after the timeline's own hooks.

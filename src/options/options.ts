@@ -112,11 +112,9 @@ function createShortcutEditor(onChange: () => void) {
       const row = rows.get(action.id)!;
       row.value.textContent = formatShortcut(settings, action.id);
       // The text owns the keys that type a character, so where a shortcut acts depends on its key.
-      const outsideText = action.context !== 'text' && action.context !== 'lookup';
       row.where.textContent = `${SHORTCUT_CONTEXT_LABELS[action.context]}.${
-        !outsideText ? ''
-          : action.keepsOutOfText ? ' Never while the caret is in text.'
-            : effectiveBindings(action).some(typesCharacter) ? ' Not while the caret is in text: there this key types a character.' : ''}`;
+        action.context !== 'text' && action.context !== 'lookup' && effectiveBindings(action).some(typesCharacter)
+          ? ' Not while the caret is in text: there this key types a character.' : ''}`;
       const met = (kind: ShortcutClash) =>
         SHORTCUT_ACTIONS.filter(other => shortcutClash(settings, action.id, other.id) === kind).map(other => other.label);
       const conflicts = met('conflict'), takes = met('overrides'), yields = met('overridden');

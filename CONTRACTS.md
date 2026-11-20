@@ -71,8 +71,8 @@ Guarded by:
 - `tests/shortcuts.test.mjs` — `contract C-KEYS-1: persisted overrides replace defaults, disable actions, and reset without losing legacy behavior`
 
 ## C-KEYS-2 — Speed hotkeys change speed only when meant
-Speed shortcuts slow down / speed up playback; while typing, with the feature disabled or with unrelated modifiers, keys are left to Babel and speed is unchanged.
-Why: speed keys must never eat typed characters.
+Speed shortcuts slow down / speed up playback. With the feature disabled or with unrelated modifiers, and while typing when the key would type a character (the default Shift+1 and Shift+2 do), keys are left to Babel and speed is unchanged. A speed shortcut the user moved to a key that types nothing (Alt+1, say) acts while typing too.
+Why: speed keys must never eat typed characters. Shift with a digit or letter is a character; another combination is not, so nothing is lost by acting on it (owner's decision, 2026-11-20).
 Guarded by:
 - `tests/playback-speed-input.test.mjs` — `contract C-KEYS-2: speed shortcuts request opposite adjustments and consume handled keys`
 - `tests/playback-speed-input.test.mjs` — `contract C-KEYS-2: typing, disabled features and unrelated modifiers leave speed and keyboard events untouched`

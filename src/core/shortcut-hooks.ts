@@ -54,7 +54,7 @@ export function onShortcut(
       if (!input.isTypingInTextControl(event)) return false;
     } else {
       if (options.capture && !input.situation(event).contexts.includes(action.context)) return false;
-      if ((action.keepsOutOfText || typesCharacter(event)) && input.isTypingInTextControl(event)) {
+      if (typesCharacter(event) && input.isTypingInTextControl(event)) {
         options.refused?.(event, action.id);
         return false;
       }
