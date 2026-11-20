@@ -4,10 +4,13 @@ import { babelAppealRows } from '../core/appeal';
 import { FAULT_REPORT_ATTRIBUTE, FAULT_REQUEST_EVENT, type FaultRequest } from '../core/fault-report';
 import { showHelperNotice } from '../ui/helper-notice';
 
-/** Babel's review level of the task on the page (the workbench's `reviewActionLevel`): 1 or 2, else null. */
+/**
+ * Babel's review level of the task on the page: the workbench's `reviewActionLevel`, a number
+ * Babel compares with the levels of the task's other review actions (1 for L1, 2 for L2).
+ */
 export function readReviewLevel(documentRef = document): number | null {
   const level = findBabelEditorFiber(documentRef)?.memoizedProps?.reviewActionLevel;
-  return level === 1 || level === 2 ? level : null;
+  return typeof level === 'number' && Number.isInteger(level) && level >= 0 ? level : null;
 }
 
 /**

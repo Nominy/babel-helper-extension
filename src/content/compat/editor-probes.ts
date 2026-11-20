@@ -508,7 +508,7 @@ const playControls: CompatProbe = context => {
 /** What a faulty-task mark records: Babel's review level of the task and the row's ID. */
 const faultReport: CompatProbe = context => {
   if (readReviewLevel(context.documentRef) === null) {
-    return fail('Helper can’t read this task’s review level.', 'The workbench’s reviewActionLevel is neither 1 nor 2.');
+    return fail('Helper can’t read this task’s review level.', 'The workbench’s reviewActionLevel is not a whole number.');
   }
   const { binding, result } = taskBindings(context);
   if (result) return result;
