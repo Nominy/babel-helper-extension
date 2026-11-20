@@ -23,6 +23,7 @@ import {
   normalizeShortcutSettings,
   shortcutBindingFromEvent,
   shortcutClash,
+  typesCharacter,
   type ShortcutAction,
   type ShortcutClash,
   type ShortcutBinding,
@@ -98,7 +99,7 @@ function createShortcutEditor(onChange: () => void) {
   let settings: ShortcutSettings = {};
   let recording: { id: string; add: boolean; button: HTMLButtonElement; label: string; accessibleLabel: string } | null = null;
   let rightShiftPressed = false;
-  const rows = new Map<string, { value: HTMLElement; warning: HTMLElement; status: HTMLElement }>();
+  const rows = new Map<string, { where: HTMLElement; value: HTMLElement; warning: HTMLElement; status: HTMLElement }>();
   let recordedCode: string | null = null;
 
   function effectiveBindings(action: ShortcutAction): ShortcutBinding[] {
@@ -110,6 +111,12 @@ function createShortcutEditor(onChange: () => void) {
     for (const action of SHORTCUT_ACTIONS) {
       const row = rows.get(action.id)!;
       row.value.textContent = formatShortcut(settings, action.id);
+      // The text owns the keys that type a character, so where a shortcut acts depends on its key.
+      const outsideText = action.context !== 'text' && action.context !== 'lookup';
+      row.where.textContent = `${SHORTCUT_CONTEXT_LABELS[action.context]}.${
+        !outsideText ? ''
+          : action.keepsOutOfText ? ' Never while the caret is in text.'
+            : effectiveBindings(action).some(typesCharacter) ? ' Not while the caret is in text: there this key types a character.' : ''}`;
       const met = (kind: ShortcutClash) =>
         SHORTCUT_ACTIONS.filter(other => shortcutClash(settings, action.id, other.id) === kind).map(other => other.label);
       const conflicts = met('conflict'), takes = met('overrides'), yields = met('overridden');
@@ -144,8 +151,7 @@ function createShortcutEditor(onChange: () => void) {
     const where = document.createElement('p');
     where.className = 'bui-hint';
     where.id = `shortcut-where-${action.id}`;
-    where.textContent = `${SHORTCUT_CONTEXT_LABELS[action.context]}${
-      action.typing === 'never' ? ', not while typing' : action.typing === 'only' ? ', while typing in a text field' : ''}.`;
+    // Filled in by refresh(): it depends on the key the shortcut is bound to.
     const value = document.createElement('kbd');
     value.className = 'bui-kbd';
     value.id = `shortcut-${action.id}`;
@@ -194,7 +200,7 @@ function createShortcutEditor(onChange: () => void) {
       controls.appendChild(button);
     }
     card.append(title, where, value, controls, rowStatus, warning);
-    rows.set(action.id, { value, warning, status: rowStatus });
+    rows.set(action.id, { where, value, warning, status: rowStatus });
     list.appendChild(card);
   }
 

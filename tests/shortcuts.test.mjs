@@ -57,19 +57,28 @@ test('a shortcut acts only in its context: the lookup panel alone, a timeline se
 
   const inTask = typing => ({ contexts: ['session', 'task', 'page'], typing });
   const readOnly = { contexts: ['task', 'page'], typing: false };
-  const applies = (id, situation) => shortcutApplies(id, situation);
-  assert.deepEqual([applies('row.delete', inTask(false)), applies('row.delete', inTask(true))], [true, false], 'D is a letter while typing');
-  assert.deepEqual([applies('number.convert', inTask(false)), applies('number.convert', inTask(true))], [false, true]);
+  const plain = code => key(code), alt = code => key(code, { altKey: true });
+  const applies = (id, situation, press = alt('KeyX')) => shortcutApplies(id, situation, press);
+  assert.deepEqual([applies('row.delete', inTask(false), plain('KeyD')), applies('row.delete', inTask(true), plain('KeyD'))], [true, false],
+    'the text owns the keys that type a character');
+  assert.equal(applies('row.delete', inTask(true), alt('KeyD')), true, 'bound to Alt+D it takes nothing from the text');
+  assert.equal(applies('playback.rewind', inTask(true), plain('KeyJ')), false, 'and any shortcut bound to a bare letter leaves it to the text');
   assert.deepEqual([applies('playback.rewind', inTask(false)), applies('playback.rewind', inTask(true))], [true, true]);
+  assert.equal(applies('focus.toggle', inTask(true), key('Escape')), true, 'Escape types nothing');
+  assert.deepEqual([applies('number.convert', inTask(false)), applies('number.convert', inTask(true))], [false, true],
+    'a text shortcut needs the caret in text');
+  assert.equal(applies('number.convert', { contexts: ['page'], typing: true }), false, 'on a task page');
   assert.deepEqual([applies('row.next', readOnly), applies('ghost.lane', readOnly), applies('row.delete', readOnly)], [true, true, false],
     'moving between segments works on a page Babel shows read-only; editing it does not');
   assert.equal(applies('preview.cancel', inTask(false)), false, 'no timeline selection');
-  assert.equal(applies('preview.cancel', { contexts: ['preview', 'session', 'task', 'page'], typing: true }), true);
-  assert.equal(applies('preview.commit', { contexts: ['preview', 'session', 'task', 'page'], typing: true }), false, 'S is a letter while typing');
+  const selection = typing => ({ contexts: ['preview', 'session', 'task', 'page'], typing });
+  assert.equal(applies('preview.cancel', selection(true), key('Escape')), true);
+  assert.deepEqual([applies('preview.commit', selection(false), key('KeyS', { shiftKey: true })),
+    applies('preview.commit', selection(true), key('KeyS', { shiftKey: true }))], [true, false], 'S is a letter while typing');
   assert.equal(applies('appearance.toggle', { contexts: ['page'], typing: false }), true);
   for (const { id } of SHORTCUT_ACTIONS) {
     assert.equal(applies(id, { contexts: ['lookup'], typing: false }), id.startsWith('lookup.') && id !== 'lookup.selection', id);
-    assert.equal(applies(id, { contexts: [], typing: false }), false, `${id} in a dialog`);
+    assert.equal(applies(id, { contexts: [], typing: true }), false, `${id} in a dialog`);
   }
 });
 
@@ -83,9 +92,13 @@ test('two shortcuts on one key clash only where one press can mean both', () => 
   assert.equal(shortcutClash({}, 'lookup.next', 'ghost.lane'), null);
   assert.equal(shortcutClash({}, 'row.delete', 'row.delete'), null);
 
-  const plainD = [key('KeyD')];
+  const plainD = [key('KeyD')], altD = [key('KeyD', { altKey: true })];
   assert.equal(shortcutClash({ 'playback.rewind': plainD }, 'playback.rewind', 'row.delete'), 'conflict');
-  assert.equal(shortcutClash({ 'number.convert': plainD }, 'number.convert', 'row.delete'), null, 'one acts only while typing, the other never');
+  assert.equal(shortcutClash({ 'number.convert': plainD }, 'number.convert', 'row.delete'), null,
+    'in text D is the text shortcut’s, outside text it is Delete’s: they never meet');
+  assert.equal(shortcutClash({ 'number.convert': altD, 'row.delete': altD }, 'number.convert', 'row.delete'), 'conflict',
+    'Alt+D types nothing, so with the caret in text one press means both');
+  assert.equal(shortcutClash({ 'text.next': altD, 'number.convert': altD }, 'text.next', 'number.convert'), 'conflict');
   assert.equal(shortcutClash({ 'preview.loop': plainD }, 'preview.loop', 'row.delete'), 'overrides');
   assert.equal(shortcutClash({ 'appearance.toggle': plainD }, 'appearance.toggle', 'row.delete'), 'conflict', 'nothing decides between the page and a task');
   assert.equal(shortcutClash({ 'row.delete': null }, 'playback.rewind', 'row.delete'), null, 'a disabled shortcut meets nothing');

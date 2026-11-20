@@ -1,5 +1,5 @@
 import { createEditorHooks } from '../core/editor-hooks';
-import { keyContexts, type KeySituation, type ShortcutContext } from '../core/shortcuts';
+import { keyContexts, type KeySituation } from '../core/shortcuts';
 import { isTextControl } from '../hooks/selected-number-to-skaz';
 import { getEditorControlFromTarget } from '../site/editor-control';
 import { BABEL_ROW_EDITOR_SELECTOR } from '../core/babel-editor-contract';
@@ -74,21 +74,20 @@ export function createEditorInput(helper: any) {
   // from the page only when a shortcut asks for it: most key presses match no binding.
   const situations = new WeakMap<Event, KeySituation>();
   function situation(event: KeyboardEvent): KeySituation {
-    let known = situations.get(event);
-    if (!known) {
-      let contexts: ShortcutContext[] | null = null, typing: boolean | null = null;
-      known = {
-        get contexts() {
-          return contexts ??= keyContexts({
-            // These hooks listen only while a task page is up.
-            surface: surfaceOf(event), task: true, session: helper.runtime.isSessionInteractive(), preview: Boolean(helper.state.cutPreview)
-          });
-        },
-        get typing() { return typing ??= readTyping(event); }
-      };
-      situations.set(event, known);
-    }
-    return known;
+    const known = situations.get(event);
+    if (known) return known;
+    let contexts: KeySituation['contexts'] | null = null, typing: boolean | null = null;
+    const read: KeySituation = {
+      get contexts() {
+        return contexts ??= keyContexts({
+          // These hooks listen only while a task page is up.
+          surface: surfaceOf(event), task: true, session: helper.runtime.isSessionInteractive(), preview: Boolean(helper.state.cutPreview)
+        });
+      },
+      get typing() { return typing ??= readTyping(event); }
+    };
+    situations.set(event, read);
+    return read;
   }
   function isComposingKey(event: KeyboardEvent) {
     return composing || event.isComposing || event.keyCode === 229;

@@ -15,6 +15,8 @@ export type ShortcutSettings = Record<string, ShortcutBinding[] | null>;
 /**
  * Where a key press happens. A shortcut belongs to one context and acts only there:
  * - `lookup`: inside the word lookup panel. Exclusive: nothing else of Helper's acts on its keys.
+ * - `text`: the caret is in a text field of a task page (a segment's text first of all). The text
+ *   owns the keys that type a character: no shortcut of another context takes one from it.
  * - `preview`: an editable task with a timeline selection on screen. It sits inside `session`:
  *   a key bound in both goes to `preview` while the selection is there.
  * - `session`: a task that is open for editing.
@@ -23,19 +25,18 @@ export type ShortcutSettings = Record<string, ShortcutBinding[] | null>;
  * A dialog, the audio-strength control and other surfaces with their own keys are no context at
  * all: no shortcut acts there.
  */
-export type ShortcutContext = 'lookup' | 'preview' | 'session' | 'task' | 'page';
-/** Whether the shortcut acts while the caret is in a text field: either way, never, or only then. */
-export type ShortcutTyping = 'any' | 'never' | 'only';
+export type ShortcutContext = 'lookup' | 'text' | 'preview' | 'session' | 'task' | 'page';
 export const SHORTCUT_CONTEXT_LABELS: Record<ShortcutContext, string> = {
-  lookup: 'In the lookup panel', preview: 'While a timeline selection is open', session: 'In a task you can edit',
-  task: 'On a task page, also a read-only one', page: 'On any dashboard page'
+  lookup: 'In the lookup panel', text: 'While the caret is in text', preview: 'While a timeline selection is open',
+  session: 'In a task you can edit', task: 'On a task page, also a read-only one', page: 'On any dashboard page'
 };
 export interface ShortcutAction {
   id: string;
   label: string;
   defaults: ShortcutBinding[];
   context: ShortcutContext;
-  typing: ShortcutTyping;
+  /** Never acts while the caret is in text, whatever key it is bound to. */
+  keepsOutOfText?: true;
 }
 
 const MODIFIERS: ShortcutModifier[] = ['ctrlKey', 'altKey', 'shiftKey', 'metaKey'];
@@ -44,32 +45,32 @@ function binding(code: string, modifiers: Partial<ShortcutBinding> = {}): Shortc
 }
 function action(
   id: string, label: string, code: string, modifiers: Partial<ShortcutBinding> = {},
-  where: { context?: ShortcutContext; typing?: ShortcutTyping; also?: ShortcutBinding[] } = {}
+  context: ShortcutContext = 'session', also: ShortcutBinding[] = []
 ): ShortcutAction {
-  return { id, label, defaults: [binding(code, modifiers), ...(where.also ?? [])], context: where.context ?? 'session', typing: where.typing ?? 'any' };
+  return { id, label, defaults: [binding(code, modifiers), ...also], context };
 }
-const NOT_TYPING = { typing: 'never' } as const, TYPING = { typing: 'only' } as const;
-const PREVIEW = { context: 'preview' } as const, LOOKUP = { context: 'lookup' } as const;
+// Contract C-KEYS-2: while typing, the speed keys are left to Babel, not only when they type a character.
+const SPEED = { keepsOutOfText: true } as const;
 export const SHORTCUT_ACTIONS: ShortcutAction[] = [
-  action('appearance.toggle', 'Toggle Website Appearance', 'KeyP', { altKey: true, shiftKey: true }, { context: 'page' }),
+  action('appearance.toggle', 'Toggle Website Appearance', 'KeyP', { altKey: true, shiftKey: true }, 'page'),
   action('focus.toggle', 'Pause and leave editor', 'Escape', { key: 'Escape', ignoreModifiers: MODIFIERS }),
-  action('ghost.lane', 'Switch ghost cursor lane', 'Tab', {}, { context: 'task' }),
-  action('row.delete', 'Delete current segment', 'KeyD', {}, NOT_TYPING),
+  action('ghost.lane', 'Switch ghost cursor lane', 'Tab', {}, 'task'),
+  action('row.delete', 'Delete current segment', 'KeyD'),
   action('row.mergePrevious', 'Merge with previous segment', 'ArrowUp', { key: 'ArrowUp', altKey: true, shiftKey: true }),
   action('row.mergeNext', 'Merge with next segment', 'ArrowDown', { key: 'ArrowDown', altKey: true, shiftKey: true }),
-  action('row.previous', 'Focus previous segment', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true, rightShift: true }, { context: 'task' }),
-  action('row.next', 'Focus next segment', 'ArrowRight', { key: 'ArrowRight', shiftKey: true, rightShift: true }, { context: 'task' }),
+  action('row.previous', 'Focus previous segment', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true, rightShift: true }, 'task'),
+  action('row.next', 'Focus next segment', 'ArrowRight', { key: 'ArrowRight', shiftKey: true, rightShift: true }, 'task'),
   action('playback.rewind', 'Rewind playback', 'KeyX', { altKey: true }),
-  action('playback.faster', 'Increase playback speed', 'Digit1', { shiftKey: true }, NOT_TYPING),
-  action('playback.slower', 'Decrease playback speed', 'Digit2', { shiftKey: true }, NOT_TYPING),
+  { ...action('playback.faster', 'Increase playback speed', 'Digit1', { shiftKey: true }), ...SPEED },
+  { ...action('playback.slower', 'Decrease playback speed', 'Digit2', { shiftKey: true }), ...SPEED },
   ...Array.from({ length: 9 }, (_, index) =>
     action(`speaker.${index + 1}`, `Switch to Speaker ${index + 1}`, `Digit${index + 1}`, { altKey: true })),
   action('speaker.reset', 'Reset speaker lanes', 'Backquote', { altKey: true, ignoreModifiers: ['shiftKey'] }),
   action('tiling.rotate', 'Rotate speakers between tiling panes', 'KeyI', { ctrlKey: true }),
-  action('text.previous', 'Move text to previous segment', 'BracketLeft', { altKey: true }, TYPING),
-  action('text.next', 'Move text to next segment', 'BracketRight', { altKey: true }, TYPING),
-  action('number.convert', 'Convert selected number to words', 'KeyA', { altKey: true, ignoreModifiers: ['ctrlKey'] }, TYPING),
-  action('lookup.selection', 'Look up selected word', 'KeyQ', { altKey: true }, TYPING),
+  action('text.previous', 'Move text to previous segment', 'BracketLeft', { altKey: true }, 'text'),
+  action('text.next', 'Move text to next segment', 'BracketRight', { altKey: true }, 'text'),
+  action('number.convert', 'Convert selected number to words', 'KeyA', { altKey: true, ignoreModifiers: ['ctrlKey'] }, 'text'),
+  action('lookup.selection', 'Look up selected word', 'KeyQ', { altKey: true }, 'text'),
   action('lint.current', 'Fix lint in current segment', 'KeyF', { altKey: true }),
   action('lint.all', 'Fix lint in all segments', 'KeyF', { altKey: true, shiftKey: true }),
   action('warnings.acceptAll', 'Accept all linter warnings', 'KeyA', { altKey: true, shiftKey: true }),
@@ -78,22 +79,24 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   action('timeline.transcribe', 'Transcribe current segment', 'KeyG', { altKey: true, shiftKey: true }),
   action('timeline.trimCurrent', 'Trim current segment to audio', 'KeyR', { altKey: true }),
   action('timeline.trimAll', 'Trim all segments to audio', 'KeyR', { altKey: true, shiftKey: true }),
-  action('preview.cancel', 'Cancel timeline selection', 'Escape', { key: 'Escape', ignoreModifiers: MODIFIERS }, PREVIEW),
-  action('preview.commitLeft', 'Smart split timeline selection', 'KeyS', {}, { ...PREVIEW, ...NOT_TYPING }),
-  action('preview.commit', 'Commit timeline selection', 'KeyS', { shiftKey: true }, { ...PREVIEW, ...NOT_TYPING }),
-  action('preview.loop', 'Loop timeline selection', 'KeyL', {}, { ...PREVIEW, ...NOT_TYPING }),
-  action('lookup.confirm', 'Lookup: use the highlighted suggestion', 'Enter', { key: 'Enter' }, LOOKUP),
-  action('lookup.next', 'Lookup: next suggestion', 'Tab', { key: 'Tab' },
-    { ...LOOKUP, also: [binding('ArrowDown', { key: 'ArrowDown' })] }),
-  action('lookup.previous', 'Lookup: previous suggestion', 'Tab', { key: 'Tab', shiftKey: true },
-    { ...LOOKUP, also: [binding('ArrowUp', { key: 'ArrowUp' })] }),
-  action('lookup.cancel', 'Lookup: close the panel', 'Escape', { key: 'Escape' }, LOOKUP)
+  action('preview.cancel', 'Cancel timeline selection', 'Escape', { key: 'Escape', ignoreModifiers: MODIFIERS }, 'preview'),
+  action('preview.commitLeft', 'Smart split timeline selection', 'KeyS', {}, 'preview'),
+  action('preview.commit', 'Commit timeline selection', 'KeyS', { shiftKey: true }, 'preview'),
+  action('preview.loop', 'Loop timeline selection', 'KeyL', {}, 'preview'),
+  action('lookup.confirm', 'Lookup: use the highlighted suggestion', 'Enter', { key: 'Enter' }, 'lookup'),
+  action('lookup.next', 'Lookup: next suggestion', 'Tab', { key: 'Tab' }, 'lookup', [binding('ArrowDown', { key: 'ArrowDown' })]),
+  action('lookup.previous', 'Lookup: previous suggestion', 'Tab', { key: 'Tab', shiftKey: true }, 'lookup', [binding('ArrowUp', { key: 'ArrowUp' })]),
+  action('lookup.cancel', 'Lookup: close the panel', 'Escape', { key: 'Escape' }, 'lookup')
 ];
 
-/** What is true of one key press; `contexts` from the innermost, empty where no shortcut acts. */
+/**
+ * What is true of one key press. `contexts`: the surface and the task it happened in, from the
+ * innermost, empty where no shortcut acts. `typing`: the caret is in a text field, which is the
+ * `text` context; it is kept apart because finding it out asks the editor, and most key presses
+ * match no shortcut.
+ */
 export interface KeySituation {
-  readonly contexts: readonly ShortcutContext[];
-  /** The caret is in a text field. */
+  readonly contexts: readonly Exclude<ShortcutContext, 'text'>[];
   readonly typing: boolean;
 }
 
@@ -102,18 +105,29 @@ export interface KeySituation {
  * is the lookup panel or a foreign surface with its own keys (a dialog, the audio-strength control).
  * `task`: Helper's task runtime is listening; `session`: the task is open for editing.
  */
-export function keyContexts(facts: { surface: 'lookup' | 'foreign' | null; task: boolean; session: boolean; preview: boolean }): ShortcutContext[] {
+export function keyContexts(facts: { surface: 'lookup' | 'foreign' | null; task: boolean; session: boolean; preview: boolean }): KeySituation['contexts'] {
   if (facts.surface === 'lookup') return ['lookup'];
   if (facts.surface === 'foreign') return [];
   const session = facts.task && facts.session;
   return [...(session && facts.preview ? ['preview' as const] : []), ...(session ? ['session' as const] : []), ...(facts.task ? ['task' as const] : []), 'page'];
 }
 
-/** The action may act in this situation (its key bindings aside). */
-export function shortcutApplies(id: string, situation: KeySituation): boolean {
+const CHARACTER_CODE = /^(?:Key[A-Z]|Digit[0-9]|Numpad(?:[0-9]|Add|Subtract|Multiply|Divide|Decimal|Equal|Comma)|Space|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|IntlBackslash|IntlRo|IntlYen|Semicolon|Quote|Comma|Period|Slash)$/;
+/** The key press (or binding) types a character into a text field: a character key without Ctrl, Alt or Meta. */
+export function typesCharacter(press: Pick<ShortcutBinding, 'code' | 'ctrlKey' | 'altKey' | 'metaKey'>): boolean {
+  return !press.ctrlKey && !press.altKey && !press.metaKey && CHARACTER_CODE.test(press.code);
+}
+
+/**
+ * The action may act on this key press (its key bindings aside): its context is the situation's,
+ * and the key is not one the text owns. A `text` shortcut needs the caret in text on a task page.
+ */
+export function shortcutApplies(id: string, situation: KeySituation, press: Pick<ShortcutBinding, 'code' | 'ctrlKey' | 'altKey' | 'metaKey'>): boolean {
   const item = ACTIONS[id];
-  return Boolean(item) && situation.contexts.includes(item.context) &&
-    (item.typing === 'any' || (item.typing === 'only') === situation.typing);
+  if (!item) return false;
+  if (item.context === 'text') return situation.contexts.includes('task') && situation.typing;
+  if (!situation.contexts.includes(item.context)) return false;
+  return item.context === 'lookup' || !(typesCharacter(press) && situation.typing);
 }
 
 /** The action's entry in the table; an unknown id is a programming error. */
@@ -123,12 +137,19 @@ export function shortcutAction(id: string): ShortcutAction {
   return item;
 }
 
-/** Two bindings some key press satisfies both of. */
-function bindingsOverlap(left: readonly ShortcutBinding[], right: readonly ShortcutBinding[]): boolean {
-  return left.some(a => right.some(b =>
+/** The pairs of bindings some key press satisfies both of. */
+function overlappingBindings(left: readonly ShortcutBinding[], right: readonly ShortcutBinding[]): [ShortcutBinding, ShortcutBinding][] {
+  return left.flatMap(a => right.filter(b =>
     (a.key && b.key ? a.key === b.key : a.code === b.code) &&
     MODIFIERS.every(modifier => a.ignoreModifiers?.includes(modifier) || b.ignoreModifiers?.includes(modifier) || a[modifier] === b[modifier])
-  ));
+  ).map((b): [ShortcutBinding, ShortcutBinding] => [a, b]));
+}
+
+/** Some key press satisfies both bindings without typing a character: with Ctrl, Alt or Meta, or on a key that types nothing. */
+function meetOutsideTyping([a, b]: [ShortcutBinding, ShortcutBinding]): boolean {
+  const held = (item: ShortcutBinding, modifier: ShortcutModifier) => item[modifier] || Boolean(item.ignoreModifiers?.includes(modifier));
+  return !CHARACTER_CODE.test(a.code) ||
+    (['ctrlKey', 'altKey', 'metaKey'] as const).some(modifier => held(a, modifier) && held(b, modifier));
 }
 
 /**
@@ -139,13 +160,17 @@ function bindingsOverlap(left: readonly ShortcutBinding[], right: readonly Short
  */
 export type ShortcutClash = 'conflict' | 'overrides' | 'overridden';
 
-/** How `id` meets `other` under these settings; null when they never meet (different keys, the lookup panel against the page, typing against not typing). */
+/** How `id` meets `other` under these settings; null when they never meet (different keys, the lookup panel against the rest, a key the text owns). */
 export function shortcutClash(settings: ShortcutSettings | undefined, id: string, other: string): ShortcutClash | null {
   const a = ACTIONS[id], b = ACTIONS[other];
-  if (!a || !b || a === b || !bindingsOverlap(resolveBindings(settings, id) ?? [], resolveBindings(settings, other) ?? [])) return null;
-  if ((a.typing === 'never' && b.typing === 'only') || (a.typing === 'only' && b.typing === 'never')) return null;
+  if (!a || !b || a === b) return null;
+  const shared = overlappingBindings(resolveBindings(settings, id) ?? [], resolveBindings(settings, other) ?? []);
+  if (!shared.length) return null;
   if (a.context === b.context) return 'conflict';
   if (a.context === 'lookup' || b.context === 'lookup') return null;
+  // A text shortcut acts only with the caret in text, and there a key that types a character is
+  // never an outside shortcut's: on such a key the two never meet.
+  if (a.context === 'text' || b.context === 'text') return shared.some(meetOutsideTyping) ? 'conflict' : null;
   if (a.context === 'preview' && b.context === 'session') return 'overrides';
   if (a.context === 'session' && b.context === 'preview') return 'overridden';
   // Only a timeline selection inside its task has a set order. Elsewhere (the page against a

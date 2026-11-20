@@ -50,7 +50,7 @@ test('a shortcut runs where its action applies and takes the key only when it di
   assert.throws(() => onShortcut(h.helper, h.hooks, h.input, 'row.explode', () => true), /Unknown shortcut action/);
 });
 
-test('the typing rule comes from the action: a letter key stays a letter in text, a text command needs the caret in text', () => {
+test('the text owns the keys that type a character; a text shortcut needs the caret in text', () => {
   const h = setup();
   const ran = [], refused = [];
   onShortcut(h.helper, h.hooks, h.input, 'row.delete', () => ran.push('delete'), { refused: (_event, id) => refused.push(id) });
@@ -59,7 +59,7 @@ test('the typing rule comes from the action: a letter key stays a letter in text
   const keys = () => [press('KeyD'), press('BracketRight', { altKey: true }), press('KeyX', { altKey: true })];
 
   for (const event of keys()) h.hooks.dispatch('keydown', event);
-  assert.deepEqual(ran, ['delete', 'rewind'], 'not typing: no text to move');
+  assert.deepEqual(ran, ['delete', 'rewind'], 'the caret is not in text: no text to move');
   assert.deepEqual(refused, []);
 
   ran.length = 0;
@@ -67,17 +67,37 @@ test('the typing rule comes from the action: a letter key stays a letter in text
   const typed = keys();
   for (const event of typed) h.hooks.dispatch('keydown', event);
   assert.deepEqual(ran, ['move', 'rewind']);
-  assert.deepEqual(refused, ['row.delete'], 'the feature hears its key was typed instead');
+  assert.deepEqual(refused, ['row.delete'], 'the feature hears its key went to the text');
   assert.equal(typed[0].prevented, false, 'D is typed');
 });
 
+test('which keys the text owns follows the user’s bindings, not the action', () => {
+  const bare = code => [{ code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }];
+  const withAlt = code => [{ ...bare(code)[0], altKey: true }];
+  const h = setup({ typing: true, shortcuts: { 'playback.rewind': bare('KeyJ'), 'row.delete': withAlt('KeyD'), 'playback.faster': withAlt('Digit1') } });
+  const ran = [], refused = [];
+  for (const id of ['playback.rewind', 'row.delete', 'playback.faster']) {
+    onShortcut(h.helper, h.hooks, h.input, id, () => ran.push(id), { refused: (_event, refusedId) => refused.push(refusedId) });
+  }
+  h.hooks.dispatch('keydown', press('KeyJ'));
+  assert.deepEqual([ran, refused], [[], ['playback.rewind']], 'rewind moved to a bare J: in text J is a letter');
+  h.hooks.dispatch('keydown', press('KeyD', { altKey: true }));
+  assert.deepEqual(ran, ['row.delete'], 'delete moved to Alt+D: it takes no character, so it acts in text too');
+  h.hooks.dispatch('keydown', press('Digit1', { altKey: true }));
+  assert.deepEqual([ran, refused.at(-1)], [['row.delete'], 'playback.faster'], 'the speed keys stay out of text whatever they are bound to');
+
+  h.state.typing = false;
+  h.hooks.dispatch('keydown', press('KeyJ'));
+  h.hooks.dispatch('keydown', press('Digit1', { altKey: true }));
+  assert.deepEqual(ran, ['row.delete', 'playback.rewind', 'playback.faster']);
+});
+
 test('settings, the user’s own keys and composition are checked before the action', () => {
-  const custom = { 'playback.rewind': [{ code: 'KeyJ', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }] };
+  const custom = { 'playback.rewind': [{ code: 'KeyJ', ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }] };
   const h = setup({ disabled: ['rowActions'], shortcuts: custom });
   const ran = [];
   onShortcut(h.helper, h.hooks, h.input, 'playback.rewind', () => ran.push('rewind'), { features: ['focusToggle', 'rowActions'] });
-  onShortcut(h.helper, h.hooks, h.input, 'lookup.selection', () => ran.push('lookup'), { skipComposing: true });
-  h.hooks.dispatch('keydown', press('KeyJ'));
+  h.hooks.dispatch('keydown', press('KeyJ', { ctrlKey: true }));
   assert.deepEqual(ran, [], 'one of its settings is off');
 
   const on = setup({ shortcuts: custom, typing: true });
@@ -85,7 +105,7 @@ test('settings, the user’s own keys and composition are checked before the act
   onShortcut(on.helper, on.hooks, on.input, 'lookup.selection', () => ran.push('lookup'), { skipComposing: true });
   on.hooks.dispatch('keydown', press('KeyX', { altKey: true }));
   assert.deepEqual(ran, [], 'the default key is no longer its key');
-  on.hooks.dispatch('keydown', press('KeyJ'));
+  on.hooks.dispatch('keydown', press('KeyJ', { ctrlKey: true }));
   on.hooks.dispatch('keydown', press('KeyQ', { altKey: true, isComposing: true }));
   on.hooks.dispatch('keydown', press('KeyQ', { altKey: true, keyCode: 229 }));
   assert.deepEqual(ran, ['rewind']);
