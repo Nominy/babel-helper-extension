@@ -1,6 +1,6 @@
 import { saved } from '@nominy/babel-extension-e2e/native-helpers';
 import { test, expect } from '@nominy/babel-extension-e2e/test';
-import { editors, row, rowMenu, ready, fillText, readText, selectText, textSelection, caret, lane, enableOnlyLinterRules } from './helper-editing-utils.mjs';
+import { editors, row, rowMenu, ready, fillText, readText, selectText, textSelection, caret, lane, enableOnlyLinterRules, lintStatus } from './helper-editing-utils.mjs';
 import { selectedAudioReady } from './native-audio-utils.mjs';
 
 // Canonical src/features/registry.ts setting keys -> executable browser scenario titles.
@@ -306,6 +306,8 @@ test.describe('Helper native editing', () => {
 
   test(featureScenarios.speakerWorkflowHotkeys[0], async ({ page }) => {
     await expect.poll(() => page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks.length)).toBe(2);
+    // Each turn's speaker control is a combobox too; the track filter is the one that is not.
+    const trackFilter = page.locator('button[role="combobox"]:not([id^="speaker-"])');
     // Both lanes start muted and collapsed: callbacks must work without first
     // mounting the hidden mute buttons or temporarily expanding the other lane.
     for (const number of [1, 2]) {
@@ -318,7 +320,7 @@ test.describe('Helper native editing', () => {
       await expect(lane(page, number).getByRole('button', { name: 'Hide track', exact: true })).toBeVisible();
       await expect(lane(page, 3 - number).getByRole('button', { name: 'Show track', exact: true })).toBeVisible();
       await expect(lane(page, number).getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
-      await expect(page.locator('button[role="combobox"]').filter({ hasText: `Speaker ${number}` })).toBeVisible();
+      await expect(trackFilter.filter({ hasText: `Speaker ${number}` })).toBeVisible();
       // Native controls update before the asynchronous workflow releases its
       // busy guard; order independent commands on actual workflow completion.
       await expect.poll(() => page.evaluate(() =>
@@ -334,7 +336,7 @@ test.describe('Helper native editing', () => {
       await expect(lane(page, number).getByRole('button', { name: 'Hide track', exact: true })).toBeVisible();
       await expect(lane(page, number).getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
     }
-    await expect(page.locator('button[role="combobox"]').filter({ hasText: 'All Tracks' })).toBeVisible();
+    await expect(trackFilter.filter({ hasText: 'All Tracks' })).toBeVisible();
     await expect(editors(page)).toHaveCount(4);
     await expect.poll(() => page.evaluate(() =>
       window.__BABEL_E2E__.snapshot().audio.tracks.map(track => track.volume)
@@ -350,7 +352,7 @@ test.describe('Helper native editing', () => {
       await expect.poll(() => page.evaluate(() =>
         JSON.parse(document.documentElement.dataset.babelHelperSpeakerWorkflow || 'null')
       )).toMatchObject({ stage: 'switch-ok', targetLabel: `Speaker ${number}` });
-      await expect(page.locator('button[role="combobox"]').filter({ hasText: `Speaker ${number}` })).toBeVisible();
+      await expect(trackFilter.filter({ hasText: `Speaker ${number}` })).toBeVisible();
       await expect(editors(page)).toHaveCount(0);
     }
     await page.keyboard.press('Alt+Backquote');
@@ -409,7 +411,7 @@ test.describe('Helper native editing', () => {
     await editors(page).nth(1).focus();
     await expect.poll(() => readText(editors(page).first())).toBe('Да — нет.');
     // Disabling a Helper rule must not suppress Babel's independent native warning.
-    await expect(row(page, 0).locator('[role="img"][aria-label]'))
+    await expect(lintStatus(page, 0))
       .not.toHaveAccessibleName(/^(No issues|Checking…)$/);
     await expect.poll(() => page.evaluate(() =>
       window.__babelHelperLinterBridge.debug.nativeLint.issueCount)).toBe(0);
@@ -454,7 +456,7 @@ for (const [rule, text, fixed] of linterRuleScenarios) {
     await fillText(editor, text);
     // Keep the editor active: native blur trims and collapses spaces before
     // the whitespace-rule diagnostic can be exercised.
-    const status = row(page, 0).locator('[role="img"][aria-label]');
+    const status = lintStatus(page, 0);
     await expect(status).not.toHaveAccessibleName(/^(No issues|Checking…)$/);
     const issueLabel = await status.getAttribute('aria-label');
     await expect(row(page, 0).locator('[data-turn-issues] p').first()).toBeVisible();

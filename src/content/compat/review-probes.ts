@@ -20,7 +20,7 @@ import {
   ENABLED_VALUE, THEME_ATTRIBUTE, TRANSCRIPT_MAIN_SELECTOR, TRANSCRIPT_TURNS_SELECTOR, WAVEFORM_THEME_BRIDGE_KEY
 } from '../website-appearance-contract';
 import {
-  NATIVE_SPEAKER_SELECT_SELECTOR, isVisibleWaveHost, readWaveHostScroll, resolveWaveLane
+  NATIVE_SPEAKER_CELL_SELECTOR, isVisibleWaveHost, readWaveHostScroll, resolveWaveLane
 } from '../../features/waveform-theme/wave-lanes';
 import { readEditorSources } from './render-lease';
 import { babelAppealRows } from '../../core/appeal';
@@ -412,15 +412,15 @@ function missingWaveLane(playback: Native): CompatProbeOutcome | null {
   return null;
 }
 
-/** The speaker column the theme stamps: native selects valued by recording id, or Classic rows by turn identity. */
+/** The speaker column the theme stamps: native speaker controls and Classic rows, both by turn identity. */
 function missingSpeakerColumn(context: CompatProbeContext, playback: Native): CompatProbeOutcome | null {
   const trackIds = new Set(playback.recordingTracks.map((track: Native) => track.id));
   const { documentRef } = context;
   if (context.mode === 'native') {
     if (!documentRef.querySelector(NATIVE_TURN_SELECTOR)) return null;
-    const selects = Array.from(documentRef.querySelectorAll<HTMLSelectElement>(NATIVE_SPEAKER_SELECT_SELECTOR));
-    return selects.some(select => trackIds.has(select.value)) ? null
-      : fail('Helper can’t colour the speaker column.', 'No speaker select in a segment is valued by a recording id.');
+    const cells = Array.from(documentRef.querySelectorAll(NATIVE_SPEAKER_CELL_SELECTOR));
+    return cells.some(cell => trackIds.has(readBabelTurnIdentity(cell.closest(NATIVE_TURN_SELECTOR)?.getAttribute('data-annotation-id') ?? '')?.processedRecordingId)) ? null
+      : fail('Helper can’t colour the speaker column.', 'No segment’s speaker control maps to a recording through readBabelTurnIdentity.');
   }
   const rows = Array.from(documentRef.querySelectorAll(CLASSIC_ROW_SELECTOR));
   return !rows.length || rows.some(row => trackIds.has(readBabelTurnIdentity(row.getAttribute('data-annotation-id') ?? '')?.processedRecordingId))

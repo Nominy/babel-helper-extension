@@ -1,10 +1,10 @@
 import { expect } from '@nominy/babel-extension-e2e/test';
 
 import {
-  TEXT as transcriptSelector, row, rowMenu, rowValues, transcriptScroll, readText, selectText, textSelection, focusTranscript, fillText,
+  TEXT as transcriptSelector, row, rowMenu, rowValues, transcriptScroll, readText, selectText, textSelection, focusTranscript, fillText, lintStatus,
 } from '@nominy/babel-extension-e2e/native-helpers';
 
-export { transcriptSelector, row, rowMenu, transcriptScroll, readText, selectText, textSelection, fillText };
+export { transcriptSelector, row, rowMenu, transcriptScroll, readText, selectText, textSelection, fillText, lintStatus };
 export const editors = (page) => page.locator(transcriptSelector);
 
 

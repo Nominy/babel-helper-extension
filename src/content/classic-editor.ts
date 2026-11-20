@@ -16,6 +16,10 @@ import { showHelperNotice } from '../ui/helper-notice';
 
 const objectLike = value => value !== null && (typeof value === 'object' || typeof value === 'function');
 const emptyIssues = Object.freeze([]);
+/** The captured row hands its `<tr>` to `regionRowRef`. Babel's panel no longer takes row
+ * elements (no `regionRowRefs` prop since the 2026-11-20 editor; it finds the active row by
+ * `[data-annotation-id]`), and this layout follows playback through its own scroll policy. */
+const ignoreRowElement = () => {};
 /** Babel's own turn rule: a read-only transcript with `localEdits` (review pages) still edits its local copy. */
 function blocksEdits(transcript, panel) {
   return Boolean(transcript.readOnly || panel.readOnly || panel.assessment?.isAssessmentReadOnly) && transcript.localEdits !== true;
@@ -164,7 +168,6 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     const warnings = issueIndex.get(turn.id)?.warnings ?? emptyIssues, errors = issueIndex.get(turn.id)?.errors ?? emptyIssues;
     const seek = handlers.onSeek;
     if (typeof seek !== 'function') return fail('Classic requires the current annotation seek handler');
-    const regionRowRef = panel.regionRowRefs(turn.id);
     const colors = panel.trackColorsMap[turn.processedRecordingId] ?? track.colors;
     const reviewer = panel.showReviewers ? panel.getReviewerForAnnotation?.(turn.startTimeInSeconds ?? 0) : undefined;
     // Keep the captured subtree/context stable on unrelated playback commits.
@@ -180,7 +183,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     const rowProps = {
       annotation: shown, index, isActive: transcript.activeIds.has(turn.id), isPlaying: Boolean(panel.playingState[turn.processedRecordingId]),
       colors, tracks: panel.tracks,
-      regionRowRef, onSeek: (...args) => owned(false)?.handlers.onSeek(...args),
+      regionRowRef: ignoreRowElement, onSeek: (...args) => owned(false)?.handlers.onSeek(...args),
       onLabelChange: mutation('onChangeText'), onTrackChange: mutation('onChangeSpeaker'), onTimeChange: mutation('onChangeTime'),
       onDelete: action('onDelete'), onMergeAbove: action('onMergeAbove'), onMergeBelow: action('onMergeBelow'),
       canMergeAbove: !readOnly && Boolean(actionProps?.canMergeAbove), canMergeBelow: !readOnly && Boolean(actionProps?.canMergeBelow),
@@ -215,7 +218,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     return jsx.jsx(Context.Provider, { value: rowContext, children: jsx.jsx(runtime.view.Row, rowProps) });
     }, [turn, readOnly, index, transcript.activeIds.has(turn.id),
       transcript.editingId === turn.id, Boolean(panel.playingState[turn.processedRecordingId]),
-      colors, panel.tracks, regionRowRef, Boolean(actions), Boolean(actionProps?.canMergeAbove),
+      colors, panel.tracks, Boolean(actions), Boolean(actionProps?.canMergeAbove),
       Boolean(actionProps?.canMergeBelow), transcript.isRTL, hideTimestamps || transcript.hideTimestamps, transcript.lockSegments,
       errors, warnings, transcript.lintVersion, panel.assertedWarningKeys, panel.answeredPromptKeys,
       Boolean(transcript.diffMap), transcript.diffMap?.get(turn.id),

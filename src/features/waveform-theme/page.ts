@@ -2,7 +2,7 @@
 import { findBabelEditorFiber, readBabelPlaybackBindings, subscribeBabelEditorCommits, readBabelTurnIdentity } from '@nominy/babel-babel-runtime';
 import { getActiveEditorMode } from '../../core/editor-mode';
 import {
-  CLASSIC_SPEAKER_SELECTOR, NATIVE_SPEAKER_SELECT_SELECTOR,
+  CLASSIC_SPEAKER_SELECTOR, NATIVE_SPEAKER_CELL_SELECTOR,
   getRegionsPlugin, isObjectLike, isVisibleWaveHost, normalizeColor, readStyleValue, resolveWaveLane, safe
 } from './wave-lanes';
 import { WAVEFORM_THEME_BRIDGE_KEY } from '../../content/website-appearance-contract';
@@ -61,7 +61,7 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
   const REGION_STYLE_PROPERTIES = [REGION_FILL_PROPERTY, 'border-left-color', 'border-right-color'];
   const REGION_EVENTS = ['region-created', 'region-updated'];
   const SOURCE_EVENTS = ['load', 'decode', 'ready'];
-  const OBSERVED_ATTRIBUTES = ['value', 'selected', 'data-annotation-id'];
+  const OBSERVED_ATTRIBUTES = ['data-annotation-id'];
 
   const existingBridge = window[GLOBAL_KEY];
   if (existingBridge) {
@@ -260,7 +260,7 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
     stamps.length = 0;
   }
 
-  // Native speaker selects carry recording IDs. Labels and colours are not unique.
+  // A turn's recording comes from Babel's annotations. Labels and colours are not unique.
   function stampSpeakerCells(laneByTrackId) {
     if (!Object.keys(laneByTrackId).length) {
       restoreStamps(speakerCellStamps);
@@ -273,9 +273,11 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
       stampElements(speakerCellStamps, elements, attributes);
     };
 
-    for (const cell of safe(() => Array.from(document.querySelectorAll(NATIVE_SPEAKER_SELECT_SELECTOR)), [])) {
-      const attributes = cell instanceof HTMLElement && laneByTrackId[cell.value];
-      if (attributes) stampTurn(attributes, [cell, cell.closest('section[data-annotation-id]')]);
+    for (const cell of safe(() => Array.from(document.querySelectorAll(NATIVE_SPEAKER_CELL_SELECTOR)), [])) {
+      const turn = cell.closest('section[data-annotation-id]');
+      const identity = readBabelTurnIdentity(turn.getAttribute('data-annotation-id'));
+      const attributes = identity && laneByTrackId[identity.processedRecordingId];
+      if (attributes) stampTurn(attributes, [cell, turn]);
     }
     const editorMode = getActiveEditorMode();
     if (editorMode === 'classic' || editorMode === 'tiling') for (const row of document.querySelectorAll(CLASSIC_ROW_SELECTOR)) {
@@ -743,7 +745,7 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
       return;
     }
 
-    // Select options and turn identity can update without mounting a new lane.
+    // Turn identity can update without mounting a new lane.
     observer = new MutationObserver((mutations) => {
       if (mutations.some((mutation) => mutation.type === 'attributes'
         ? OBSERVED_ATTRIBUTES.includes(mutation.attributeName)
@@ -752,12 +754,6 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
       }
     });
     safe(() => observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: OBSERVED_ATTRIBUTES }), null);
-  }
-
-  function handleSpeakerChange(event) {
-    if (event.target instanceof Element && event.target.matches(NATIVE_SPEAKER_SELECT_SELECTOR)) {
-      scheduleRescan();
-    }
   }
 
   function endSession() {
@@ -830,13 +826,11 @@ import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
     config.lanes = null;
     window.removeEventListener(CONFIG_EVENT, handleConfigEvent, true);
     window.removeEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
-    document.removeEventListener('change', handleSpeakerChange, true);
     delete window[GLOBAL_KEY];
   }
 
   window.addEventListener(CONFIG_EVENT, handleConfigEvent, true);
   window.addEventListener(BRIDGE_TEARDOWN_EVENT, dispose, true);
-  document.addEventListener('change', handleSpeakerChange, true);
 
   window[GLOBAL_KEY] = {
     applyConfig,

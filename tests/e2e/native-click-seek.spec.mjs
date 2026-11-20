@@ -42,7 +42,10 @@ test('segment click seek: editing stays separate from selection, live opt-out re
   // Selecting a non-editing row through its native control invokes onSelect.
   await row(page, 0).getByRole('combobox', { name: 'Speaker', exact: true }).click();
   await expect.poll(async () => (await audio(page)).map(track => track.currentTime)).toEqual([0.5, 0.5]);
-  await page.keyboard.press('Escape');
+  // The speaker control is Babel's Select. Helper's Escape pauses instead of dismissing it, so
+  // close it by choosing the speaker it already shows: that changes nothing.
+  await page.getByRole('option', { name: 'Speaker 1', exact: true }).click();
+  await expect(page.getByRole('option')).toHaveCount(0);
 
   await babel.setExtensionSettings('helper', { features: { disableNativeSegmentClickSeek: true } });
   await expect(page.locator('html')).toHaveAttribute(FLAG, 'true');

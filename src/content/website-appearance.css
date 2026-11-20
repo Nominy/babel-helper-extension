@@ -391,42 +391,42 @@ html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme=
 
 html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
   :where(
-    select[data-babel-helper-lane-index][data-babel-helper-lane-slot='1'][data-babel-helper-speaker-label]
+    button[data-babel-helper-lane-index][data-babel-helper-lane-slot='1'][data-babel-helper-speaker-label]
   ) {
   color: var(--bh-speaker-1) !important;
 }
 
 html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
   :where(
-    select[data-babel-helper-lane-index][data-babel-helper-lane-slot='2'][data-babel-helper-speaker-label]
+    button[data-babel-helper-lane-index][data-babel-helper-lane-slot='2'][data-babel-helper-speaker-label]
   ) {
   color: var(--bh-speaker-2) !important;
 }
 
 html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
   :where(
-    select[data-babel-helper-lane-index][data-babel-helper-lane-slot='3'][data-babel-helper-speaker-label]
+    button[data-babel-helper-lane-index][data-babel-helper-lane-slot='3'][data-babel-helper-speaker-label]
   ) {
   color: var(--bh-speaker-3) !important;
 }
 
 html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
   :where(
-    select[data-babel-helper-lane-index][data-babel-helper-lane-slot='4'][data-babel-helper-speaker-label]
+    button[data-babel-helper-lane-index][data-babel-helper-lane-slot='4'][data-babel-helper-speaker-label]
   ) {
   color: var(--bh-speaker-4) !important;
 }
 
 html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
   :where(
-    select[data-babel-helper-lane-index][data-babel-helper-lane-slot='5'][data-babel-helper-speaker-label]
+    button[data-babel-helper-lane-index][data-babel-helper-lane-slot='5'][data-babel-helper-speaker-label]
   ) {
   color: var(--bh-speaker-5) !important;
 }
 
 html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-theme='enabled']
   :where(
-    select[data-babel-helper-lane-index][data-babel-helper-lane-slot='6'][data-babel-helper-speaker-label]
+    button[data-babel-helper-lane-index][data-babel-helper-lane-slot='6'][data-babel-helper-speaker-label]
   ) {
   color: var(--bh-speaker-6) !important;
 }

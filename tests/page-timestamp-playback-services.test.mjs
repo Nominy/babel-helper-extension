@@ -1233,9 +1233,10 @@ test('native seek preserves the exact partially-playing lane subset while synchr
     ts.isPropertyAccessExpression(node.left) && node.left.name.text === 'current' &&
     node.right.kind === ts.SyntaxKind.NullKeyword, cancelBounded);
   // Evaluate the returned native seek and both of its real callback dependencies.
-  // Only React's hook identity and the live registry/ref inputs belong to the harness.
+  // Only React's hook identities and the live registry/ref inputs belong to the harness. Native
+  // seek now re-enables waveform auto-scroll first; that flag is a ref that starts enabled.
   const nativeSeek = capture.evaluate(seekReference, capture.bindings([
-    [capture.member(transportHook, 'useCallback').expression, { useCallback: callback => callback }],
+    [capture.member(transportHook, 'useCallback').expression, { useCallback: callback => callback, useRef: current => ({ current }) }],
     [capture.property(transportHook, 'seekSyncRef'), seekSyncRef],
     [registryRead.arguments[0], registry],
     [cleanupReset.left.expression, boundedCleanup]

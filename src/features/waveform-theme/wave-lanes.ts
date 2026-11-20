@@ -9,8 +9,8 @@
 const MAX_LANE_ROOT_HOPS = 6;
 const MAX_PLUGINS = 16;
 
-/** Native speaker column selects; their value is the turn's recording (track) id. */
-export const NATIVE_SPEAKER_SELECT_SELECTOR = 'section[data-annotation-id] select[id^="speaker-"]';
+/** A native turn's speaker control: Babel's Select trigger. It carries no recording id; the turn's identity does. */
+export const NATIVE_SPEAKER_CELL_SELECTOR = 'section[data-annotation-id] button[id^="speaker-"]';
 /** Helper's Classic/Tiling speaker cell. */
 export const CLASSIC_SPEAKER_SELECTOR = '[data-babel-classic-speaker="true"]';
 
