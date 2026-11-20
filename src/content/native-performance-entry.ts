@@ -4,6 +4,12 @@ import { reportCompatibilityFailure } from '../ui/native-automation-failure';
 import { createNativeEditorAdapter } from './native-render-editor';
 import { selectEditorAdapterFactory } from './editor-mode-adapter';
 import { getActiveEditorMode } from '../core/editor-mode';
+import { captureRuntimeErrors, extensionOrigin, publishRuntimeError } from '../core/runtime-errors';
+
+// This MAIN-world script is in the manifest for every dashboard page: it listens for the errors of
+// all Helper scripts in this world; the content script reports them.
+const origin = extensionOrigin(new Error().stack);
+if (origin) captureRuntimeErrors(window, origin, code => publishRuntimeError(document, window, code));
 
 function reportFailure(boundary: string, reason: string): void {
   const mode = {

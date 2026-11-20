@@ -113,6 +113,23 @@ The background sends from Helper's extension origin, so no extra host permission
 the server answers CORS for it. Options → **Send anonymous check failures (no task data)**
 (on by default) turns reporting off.
 
+The same option and route carry Helper's own uncaught errors (`src/core/runtime-errors.ts`,
+`src/content/runtime-error-reports.ts`): check `helper-error`, reason
+`<error class>-<script>-l<line>-c<column>`, for example `typeerror-entry-l120-c9`. The message
+is never sent. Chrome delivers an uncaught error and an unhandled rejection only to listeners
+of the world it was thrown in, with the script's `chrome-extension://` URL as the file name,
+and a MAIN-world listener also hears Babel's own errors (measured in Chromium 153). So the
+content script listens in its world, `native-performance-entry.js` (in the manifest for every
+dashboard page) listens in MAIN for all of Helper's MAIN-world scripts and hands codes over on
+`<html data-babel-helper-runtime-errors>` and the `babel-helper:runtime-error` window event,
+and both keep only errors whose file is the extension's. A rejection counts when its top stack
+frame is Helper's. Each distinct code is reported once per page load, five per page at most,
+and the background's 24-hour window applies. `dist/` is not minified, so a code is one place
+in `dist/content/<script>.js` of the version that reported it: check out `v<version>`, run
+`npm run build:core`, open the file at that line. Not covered: errors in scripts Helper adds
+with a `<script>` tag (the linter and editor bridges); whether Chrome reveals their file name
+to a page listener has not been measured.
+
 Gold Drafting 0.3.10+ publishes its version and the current task's timestamp status
 on `<html>` (`data-babel-gold-drafting-version`, `data-babel-gold-l0-timing`) and
 reposts completed timing on request; older Gold versions are reported as missing.

@@ -3,6 +3,7 @@ import { createHelperKernel } from '../core/kernel';
 import { bootstrapCustomLinterBridge, preloadCustomLinterBridge } from '../features/custom-linter/feature';
 import { reportCompatibilityFailure } from '../ui/native-automation-failure';
 import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
+import { startRuntimeErrorReports } from './runtime-error-reports';
 
 declare global {
   interface Window {
@@ -58,6 +59,7 @@ async function boot() {
   if (await linterBridgePreload) await bootstrapCustomLinterBridge({ helper: kernel.helper }, { enableLinter });
 }
 
+startRuntimeErrorReports();
 void boot().catch(error => {
   reportCompatibilityFailure('Helper', errorMessage(error));
 });

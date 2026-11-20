@@ -483,12 +483,12 @@ export const FEATURE_REGISTRATIONS = [
   }),
   defineFeature({
     id: 'send-diagnostics',
-    compat: { none: 'Sends failed startup check ids and reason codes from Helper\'s background; reads nothing from Babel.' },
+    compat: { none: 'Sends failed startup check ids and reason codes, and the class and place of Helper\'s own errors, from Helper\'s background; reads nothing from Babel.' },
     setting: {
       key: 'sendDiagnostics',
       defaultEnabled: true,
       label: 'Send anonymous check failures (no task data)',
-      description: 'When a startup check fails, send its check name and error code with the Helper, Gold and Chrome versions, at most once a day. No task ids, links, text or audio.'
+      description: 'When a startup check fails, send its check name and error code with the Helper, Gold and Chrome versions, at most once a day. When Helper itself runs into an error, send the kind of error and the place in Helper\'s code, never its text. No task ids, links, text or audio.'
     }
   })
 ] as const;

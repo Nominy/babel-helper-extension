@@ -64,6 +64,13 @@ Guarded by:
 - `tests/startup-gate.test.mjs` — `contract C-DIAG-1: a finished check with failures is reported once per entry as codes only, and never with the setting off`
 - `tests/e2e/startup-check.spec.mjs` — `contract C-DIAG-1: a failed startup check is reported to the diagnostics endpoint; with the setting off nothing is sent`
 
+## C-DIAG-2 — Helper's own errors are reported as a place in its code, never as text
+With the same option on, an uncaught error or unhandled rejection thrown in one of Helper's own scripts is reported through the same route as check `helper-error` with a reason code made of the error's class, the script's name and the line and column (`typeerror-entry-l120-c9`). The error's message is never sent. Errors of Babel's scripts and of other extensions are not reported; with the option off, or when the option cannot be read, nothing is sent.
+Why: 1.0.330 changed how every shortcut decides whether to act and shipped on unit tests alone; an error in the field reached nobody. A message can quote the transcript, a line number cannot.
+Guarded by:
+- `tests/runtime-errors.test.mjs` — `contract C-DIAG-2: an error in Helper’s own script is reported as its class and place, never its message`
+- `tests/runtime-errors.test.mjs` — `contract C-DIAG-2: errors of Babel’s scripts and of other extensions are not reported, and nothing is sent with the setting off`
+
 ## C-KEYS-1 — Custom hotkeys persist
 Hotkeys the user reassigns or disables stay that way after reload, and Reset restores the defaults.
 Why: user-configurable shortcuts are a core Helper feature (README "Shortcuts").
