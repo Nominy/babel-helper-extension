@@ -253,7 +253,8 @@ export function isDiffViewEnabled(): boolean {
 }
 
 function getVisibleCompareLevel(): number | null {
-  for (const combo of Array.from(document.querySelectorAll('[role="combobox"]'))) {
+  // Every native turn's speaker control is a combobox too; the compare select is not one of them.
+  for (const combo of Array.from(document.querySelectorAll('[role="combobox"]:not([id^="speaker-"])'))) {
     const match = normalizeText((combo as HTMLElement).innerText || combo.textContent || '').match(/^L(\d+)$/);
     if (match) return Number(match[1]);
   }

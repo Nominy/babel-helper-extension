@@ -413,6 +413,12 @@ function createEnvironment() {
   const registry = {};
   const tracks = [];
   let nextTrack = 0;
+  // Babel's panel owns each turn's recording; the speaker control in the DOM shows only a label.
+  let annotations = [];
+  const transcript = { memoizedProps: { turns: [], editingId: null,
+    handlers: { onActivate() {}, onDeactivate() {}, onSelect() {}, onChangeText() {} } } };
+  const panel = { child: transcript, memoizedProps: { get annotations() { return annotations; }, get tracks() { return tracks; },
+    saveState: {}, renderTranscript() {}, onSave() {} } };
   const editor = {
     memoizedProps: {
       reviewActionId: 'theme-session',
@@ -423,7 +429,8 @@ function createEnvironment() {
         }));
       }
     },
-    memoizedState: { memoizedState: { current: registry }, next: null }
+    memoizedState: { memoizedState: { current: registry }, next: null },
+    child: panel
   };
   const root = { current: { child: editor } };
   body.__reactFiber$native = { return: { stateNode: root } };
@@ -443,7 +450,7 @@ function createEnvironment() {
       measurements.query += 1;
       if (selector === 'main, [data-transcript-scroll]') return [body];
       if (selector === 'div') throw new Error('Wave discovery must use the native registry');
-      return selector === 'section[data-annotation-id] select[id^="speaker-"]' ? cells.slice() : [];
+      return selector === 'section[data-annotation-id] button[id^="speaker-"]' ? cells.slice() : [];
     }
   });
 
@@ -537,14 +544,21 @@ function createEnvironment() {
   function addSpeakerCell(trackId, text = '') {
     const row = new FakeElement();
     row.parentElement = body;
-    row.setAttribute('data-annotation-id', `turn-${cells.length}`);
+    const id = `turn-${cells.length}`;
+    row.setAttribute('data-annotation-id', id);
+    annotations = [...annotations, { id, processedRecordingId: trackId }];
     const cell = new FakeElement();
     cell.parentElement = row;
-    cell.value = trackId;
     cell.textContent = text;
     cell.closest = (selector) => selector === 'section[data-annotation-id]' ? row : null;
     cells.push(cell);
     return cell;
+  }
+
+  /** Babel commits a speaker change as a new annotations array. */
+  function assignTurn(cell, trackId) {
+    const id = cell.parentElement.getAttribute('data-annotation-id');
+    annotations = annotations.map(annotation => annotation.id === id ? { ...annotation, processedRecordingId: trackId } : annotation);
   }
 
   function sendConfig(detail) {
@@ -584,6 +598,7 @@ function createEnvironment() {
     addRegistryHost,
     addLaneStack,
     addSpeakerCell,
+    assignTurn,
     sendConfig,
     notifyAdded,
     notifyAttributeChurn
@@ -1355,7 +1370,7 @@ test('a lane that moves up sheds its old stamp and takes the new slot', async ()
   bridge.dispose();
 });
 
-test('native speaker selects and turns follow recording identity, not label or colour', async () => {
+test('native speaker controls and turns follow recording identity, not label or colour', async () => {
   const env = createEnvironment();
   // Two recordings share Speaker 1, so label and colour cannot tell them apart.
   env.addLaneStack(['Speaker 1', 'Speaker 1', 'Speaker 3']);
@@ -1377,11 +1392,11 @@ test('native speaker selects and turns follow recording identity, not label or c
   assert.equal(unrelated.getAttribute(LANE_SLOT_ATTRIBUTE), null);
 
   assert.equal(cellOne.parentElement.getAttribute(LANE_SLOT_ATTRIBUTE), '1');
-  cellOne.value = 'rec-2';
+  env.assignTurn(cellOne, 'rec-2');
   assert.equal(bridge.refresh(), 3);
   assert.equal(cellOne.getAttribute(LANE_INDEX_ATTRIBUTE), '2', 'a re-rendered cell follows its new recording');
   assert.equal(cellOne.parentElement.getAttribute(LANE_INDEX_ATTRIBUTE), '2');
-  cellThree.value = 'missing-recording';
+  env.assignTurn(cellThree, 'missing-recording');
   bridge.refresh();
   assert.equal(cellThree.getAttribute(LANE_SLOT_ATTRIBUTE), null);
   assert.equal(cellThree.parentElement.getAttribute(LANE_SLOT_ATTRIBUTE), null);
@@ -1664,7 +1679,7 @@ test('native commits discover late registry members and property-only speaker ch
   const bridge = await installBridge();
   bridge.applyConfig(THEME);
   const second = stack.mount(1);
-  cell.value = 'rec-2';
+  env.assignTurn(cell, 'rec-2');
   // Speaker 8 takes palette position 7, which rotates onto slot 2 of six.
   env.tracks[1].label = 'Speaker 8';
   env.root.current = { child: env.editor };
@@ -1687,7 +1702,7 @@ test('same-task root replacement observes subsequent property-only speaker commi
   env.body.__reactFiber$native = { return: env.editor.return };
   env.notifyAdded(env.body);
   await sleep(RESCAN_SETTLE_MS);
-  cell.value = 'rec-2';
+  env.assignTurn(cell, 'rec-2');
   nextRoot.current = { child: env.editor };
   await sleep(RESCAN_SETTLE_MS);
   assert.equal(cell.getAttribute(LANE_SLOT_ATTRIBUTE), '2');

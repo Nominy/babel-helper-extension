@@ -223,7 +223,7 @@ track (processed recording) ID, never by position or label.
   gives its height to the transcript. In tasks without that row it stays above the
   transcript. While Diff View is on, the toolbar is hidden; in practice and
   assessment ("Show answer") it stays, because their next step is a toolbar button.
-  How (`src/content/tiling-toolbar.ts`): Babel's panel (module 95009) returns a card
+  How (`src/content/tiling-toolbar.ts`): Babel's panel (module 88307) returns a card
   whose first child is a column of `[toolbar, transcript, …dialogs]`. The toolbar element is
   portalled into a node Helper owns (`[data-babel-tiling-toolbar]`), and that node is
   put into a slot appended to the root of Babel's Diff View row component (recognised
@@ -291,7 +291,7 @@ speaker without a recording stops the extended diff with a reported failure.
 
 ## Current Babel editor
 
-Helper targets the turn/Slate editor captured on 2026-11-09 (module `95009`), not the archived
+Helper targets the turn/Slate editor captured on 2026-11-20 (module `88307`), not the archived
 table editor. Both `/transcription/...` and `/projects/:projectId/work` activate the
 same native-state checks; a project ID never substitutes for a review-action ID.
 Babel redirects between the two shapes server-side with `noredirect=1` (work to
@@ -327,6 +327,14 @@ remain the authority for lane-specific mute, collapse and vertical-scale command
 The height slider sits beside the speaker-label column inside the native
 `.flex.self-stretch` header. A higher `.flex.h-full` container can hold every speaker
 and must not identify a slider's owner.
+The 2026-11-20 editor's panel no longer takes row elements: it has no `regionRowRefs` prop
+and finds the active row by `[data-annotation-id]` in its scroll container. Classic and Tiling
+rows therefore hand their `<tr>` to nothing; playback follow stays Helper's scroll policy.
+A turn's speaker control is Babel's Select: a `button#speaker-<annotation id>[role="combobox"]`
+trigger showing the label, with no `<select>` and no recording id in the DOM. A turn's
+recording comes from the annotation (`readBabelTurnIdentity`), which is how the theme stamps
+the native speaker column. Babel's tooltips, toasts (`A.error(…)`) and tRPC hooks
+(`WE(procedure, input, options)`, `uC(procedure, options)`) come from imported modules.
 
 
 Gold L0 segmentation replacement sends one guarded MAIN-world batch: flush pending

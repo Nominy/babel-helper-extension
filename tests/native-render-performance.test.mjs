@@ -339,19 +339,26 @@ test('native row keeps local editing, draft suppression, history and current cal
       ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === 'emotion-tag-empty');
     const [normalizeEmotion, emotionReason] = [emotionName, emptyEmotionReason].map(call => call.expression.expression.right);
     assert.equal(editorCapture.declaration(normalizeEmotion.expression), editorCapture.declaration(emotionReason.expression));
+    // The speaker control is an imported Select (root, trigger, value, content, item), no longer a <select>.
+    const speakerSelect = editorCapture.jsxType(rowNode, 'value', 'disabled', 'onValueChange', 'onOpenChange').expression;
+    const speakerParts = Object.fromEntries(editorCapture.nodes(node => ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) && node.expression.text === speakerSelect.text, rowNode)
+      .map(node => [node.name.text, `speaker-${node.name.text}`]));
     const NativeTurn = capturedFunction(optimized, rowNode, React, [
       [normalizeEmotion.expression, { [normalizeEmotion.name.text]: name => name.normalize('NFC').trim().toLocaleLowerCase(),
         [emotionReason.name.text]: id => `native reason: ${id}` }],
       [editorCapture.member(rowNode, 'cn').expression, { cn: (...values) => values.filter(Boolean).join(' ') }],
       [editorCapture.jsxType(rowNode, 'turnId', 'field', 'start', 'end'), 'timestamp'],
       [icon.expression, { Z: 'play-icon' }],
+      [speakerSelect, speakerParts],
       ...iconBindings,
       [editorCapture.jsxType(rowNode, 'issues', 'assertedReasons', 'lintIsCurrent'), 'status'],
       [editorCapture.jsxType(rowNode, 'diffInfo', 'otherSideStatus'), 'diff'],
       [editorCapture.jsxType(rowNode, 'onStartEdit', 'readOnly'), 'text'],
       [editorCapture.jsxType(rowNode, 'history', 'initialSelection'), 'editor'],
       [editorCapture.jsxType(rowNode, 'onApplyText', 'onConfirmWarnings'), 'issues']
-    ], { document: { hasFocus: () => true } });
+    // Native blur and outside-click checks test `instanceof Node`; this harness has no DOM nodes.
+    ], { document: { hasFocus: () => true }, Node: class Node {} });
     const reasonsNode = editorCapture.one(node => ts.isObjectLiteralExpression(node) && editorCapture.hasProperties(node, 'STYLE_TAG_EMPTY', 'DOUBLE_SPACES'));
     const draftReason = editorCapture.evaluate(reasonsNode).STYLE_TAG_EMPTY;
     const history = { save() {}, restore() {} };

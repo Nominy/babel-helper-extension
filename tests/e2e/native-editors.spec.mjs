@@ -1,6 +1,6 @@
 import { test, expect } from '@nominy/babel-extension-e2e/test';
 import { saved } from '@nominy/babel-extension-e2e/native-helpers';
-import { editors, ready, readText, fillText, selectText, caret, enableOnlyLinterRules, row } from './helper-editing-utils.mjs';
+import { editors, ready, readText, fillText, selectText, caret, enableOnlyLinterRules, row, lintStatus } from './helper-editing-utils.mjs';
 
 test.use({ extensions: ['helper'] });
 
@@ -84,7 +84,7 @@ test('native warnings: accept-all acknowledges every issue in one turn without a
   await editors(page).first().click();
   const pending = row(page, 0).getByRole('button', { name: 'My transcription is correct', exact: true });
   await expect(pending).toHaveCount(2);
-  const error = row(page, 1).locator('[role="img"][aria-label]');
+  const error = lintStatus(page, 1);
   await expect(error).not.toHaveAccessibleName(/^(No issues|Checking…)$/);
   const errorLabel = await error.getAttribute('aria-label');
   await editors(page).first().click();

@@ -1,5 +1,5 @@
 import { test, expect } from '@nominy/babel-extension-e2e/test';
-import { editors, row, ready, fillText, readText, selectText, textSelection, enableOnlyLinterRules } from './helper-editing-utils.mjs';
+import { editors, row, ready, fillText, readText, selectText, textSelection, enableOnlyLinterRules, lintStatus } from './helper-editing-utils.mjs';
 
 test.use({ extensions: ['helper'] });
 
@@ -18,20 +18,20 @@ async function prepareWarnings(page, babel) {
   for (let index = 0; index < texts.length; index += 1) await fillText(editors(page).nth(index), texts[index]);
   await editors(page).first().click();
   for (let index = 0; index < 3; index += 1) {
-    await expect(row(page, index).locator('[role="img"][aria-label]')).toHaveAccessibleName(highlightedReason);
+    await expect(lintStatus(page, index)).toHaveAccessibleName(highlightedReason);
     await expect.poll(() => nativeWarnings(page, index)).not.toContain(highlightedReason);
   }
   await expect(pending(page, 0)).toBeVisible();
   await expect(pending(page, 1)).toHaveCount(0);
-  await expect(row(page, 3).locator('[role="img"][aria-label]')).not.toHaveAccessibleName(/^(No issues|Checking…)$/);
+  await expect(lintStatus(page, 3)).not.toHaveAccessibleName(/^(No issues|Checking…)$/);
 }
 
 async function expectAcceptedWithoutEdits(page) {
   for (let index = 0; index < 3; index += 1) {
     await expect.poll(() => nativeWarnings(page, index)).toContain(highlightedReason);
-    await expect(row(page, index).locator('[role="img"][aria-label]')).toHaveAccessibleName('No issues');
+    await expect(lintStatus(page, index)).toHaveAccessibleName('No issues');
   }
-  await expect(row(page, 3).locator('[role="img"][aria-label]')).not.toHaveAccessibleName(/^(No issues|Checking…)$/);
+  await expect(lintStatus(page, 3)).not.toHaveAccessibleName(/^(No issues|Checking…)$/);
   await expect.poll(() => nativeWarnings(page, 3)).toEqual([]);
   await expect(editors(page)).toHaveCount(texts.length);
   for (let index = 0; index < texts.length; index += 1) await expect.poll(() => readText(editors(page).nth(index))).toBe(texts[index]);
@@ -45,7 +45,7 @@ test('warnings.acceptAll: native acknowledgement includes offscreen rows, preser
   await prepareWarnings(page, babel);
   await pending(page, 0).click();
   await expect(accepted(page, 0)).toBeVisible();
-  const errorLabel = await row(page, 3).locator('[role="img"][aria-label]').getAttribute('aria-label');
+  const errorLabel = await lintStatus(page, 3).getAttribute('aria-label');
   const persistedAnnotations = (await babel.state()).action.annotations;
   // Leave a real transcript viewport below the native waveform panels.
   const heightControl = page.getByRole('button', { name: /^Waveform height:/ });
@@ -67,7 +67,7 @@ test('warnings.acceptAll: native acknowledgement includes offscreen rows, preser
   await expect(editors(page).first()).toBeFocused();
   await page.keyboard.press('Alt+Shift+KeyA');
   await expectAcceptedWithoutEdits(page);
-  await expect(row(page, 3).locator('[role="img"][aria-label]')).toHaveAccessibleName(errorLabel);
+  await expect(lintStatus(page, 3)).toHaveAccessibleName(errorLabel);
   const state = await babel.state();
   expect(state.submitted).toBe(false);
   expect(state.action.annotations).toEqual(persistedAnnotations);
@@ -92,7 +92,7 @@ test('warnings.acceptAll: Shortcuts replacement, clear and reset update the acti
   await page.keyboard.press('Alt+Shift+KeyA');
   for (let index = 0; index < 3; index += 1) {
     await expect.poll(() => nativeWarnings(page, index)).not.toContain(highlightedReason);
-    await expect(row(page, index).locator('[role="img"][aria-label]')).toHaveAccessibleName(highlightedReason);
+    await expect(lintStatus(page, index)).toHaveAccessibleName(highlightedReason);
   }
   await page.keyboard.press('Alt+Shift+KeyW');
   await expectAcceptedWithoutEdits(page);

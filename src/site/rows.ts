@@ -101,10 +101,8 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
     for (const row of rows) {
       const identity = identities.get(row.dataset.annotationId);
       if (!identity) continue;
-      const speaker = row.querySelector('select[id^="speaker-"]');
-      const processedRecordingId = identity.processedRecordingId || speaker?.value || null;
-      const value = { ...identity, processedRecordingId,
-        trackLabel: identity.trackLabel || speaker?.selectedOptions?.[0]?.textContent?.trim() || '',
+      const processedRecordingId = identity.processedRecordingId || null;
+      const value = { ...identity, processedRecordingId, trackLabel: identity.trackLabel || '',
         speakerKey: processedRecordingId || '', startText: formatTimeLabel(identity.startSeconds, 3),
         endText: formatTimeLabel(identity.endSeconds, 3) };
       byRow.set(row, value);

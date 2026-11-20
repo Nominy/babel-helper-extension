@@ -13,6 +13,10 @@ const adapterSource = ts.createSourceFile('classic-editor.ts', readFileSync('src
 const capturedSource = ts.createSourceFile('classic-row.js', `(${classicFactories[73681]})`, ts.ScriptTarget.Latest, true);
 const currentNative = nativeCapture();
 const nativeSource = currentNative.ast;
+// The props Babel's workbench passes to its transcript panel in the captured editor.
+const nativePanelProps = new Set(currentNative.one(node => ts.isObjectLiteralExpression(node) &&
+  currentNative.hasProperties(node, 'renderTranscript', 'saveState', 'trackColorsMap', 'onSave')).properties
+  .map(property => property.name.getText(nativeSource)));
 function declaration(file, name) {
   let found;
   const visit = node => {
@@ -111,8 +115,11 @@ function fixture(t) {
   const context = { reviewActionId: 'task', taskOwner: { current: { reviewActionId: 'task' } },
     workbenchProps: {}, trackById: new Map([['left', { colors: {} }]]), autocomplete: {
       bracketTypes: [{ open: '[', close: ']' }], bracketTags: ['noise'], bracketTagGroups: [], styleTags: [], curlyTags: [], foreignOptions: [] },
-    panelProps: { playingState: {}, tracks: [], trackColorsMap: { left: {} }, regionRowRefs: () => () => {},
-      assertedWarningKeys: new Set(), answeredPromptKeys: new Set() }, transcriptProps: {
+    panelProps: new Proxy({ playingState: {}, tracks: [], trackColorsMap: { left: {} },
+      assertedWarningKeys: new Set(), answeredPromptKeys: new Set() }, { get(target, key) {
+      assert.ok(nativePanelProps.has(key), `Classic requested a panel prop Babel no longer passes: ${String(key)}`);
+      return target[key];
+    } }), transcriptProps: {
       activeIds: new Set(), renderActions: () => ({ props: {} }) } };
   let currentHandlers;
   function commit() {
@@ -142,7 +149,7 @@ function fixture(t) {
   } });
   const runtime = { view: { Row: 'captured-row' }, applyLintFix: lintExports.C1 };
   const host = evaluate(declaration(adapterSource, 'ClassicRowHost'), { React, Context, fail, refuse, released: false,
-    emptyIssues: [], runtime, jsx, revealJumpTarget: () => true, isNativeText, nativeText,
+    emptyIssues: [], ignoreRowElement() {}, runtime, jsx, revealJumpTarget: () => true, isNativeText, nativeText,
     blocksEdits: evaluate(declaration(adapterSource, 'blocksEdits'), {}) });
   const debounceExports = {}, require = id => { assert.equal(id, 24289); return React; };
   require.d = (target, values) => { for (const [key, value] of Object.entries(values)) Object.defineProperty(target, key, { get: value }); };

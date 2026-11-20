@@ -85,6 +85,9 @@ function waveLane(trackId, calls) {
   return { frame, host, parts, notches, wave, plugin, regions };
 }
 
+/** A native turn's speaker control: it names its turn, never a recording. */
+const speakerCell = annotationId => ({ closest: () => ({ getAttribute: () => annotationId }) });
+
 /** A compatible Babel task: editor hooks, transcript bindings, diff toolbar/query, feedback form, DOM and lease. */
 function babelTask({ toolbar = true, diffSwitch = toolbar } = {}) {
   const calls = [];
@@ -143,7 +146,7 @@ function babelTask({ toolbar = true, diffSwitch = toolbar } = {}) {
   const attributes = new Map([['data-babel-helper-appearance-theme', 'enabled']]);
   const lists = new Map([
     ['main, [role="main"]', [{ querySelector: selector => selector === '[data-transcript-scroll]' ? {} : null }]],
-    ['section[data-annotation-id] select[id^="speaker-"]', [{ value: 'rec-2' }, { value: 'rec-1' }]]
+    ['section[data-annotation-id] button[id^="speaker-"]', [speakerCell('turn-2'), speakerCell('turn-1')]]
   ]);
   const documentRef = { querySelector: selector => elements.get(selector) ?? null, querySelectorAll: selector => lists.get(selector) ?? [],
     documentElement: { getAttribute: name => attributes.get(name) ?? null, setAttribute: (name, value) => attributes.set(name, value) } };
@@ -153,7 +156,8 @@ function babelTask({ toolbar = true, diffSwitch = toolbar } = {}) {
   const queriedLanes = new Map(mainLanes);
   return globalThis.reviewTask = {
     calls, annotations, issues, hooks, editor, toolbarProps, diffObserver, transcript, elements, windowRef, documentRef, bridge, definitions,
-    lanes, playback, lists, attributes, mode: 'native', turns: {}, mainLanes, queriedLanes
+    lanes, playback, lists, attributes, mode: 'native', mainLanes, queriedLanes,
+    turns: { 'turn-1': { processedRecordingId: 'rec-1' }, 'turn-2': { processedRecordingId: 'rec-2' } }
   };
 }
 
@@ -500,7 +504,7 @@ test('website appearance resolves Babel’s transcript area, waveform lanes, reg
   assert.match(outcome.debug, /Track rec-2: regions need an element/);
 
   task = babelTask();
-  task.lists.set('section[data-annotation-id] select[id^="speaker-"]', [{ value: 'Speaker 1' }]);
+  task.lists.set('section[data-annotation-id] button[id^="speaker-"]', [speakerCell('turn-babel-no-longer-has')]);
   outcome = await run('website-appearance', task);
   assert.equal(outcome.detail, 'Helper can’t colour the speaker column.');
 
