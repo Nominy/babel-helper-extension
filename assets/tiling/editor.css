@@ -97,14 +97,14 @@
 [data-babel-tiling] [data-babel-classic-surface] tr[data-babel-classic-ghost] td:nth-child(n+2):nth-child(-n+4) { display: none; }
 /* The speaker is told by colour. Babel's track colour (set on the pane; the website theme sets
    its own on the row) keeps only its hue: lightness and chroma are fixed so that every speaker
-   gets an equally bright, saturated colour, and a row is washed with 8% of it. A plain share of
+   gets an equally bright, saturated colour, and a row is washed with 5% of it. A plain share of
    the track colour reads grey. The hovered and the active row keep their own highlight. */
 [data-babel-tiling] .babel-tiling-pane tr[data-babel-classic-row] {
   --babel-tiling-neon: oklch(from var(--babel-tiling-speaker, transparent) 0.9 0.2 h);
-  border-bottom-color: color-mix(in oklch, var(--babel-tiling-neon) 20%, var(--babel-tiling-row, transparent));
+  border-bottom-color: color-mix(in oklch, var(--babel-tiling-neon) 12%, var(--babel-tiling-row, transparent));
 }
 [data-babel-tiling] .babel-tiling-pane tr[data-babel-classic-row]:not(:hover):not([data-babel-classic-active='true']) {
-  background-color: color-mix(in oklch, var(--babel-tiling-neon) 8%, var(--babel-tiling-row, transparent));
+  background-color: color-mix(in oklch, var(--babel-tiling-neon) 5%, var(--babel-tiling-row, transparent));
 }
 [data-babel-tiling] textarea { max-width: 100%; }
 [data-babel-tiling] td > div { max-width: 100%; }

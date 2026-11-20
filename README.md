@@ -214,7 +214,7 @@ track (processed recording) ID, never by position or label.
 - Panes have no title bar. The speaker is told by colour: each pane carries Babel's
   track colour (`colors.progress` of `trackColorsMap[trackId] ?? track.colors`) as
   `--babel-tiling-speaker`. Only its hue is used: every row that is neither hovered
-  nor active is washed with 8% of `oklch(0.9 0.2 hue)`, because a plain share of the
+  nor active is washed with 5% of `oklch(0.9 0.2 hue)`, because a plain share of the
   track colour reads grey. Under the website theme the wash sits on the themed surface
   and a row stamped with a lane slot takes that slot's colour. The **Classic editor**
   startup check fails when a pane has no colour.
