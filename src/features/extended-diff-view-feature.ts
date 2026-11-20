@@ -7,6 +7,8 @@ import { createMagnifierBridgeClient } from '../services/bridge-client-service';
 import { getTimelinePixelsPerSecond, getWaveformOverlayContainer } from './extended-diff-lanes';
 import { errorMessage } from '../core/error-message';
 import { NATIVE_ROUTE_EVENT, NATIVE_SESSION_ATTRIBUTE, NATIVE_SESSION_EVENT, parseNativeSessionPublication } from '../core/native-session';
+import type { AppealRow } from '../core/appeal';
+import { createAppealController, type AppealController } from './appeal-controller';
 
 // Lane identity for overlays comes from the MAIN waveform responder in the magnifier bridge,
 // which no other enabled feature may have loaded.
@@ -117,6 +119,8 @@ type ExtendedDiffState = {
   appliedRecoveredDiffSignature: string;
   pendingRecoveredDiffSignature: string;
   overlayMode: Side | 'fusion';
+  /** The appeal helper, once a diff was ready with the feature on. */
+  appeal: AppealController | null;
 };
 
 const SIDES = [
@@ -422,21 +426,29 @@ function renderSegmentationModeControls(state: ExtendedDiffState, diff: LoadedDi
     }
   ];
 
-  controls.replaceChildren(
-    ...options.map((option) => {
-      const button = createElement('button', '', option.label);
-      applyComponent(button, 'button', { size: 'sm' });
-      button.type = 'button';
-      button.title = option.title;
-      button.dataset.mode = option.mode;
-      button.dataset.active = String(state.overlayMode === option.mode);
-      button.addEventListener('click', () => {
-        state.overlayMode = option.mode;
-        renderDiffAugmentations(state);
-      });
-      return button;
-    })
-  );
+  const buttons = options.map((option) => {
+    const button = createElement('button', '', option.label);
+    applyComponent(button, 'button', { size: 'sm' });
+    button.type = 'button';
+    button.title = option.title;
+    button.dataset.mode = option.mode;
+    button.dataset.active = String(state.overlayMode === option.mode);
+    button.addEventListener('click', () => {
+      state.overlayMode = option.mode;
+      renderDiffAugmentations(state);
+    });
+    return button;
+  });
+  if (state.appeal?.available()) {
+    const appeal = createElement('button', '', 'Разбор проверки');
+    applyComponent(appeal, 'button', { size: 'sm' });
+    appeal.type = 'button';
+    appeal.title = 'Отметить спорные правки и открыть заполненную форму «Разбор проверки L2»';
+    appeal.dataset.appeal = 'true';
+    appeal.addEventListener('click', () => void state.appeal?.open());
+    buttons.push(appeal);
+  }
+  controls.replaceChildren(...buttons);
 }
 
 function createElement<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -728,6 +740,26 @@ function renderDiffAugmentations(state: ExtendedDiffState) {
   });
 }
 
+/**
+ * Hands Babel's ready comparison to the appeal helper, or takes it away while the feature is off.
+ * A bridge answer without the appeal data leaves the diff view working and the helper unavailable;
+ * the Appeal helper startup check reads the same data.
+ */
+function syncAppeal(state: ExtendedDiffState, native: Record<string, unknown>, payload: DiffPayload): void {
+  const appeal = asRecord(native.appeal);
+  if (!appeal || state.helper.isFeatureEnabled?.('appealHelper') === false) return void state.appeal?.setDiff(null);
+  state.appeal ??= createAppealController();
+  state.appeal.setDiff({
+    reviewActionId: asString(native.reviewActionId),
+    payload,
+    rows: asArray(appeal.rows) as AppealRow[],
+    tracks: asArray(appeal.tracks) as { id: string; label: string }[],
+    speakerTracks: babelComparisonTracks(asArray(native.recordings) as BabelComparisonRecording[]),
+    projectId: asString(appeal.projectId),
+    wordErrorRate: asNumber(appeal.wordErrorRate)
+  });
+}
+
 async function loadAvailableDiffs(state: ExtendedDiffState) {
   if (state.loading) {
     state.refreshPending = true;
@@ -763,6 +795,7 @@ async function loadAvailableDiffs(state: ExtendedDiffState) {
     if (native.status !== 'ready') {
       if (!['loading', 'unmounted', 'disabled'].includes(native.status)) throw new Error('Unsupported native diff readiness state');
       state.diff = null;
+      state.appeal?.setDiff(null);
       state.nativeDiffSignature = '';
       clearWaveformOverlays();
       removeSegmentationModeControls();
@@ -778,6 +811,7 @@ async function loadAvailableDiffs(state: ExtendedDiffState) {
       state.nativeDiffSignature = signature;
       state.diff = buildLoadedDiff(payload, asArray(native.recordings) as BabelComparisonRecording[]);
     }
+    syncAppeal(state, native, payload);
     renderDiffAugmentations(state);
   } catch (error) {
     if (!state.disposed && generation === state.loadGeneration) stopDiffAutomation(state, error);
@@ -814,6 +848,7 @@ function resetForRoute(state: ExtendedDiffState) {
   state.refreshPending = false;
   state.lastLoadError = '';
   state.diff = null;
+  state.appeal?.setDiff(null);
   state.loading = false;
   state.active = false;
   clearRecoveredEditorTextDiffState(state);
@@ -869,7 +904,8 @@ function scheduleObservedTick(state: ExtendedDiffState) {
 function bindMutationObserver(state: ExtendedDiffState) {
   if (typeof MutationObserver !== 'function') throw new Error('Native diff DOM notifications are unavailable');
   state.mutationObserver = new MutationObserver((mutations) => {
-    const owned = '#bh-segmentation-mode-controls, .bh-waveform-overlay-layer, [id^="babel-helper-native-failure-"]';
+    const owned = '#bh-segmentation-mode-controls, .bh-waveform-overlay-layer, [id^="babel-helper-native-failure-"], ' +
+      '#babel-helper-appeal-marks, [data-babel-helper-appeal-panel]';
     const relevant = mutations.some((mutation) => {
       const target = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
       if (target?.closest(owned)) return false;
@@ -923,7 +959,8 @@ export function registerExtendedDiffViewService(helper: any) {
     diff: null,
     appliedRecoveredDiffSignature: '',
     pendingRecoveredDiffSignature: '',
-    overlayMode: 'fusion'
+    overlayMode: 'fusion',
+    appeal: null
   };
 
   try {
@@ -950,6 +987,8 @@ export function registerExtendedDiffViewService(helper: any) {
     state.performanceObserver?.disconnect();
     state.performanceObserver = null;
     resetForRoute(state);
+    state.appeal?.dispose();
+    state.appeal = null;
     delete helper.unbindExtendedDiffView;
     helper.__extendedDiffViewRegistered = false;
   };

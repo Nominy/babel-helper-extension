@@ -2,6 +2,7 @@
 import { errorMessage } from '../core/error-message';
 import { findBabelEditorFiber, subscribeBabelEditorCommits, readBabelTranscriptBindings, readBabelTrackBindings, readBabelPlaybackBindings, readBabelSessionState, readBabelTurnIdentity, createBabelRowIdentityIndex, readBabelClassicInput, flushBabelClassicInputs, nativeText } from '@nominy/babel-babel-runtime';
 import { BABEL_EDITOR_CONTRACT_VERSION } from '../core/babel-editor-contract';
+import { babelAppealRows } from '../core/appeal';
 import {
   findNativeStartEdit, readNativeTurn, readNativeSlateSelection, replaceNativeTurn, replaceClassicTurns, selectNativeSlate, nativeDomPointOffset,
   TRANSCRIPT_ROW_SELECTOR, TRANSCRIPT_EDITOR_SELECTOR
@@ -457,7 +458,19 @@ export function initRecoveredEditorBridge() {
     const payload = fetched || (record?.applied === data ? record.original : data);
     const recordings = readComparisonRecordings();
     if (!recordings) return { ...state, ok: false, reason: 'transcription-recordings-unsupported' };
-    return { ...state, status: 'ready', payload, recordings };
+    // For the appeal helper: Babel's own word error rate (its "Word Diff"), the page's rows in
+    // Babel's ID order, the speaker names and the project whose Library holds the style guide.
+    const wordErrorRate = toolbar.diffResult?.overallWordErrorRate;
+    const projectId = findBabelEditorFiber()?.memoizedProps?.projectId;
+    return {
+      ...state, status: 'ready', payload, recordings,
+      appeal: {
+        rows: babelAppealRows(binding.annotations),
+        tracks: binding.tracks.map(track => ({ id: track.id, label: track.label })),
+        projectId: typeof projectId === 'string' ? projectId : '',
+        wordErrorRate: typeof wordErrorRate === 'number' && Number.isFinite(wordErrorRate) ? wordErrorRate : null
+      }
+    };
   }
 
   function isCurrentExtendedDiffPatch(patch) {

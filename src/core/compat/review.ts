@@ -38,6 +38,12 @@ export const REVIEW_COMPAT_CHECKS = defineCompatChecks({
     phase: 'audio',
     routes: ['task', 'review']
   },
+  appeal: {
+    title: 'Appeal helper',
+    impact: 'The appeal helper may miss segment numbers, the WER or the style guide’s points.',
+    phase: 'editor',
+    routes: ['review']
+  },
   'feedback-draft': {
     title: 'Feedback drafts',
     impact: 'Feedback you typed may be lost when the page reloads.',

@@ -89,8 +89,9 @@ function waveLane(trackId, calls) {
 function babelTask({ toolbar = true, diffSwitch = toolbar } = {}) {
   const calls = [];
   const annotations = [
-    { id: 'row-1', type: 'transcription', content: 'Привет, это тестовая запись.', metadata: { assertedWarnings: [] } },
-    { id: 'row-2', type: 'transcription', content: '', metadata: {} }
+    { id: 'row-1', type: 'transcription', content: 'Привет, это тестовая запись.', metadata: { assertedWarnings: [] },
+      processedRecordingId: 'rec-1', startTimeInSeconds: 0, endTimeInSeconds: 2 },
+    { id: 'row-2', type: 'transcription', content: '', metadata: {}, processedRecordingId: 'rec-2', startTimeInSeconds: 3, endTimeInSeconds: 4 }
   ];
   const issues = [{ annotationId: 'row-1', reason: 'Double spaces are not allowed.', severity: 'error' }];
   const diffQuery = { setData: untouchable('setData', calls), state: { data: null } };
@@ -120,7 +121,7 @@ function babelTask({ toolbar = true, diffSwitch = toolbar } = {}) {
   };
   const root = { stateNode: null, child: null, memoizedProps: null };
   root.stateNode = { current: root };
-  const editor = { return: root, memoizedState: hooks[0], child: null, memoizedProps: { reviewActionId: TASK,
+  const editor = { return: root, memoizedState: hooks[0], child: null, memoizedProps: { reviewActionId: TASK, projectId: 'project-1',
     transcriptionChunkProcessedRecordings: [{ processedRecordingId: 'rec-1', speaker: 1 }, { processedRecordingId: 'rec-2', speaker: 2 }] } };
   root.child = editor;
   if (toolbar) editor.child = { return: editor, memoizedProps: toolbarProps, memoizedState: null };
@@ -135,10 +136,19 @@ function babelTask({ toolbar = true, diffSwitch = toolbar } = {}) {
   const lanes = ['rec-1', 'rec-2'].map(trackId => waveLane(trackId, calls));
   const playback = { waveTracks: lanes.map(({ wave }, index) => ({ wave, trackId: `rec-${index + 1}` })),
     recordingTracks: [{ id: 'rec-1', label: 'Speaker 1', speaker: 1 }, { id: 'rec-2', label: 'Speaker 2', speaker: 2 }] };
+  // Babel's Library as its tRPC answers: one markdown style guide with numbered headings.
+  const library = {
+    'project.listProjectDocuments': [{ documentId: 'guide', name: 'RU Transcription Style Guide', label: 'Style guide', kind: 'markdown', latest: { version: 3 } }],
+    'project.getProjectDocument': { body: { kind: 'markdown', content: '# **2. Точность слов**\n\n#### 2.7.7 Единицы измерения\n\nТекст пункта.' } }
+  };
   const windowRef = Object.assign(new EventTarget(), {
     __babelHelperLinterBridge: bridge, [RENDER_LEASE]: { sources: () => ({ [nativeEditorModuleId]: EDITOR_SOURCE }) },
     __babelHelperWaveformThemeBridge: { getConfig: () => ({ enabled: true, lanes: null }), refresh: untouchable('refresh', calls) },
-    __babelHelperMagnifierBridge: { dispose: untouchable('magnifier.dispose', calls) }
+    __babelHelperMagnifierBridge: { dispose: untouchable('magnifier.dispose', calls) },
+    fetch: async url => {
+      const result = library[url.split('/api/trpc/')[1].split('?')[0]];
+      return { ok: result !== undefined, status: result === undefined ? 404 : 200, json: async () => [{ result: { data: { json: result } } }] };
+    }
   });
   const attributes = new Map([['data-babel-helper-appearance-theme', 'enabled']]);
   const lists = new Map([
@@ -153,7 +163,7 @@ function babelTask({ toolbar = true, diffSwitch = toolbar } = {}) {
   const queriedLanes = new Map(mainLanes);
   return globalThis.reviewTask = {
     calls, annotations, issues, hooks, editor, toolbarProps, diffObserver, transcript, elements, windowRef, documentRef, bridge, definitions,
-    lanes, playback, lists, attributes, mode: 'native', turns: {}, mainLanes, queriedLanes
+    lanes, playback, lists, attributes, mode: 'native', turns: {}, mainLanes, queriedLanes, library
   };
 }
 
@@ -274,7 +284,7 @@ test('linter state fails when Babel changes the lint hooks, issue shape, segment
   for (const annotation of task.annotations) { annotation.body = annotation.content; delete annotation.content; }
   outcome = await run('linter-state', task);
   assert.equal(outcome.status, 'fail');
-  assert.match(outcome.debug, /Annotation fields: id, type, metadata, body/);
+  assert.match(outcome.debug, /Annotation fields: .*\bbody\b/, 'the fields Babel has now are named');
 
   task = babelTask();
   Object.defineProperty(task.hooks[2].queue, 'dispatch', { value: () => {}, writable: false });
@@ -513,4 +523,44 @@ test('website appearance resolves Babel’s transcript area, waveform lanes, reg
   task.turns['row-1'] = { processedRecordingId: 'rec-2' };
   assert.equal((await run('website-appearance', task)).status, 'pass');
   assertUntouched(task);
+});
+
+test('appeal helper needs the task’s project, numbered rows, Babel’s WER and a readable style guide; no guide in the Library skips it', async () => {
+  let task = babelTask();
+  delete task.editor.memoizedProps.projectId;
+  let outcome = await run('appeal', task);
+  assert.equal(outcome.status, 'fail');
+  assert.equal(outcome.detail, 'Helper can’t tell which project this task belongs to.');
+
+  task = babelTask();
+  for (const annotation of task.annotations) delete annotation.processedRecordingId;
+  outcome = await run('appeal', task);
+  assert.equal(outcome.status, 'fail');
+  assert.equal(outcome.detail, 'Helper can’t number this task’s segments.');
+
+  task = babelTask();
+  task.toolbarProps.diffResult = { speakerDiffs: [] };
+  outcome = await run('appeal', task);
+  assert.equal(outcome.status, 'fail');
+  assert.equal(outcome.detail, 'Helper can’t read the review’s WER.');
+  task.toolbarProps.diffResult.overallWordErrorRate = 0.031;
+  assert.equal((await run('appeal', task)).status, 'pass');
+
+  task = babelTask();
+  task.library['project.listProjectDocuments'] = [{ documentId: 'numbers', name: 'Числительные', label: null, kind: 'markdown', latest: { version: 1 } }];
+  outcome = await run('appeal', task);
+  assert.equal(outcome.status, 'skip');
+
+  task = babelTask();
+  task.library['project.getProjectDocument'] = { body: { kind: 'file', content: null } };
+  outcome = await run('appeal', task);
+  assert.equal(outcome.status, 'fail');
+  assert.equal(outcome.detail, 'Helper can’t read the project’s style guide.');
+  assert.match(outcome.debug, /not markdown/);
+
+  task = babelTask();
+  delete task.library['project.listProjectDocuments'];
+  outcome = await run('appeal', task);
+  assert.equal(outcome.status, 'fail');
+  assert.match(outcome.debug, /answered 404/);
 });

@@ -23,7 +23,10 @@ import {
   NATIVE_SPEAKER_SELECT_SELECTOR, isVisibleWaveHost, readWaveHostScroll, resolveWaveLane
 } from '../../features/waveform-theme/wave-lanes';
 import { readEditorSources } from './render-lease';
-import { fail, pass, type CompatProbe, type CompatProbeContext, type CompatProbeOutcome } from './types';
+import { babelAppealRows } from '../../core/appeal';
+import { errorMessage } from '../../core/error-message';
+import { findGuideDocument, readGuideDocument } from '../../core/guide-library';
+import { fail, pass, skip, type CompatProbe, type CompatProbeContext, type CompatProbeOutcome } from './types';
 
 /** Babel's fibers, hooks and query observers are untyped page objects. */
 type Native = any;
@@ -232,6 +235,37 @@ async function probeExtendedDiff(context: CompatProbeContext): Promise<CompatPro
   return pass('The comparison view is ready.');
 }
 
+/**
+ * What the appeal helper reads besides the comparison itself: the project of the task, its rows in
+ * Babel's ID order, and the style guide in the project's Library, fetched and parsed as the helper does.
+ */
+async function probeAppeal(context: CompatProbeContext): Promise<CompatProbeOutcome> {
+  const editor: Native = findBabelEditorFiber(context.documentRef);
+  const projectId: Native = editor?.memoizedProps?.projectId;
+  if (typeof projectId !== 'string' || !projectId) {
+    return fail('Helper can’t tell which project this task belongs to.', 'The workbench has no projectId.');
+  }
+  const annotations: Native = readBabelTranscriptBindings(context.documentRef)?.annotations;
+  if (!Array.isArray(annotations)) return fail('Helper can’t read this task’s segments.', 'The task has no annotations list.');
+  if (annotations.some((entry: Native) => entry?.type === 'transcription') && !babelAppealRows(annotations).length) {
+    return fail('Helper can’t number this task’s segments.', 'No transcription annotation has id, processedRecordingId and both bounds.');
+  }
+  const toolbar: Native = getTranscriptionDiffToolbarProps();
+  if (toolbar?.diffResult && typeof toolbar.diffResult.overallWordErrorRate !== 'number') {
+    return fail('Helper can’t read the review’s WER.', 'diffResult has no overallWordErrorRate.');
+  }
+  const windowRef: Native = context.windowRef;
+  const fetchFn = (input: string, init?: RequestInit) => windowRef.fetch(input, init);
+  try {
+    const ref = await findGuideDocument(fetchFn, projectId);
+    if (!ref) return skip('This project’s Library has no style guide.');
+    const guide = await readGuideDocument(fetchFn, projectId, ref);
+    return pass(`The style guide has ${guide.points.length} points.`);
+  } catch (error) {
+    return fail('Helper can’t read the project’s style guide.', errorMessage(error));
+  }
+}
+
 // Timeline notches and the waveform renderer measure the same lane width; allow for rounding.
 const SCALE_TOLERANCE = 0.15;
 
@@ -420,6 +454,7 @@ export const REVIEW_COMPAT_PROBES: Record<keyof typeof REVIEW_COMPAT_CHECKS, Com
   'inline-issues': probeInlineIssues,
   'extended-diff': probeExtendedDiff,
   'extended-diff-lanes': probeExtendedDiffLanes,
+  appeal: probeAppeal,
   'feedback-draft': probeFeedbackDraft,
   'hotkeys-dialog': probeHotkeysDialog,
   'website-appearance': probeWebsiteAppearance

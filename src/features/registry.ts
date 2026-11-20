@@ -424,6 +424,17 @@ export const FEATURE_REGISTRATIONS = [
     }
   }),
   defineFeature({
+    id: 'appeal-helper',
+    compat: ['extended-diff', 'appeal'],
+    setting: {
+      key: 'appealHelper',
+      defaultEnabled: true,
+      label: 'Appeal helper',
+      description:
+        'In feedback, pick the reviewer’s changes you dispute: Helper suggests the style-guide point and a wording and opens the "Разбор проверки L2" form filled in. Picked changes are sent to reviewgen.ovh; you send the form.'
+    }
+  }),
+  defineFeature({
     id: 'feedback-draft-restore',
     compat: ['linter-bridge', 'feedback-draft'],
     setting: {
