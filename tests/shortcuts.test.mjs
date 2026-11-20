@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
 const bundle = await build({ entryPoints: ['src/core/shortcuts.ts'], bundle: true, write: false, format: 'esm', logLevel: 'silent' });
-const { matchesShortcut, normalizeShortcutSettings, SHORTCUT_ACTIONS, keyContexts, shortcutApplies, shortcutClash, formatShortcut } =
+const { matchesShortcut, normalizeShortcutSettings, SHORTCUT_ACTIONS, keyContexts, shortcutApplies, shortcutClash, formatShortcut, leftToText } =
   await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const key = (code, modifiers = {}) => ({ code, key: code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...modifiers });
 
@@ -103,4 +103,21 @@ test('two shortcuts on one key clash only where one press can mean both', () => 
   assert.equal(shortcutClash({ 'appearance.toggle': plainD }, 'appearance.toggle', 'row.delete'), 'conflict', 'nothing decides between the page and a task');
   assert.equal(shortcutClash({ 'row.delete': null }, 'playback.rewind', 'row.delete'), null, 'a disabled shortcut meets nothing');
   assert.equal(formatShortcut({}, 'lookup.next'), 'Tab / ArrowDown');
+});
+
+test('speed has a key for typing: Shift with a digit is the text’s, Alt with comma or period is not', () => {
+  assert.equal(formatShortcut({}, 'playback.slower'), 'Shift + 2 / Alt + ,');
+  assert.equal(formatShortcut({}, 'playback.faster'), 'Shift + 1 / Alt + .');
+  assert.equal(matchesShortcut({}, 'playback.slower', key('Comma', { altKey: true })), true);
+  assert.equal(matchesShortcut({}, 'playback.faster', key('Period', { altKey: true })), true);
+  const typing = { contexts: ['session', 'task', 'page'], typing: true };
+  assert.equal(shortcutApplies('playback.slower', typing, key('Digit2', { shiftKey: true })), false);
+  assert.equal(shortcutApplies('playback.slower', typing, key('Comma', { altKey: true })), true);
+
+  assert.deepEqual(SHORTCUT_ACTIONS.filter(action => leftToText({}, action.id)).map(action => action.id),
+    ['row.delete', 'preview.commitLeft', 'preview.commit', 'preview.loop'], 'with the defaults, only these never act in text');
+  const shiftOnly = [key('Digit2', { shiftKey: true })];
+  assert.equal(leftToText({ 'playback.slower': shiftOnly }, 'playback.slower'), true, 'a user who kept only Shift+2');
+  assert.equal(leftToText({ 'playback.slower': null }, 'playback.slower'), false, 'a disabled shortcut is not the text’s, it is nobody’s');
+  assert.equal(leftToText({}, 'number.convert'), false, 'a text shortcut acts in text by definition');
 });

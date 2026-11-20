@@ -40,6 +40,7 @@ function fakeLive(initial = {}) {
     taskId: 'task-1', focus: { rowId: null, inText: false, text: '', start: 0, end: 0 },
     page: { preview: false, previewSeconds: null, hotkeysDialog: false, minimap: true },
     playback: { paused: true, time: 5, rate: 1 }, rows: [], tracks: [], rules: { readable: true, enabled: 0, changedRows: 0 },
+    leftToText: [],
     ...initial
   };
   const watchers = new Set();
@@ -54,7 +55,7 @@ function fakeLive(initial = {}) {
           taskId: state.taskId, focus: state.focus, page: state.page,
           playback: needs.has('playback') ? state.playback : null,
           rows: needs.has('rows') ? state.rows : null, tracks: needs.has('rows') ? state.tracks : null,
-          rules: needs.has('rules') ? state.rules : null
+          rules: needs.has('rules') ? state.rules : null, leftToText: state.leftToText
         };
       },
       watch(_needs, onChange) {
@@ -167,8 +168,19 @@ test('Esc while audio plays: the first press pauses and counts', async () => {
   assert.match(h.view().instruction, /звук пойдёт дальше/);
 });
 
-test('speed keys in text are blocked with a fix; the quest puts the speed back', async () => {
-  const h = runner('playback-speed', { live: fakeLive({ focus: { rowId: 'a', inText: true, text: '', start: 0, end: 0 } }) });
+test('speed in text: a key that types a character is blocked with a fix, one that does not is taught as is; the quest puts the speed back', async () => {
+  const inText = { focus: { rowId: 'a', inText: true, text: '', start: 0, end: 0 } };
+  // The defaults: Shift+digit types a character, Alt+comma and Alt+period do not.
+  const usual = runner('playback-speed', { live: fakeLive(inText) });
+  await flush();
+  assert.equal(usual.states.at(-1).status, 'ready', 'one of each speed shortcut’s keys works in text');
+  assert.match(usual.view().hint, /не печатает символ/);
+  usual.bus.emit('skill:noop', { action: 'speed', reason: 'in-text' });
+  await flush();
+  assert.match(usual.states.at(-1).note, /другое сочетание/, 'Shift+2 pressed in text typed a character');
+
+  // The user left the speed shortcuts on character keys only.
+  const h = runner('playback-speed', { live: fakeLive({ ...inText, leftToText: ['playback.slower', 'playback.faster', 'row.delete'] }) });
   await flush();
   assert.equal(h.states.at(-1).status, 'blocked');
   assert.equal(h.view().fix, 'leave-text');
@@ -432,7 +444,8 @@ test('the guide adds a practice rule on request, stores the step and removes the
 
 test('the leave-text fix moves focus out of the text field', async () => {
   const h = guideHarness({ progress: { ...EMPTY, activeQuestId: 'playback-speed' },
-    live: fakeLive({ focus: { rowId: 'a', inText: true, text: '', start: 0, end: 0 } }) });
+    // The user kept the speed shortcuts on keys that type a character.
+    live: fakeLive({ focus: { rowId: 'a', inText: true, text: '', start: 0, end: 0 }, leftToText: ['playback.slower', 'playback.faster'] }) });
   await flush();
   h.guide.setSessionActive(true);
   await flush();

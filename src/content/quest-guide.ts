@@ -4,6 +4,7 @@ import {
 } from '../core/replacement-rules';
 import type { ExtensionSettings, FeatureSettingKey } from '../core/settings';
 import type { SkillEventBus } from '../core/skill-events';
+import { SHORTCUT_ACTIONS, leftToText, type ShortcutSettings } from '../core/shortcuts';
 import { getEditorControlFromTarget, readNativeSessionState } from '../site/editor-control';
 import { FEATURE_TEXT_RU, createHelperSettingsPort } from '../community/helper-settings';
 import { practiceWord, type QuestRow } from '../community/quest-checks';
@@ -303,6 +304,7 @@ type ChromeStorage = { storage?: { local?: LocalStorageArea; onChanged?: Storage
 
 /** The session-bound Helper surface the live source reads. */
 interface GuideHelper {
+  config?: { shortcuts?: ShortcutSettings };
   state?: { cutPreview?: { timeRange?: { startSeconds?: unknown; endSeconds?: unknown } | null } | null };
   getPlaybackState?(): Promise<{ ok?: boolean; paused?: unknown; currentTime?: unknown; playbackRate?: unknown } | null>;
   refreshEditorSnapshot?(reason: string): Promise<unknown>;
@@ -382,7 +384,8 @@ export function createQuestLiveSource(helper: GuideHelper, storage: ChromeStorag
           hotkeysDialog: Boolean(document.querySelector('[data-babel-helper-hotkeys]')),
           minimap: Boolean(document.querySelector('[data-babel-helper-minimap]'))
         },
-        playback: null, rows: null, tracks: null, rules: null
+        playback: null, rows: null, tracks: null, rules: null,
+        leftToText: SHORTCUT_ACTIONS.filter(action => leftToText(helper.config?.shortcuts, action.id)).map(action => action.id)
       };
       const [playback, snapshot] = await Promise.all([
         needs.has('playback') ? helper.getPlaybackState?.().catch(() => null) ?? null : null,

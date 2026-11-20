@@ -69,6 +69,8 @@ export interface QuestLive {
   rows: readonly QuestRow[] | null;
   tracks: readonly QuestTrack[] | null;
   rules: QuestRules | null;
+  /** Shortcut ids that never act while the caret is in text: every key they are bound to types a character there. */
+  leftToText: readonly string[];
 }
 
 /** Facts a quest keeps between steps; JSON, stored with the progress so a reload resumes. */
@@ -134,7 +136,7 @@ export const NOOP_NOTES: Readonly<Record<SkillNoopAction, Readonly<Record<string
   },
   speed: {
     limit: 'Это предельная скорость. Нажмите другую клавишу.',
-    'in-text': 'Курсор в тексте, поэтому клавиша напечатала символ. Сначала выйдите из текста.'
+    'in-text': 'Курсор в тексте, и эта клавиша напечатала символ. Нажмите другое сочетание или выйдите из текста.'
   },
   rewind: { 'at-start': 'Вы в самом начале записи. Сначала перейдите дальше.' },
   'word-seek': { 'no-timings': 'У этой задачи пока нет таймкодов слов. Подождите пару секунд или пропустите шаг.' },
@@ -154,6 +156,15 @@ const isEvent = (signal: QuestSignal, name: SkillEventName): signal is Extract<Q
   signal.type === 'event' && signal.name === name;
 
 const LEAVE_TEXT = 'Сейчас курсор в тексте, и клавиша напечатает символ. Сначала выйдите из текста.';
+const SPEED_IN_TEXT = 'Курсор в тексте: здесь сработает только сочетание, которое не печатает символ.';
+/**
+ * What the caret in text means for a speed step that accepts `ids`: a blocker when none of their
+ * keys works there, a hint when one does, nothing when the caret is elsewhere.
+ */
+function speedInText(live: QuestLive, ids: readonly string[]): Pick<StepView, 'blocker' | 'fix' | 'hint'> {
+  if (!live.focus.inText) return {};
+  return ids.every(id => live.leftToText.includes(id)) ? { blocker: LEAVE_TEXT, fix: 'leave-text' } : { hint: SPEED_IN_TEXT };
+}
 const PLACE_CARET = 'Сначала щёлкните в текст любого сегмента.';
 const UNDO_BUTTON = '«Undo» (↶) на панели под волной';
 
@@ -320,7 +331,10 @@ export const QUESTS: readonly Quest[] = [
       {
         id: 'speed-change', role: 'practice', needs: ['playback'], noop: ['speed'],
         view(live) {
-          if (live.focus.inText) return { instruction: 'Измените скорость клавишей {playback.slower} или {playback.faster}.', blocker: LEAVE_TEXT, fix: 'leave-text' };
+          if (live.focus.inText) {
+            return { instruction: 'Измените скорость клавишей {playback.slower} или {playback.faster}.',
+              ...speedInText(live, ['playback.slower', 'playback.faster']) };
+          }
           const rate = live.playback?.rate ?? null;
           if (rate !== null && rate <= SPEED_STEPS[0]) {
             return { instruction: 'Нажмите {playback.faster} — звук станет быстрее.', hint: 'Медленнее уже некуда.' };
@@ -340,10 +354,9 @@ export const QUESTS: readonly Quest[] = [
       {
         id: 'speed-back', role: 'practice', needs: ['playback'], noop: ['speed'],
         view(live, memo) {
-          const key = memo.direction === -1 ? '{playback.faster}' : '{playback.slower}';
+          const id = memo.direction === -1 ? 'playback.faster' : 'playback.slower';
           const word = memo.direction === -1 ? 'быстрее' : 'медленнее';
-          if (live.focus.inText) return { instruction: `Нажмите ${key} — звук станет ${word}.`, blocker: LEAVE_TEXT, fix: 'leave-text' };
-          return { instruction: `Теперь нажмите ${key} — звук станет ${word}.` };
+          return { instruction: `${live.focus.inText ? 'Нажмите' : 'Теперь нажмите'} {${id}} — звук станет ${word}.`, ...speedInText(live, [id]) };
         },
         check(signal, _live, memo) {
           const back = memo.direction === -1 ? 1 : -1;
@@ -355,9 +368,8 @@ export const QUESTS: readonly Quest[] = [
         view(live, memo) {
           const rate0 = typeof memo.rate0 === 'number' ? memo.rate0 : 1;
           const rate = live.playback?.rate ?? rate0;
-          const key = rate < rate0 ? '{playback.faster}' : '{playback.slower}';
-          if (live.focus.inText) return { instruction: `Верните прежнюю скорость ${formatRate(rate0)}: ${key}.`, blocker: LEAVE_TEXT, fix: 'leave-text' };
-          return { instruction: `Верните прежнюю скорость ${formatRate(rate0)}: ${key}.` };
+          const id = rate < rate0 ? 'playback.faster' : 'playback.slower';
+          return { instruction: `Верните прежнюю скорость ${formatRate(rate0)}: {${id}}.`, ...speedInText(live, [id]) };
         },
         check(_signal, live, memo) {
           if (typeof memo.rate0 !== 'number' || !SPEED_STEPS.includes(memo.rate0)) return { done: true };

@@ -57,8 +57,9 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   action('row.previous', 'Focus previous segment', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true, rightShift: true }, 'task'),
   action('row.next', 'Focus next segment', 'ArrowRight', { key: 'ArrowRight', shiftKey: true, rightShift: true }, 'task'),
   action('playback.rewind', 'Rewind playback', 'KeyX', { altKey: true }),
-  action('playback.faster', 'Increase playback speed', 'Digit1', { shiftKey: true }),
-  action('playback.slower', 'Decrease playback speed', 'Digit2', { shiftKey: true }),
+  // Shift with a digit types a character, so the text keeps it; the second key acts while typing too.
+  action('playback.faster', 'Increase playback speed', 'Digit1', { shiftKey: true }, 'session', [binding('Period', { altKey: true })]),
+  action('playback.slower', 'Decrease playback speed', 'Digit2', { shiftKey: true }, 'session', [binding('Comma', { altKey: true })]),
   ...Array.from({ length: 9 }, (_, index) =>
     action(`speaker.${index + 1}`, `Switch to Speaker ${index + 1}`, `Digit${index + 1}`, { altKey: true })),
   action('speaker.reset', 'Reset speaker lanes', 'Backquote', { altKey: true, ignoreModifiers: ['shiftKey'] }),
@@ -112,6 +113,12 @@ const CHARACTER_CODE = /^(?:Key[A-Z]|Digit[0-9]|Numpad(?:[0-9]|Add|Subtract|Mult
 /** The key press (or binding) types a character into a text field: a character key without Ctrl, Alt or Meta. */
 export function typesCharacter(press: Pick<ShortcutBinding, 'code' | 'ctrlKey' | 'altKey' | 'metaKey'>): boolean {
   return !press.ctrlKey && !press.altKey && !press.metaKey && CHARACTER_CODE.test(press.code);
+}
+
+/** With the caret in text this shortcut never acts: every key it is bound to types a character there. */
+export function leftToText(settings: ShortcutSettings | undefined, id: string): boolean {
+  const item = ACTIONS[id], bindings = resolveBindings(settings, id);
+  return Boolean(item && item.context !== 'text' && item.context !== 'lookup' && bindings?.length && bindings.every(typesCharacter));
 }
 
 /**
