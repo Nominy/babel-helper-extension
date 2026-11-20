@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
 const bundle = await build({ entryPoints: ['src/core/shortcuts.ts'], bundle: true, write: false, format: 'esm', logLevel: 'silent' });
-const { matchesShortcut, normalizeShortcutSettings } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { matchesShortcut, normalizeShortcutSettings, SHORTCUT_ACTIONS, keyContexts, shortcutApplies, shortcutClash, formatShortcut } =
+  await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const key = (code, modifiers = {}) => ({ code, key: code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...modifiers });
 
 test('legacy modifier exceptions and right Shift retain their distinct behavior', () => {
@@ -43,4 +44,45 @@ test('saved remaps of renamed speaker and pane actions carry over unless the new
   assert.equal(matchesShortcut(settings, 'tiling.rotate', key('KeyK', { ctrlKey: true })), true);
   assert.equal(matchesShortcut(settings, 'speaker.9', key('Digit9', { altKey: true })), true);
   assert.deepEqual(Object.keys(settings).sort(), ['speaker.1', 'speaker.2', 'tiling.rotate']);
+});
+
+test('a shortcut acts only in its context: the lookup panel alone, a timeline selection inside a task, nothing in a dialog', () => {
+  assert.deepEqual(keyContexts({ surface: null, session: true, preview: true }), ['preview', 'session', 'page']);
+  assert.deepEqual(keyContexts({ surface: null, session: true, preview: false }), ['session', 'page']);
+  assert.deepEqual(keyContexts({ surface: null, session: false, preview: true }), ['page'], 'no task, no timeline selection either');
+  assert.deepEqual(keyContexts({ surface: 'lookup', session: true, preview: true }), ['lookup']);
+  assert.deepEqual(keyContexts({ surface: 'foreign', session: true, preview: true }), []);
+
+  const inTask = typing => ({ contexts: ['session', 'page'], typing });
+  const applies = (id, situation) => shortcutApplies(id, situation);
+  assert.deepEqual([applies('row.delete', inTask(false)), applies('row.delete', inTask(true))], [true, false], 'D is a letter while typing');
+  assert.deepEqual([applies('number.convert', inTask(false)), applies('number.convert', inTask(true))], [false, true]);
+  assert.deepEqual([applies('playback.rewind', inTask(false)), applies('playback.rewind', inTask(true))], [true, true]);
+  assert.equal(applies('preview.cancel', inTask(false)), false, 'no timeline selection');
+  assert.equal(applies('preview.cancel', { contexts: ['preview', 'session', 'page'], typing: true }), true);
+  assert.equal(applies('preview.commit', { contexts: ['preview', 'session', 'page'], typing: true }), false, 'S is a letter while typing');
+  assert.equal(applies('appearance.toggle', { contexts: ['page'], typing: false }), true);
+  for (const { id } of SHORTCUT_ACTIONS) {
+    assert.equal(applies(id, { contexts: ['lookup'], typing: false }), id.startsWith('lookup.') && id !== 'lookup.selection', id);
+    assert.equal(applies(id, { contexts: [], typing: false }), false, `${id} in a dialog`);
+  }
+});
+
+test('two shortcuts on one key clash only where one press can mean both', () => {
+  for (const a of SHORTCUT_ACTIONS) for (const b of SHORTCUT_ACTIONS) {
+    assert.notEqual(shortcutClash({}, a.id, b.id), 'conflict', `defaults: ${a.id} and ${b.id}`);
+  }
+  assert.equal(shortcutClash({}, 'preview.cancel', 'focus.toggle'), 'overrides', 'Escape cancels the timeline selection first');
+  assert.equal(shortcutClash({}, 'focus.toggle', 'preview.cancel'), 'overridden');
+  assert.equal(shortcutClash({}, 'lookup.cancel', 'focus.toggle'), null, 'the lookup panel’s Escape is nobody else’s');
+  assert.equal(shortcutClash({}, 'lookup.next', 'ghost.lane'), null);
+  assert.equal(shortcutClash({}, 'row.delete', 'row.delete'), null);
+
+  const plainD = [key('KeyD')];
+  assert.equal(shortcutClash({ 'playback.rewind': plainD }, 'playback.rewind', 'row.delete'), 'conflict');
+  assert.equal(shortcutClash({ 'number.convert': plainD }, 'number.convert', 'row.delete'), null, 'one acts only while typing, the other never');
+  assert.equal(shortcutClash({ 'preview.loop': plainD }, 'preview.loop', 'row.delete'), 'overrides');
+  assert.equal(shortcutClash({ 'appearance.toggle': plainD }, 'appearance.toggle', 'row.delete'), 'conflict', 'nothing decides between the page and a task');
+  assert.equal(shortcutClash({ 'row.delete': null }, 'playback.rewind', 'row.delete'), null, 'a disabled shortcut meets nothing');
+  assert.equal(formatShortcut({}, 'lookup.next'), 'Tab / ArrowDown');
 });

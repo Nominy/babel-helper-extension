@@ -18,11 +18,14 @@ import { confirmEditorModeRegistration, normalizeEditorMode, type EditorMode } f
 import { formatHighlightedWordsForTextarea, normalizeHighlightedWords } from '../core/highlighted-words';
 import {
   SHORTCUT_ACTIONS,
+  SHORTCUT_CONTEXT_LABELS,
   formatShortcut,
   normalizeShortcutSettings,
   shortcutBindingFromEvent,
+  shortcutClash,
+  type ShortcutAction,
+  type ShortcutClash,
   type ShortcutBinding,
-  type ShortcutModifier,
   type ShortcutSettings
 } from '../core/shortcuts';
 import { MAX_PLAYBACK_REWIND_MS, MIN_PLAYBACK_REWIND_MS } from '../core/rewind-amount';
@@ -97,36 +100,27 @@ function createShortcutEditor(onChange: () => void) {
   let rightShiftPressed = false;
   const rows = new Map<string, { value: HTMLElement; warning: HTMLElement; status: HTMLElement }>();
   let recordedCode: string | null = null;
-  const modifiers: ShortcutModifier[] = ['ctrlKey', 'altKey', 'shiftKey', 'metaKey'];
 
-  function overlaps(left: ShortcutBinding[], right: ShortcutBinding[]): boolean {
-    return left.some(a => right.some(b =>
-      (a.key && b.key ? a.key === b.key : a.code === b.code) &&
-      modifiers.every(modifier =>
-        a.ignoreModifiers?.includes(modifier) ||
-        b.ignoreModifiers?.includes(modifier) ||
-        a[modifier] === b[modifier]
-      )
-    ));
-  }
-
-  function effectiveBindings(action: (typeof SHORTCUT_ACTIONS)[number]): ShortcutBinding[] {
+  function effectiveBindings(action: ShortcutAction): ShortcutBinding[] {
     return settings[action.id] === undefined ? action.defaults : settings[action.id] ?? [];
   }
 
+  /** Two shortcuts on one key are a problem only where one key press can mean both. */
   function refresh() {
     for (const action of SHORTCUT_ACTIONS) {
       const row = rows.get(action.id)!;
       row.value.textContent = formatShortcut(settings, action.id);
-      const bindings = effectiveBindings(action);
-      const conflicts = SHORTCUT_ACTIONS.filter(other => other.id !== action.id && overlaps(bindings, effectiveBindings(other)));
-      const original = conflicts.length > 0 && settings[action.id] === undefined &&
-        conflicts.every(other => settings[other.id] === undefined);
-      row.warning.textContent = conflicts.length
-        ? `${original ? 'Also used by' : 'Conflicts with'} ${conflicts.map(other => other.label).join(', ')}.`
-        : '';
-      row.warning.hidden = conflicts.length === 0;
-      row.warning.style.color = original ? '' : 'var(--bui-warning)';
+      const met = (kind: ShortcutClash) =>
+        SHORTCUT_ACTIONS.filter(other => shortcutClash(settings, action.id, other.id) === kind).map(other => other.label);
+      const conflicts = met('conflict'), takes = met('overrides'), yields = met('overridden');
+      const notes = [
+        conflicts.length ? `Conflicts with ${conflicts.join(', ')}.` : '',
+        takes.length ? `While a timeline selection is open, this takes the key from ${takes.join(', ')}.` : '',
+        yields.length ? `While a timeline selection is open, the key goes to ${yields.join(', ')}.` : ''
+      ].filter(Boolean);
+      row.warning.textContent = notes.join(' ');
+      row.warning.hidden = notes.length === 0;
+      row.warning.style.color = conflicts.length ? 'var(--bui-warning)' : '';
     }
   }
 
@@ -147,6 +141,11 @@ function createShortcutEditor(onChange: () => void) {
     const title = document.createElement('legend');
     title.className = 'bui-label';
     title.textContent = action.label;
+    const where = document.createElement('p');
+    where.className = 'bui-hint';
+    where.id = `shortcut-where-${action.id}`;
+    where.textContent = `${SHORTCUT_CONTEXT_LABELS[action.context]}${
+      action.typing === 'never' ? ', not while typing' : action.typing === 'only' ? ', while typing in a text field' : ''}.`;
     const value = document.createElement('kbd');
     value.className = 'bui-kbd';
     value.id = `shortcut-${action.id}`;
@@ -170,7 +169,7 @@ function createShortcutEditor(onChange: () => void) {
       button.className = 'bui-button';
       button.textContent = label;
       button.setAttribute('aria-label', accessibleLabel);
-      button.setAttribute('aria-describedby', `${value.id} ${warning.id} ${rowStatus.id} shortcuts-help`);
+      button.setAttribute('aria-describedby', `${where.id} ${value.id} ${warning.id} ${rowStatus.id} shortcuts-help`);
       if (operation === 'record' || operation === 'add') button.setAttribute('aria-pressed', 'false');
       button.addEventListener('click', () => {
         const cancelsOwnRecording = recording?.button === button;
@@ -194,7 +193,7 @@ function createShortcutEditor(onChange: () => void) {
       });
       controls.appendChild(button);
     }
-    card.append(title, value, controls, rowStatus, warning);
+    card.append(title, where, value, controls, rowStatus, warning);
     rows.set(action.id, { value, warning, status: rowStatus });
     list.appendChild(card);
   }

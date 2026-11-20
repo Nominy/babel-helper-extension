@@ -804,6 +804,36 @@ test('keys pressed in the lookup panel are the panel’s: Escape, Enter and Tab 
   assert.deepEqual(seen, ['capture:Escape', 'keydown:Escape', 'bubble:Escape', 'keyup:Escape'], 'elsewhere on the page the shortcuts still run');
 });
 
+test('one situation per key press: where it happened is read once, and whether the caret is in text only when asked', (t) => {
+  const h = harness(t), row = h.turn('native text');
+  let interactive = true;
+  const state = {};
+  const input = api.createEditorInput({
+    state, config: { rowEditorSelector: '[data-slate-editor="true"]' },
+    runtime: { isSessionInteractive: () => interactive }, isFeatureEnabled: () => true
+  });
+  const press = path => ({ type: 'keydown', key: 'd', code: 'KeyD', target: path[0], composedPath: () => path });
+  const panel = Object.assign(new ElementFixture(), { matches: selector => selector.includes('[data-babel-helper-lookup-panel]') });
+  const dialog = Object.assign(new ElementFixture(), { matches: selector => selector.includes('[role="dialog"]') });
+
+  const plain = press([new ElementFixture()]);
+  assert.deepEqual(input.situation(plain).contexts, ['session', 'page']);
+  state.cutPreview = {};
+  interactive = false;
+  assert.deepEqual(input.situation(plain).contexts, ['session', 'page'], 'the same press keeps its answer through capture, keydown and bubble');
+  interactive = true;
+  assert.deepEqual(input.situation(press([new ElementFixture()])).contexts, ['preview', 'session', 'page']);
+  assert.deepEqual(input.situation(press([new ElementFixture(), panel])).contexts, ['lookup']);
+  assert.deepEqual(input.situation(press([new ElementFixture(), dialog])).contexts, []);
+
+  row.calls.length = 0;
+  const inEditor = press([row.nativeElement]);
+  assert.deepEqual(input.situation(inEditor).contexts, ['preview', 'session', 'page']);
+  assert.equal(row.calls.length, 0, 'the contexts alone ask the editor nothing');
+  assert.equal(input.situation(inEditor).typing, true);
+  assert.equal(input.situation(press([new ElementFixture()])).typing, false);
+});
+
 test('paging owns only plain and Shift keys in the focused writable native editor', (t) => {
   const h = harness(t), row = h.turn('native text');
   h.doc.activeElement = row.nativeElement;

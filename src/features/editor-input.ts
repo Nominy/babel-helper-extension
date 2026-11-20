@@ -1,4 +1,5 @@
 import { createEditorHooks } from '../core/editor-hooks';
+import { keyContexts, type KeySituation, type ShortcutContext } from '../core/shortcuts';
 import { isTextControl } from '../hooks/selected-number-to-skaz';
 import { getEditorControlFromTarget } from '../site/editor-control';
 import { BABEL_ROW_EDITOR_SELECTOR } from '../core/babel-editor-contract';
@@ -24,7 +25,13 @@ const SELECTION_NAVIGATION_KEYS: Readonly<Record<string, true>> = {
 export interface EditorInputState {
   isFeatureEnabled(key: string): boolean;
   isTypingInTextControl(event: KeyboardEvent): boolean;
+  /** Where this key press happens and whether the caret is in a text field: one answer per event. */
+  situation(event: KeyboardEvent): KeySituation;
 }
+
+// Surfaces with their own keys: no transcript shortcut acts on an event from inside one. Nonmodal
+// notices are not among them; only an actual dialog is.
+const FOREIGN_SURFACES = '[role="dialog"], [role="alertdialog"], dialog[open], [data-babel-helper-audio-enhancement]';
 
 // Only ordering and shared event eligibility belong here; shortcuts are owned
 // by their feature modules and subscribe to the same hook surface.
@@ -54,13 +61,30 @@ export function createEditorInput(helper: any) {
       helper.state.rightShiftPressed = false;
     }
   }
-  /** Events from an actual dialog, the audio-strength control or the lookup panel are not transcript input. */
-  function isForeignEvent(event: Event) {
-    // Nonmodal notices do not own transcript input; only yield for an event
-    // originating inside an actual dialog. The lookup panel has the keys while
-    // it is open: its Escape, Enter and Tab are not the transcript's shortcuts.
-    return event.composedPath().some((node) => node instanceof HTMLElement &&
-      node.matches(`[role="dialog"], [role="alertdialog"], dialog[open], [data-babel-helper-audio-enhancement], [${LOOKUP_PANEL_ATTRIBUTE}]`));
+  /** The lookup panel or a foreign surface (a dialog, the audio-strength control) the event came from, if any. */
+  function surfaceOf(event: Event): 'lookup' | 'foreign' | null {
+    const path = event.composedPath();
+    if (path.some(node => node instanceof HTMLElement && node.matches(`[${LOOKUP_PANEL_ATTRIBUTE}]`))) return 'lookup';
+    return path.some(node => node instanceof HTMLElement && node.matches(FOREIGN_SURFACES)) ? 'foreign' : null;
+  }
+  /** Events from a surface with its own keys are not transcript input. */
+  const isForeignEvent = (event: Event) => surfaceOf(event) !== null;
+  // One situation per event, shared by its capture, keydown and bubble passes. Each part is read
+  // from the page only when a shortcut asks for it: most key presses match no binding.
+  const situations = new WeakMap<Event, KeySituation>();
+  function situation(event: KeyboardEvent): KeySituation {
+    let known = situations.get(event);
+    if (!known) {
+      let contexts: ShortcutContext[] | null = null, typing: boolean | null = null;
+      known = {
+        get contexts() {
+          return contexts ??= keyContexts({ surface: surfaceOf(event), session: helper.runtime.isSessionInteractive(), preview: Boolean(helper.state.cutPreview) });
+        },
+        get typing() { return typing ??= isTypingInTextControl(event); }
+      };
+      situations.set(event, known);
+    }
+    return known;
   }
   function isComposingKey(event: KeyboardEvent) {
     return composing || event.isComposing || event.keyCode === 229;
@@ -74,7 +98,7 @@ export function createEditorInput(helper: any) {
     return Boolean(control && !control.matches(helper.config.rowEditorSelector));
   }
   const hooks = createEditorHooks();
-  const input = { isFeatureEnabled, isTypingInTextControl };
+  const input = { isFeatureEnabled, isTypingInTextControl, situation };
   hooks.on('keydown', event => event.defaultPrevented, 20);
   registerTimelineInput(helper, hooks, input);
   registerPlaybackSpeedInput(helper, hooks, input);
@@ -90,6 +114,7 @@ export function createEditorInput(helper: any) {
   registerNativeArrowInput(helper, hooks, input);
   return {
     hooks,
+    situation,
     handleKeydown(event: KeyboardEvent) {
       if (!helper.runtime.isSessionInteractive() || isForeignEvent(event)) {
         return;

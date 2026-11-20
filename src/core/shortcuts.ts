@@ -11,33 +11,63 @@ export interface ShortcutBinding {
   key?: string;
 }
 export type ShortcutSettings = Record<string, ShortcutBinding[] | null>;
+
+/**
+ * Where a key press happens. A shortcut belongs to one context and acts only there:
+ * - `lookup`: inside the word lookup panel. Exclusive: nothing else of Helper's acts on its keys.
+ * - `preview`: a task is open and a timeline selection is on screen. It sits inside `session`:
+ *   a key bound in both goes to `preview` while the selection is there.
+ * - `session`: a task is open and editable.
+ * - `page`: any dashboard page.
+ * A dialog, the audio-strength control and other surfaces with their own keys are no context at
+ * all: no shortcut acts there.
+ */
+export type ShortcutContext = 'lookup' | 'preview' | 'session' | 'page';
+/** Whether the shortcut acts while the caret is in a text field: either way, never, or only then. */
+export type ShortcutTyping = 'any' | 'never' | 'only';
+export const SHORTCUT_CONTEXT_LABELS: Record<ShortcutContext, string> = {
+  lookup: 'In the lookup panel', preview: 'While a timeline selection is open', session: 'In a task', page: 'On any dashboard page'
+};
+export interface ShortcutAction {
+  id: string;
+  label: string;
+  defaults: ShortcutBinding[];
+  context: ShortcutContext;
+  typing: ShortcutTyping;
+}
+
 const MODIFIERS: ShortcutModifier[] = ['ctrlKey', 'altKey', 'shiftKey', 'metaKey'];
 function binding(code: string, modifiers: Partial<ShortcutBinding> = {}): ShortcutBinding {
   return { code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...modifiers };
 }
-function action(id: string, label: string, code: string, modifiers: Partial<ShortcutBinding> = {}) {
-  return { id, label, defaults: [binding(code, modifiers)] };
+function action(
+  id: string, label: string, code: string, modifiers: Partial<ShortcutBinding> = {},
+  where: { context?: ShortcutContext; typing?: ShortcutTyping; also?: ShortcutBinding[] } = {}
+): ShortcutAction {
+  return { id, label, defaults: [binding(code, modifiers), ...(where.also ?? [])], context: where.context ?? 'session', typing: where.typing ?? 'any' };
 }
-export const SHORTCUT_ACTIONS = [
-  action('appearance.toggle', 'Toggle Website Appearance', 'KeyP', { altKey: true, shiftKey: true }),
+const NOT_TYPING = { typing: 'never' } as const, TYPING = { typing: 'only' } as const;
+const PREVIEW = { context: 'preview' } as const, LOOKUP = { context: 'lookup' } as const;
+export const SHORTCUT_ACTIONS: ShortcutAction[] = [
+  action('appearance.toggle', 'Toggle Website Appearance', 'KeyP', { altKey: true, shiftKey: true }, { context: 'page' }),
   action('focus.toggle', 'Pause and leave editor', 'Escape', { key: 'Escape', ignoreModifiers: MODIFIERS }),
   action('ghost.lane', 'Switch ghost cursor lane', 'Tab'),
-  action('row.delete', 'Delete current segment', 'KeyD'),
+  action('row.delete', 'Delete current segment', 'KeyD', {}, NOT_TYPING),
   action('row.mergePrevious', 'Merge with previous segment', 'ArrowUp', { key: 'ArrowUp', altKey: true, shiftKey: true }),
   action('row.mergeNext', 'Merge with next segment', 'ArrowDown', { key: 'ArrowDown', altKey: true, shiftKey: true }),
   action('row.previous', 'Focus previous segment', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true, rightShift: true }),
   action('row.next', 'Focus next segment', 'ArrowRight', { key: 'ArrowRight', shiftKey: true, rightShift: true }),
   action('playback.rewind', 'Rewind playback', 'KeyX', { altKey: true }),
-  action('playback.faster', 'Increase playback speed', 'Digit1', { shiftKey: true }),
-  action('playback.slower', 'Decrease playback speed', 'Digit2', { shiftKey: true }),
+  action('playback.faster', 'Increase playback speed', 'Digit1', { shiftKey: true }, NOT_TYPING),
+  action('playback.slower', 'Decrease playback speed', 'Digit2', { shiftKey: true }, NOT_TYPING),
   ...Array.from({ length: 9 }, (_, index) =>
     action(`speaker.${index + 1}`, `Switch to Speaker ${index + 1}`, `Digit${index + 1}`, { altKey: true })),
   action('speaker.reset', 'Reset speaker lanes', 'Backquote', { altKey: true, ignoreModifiers: ['shiftKey'] }),
   action('tiling.rotate', 'Rotate speakers between tiling panes', 'KeyI', { ctrlKey: true }),
-  action('text.previous', 'Move text to previous segment', 'BracketLeft', { altKey: true }),
-  action('text.next', 'Move text to next segment', 'BracketRight', { altKey: true }),
-  action('number.convert', 'Convert selected number to words', 'KeyA', { altKey: true, ignoreModifiers: ['ctrlKey'] }),
-  action('lookup.selection', 'Look up selected word', 'KeyQ', { altKey: true }),
+  action('text.previous', 'Move text to previous segment', 'BracketLeft', { altKey: true }, TYPING),
+  action('text.next', 'Move text to next segment', 'BracketRight', { altKey: true }, TYPING),
+  action('number.convert', 'Convert selected number to words', 'KeyA', { altKey: true, ignoreModifiers: ['ctrlKey'] }, TYPING),
+  action('lookup.selection', 'Look up selected word', 'KeyQ', { altKey: true }, TYPING),
   action('lint.current', 'Fix lint in current segment', 'KeyF', { altKey: true }),
   action('lint.all', 'Fix lint in all segments', 'KeyF', { altKey: true, shiftKey: true }),
   action('warnings.acceptAll', 'Accept all linter warnings', 'KeyA', { altKey: true, shiftKey: true }),
@@ -46,14 +76,74 @@ export const SHORTCUT_ACTIONS = [
   action('timeline.transcribe', 'Transcribe current segment', 'KeyG', { altKey: true, shiftKey: true }),
   action('timeline.trimCurrent', 'Trim current segment to audio', 'KeyR', { altKey: true }),
   action('timeline.trimAll', 'Trim all segments to audio', 'KeyR', { altKey: true, shiftKey: true }),
-  action('preview.cancel', 'Cancel timeline selection', 'Escape', { key: 'Escape', ignoreModifiers: MODIFIERS }),
-  action('preview.commitLeft', 'Smart split timeline selection', 'KeyS'),
-  action('preview.commit', 'Commit timeline selection', 'KeyS', { shiftKey: true }),
-  action('preview.loop', 'Loop timeline selection', 'KeyL')
+  action('preview.cancel', 'Cancel timeline selection', 'Escape', { key: 'Escape', ignoreModifiers: MODIFIERS }, PREVIEW),
+  action('preview.commitLeft', 'Smart split timeline selection', 'KeyS', {}, { ...PREVIEW, ...NOT_TYPING }),
+  action('preview.commit', 'Commit timeline selection', 'KeyS', { shiftKey: true }, { ...PREVIEW, ...NOT_TYPING }),
+  action('preview.loop', 'Loop timeline selection', 'KeyL', {}, { ...PREVIEW, ...NOT_TYPING }),
+  action('lookup.confirm', 'Lookup: use the highlighted suggestion', 'Enter', { key: 'Enter' }, LOOKUP),
+  action('lookup.next', 'Lookup: next suggestion', 'Tab', { key: 'Tab' },
+    { ...LOOKUP, also: [binding('ArrowDown', { key: 'ArrowDown' })] }),
+  action('lookup.previous', 'Lookup: previous suggestion', 'Tab', { key: 'Tab', shiftKey: true },
+    { ...LOOKUP, also: [binding('ArrowUp', { key: 'ArrowUp' })] }),
+  action('lookup.cancel', 'Lookup: close the panel', 'Escape', { key: 'Escape' }, LOOKUP)
 ];
+
+/** What is true of one key press; `contexts` from the innermost, empty where no shortcut acts. */
+export interface KeySituation {
+  readonly contexts: readonly ShortcutContext[];
+  /** The caret is in a text field. */
+  readonly typing: boolean;
+}
+
+/**
+ * The contexts of a key press from the facts of the page. `surface`: where it came from, when that
+ * is the lookup panel or a foreign surface with its own keys (a dialog, the audio-strength control).
+ */
+export function keyContexts(facts: { surface: 'lookup' | 'foreign' | null; session: boolean; preview: boolean }): ShortcutContext[] {
+  if (facts.surface === 'lookup') return ['lookup'];
+  if (facts.surface === 'foreign') return [];
+  return [...(facts.session && facts.preview ? ['preview' as const] : []), ...(facts.session ? ['session' as const] : []), 'page'];
+}
+
+/** The action may act in this situation (its key bindings aside). */
+export function shortcutApplies(id: string, situation: KeySituation): boolean {
+  const item = ACTIONS[id];
+  return Boolean(item) && situation.contexts.includes(item.context) &&
+    (item.typing === 'any' || (item.typing === 'only') === situation.typing);
+}
+
+/** Two bindings some key press satisfies both of. */
+function bindingsOverlap(left: readonly ShortcutBinding[], right: readonly ShortcutBinding[]): boolean {
+  return left.some(a => right.some(b =>
+    (a.key && b.key ? a.key === b.key : a.code === b.code) &&
+    MODIFIERS.every(modifier => a.ignoreModifiers?.includes(modifier) || b.ignoreModifiers?.includes(modifier) || a[modifier] === b[modifier])
+  ));
+}
+
+/**
+ * How one shortcut's keys meet another's:
+ * - `conflict`: one key press can mean both at once;
+ * - `overrides` / `overridden`: both are bound to a key, and inside the inner context (a timeline
+ *   selection within a task) the inner action takes it.
+ */
+export type ShortcutClash = 'conflict' | 'overrides' | 'overridden';
+
+/** How `id` meets `other` under these settings; null when they never meet (different keys, the lookup panel against the page, typing against not typing). */
+export function shortcutClash(settings: ShortcutSettings | undefined, id: string, other: string): ShortcutClash | null {
+  const a = ACTIONS[id], b = ACTIONS[other];
+  if (!a || !b || a === b || !bindingsOverlap(resolveBindings(settings, id) ?? [], resolveBindings(settings, other) ?? [])) return null;
+  if ((a.typing === 'never' && b.typing === 'only') || (a.typing === 'only' && b.typing === 'never')) return null;
+  if (a.context === b.context) return 'conflict';
+  if (a.context === 'lookup' || b.context === 'lookup') return null;
+  if (a.context === 'preview' && b.context === 'session') return 'overrides';
+  if (a.context === 'session' && b.context === 'preview') return 'overridden';
+  // The page's shortcut is handled apart from a task's: nothing decides between them.
+  return 'conflict';
+}
+
 const MODIFIER_CODES = /^(?:Control|Alt|Shift|Meta)(?:Left|Right)$/;
 const VALID_CODE = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Left|Right|Up|Down)|Numpad(?:[0-9]|Add|Subtract|Multiply|Divide|Decimal|Enter|Equal|Comma)|Escape|Tab|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|IntlBackslash|IntlRo|IntlYen|Semicolon|Quote|Comma|Period|Slash|CapsLock|NumLock|ScrollLock|Pause|PrintScreen|ContextMenu)$/;
-const ACTIONS: Record<string, (typeof SHORTCUT_ACTIONS)[number]> = Object.fromEntries(SHORTCUT_ACTIONS.map(item => [item.id, item]));
+const ACTIONS: Record<string, ShortcutAction> = Object.fromEntries(SHORTCUT_ACTIONS.map(item => [item.id, item]));
 /** Saved records of renamed actions keep applying to their successor unless it has its own record. */
 const RENAMED_ACTIONS: Record<string, string> = {
   'speaker.1': 'speaker.first',

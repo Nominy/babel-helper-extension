@@ -1,4 +1,5 @@
 import type { LookupSource, LookupState, LookupSuggestion } from '../core/lookup';
+import { formatShortcut, matchesShortcut, type ShortcutSettings } from '../core/shortcuts';
 
 export const LOOKUP_PANEL_ATTRIBUTE = 'data-babel-helper-lookup-panel';
 
@@ -87,9 +88,12 @@ const COLLAPSE_ICON = svg('<rect x="3" y="3" width="18" height="18" rx="2"/><pat
 /**
  * The lookup panel, inline in Babel's transcript card as its left column: a narrow strip while
  * collapsed, one lookup while open. It mirrors Babel's own panel on the right. While it has the
- * keys, Enter takes the highlighted suggestion, Tab and the arrows move between them, Escape leaves.
+ * keys it is the `lookup` shortcut context: its four actions (use, next, previous, close) are the
+ * user's own bindings, and nothing else of Helper's acts on a key pressed here.
  */
-export function createLookupPanelView(doc: Document, actions: LookupPanelActions): LookupPanelView {
+export function createLookupPanelView(
+  doc: Document, actions: LookupPanelActions, getShortcuts: () => ShortcutSettings | undefined
+): LookupPanelView {
   const host = doc.createElement('div');
   host.setAttribute(LOOKUP_PANEL_ATTRIBUTE, '');
   host.tabIndex = -1;
@@ -129,17 +133,19 @@ export function createLookupPanelView(doc: Document, actions: LookupPanelActions
   panel.append(bar, scroll);
   shadow.append(style, strip, panel);
 
-  // The panel's keys are its own: none of them is a Babel hotkey, and four of them choose.
+  // The panel's keys are its own: none of them reaches Babel or the transcript's shortcuts.
   host.addEventListener('keydown', event => {
     event.stopPropagation();
+    const shortcuts = getShortcuts();
+    const pressed = (id: string) => matchesShortcut(shortcuts, id, event);
+    // The text field types with every key but the one that closes the panel; Enter looks its word up.
     const typing = event.composedPath()[0] === query;
-    if (event.key === 'Escape') actions.cancel();
+    if (pressed('lookup.cancel')) actions.cancel();
     else if (typing && event.key === 'Enter') actions.lookup(query.value);
     else if (typing) return;
-    else if (event.key === 'Enter') actions.confirm();
-    else if (event.key === 'Tab') actions.move(event.shiftKey ? -1 : 1);
-    else if (event.key === 'ArrowDown') actions.move(1);
-    else if (event.key === 'ArrowUp') actions.move(-1);
+    else if (pressed('lookup.confirm')) actions.confirm();
+    else if (pressed('lookup.previous')) actions.move(-1);
+    else if (pressed('lookup.next')) actions.move(1);
     else return;
     event.preventDefault();
   });
@@ -192,9 +198,15 @@ export function createLookupPanelView(doc: Document, actions: LookupPanelActions
       else choice.addEventListener('click', () => actions.apply(suggestion.text!));
       list.append(choice);
     });
-    const keys = model.replaces
-      ? hint(['Enter'], ' заменить · ', ['Tab'], ' следующий · ', ['Esc'], ' закрыть')
-      : hint(['Enter'], ' скопировать · ', ['Tab'], ' следующий');
+    // The keys as the user has them; an action without a key is left out of the line.
+    const shortcuts = getShortcuts();
+    const parts: (string | [key: string])[] = [];
+    for (const [id, label] of [['lookup.confirm', model.replaces ? 'заменить' : 'скопировать'], ['lookup.next', 'следующий'],
+      ...(model.replaces ? [['lookup.cancel', 'закрыть']] : [])]) {
+      const key = formatShortcut(shortcuts, id).split(' / ')[0];
+      if (key !== 'Disabled') parts.push(...(parts.length ? [' · '] : []), [key === 'Escape' ? 'Esc' : key], ` ${label}`);
+    }
+    const keys = hint(...parts);
     return block(model.replaces ? 'Заменить на' : 'Написание', list, keys);
   }
 

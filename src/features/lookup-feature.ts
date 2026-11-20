@@ -2,6 +2,7 @@ import {
   emptyLookup, lookupQuery, lookupSuggestions, runLookup, sentenceAround, type LookupState, type LookupSuggestion
 } from '../core/lookup';
 import { NATIVE_ROUTE_EVENT, NATIVE_SESSION_EVENT } from '../core/native-session';
+import type { ShortcutSettings } from '../core/shortcuts';
 import { findTranscriptCard } from '../site/transcript-card';
 import { createLookupPanelView, LOOKUP_PANEL_ATTRIBUTE, type LookupPanelView } from '../ui/lookup-panel';
 
@@ -41,7 +42,12 @@ function extensionStorage(): LookupStorage {
  * the selection up; Enter puts the chosen suggestion in its place and closes the panel. The strip
  * opens the panel by hand for a typed word. Nothing is sent until one of the two happens.
  */
-export function createLookupService(options: { storage?: LookupStorage; fetch?: typeof fetch } = {}): LookupService {
+export function createLookupService(options: {
+  storage?: LookupStorage;
+  fetch?: typeof fetch;
+  /** The user's key bindings, for the panel's own actions. */
+  getShortcuts(): ShortcutSettings | undefined;
+}): LookupService {
   const fetchFn = options.fetch ?? ((input: string, init?: RequestInit) => fetch(input, init));
   let active = false;
   let storage: LookupStorage;
@@ -65,7 +71,7 @@ export function createLookupService(options: { storage?: LookupStorage; fetch?: 
   function render(): void {
     if (!active) return;
     card = findTranscriptCard(document);
-    view ??= createLookupPanelView(document, actions);
+    view ??= createLookupPanelView(document, actions, options.getShortcuts);
     view.render({ card, open, state, suggestions: suggestions(), highlight, armed, replaces: Boolean(target), status });
   }
   /** Babel builds the card after the page event and rebuilds it for the next task: the panel follows it. */

@@ -272,7 +272,7 @@ export function createHelperKernel() {
       faultReport?.disable();
     }
     if (helper.isFeatureEnabled('wordLookup')) {
-      const service = lookup ??= createLookupService();
+      const service = lookup ??= createLookupService({ getShortcuts: () => helper.config?.shortcuts });
       // The session's shortcut hands a selection to the panel through the helper.
       helper.lookupSelection = (target: LookupTarget) => service.request(target);
       void service.enable();

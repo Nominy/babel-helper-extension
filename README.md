@@ -753,7 +753,18 @@ polling, generic DOM synchronization or guessing another native writer.
 
 Open the extension settings and select **Shortcuts** to open its dedicated submenu. Helper action shortcuts retain their original defaults until changed. Record a replacement, add an alternative, clear an action to disable its shortcut, or restore individual/all defaults. Changes save automatically and apply to open dashboard sessions; shortcut help and appearance hints use the saved bindings.
 
-Recording prompts and results appear inside the action's row; the active recording button becomes **Cancel recording**. The recorder supports right-Shift combinations. Escape and Tab can be assigned; cancel with that inline button or by tapping and releasing a modifier alone. Conflict warnings are informational because some defaults intentionally share keys in different contexts.
+Recording prompts and results appear inside the action's row; the active recording button becomes **Cancel recording**. The recorder supports right-Shift combinations. Escape and Tab can be assigned; cancel with that inline button or by tapping and releasing a modifier alone.
+
+Every shortcut belongs to one **context** and says whether it acts while the caret is in a text field (`context` and `typing` on each entry of `SHORTCUT_ACTIONS`, `src/core/shortcuts.ts`); each row of the editor shows both. The contexts:
+
+- **lookup**: a key pressed inside the word lookup panel. Exclusive: only the panel's own four actions (use the suggestion, next, previous, close) act there, and they are rebindable like any other.
+- **preview**: a task is open and a timeline selection is on screen. It sits inside **session**: a key bound in both goes to the timeline selection while it is there (Escape cancels the selection before it pauses and leaves the editor).
+- **session**: a task is open and editable.
+- **page**: any dashboard page (Website Appearance).
+
+A dialog and the audio-strength control are no context: no shortcut acts on a key pressed there. One place resolves this per key press (`situation` in `src/features/editor-input.ts`: the surface the event came from, whether the session is interactive, whether a timeline selection exists, and, only when asked, whether the caret is in text). A new surface with its own keys is a new context there, not an entry in someone else's selector list.
+
+The editor warns about two shortcuts on one key only when one press can mean both (`shortcutClash`): the same context, or the page against a task, with overlapping typing rules. A timeline-selection shortcut sharing a key with a task shortcut is reported as taking the key while the selection is open, not as a conflict; the lookup panel's keys clash with nothing outside it; a shortcut that acts only while typing does not clash with one that never does.
 
 These settings cover Helper keyboard actions, not native Babel/browser shortcuts, ordinary text editing, or mouse gestures. Browser/OS-reserved combinations may never reach the page. Auto-insert still defaults to `Alt+C`, now handled by the same configurable page input path rather than a separately reserved Chrome command.
 
