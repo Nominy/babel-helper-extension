@@ -781,6 +781,29 @@ test('native keydown synchronizes live selection before hooks without touching g
   assert.equal(row.calls.some(({ operation }) => operation === 'syncSelection'), false);
 });
 
+test('keys pressed in the lookup panel are the panel’s: Escape, Enter and Tab there reach no transcript shortcut', (t) => {
+  harness(t);
+  const input = api.createEditorInput({
+    state: {}, config: { rowEditorSelector: '[data-slate-editor="true"]' },
+    runtime: { isSessionInteractive: () => true }, isFeatureEnabled: () => true
+  });
+  const seen = [];
+  for (const phase of ['capture', 'keydown', 'bubble', 'keyup']) input.hooks.on(phase, (event) => { seen.push(`${phase}:${event.key}`); }, 1);
+  const panel = Object.assign(new ElementFixture(), { matches: selector => selector.includes('[data-babel-helper-lookup-panel]') });
+  const inside = new ElementFixture();
+  const press = (key, path) => {
+    const event = { key, code: key, altKey: false, shiftKey: false, ctrlKey: false, metaKey: false, target: path.at(-1), composedPath: () => path };
+    input.handleKeyCapture({ ...event, type: 'keydown' });
+    input.handleKeydown({ ...event, type: 'keydown' });
+    input.handleKeyBubble({ ...event, type: 'keydown' });
+    input.handleGlobalKeyup({ ...event, type: 'keyup' });
+  };
+  for (const key of ['Escape', 'Enter', 'Tab']) press(key, [inside, panel]);
+  assert.deepEqual(seen, []);
+  press('Escape', [inside]);
+  assert.deepEqual(seen, ['capture:Escape', 'keydown:Escape', 'bubble:Escape', 'keyup:Escape'], 'elsewhere on the page the shortcuts still run');
+});
+
 test('paging owns only plain and Shift keys in the focused writable native editor', (t) => {
   const h = harness(t), row = h.turn('native text');
   h.doc.activeElement = row.nativeElement;

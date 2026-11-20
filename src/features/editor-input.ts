@@ -13,6 +13,7 @@ import { registerLookupInput } from './lookup-input';
 import { registerSpeakerInput } from './speaker-workflow';
 import { registerTextMoveInput } from './text-move-feature';
 import { registerLinterInput } from './custom-linter/feature';
+import { LOOKUP_PANEL_ATTRIBUTE } from '../ui/lookup-panel';
 import { registerNativeArrowInput } from './native-arrow-navigation';
 
 const SELECTION_NAVIGATION_KEYS: Readonly<Record<string, true>> = {
@@ -53,12 +54,13 @@ export function createEditorInput(helper: any) {
       helper.state.rightShiftPressed = false;
     }
   }
-  /** Events from an actual dialog or the audio-strength control are not transcript input. */
+  /** Events from an actual dialog, the audio-strength control or the lookup panel are not transcript input. */
   function isForeignEvent(event: Event) {
     // Nonmodal notices do not own transcript input; only yield for an event
-    // originating inside an actual dialog.
+    // originating inside an actual dialog. The lookup panel has the keys while
+    // it is open: its Escape, Enter and Tab are not the transcript's shortcuts.
     return event.composedPath().some((node) => node instanceof HTMLElement &&
-      node.matches('[role="dialog"], [role="alertdialog"], dialog[open], [data-babel-helper-audio-enhancement]'));
+      node.matches(`[role="dialog"], [role="alertdialog"], dialog[open], [data-babel-helper-audio-enhancement], [${LOOKUP_PANEL_ATTRIBUTE}]`));
   }
   function isComposingKey(event: KeyboardEvent) {
     return composing || event.isComposing || event.keyCode === 229;
