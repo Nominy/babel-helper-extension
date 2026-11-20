@@ -947,7 +947,8 @@ export function createStartupGate(options: {
     reloadPage: () => window.location.reload(),
     createView: actions => loadingScreen = createLoadingScreenView({
       doc: document, actions, dialog: createStartupGateDialog(document, actions),
-      getTips: loadingTips.tips, getShortcuts: () => options.getSettings().shortcuts
+      getTips: loadingTips.tips, getSeen: loadingTips.seen, saveSeen: loadingTips.saveSeen,
+      getShortcuts: () => options.getSettings().shortcuts
     }),
     watchAutomationFailures(onFailure) {
       for (const failure of readCompatibilityFailures(document)) onFailure(failure);

@@ -10,6 +10,12 @@ export const LOADING_SCREEN_EVENT = 'babel-helper:loading-change';
 export const LOADING_CONTINUE_EVENT = 'babel-helper:loading-continue';
 /** On the loading screen's root element while Babel's patched loader is on the page. */
 export const LOADING_SCREEN_MARK = 'data-babel-helper-loading-screen';
+/**
+ * The loading screen writes the text of a tip here, on `<html>`, once it has been on screen long
+ * enough to be read, and dispatches the event on window: Helper remembers it as seen.
+ */
+export const LOADING_TIP_SHOWN_ATTRIBUTE = 'data-babel-helper-loading-tip-shown';
+export const LOADING_TIP_SHOWN_EVENT = 'babel-helper:loading-tip-shown';
 
 export type LoadingTipCategory = 'tip' | 'history' | 'fact' | 'humour';
 export interface LoadingTip {

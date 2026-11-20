@@ -64,6 +64,21 @@ binding; a line naming a disabled or unknown action is left out.
 `node scripts/sync-community-feed.mjs` copies the feed and the built-in tips from
 review-backend, their single source, into the bundled copies.
 
+Tips are not drawn at random each time: a page opens with the lines this browser has
+not shown yet, shuffled, and only then the ones it has (`orderLoadingTips`). The
+loading screen (MAIN world) reports a tip once it has been up for 2.5 s in a visible
+tab, by writing its text to `<html data-babel-helper-loading-tip-shown>` and
+dispatching `babel-helper:loading-tip-shown`; a tip that flashed by as loading ended
+stays unseen. The content script remembers it in `chrome.storage.local`
+(`babel-helper:loading-tips-seen`, `{ seen: [id] }`, the id being a hash of the
+category and the wording before key bindings, so an edited line is new and a rebound
+key is not). When the last unseen line has been shown the round is over: only that
+line stays remembered, so every line comes round again in a new order and the next
+page does not open with the one just read. The order of a page is drawn once, from
+what was stored when it opened; what it shows is stored at once but never reorders
+it. Two Babel tabs open at the same time each write the whole record, so the later
+write wins.
+
 The feature checks always run, on every task, even with the startup check off or on
 a page Babel blocks editing on (read-only without a local copy); then nothing is held
 and a dialog appears only if a check fails. A review URL does not say whether the page

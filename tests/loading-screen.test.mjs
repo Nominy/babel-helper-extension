@@ -6,10 +6,11 @@ async function bundle(entry) {
   const built = await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
   return import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`);
 }
-const { BUNDLED_LOADING_TIPS: TIPS, parseLoadingTips, resolveLoadingTips, shuffleLoadingTips } = await bundle('src/core/loading-tips.ts');
+const { BUNDLED_LOADING_TIPS: TIPS, parseLoadingTips, resolveLoadingTips, orderLoadingTips, markLoadingTipSeen, loadingTipId } =
+  await bundle('src/core/loading-tips.ts');
 const { parseLoadingScreenState, LOADING_TIP_LABELS } = await bundle('src/core/loading-screen.ts');
 const { createLoadingScreenView } = await bundle('src/content/loading-screen-view.ts');
-const { createLoadingTipsSource, LOADING_TIPS_STORAGE_KEY } = await bundle('src/content/loading-tips-source.ts');
+const { createLoadingTipsSource, LOADING_TIPS_STORAGE_KEY, LOADING_TIPS_SEEN_STORAGE_KEY } = await bundle('src/content/loading-tips-source.ts');
 
 const ATTRIBUTE = 'data-babel-helper-loading';
 const inOrder = TIPS.map((_, index) => index);
@@ -39,9 +40,28 @@ test('tips show the user’s own keys, leave out disabled or unknown actions and
 
   const draws = [0.9, 0.1, 0.5, 0.3];
   let draw = 0;
-  const order = shuffleLoadingTips(TIPS.length, () => draws[draw++ % draws.length]);
+  const order = orderLoadingTips(TIPS, new Set(), () => draws[draw++ % draws.length]);
   assert.deepEqual([...order].sort((a, b) => a - b), inOrder, 'every tip once');
   assert.notDeepEqual(order, inOrder);
+});
+
+test('a page opens with tips the user has not seen; when all were seen the round starts over, not with the tip just read', () => {
+  const tips = ['a', 'b', 'c', 'd', 'e'].map(text => ({ category: 'fact', text }));
+  const ids = tips.map(loadingTipId);
+  assert.equal(new Set(ids).size, 5);
+  assert.notEqual(loadingTipId({ category: 'tip', text: 'a' }), ids[0], 'the same words in another category are another tip');
+  for (const random of [() => 0, () => 0.5, () => 0.99]) {
+    const order = orderLoadingTips(tips, new Set([ids[0], ids[3]]), random);
+    assert.deepEqual([...order.slice(0, 3)].sort(), [1, 2, 4], 'the three unseen tips come first, in any order');
+    assert.deepEqual([...order.slice(3)].sort(), [0, 3], 'then the seen ones, for a long loading');
+  }
+  let seen = new Set();
+  for (const index of [2, 0, 4, 1]) seen = new Set(markLoadingTipSeen(seen, ids[index], ids));
+  assert.deepEqual([...seen].sort(), [ids[0], ids[1], ids[2], ids[4]].sort());
+  assert.deepEqual(markLoadingTipSeen(seen, ids[3], ids), [ids[3]], 'the last unseen tip ends the round');
+  // A tip removed from the set, or one whose shortcut the user disabled, never holds a round open.
+  assert.deepEqual(markLoadingTipSeen(new Set([ids[0], 'gone']), ids[1], ids.slice(0, 2)), [ids[1]]);
+  assert.deepEqual(markLoadingTipSeen(new Set(['gone']), ids[1], ids.slice(0, 3)), [ids[1]]);
 });
 
 test('a fetched set keeps its usable lines and drops the rest one by one', () => {
@@ -59,18 +79,19 @@ test('a fetched set keeps its usable lines and drops the rest one by one', () =>
   }
 });
 
-function tipsSource({ stored, answer, now = 10 * 60 * 60 * 1000 } = {}) {
+function tipsSource({ stored, seen, answer, now = 10 * 60 * 60 * 1000 } = {}) {
   const store = new Map(stored ? [[LOADING_TIPS_STORAGE_KEY, stored]] : []);
+  if (seen) store.set(LOADING_TIPS_SEEN_STORAGE_KEY, seen);
   const calls = { fetches: 0, changes: 0 };
   const chrome = { runtime: {}, storage: { local: {
-    get: (key, callback) => queueMicrotask(() => callback({ [key]: store.get(key) })),
+    get: (keys, callback) => queueMicrotask(() => callback(Object.fromEntries(keys.map(key => [key, store.get(key)])))),
     set: (items, callback) => { for (const [key, value] of Object.entries(items)) store.set(key, value); callback(); }
   } } };
   const source = createLoadingTipsSource({
     chrome, now: () => now, onChange: () => { calls.changes++; },
     fetch: async () => { calls.fetches++; if (answer instanceof Error) throw answer; return { ok: true, json: async () => answer }; }
   });
-  return { source, calls, stored: () => store.get(LOADING_TIPS_STORAGE_KEY) };
+  return { source, calls, stored: () => store.get(LOADING_TIPS_STORAGE_KEY), storedSeen: () => store.get(LOADING_TIPS_SEEN_STORAGE_KEY) };
 }
 const fetchedSet = text => ({ schema: 'babel-loading-tips-v1', updatedAt: '2026-11-19T19:00:00.000Z', tips: [{ category: 'fact', text }] });
 
@@ -122,21 +143,26 @@ test('a publication that is not this contract reads as absent', () => {
   }
 });
 
-function page() {
+function page({ tips: initial = TIPS, seen: stored = new Set() } = {}) {
   const attributes = new Map(), events = [];
   const view = new EventTarget();
   view.addEventListener('babel-helper:loading-change', () => events.push(attributes.get(ATTRIBUTE) ?? null));
   let screenOnPage = true;
   const doc = { defaultView: view, querySelector: selector => selector === '[data-babel-helper-loading-screen]' && screenOnPage ? {} : null,
-    documentElement: { setAttribute: (name, value) => attributes.set(name, value), removeAttribute: name => attributes.delete(name) } };
-  const calls = { continues: 0, dialog: [] };
-  let shortcuts = {}, tips = TIPS;
+    documentElement: { setAttribute: (name, value) => attributes.set(name, value), removeAttribute: name => attributes.delete(name),
+      getAttribute: name => attributes.get(name) ?? null } };
+  const calls = { continues: 0, dialog: [], saved: [] };
+  let shortcuts = {}, tips = initial, seen = stored;
   const dialog = { show: model => calls.dialog.push(model.phase), hide: () => calls.dialog.push('hide'), dispose: () => calls.dialog.push('dispose') };
   const screen = createLoadingScreenView({
-    doc, dialog, actions: { continueTask: () => { calls.continues++; } }, getTips: () => tips, getShortcuts: () => shortcuts, random: () => 0.5
+    doc, dialog, actions: { continueTask: () => { calls.continues++; } }, getTips: () => tips, getShortcuts: () => shortcuts, random: () => 0.5,
+    getSeen: () => seen, saveSeen: ids => calls.saved.push([...ids])
   });
   return { view, calls, screen, events, read: () => parseLoadingScreenState(attributes.get(ATTRIBUTE) ?? null),
-    setShortcuts(next) { shortcuts = next; }, setTips(next) { tips = next; }, setScreenOnPage(next) { screenOnPage = next; } };
+    setShortcuts(next) { shortcuts = next; }, setTips(next) { tips = next; }, setSeen(next) { seen = next; },
+    setScreenOnPage(next) { screenOnPage = next; },
+    /** Babel's loader kept this text up long enough to be read. */
+    tipShown(text) { attributes.set('data-babel-helper-loading-tip-shown', text); view.dispatchEvent(new Event('babel-helper:loading-tip-shown')); } };
 }
 const waiting = (detail, completed) => ({ phase: 'waiting', loading: { title: 'Timestamps', detail, progress: { completed, total: 400 } } });
 function keyReachesPage(view) {
@@ -199,4 +225,57 @@ test('changed key bindings reach the published tips; dispose withdraws the publi
   assert.equal(h.read(), null);
   assert.equal(h.events.at(-1), null, 'the loading screen is told');
   assert.equal(h.calls.dialog.at(-1), 'dispose');
+});
+
+test('the page remembers each tip it showed and starts the next round when the last unseen one was read', () => {
+  const tips = [{ category: 'tip', text: '{playback.rewind} rewinds.' }, { category: 'fact', text: 'B' }, { category: 'humour', text: 'C' }];
+  const [rewind, b, c] = tips.map(loadingTipId);
+  const h = page({ tips, seen: new Set([b]) });
+  const texts = () => h.read().tips.map(tip => tip.text);
+  assert.equal(texts().at(-1), 'B', 'the tip seen on an earlier page comes after the unseen ones');
+  const opening = texts();
+
+  h.tipShown('Alt + X rewinds.');
+  assert.deepEqual(h.calls.saved.at(-1).sort(), [rewind, b].sort(), 'remembered by what the tip says, not by the keys in it');
+  h.tipShown('Alt + X rewinds.');
+  h.tipShown('not a tip of this page');
+  assert.equal(h.calls.saved.length, 1, 'a tip already seen and a foreign text store nothing');
+  h.screen.refresh();
+  assert.deepEqual(texts(), opening, 'showing tips never reorders the page');
+
+  h.tipShown('C');
+  assert.deepEqual(h.calls.saved.at(-1), [c], 'every tip was seen: the next round starts, without the tip just read');
+  h.tipShown('B');
+  assert.deepEqual(h.calls.saved.at(-1).sort(), [b, c].sort(), 'tips shown after that belong to the new round');
+
+  // The stored record arrives after the first publication (storage is read asynchronously).
+  const late = page({ tips });
+  late.setSeen(new Set([rewind, c]));
+  late.screen.refresh();
+  assert.equal(late.read().tips[0].text, 'B');
+
+  // A tip whose shortcut is disabled cannot be shown, so it does not hold the round open.
+  const disabled = page({ tips, seen: new Set([b]) });
+  disabled.setShortcuts({ 'playback.rewind': null });
+  disabled.screen.refresh();
+  disabled.tipShown('C');
+  assert.deepEqual(disabled.calls.saved.at(-1), [c]);
+});
+
+test('seen tips are kept in extension storage between pages', async () => {
+  const first = tipsSource({ answer: new Error('offline') });
+  assert.equal(first.source.seen().size, 0);
+  await flush();
+  assert.equal(first.calls.changes, 0, 'nothing stored: nothing to reorder');
+  first.source.saveSeen(['aaaa0001', 'aaaa0002']);
+  assert.deepEqual(first.storedSeen(), { seen: ['aaaa0001', 'aaaa0002'] });
+  assert.equal(first.source.seen().size, 0, 'this page’s order stays the one it opened with');
+
+  const next = tipsSource({ seen: { seen: ['aaaa0001', 7, 'aaaa0002'] }, answer: new Error('offline') });
+  await flush();
+  assert.deepEqual([...next.source.seen()], ['aaaa0001', 'aaaa0002']);
+  assert.equal(next.calls.changes, 1, 'the page is told, so it puts the unseen tips first');
+  const damaged = tipsSource({ seen: { seen: 'everything' }, answer: new Error('offline') });
+  await flush();
+  assert.deepEqual([damaged.source.seen().size, damaged.calls.changes], [0, 0]);
 });

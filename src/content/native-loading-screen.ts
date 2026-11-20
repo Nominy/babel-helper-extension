@@ -1,9 +1,12 @@
 // @ts-nocheck
 import {
-  LOADING_CONTINUE_EVENT, LOADING_SCREEN_ATTRIBUTE, LOADING_SCREEN_EVENT, LOADING_SCREEN_MARK, LOADING_TIP_LABELS, parseLoadingScreenState
+  LOADING_CONTINUE_EVENT, LOADING_SCREEN_ATTRIBUTE, LOADING_SCREEN_EVENT, LOADING_SCREEN_MARK, LOADING_TIP_LABELS,
+  LOADING_TIP_SHOWN_ATTRIBUTE, LOADING_TIP_SHOWN_EVENT, parseLoadingScreenState
 } from '../core/loading-screen';
 
 const TIP_MS = 8000;
+// A tip counts as seen once it has been up this long; one that flashed by as loading ended does not.
+const TIP_READ_MS = 2500;
 // Babel's task loader: a full-screen centred box around its animation, with no props.
 const LOADER_MARKUP = 'flex h-screen w-full items-center justify-center';
 // Babel's own theme tokens; its utility classes exist only for what Babel itself uses.
@@ -77,6 +80,16 @@ export function createNativeLoadingScreen(report) {
       if (node && typeof node.animate === 'function' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
         node.animate([{ opacity: 0 }, { opacity: 1 }], 240);
       }
+    }, [tip?.text]);
+    React.useEffect(() => {
+      if (!tip) return;
+      const timer = setTimeout(() => {
+        // A tip that came up in a background tab was not read either.
+        if (document.visibilityState !== 'visible') return;
+        document.documentElement.setAttribute(LOADING_TIP_SHOWN_ATTRIBUTE, tip.text);
+        window.dispatchEvent(new CustomEvent(LOADING_TIP_SHOWN_EVENT));
+      }, TIP_READ_MS);
+      return () => clearTimeout(timer);
     }, [tip?.text]);
     if (!current) return null;
     const percent = current.percent === null ? null : Math.max(0, Math.min(100, Math.round(current.percent)));
