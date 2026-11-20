@@ -70,6 +70,11 @@ export const EDITOR_COMPAT_CHECKS = defineCompatChecks({
     phase: 'audio',
     writable: true
   },
+  'play-controls': {
+    title: 'Play buttons',
+    impact: 'The toolbar’s play buttons may still show.',
+    phase: 'editor'
+  },
   'quick-region-autocomplete': {
     title: 'Quick region tags',
     impact: 'Tag suggestions may not appear in the region text box.',

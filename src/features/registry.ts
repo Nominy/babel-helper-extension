@@ -7,7 +7,7 @@ import { createBaselineResetFeature } from './baseline-reset-feature';
 import { createCustomLinterFeature } from './custom-linter/feature';
 import { createHotkeysHelpFeature } from './hotkeys-help-feature';
 import {
-  createHideInlineIssuesFeature, createNativeMergeGapsFeature, createNativeSegmentClickSeekFeature,
+  createHideInlineIssuesFeature, createHidePlayControlsFeature, createNativeMergeGapsFeature, createNativeSegmentClickSeekFeature,
   createNativeTagDropdownKeyboardFeature, createWavesurferTooltipEllipsisFeature
 } from './page-switch-features';
 import { createMagnifierFeature } from './magnifier-feature';
@@ -150,6 +150,18 @@ export const FEATURE_REGISTRATIONS = [
     },
     moduleOrder: 23,
     createModule: createHideInlineIssuesFeature
+  }),
+  defineFeature({
+    id: 'hide-play-controls',
+    compat: ['play-controls'],
+    setting: {
+      key: 'hidePlayControls',
+      defaultEnabled: false,
+      label: 'Hide play buttons',
+      description: 'Take the back, play and forward buttons off the toolbar, for small screens. Shortcuts keep working.'
+    },
+    moduleOrder: 24,
+    createModule: createHidePlayControlsFeature
   }),
   defineFeature({
     id: 'playback-speed-hotkeys',

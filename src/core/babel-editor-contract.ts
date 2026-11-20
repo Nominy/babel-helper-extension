@@ -7,6 +7,15 @@ export const BABEL_TRANSCRIPT_ROW_SELECTOR = `section[data-annotation-id], ${CLA
 export const BABEL_ROW_EDITOR_SELECTOR = `[role="textbox"][aria-label="Edit turn text"], [data-slate-editor="true"], ${CLASSIC_INPUT_SELECTOR}`;
 /** Babel's play-all toolbar button; Helper mounts toolbar controls beside it. */
 export const BABEL_PLAY_ALL_SELECTOR = '[aria-label="Play all tracks"], [aria-label="Pause all tracks"]';
+const PLAY_ALL_BUTTON = 'button:is([aria-label="Play all tracks"], [aria-label="Pause all tracks"])';
+/** Babel's toolbar transport, siblings in this order: jump back, play/pause all, jump forward
+ * (5 or 10 seconds, by project) and the divider that closes the group. */
+export const BABEL_PLAY_CONTROLS_SELECTORS = [
+  `button[aria-label^="Jump back "]:has(+ ${PLAY_ALL_BUTTON})`,
+  PLAY_ALL_BUTTON,
+  `${PLAY_ALL_BUTTON} + button[aria-label^="Jump forward "]`,
+  `${PLAY_ALL_BUTTON} + button[aria-label^="Jump forward "] + div`
+] as const;
 
 const BABEL_ACTIVE_ROW_CLASS_TOKENS = [
   'border-orange-300',

@@ -5,7 +5,8 @@ import {
 } from '@nominy/babel-babel-runtime';
 import type { EDITOR_COMPAT_CHECKS } from '../../core/compat/editor';
 import {
-  BABEL_DIFF_SWITCH_SELECTOR, BABEL_PLAY_ALL_SELECTOR, BABEL_ROW_ACTION_LABELS, BABEL_TRANSCRIPT_ROW_SELECTOR, CLASSIC_ROW_SELECTOR
+  BABEL_DIFF_SWITCH_SELECTOR, BABEL_PLAY_ALL_SELECTOR, BABEL_PLAY_CONTROLS_SELECTORS, BABEL_ROW_ACTION_LABELS,
+  BABEL_TRANSCRIPT_ROW_SELECTOR, CLASSIC_ROW_SELECTOR
 } from '../../core/babel-editor-contract';
 import { getActiveEditorMode } from '../../core/editor-mode';
 import { NATIVE_FIND_REPLACE_ATTRIBUTE } from '../../core/native-compatibility';
@@ -496,6 +497,12 @@ const loadingScreen: CompatProbe = context => {
       'No editor import is a single component with Babel’s full-screen loader markup.');
 };
 
+const playControls: CompatProbe = context => {
+  const missing = BABEL_PLAY_CONTROLS_SELECTORS.filter(selector => !context.documentRef.querySelector(selector));
+  return missing.length ? fail('Helper can’t find Babel’s play buttons.', `No match: ${missing.join(' | ')}`)
+    : pass('Play buttons can be hidden.');
+};
+
 export const EDITOR_COMPAT_PROBES: Record<keyof typeof EDITOR_COMPAT_CHECKS, CompatProbe> = {
   'native-editor': nativeEditor,
   'editor-commits': editorCommits,
@@ -509,6 +516,7 @@ export const EDITOR_COMPAT_PROBES: Record<keyof typeof EDITOR_COMPAT_CHECKS, Com
   'merge-across-gaps': mergeAcrossGaps,
   'find-replace': findReplace,
   'baseline-reset': baselineReset,
+  'play-controls': playControls,
   'quick-region-autocomplete': quickRegionAutocomplete,
   'tag-dropdown-keyboard': tagDropdownKeyboard,
   'arrow-seek': arrowSeek,

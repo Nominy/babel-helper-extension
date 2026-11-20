@@ -782,6 +782,10 @@ Change or disable the binding under **Shortcuts → Accept all linter warnings**
 
 By default, `Alt+R`, `Alt+Shift+R`, and the final trim after `Alt+C` use the same silence threshold as `Alt+Shift+S`. Inward and outward trimming share that threshold and retain decoded-audio precision when available. Coarse speech-island scanning, boundary padding, and outward scan steps are unchanged.
 
+## Hide play buttons
+
+Off by default. In every editor mode it hides Babel's toolbar transport with CSS only: the jump back, play/pause all and jump forward buttons, and the divider after them. Babel renders these as neighbouring siblings, labelled `Jump back N seconds`, `Play all tracks`/`Pause all tracks` and `Jump forward N seconds` (N is 5 or 10 by project); the selectors are `BABEL_PLAY_CONTROLS_SELECTORS` and the **Play buttons** startup check requires each to match. The buttons stay in the page, because Helper places its own toolbar buttons beside Babel's play button. The error panel's own jump buttons are not next to a play-all button and stay visible.
+
 ## Checks
 
 ```sh

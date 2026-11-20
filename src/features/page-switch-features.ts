@@ -1,4 +1,5 @@
 import type { FeatureContext, FeatureModule } from '../core/types';
+import { BABEL_PLAY_CONTROLS_SELECTORS } from '../core/babel-editor-contract';
 import { NATIVE_MERGE_GAPS_ATTRIBUTE, setNativeCompatibilityAttribute, upsertStyleElement } from '../core/native-compatibility';
 
 /** Switches on `document.documentElement` that Helper's page-world bridges read at event time. */
@@ -88,5 +89,8 @@ export const createNativeSegmentClickSeekFeature = () => createSwitchFeature('di
   enabled => setDocumentFlag(SEGMENT_CLICK_SEEK_ATTRIBUTE, enabled));
 export const createHideInlineIssuesFeature = () => createStyleFeature('hide-inline-issues',
   'babel-helper-hide-inline-issues', `${NATIVE_INLINE_ISSUES_SELECTOR} { display: none !important; }`);
+/** The buttons stay in the page: Helper's own toolbar buttons are placed beside Babel's play button. */
+export const createHidePlayControlsFeature = () => createStyleFeature('hide-play-controls',
+  'babel-helper-hide-play-controls', `${BABEL_PLAY_CONTROLS_SELECTORS.join(',\n')} { display: none !important; }`);
 export const createWavesurferTooltipEllipsisFeature = () => createStyleFeature('wavesurfer-tooltip-ellipsis',
   'babel-helper-wavesurfer-tooltip-ellipsis', WAVESURFER_TOOLTIP_ELLIPSIS_CSS);

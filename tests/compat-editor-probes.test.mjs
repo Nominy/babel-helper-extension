@@ -520,3 +520,17 @@ test('Tiling: Babel’s toolbar is taken out of the panel, and sits in the Diff 
   assert.equal(absent.status, 'fail');
   assert.equal(absent.detail, 'Tiling couldn’t take over Babel’s toolbar.');
 });
+
+test('play buttons: Babel’s toolbar has jump back, play/pause, jump forward and a divider as neighbours', async () => {
+  const play = 'button:is([aria-label="Play all tracks"], [aria-label="Pause all tracks"])';
+  const selectors = [`button[aria-label^="Jump back "]:has(+ ${play})`, play,
+    `${play} + button[aria-label^="Jump forward "]`, `${play} + button[aria-label^="Jump forward "] + div`];
+  const ctx = context(nativeTask());
+  for (const selector of selectors) pageDocument.queries[selector] = [new Element()];
+  assert.equal((await probe('play-controls', ctx)).status, 'pass');
+  pageDocument.queries[selectors[2]] = [];
+  const result = await probe('play-controls', ctx);
+  assert.equal(result.status, 'fail');
+  assert.equal(result.detail, 'Helper can’t find Babel’s play buttons.');
+  assert.match(result.debug, /Jump forward/);
+});
