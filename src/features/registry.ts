@@ -453,8 +453,12 @@ export const FEATURE_REGISTRATIONS = [
       defaultEnabled: true,
       label: 'Word lookup',
       description:
-        'A "Справка" tab on the left of a task. While its panel is open, a word or name you select is looked up at once: spelling, proper names, the project’s rules. The selection is sent to reviewgen.ovh and from there to Yandex Speller, Wikipedia and a language model; nothing is sent while the panel is closed.'
-    }
+        'Select a word or name in a segment and press the shortcut: a "Справка" panel opens on the left of the task with what to write instead, by the project’s rules. Enter replaces the selection and closes the panel; Tab picks another suggestion. The selection and its sentence are sent to reviewgen.ovh and from there to Yandex Speller, Wikipedia and a language model; nothing is sent until you ask.'
+    },
+    hotkeysHelpOrder: 45,
+    hotkeysHelp: (_featureSettings, shortcuts) => [
+      [formatShortcut(shortcuts, 'lookup.selection'), 'Look up the selected word; Enter replaces it with the suggestion']
+    ]
   }),
   defineFeature({
     id: 'feedback-draft-restore',

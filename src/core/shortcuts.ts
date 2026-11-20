@@ -37,6 +37,7 @@ export const SHORTCUT_ACTIONS = [
   action('text.previous', 'Move text to previous segment', 'BracketLeft', { altKey: true }),
   action('text.next', 'Move text to next segment', 'BracketRight', { altKey: true }),
   action('number.convert', 'Convert selected number to words', 'KeyA', { altKey: true, ignoreModifiers: ['ctrlKey'] }),
+  action('lookup.selection', 'Look up selected word', 'KeyQ', { altKey: true }),
   action('lint.current', 'Fix lint in current segment', 'KeyF', { altKey: true }),
   action('lint.all', 'Fix lint in all segments', 'KeyF', { altKey: true, shiftKey: true }),
   action('warnings.acceptAll', 'Accept all linter warnings', 'KeyA', { altKey: true, shiftKey: true }),

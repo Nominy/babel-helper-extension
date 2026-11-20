@@ -1,4 +1,4 @@
-import type { LookupSource, LookupState } from '../core/lookup';
+import type { LookupSource, LookupState, LookupSuggestion } from '../core/lookup';
 
 export const LOOKUP_PANEL_ATTRIBUTE = 'data-babel-helper-lookup-panel';
 
@@ -6,19 +6,36 @@ export type LookupPanelModel = {
   /** Babel's transcript card, whose row the panel joins on the left; null on a page without one. */
   card: HTMLElement | null;
   open: boolean;
-  /** The lookup shown, or null before the first selection. */
+  /** The lookup shown, or null before the first one. */
   state: LookupState | null;
+  /** What can be put in place of the selection, best first; a null text is still on its way. */
+  suggestions: LookupSuggestion[];
+  /** Which suggestion Enter takes. */
+  highlight: number;
+  /** Enter was pressed on a suggestion that has not arrived: it is applied when it does. */
+  armed: boolean;
+  /** The lookup came from a selection in the transcript, which a suggestion replaces; otherwise it is copied. */
+  replaces: boolean;
+  status: string;
 };
 
 export interface LookupPanelActions {
   toggle(open: boolean): void;
   /** Look up what the person typed. */
   lookup(text: string): void;
-  copy(text: string): void;
+  /** Put this text in place of the selection (or copy it, for a typed word). */
+  apply(text: string): void;
+  move(step: number): void;
+  /** Take the highlighted suggestion. */
+  confirm(): void;
+  cancel(): void;
 }
 
 export interface LookupPanelView {
   render(model: LookupPanelModel): void;
+  /** Keys go to the panel: Enter, Tab and Escape choose, take and leave. */
+  focusPanel(): void;
+  focusField(): void;
   dispose(): void;
 }
 
@@ -32,9 +49,9 @@ const FAILURES: Record<Exclude<LookupState['failure'], ''>, string> = {
 // The look of Babel's own side panel on the right of the card ("Before you submit"): the same
 // widths, border, tint and type sizes, mirrored to the left edge.
 const STYLES = `
-  :host { display: flex; flex: none; align-self: stretch; min-height: 0; color: #171717; font-size: 14px; line-height: 1.45; }
+  :host { display: flex; flex: none; align-self: stretch; min-height: 0; color: #171717; font-size: 14px; line-height: 1.45; outline: none; }
   [hidden] { display: none !important; }
-  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
   .strip { width: 36px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 0;
     border-right: 1px solid #e5e5e5; background: rgba(250, 250, 250, 0.6); color: #737373; font-size: 12px; }
   .strip:hover { background: #f5f5f5; }
@@ -51,10 +68,15 @@ const STYLES = `
   p { margin: 0; overflow-wrap: anywhere; }
   input { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 8px; border: 1px solid #d4d4d4; border-radius: 6px; background: #fff; color: inherit; }
   input:focus { outline: 2px solid #a3a3a3; outline-offset: -1px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
-  .chip { padding: 2px 8px; border: 1px solid #d4d4d4; border-radius: 6px; background: #fff; }
-  .chip:hover { background: #f5f5f5; }
+  .choices { display: flex; flex-direction: column; gap: 4px; }
+  .choice { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 8px;
+    border: 1px solid #d4d4d4; border-radius: 6px; background: #fff; overflow-wrap: anywhere; }
+  .choice:hover { background: #f5f5f5; }
+  .choice[data-current="true"] { border-color: #171717; box-shadow: 0 0 0 1px #171717; }
+  .choice[disabled] { cursor: default; color: #737373; }
+  .choice small { flex: none; font-size: 11px; color: #737373; }
   .small { font-size: 12px; color: #737373; }
+  kbd { font: inherit; font-size: 11px; padding: 0 4px; border: 1px solid #d4d4d4; border-radius: 4px; background: #fff; }
   a { color: #404040; }
 `;
 const svg = (path: string) =>
@@ -64,11 +86,13 @@ const COLLAPSE_ICON = svg('<rect x="3" y="3" width="18" height="18" rx="2"/><pat
 
 /**
  * The lookup panel, inline in Babel's transcript card as its left column: a narrow strip while
- * collapsed, the answers of one lookup while open. It mirrors Babel's own panel on the right.
+ * collapsed, one lookup while open. It mirrors Babel's own panel on the right. While it has the
+ * keys, Enter takes the highlighted suggestion, Tab and the arrows move between them, Escape leaves.
  */
 export function createLookupPanelView(doc: Document, actions: LookupPanelActions): LookupPanelView {
   const host = doc.createElement('div');
   host.setAttribute(LOOKUP_PANEL_ATTRIBUTE, '');
+  host.tabIndex = -1;
   const shadow = host.attachShadow({ mode: 'open' });
   const style = doc.createElement('style');
   style.textContent = STYLES;
@@ -95,11 +119,8 @@ export function createLookupPanelView(doc: Document, actions: LookupPanelActions
   const query = doc.createElement('input');
   query.type = 'text';
   query.maxLength = 80;
-  query.placeholder = 'Выделите слово в тексте';
+  query.placeholder = 'Слово или имя';
   query.setAttribute('aria-label', 'Слово для справки');
-  query.addEventListener('keydown', event => {
-    if (event.key === 'Enter') actions.lookup(query.value);
-  });
   head.append(element('h2', 'Справка'), query);
   const body = element('div');
   const note = element('section', undefined, 'block');
@@ -107,11 +128,25 @@ export function createLookupPanelView(doc: Document, actions: LookupPanelActions
   scroll.append(head, body, note);
   panel.append(bar, scroll);
   shadow.append(style, strip, panel);
-  // What is typed here is not a Babel hotkey.
-  for (const type of ['keydown', 'keyup', 'keypress']) host.addEventListener(type, event => event.stopPropagation());
-  // A click on the panel keeps the editor's selection and caret; the text field is the exception.
+
+  // The panel's keys are its own: none of them is a Babel hotkey, and four of them choose.
+  host.addEventListener('keydown', event => {
+    event.stopPropagation();
+    const typing = event.composedPath()[0] === query;
+    if (event.key === 'Escape') actions.cancel();
+    else if (typing && event.key === 'Enter') actions.lookup(query.value);
+    else if (typing) return;
+    else if (event.key === 'Enter') actions.confirm();
+    else if (event.key === 'Tab') actions.move(event.shiftKey ? -1 : 1);
+    else if (event.key === 'ArrowDown') actions.move(1);
+    else if (event.key === 'ArrowUp') actions.move(-1);
+    else return;
+    event.preventDefault();
+  });
+  for (const type of ['keyup', 'keypress']) host.addEventListener(type, event => event.stopPropagation());
+  // A click on the panel does not move the keys away from it; the text field is the exception.
   host.addEventListener('mousedown', event => {
-    if (!(event.composedPath()[0] instanceof HTMLInputElement)) event.preventDefault();
+    if (event.composedPath()[0] !== query) event.preventDefault();
   });
   let shown = '';
 
@@ -134,45 +169,45 @@ export function createLookupPanelView(doc: Document, actions: LookupPanelActions
     node.append(element('h3', name), ...content);
     return node;
   }
-  /** A word to write: a click copies it. */
-  function chips(words: string[]): HTMLElement {
-    const row = element('div', undefined, 'chips');
-    for (const word of words) {
-      const chip = element('button', word, 'chip');
-      chip.type = 'button';
-      chip.title = 'Скопировать';
-      chip.addEventListener('click', () => actions.copy(word));
-      row.append(chip);
-    }
-    return row;
+  function hint(...parts: (string | [key: string])[]): HTMLElement {
+    const line = element('p', undefined, 'small');
+    for (const part of parts) line.append(typeof part === 'string' ? part : element('kbd', part[0]));
+    return line;
   }
-  const waiting = () => element('p', '…', 'small');
 
-  function renderState(state: LookupState): HTMLElement[] {
+  function renderChoices(model: LookupPanelModel, state: LookupState): HTMLElement | null {
+    if (!model.suggestions.length) {
+      return state.done ? block(model.replaces ? 'Заменить на' : 'Написание', element('p', 'Вариантов нет.', 'small')) : null;
+    }
+    const list = element('div', undefined, 'choices');
+    model.suggestions.forEach((suggestion, index) => {
+      const choice = element('button', undefined, 'choice');
+      choice.type = 'button';
+      choice.dataset.current = String(index === model.highlight);
+      const pending = suggestion.text === null;
+      const same = suggestion.text === state.text;
+      choice.append(element('span', pending ? (model.armed && index === model.highlight ? 'подставлю, как придёт…' : '…') : suggestion.text!));
+      choice.append(element('small', same ? 'уже верно' : suggestion.source === 'model' ? 'по правилам' : 'Спеллер'));
+      if (pending) choice.disabled = true;
+      else choice.addEventListener('click', () => actions.apply(suggestion.text!));
+      list.append(choice);
+    });
+    const keys = model.replaces
+      ? hint(['Enter'], ' заменить · ', ['Tab'], ' следующий · ', ['Esc'], ' закрыть')
+      : hint(['Enter'], ' скопировать · ', ['Tab'], ' следующий');
+    return block(model.replaces ? 'Заменить на' : 'Написание', list, keys);
+  }
+
+  function renderState(model: LookupPanelModel, state: LookupState): HTMLElement[] {
     if (state.failure) {
       const failure = element('section', undefined, 'block');
       failure.append(element('p', FAILURES[state.failure]));
       return [failure];
     }
     const parts: HTMLElement[] = [];
-    const failed = (source: LookupSource) => state.failed.includes(source);
-    if (state.answer) parts.push(block('Коротко', element('p', state.answer)));
-    else if (!state.done && !failed('model')) parts.push(block('Коротко', waiting()));
-
-    if (state.spelling?.length) parts.push(block('Написание', chips(state.spelling)));
-    else if (state.spelling) parts.push(block('Написание', element('p', 'Спеллер ошибок не нашёл.', 'small')));
-    else if (!state.done && !failed('speller')) parts.push(block('Написание', waiting()));
-
-    if (state.names && (state.names.suggestion || state.names.titles.length)) {
-      const names = block('Имена и названия');
-      if (state.names.suggestion) names.append(chips([state.names.suggestion]));
-      for (const entry of state.names.titles) {
-        const line = element('p');
-        line.append(link(entry.title, entry.url));
-        names.append(line);
-      }
-      parts.push(names);
-    }
+    const choices = renderChoices(model, state);
+    if (choices) parts.push(choices);
+    if (state.answer) parts.push(block('Почему', element('p', state.answer)));
 
     if (state.rules?.length) {
       const rules = block('Правила проекта');
@@ -183,14 +218,26 @@ export function createLookupPanelView(doc: Document, actions: LookupPanelActions
       }
       parts.push(rules);
     } else if (state.rules) {
-      parts.push(block('Правила проекта', element('p', 'В правилах про это слово ничего нет.', 'small')));
+      parts.push(block('Правила проекта', element('p', 'В правилах про это ничего нет.', 'small')));
+    }
+
+    if (state.names && (state.names.suggestion || state.names.titles.length)) {
+      const names = block('Википедия');
+      if (state.names.suggestion && !state.names.titles.length) names.append(element('p', state.names.suggestion));
+      for (const entry of state.names.titles) {
+        const line = element('p');
+        line.append(link(entry.title, entry.url));
+        names.append(line);
+      }
+      parts.push(names);
     }
 
     const more = element('section', undefined, 'block');
     const unavailable = state.failed.map(source => SOURCE_NAMES[source]);
     if (unavailable.length) more.append(element('p', `Не ответили: ${unavailable.join(', ')}.`, 'small'));
+    const best = model.suggestions.find(suggestion => suggestion.text)?.text ?? state.text;
     const gramota = element('p', undefined, 'small');
-    gramota.append(link('Грамота.ру ↗', `https://gramota.ru/poisk?query=${encodeURIComponent(state.spelling?.[0] ?? state.text)}&mode=all`));
+    gramota.append(link('Грамота.ру ↗', `https://gramota.ru/poisk?query=${encodeURIComponent(best)}&mode=all`));
     more.append(gramota);
     parts.push(more);
     return parts;
@@ -208,10 +255,23 @@ export function createLookupPanelView(doc: Document, actions: LookupPanelActions
       panel.hidden = !model.open;
       if (!model.open) return;
       const text = model.state?.text ?? '';
-      // The field follows the selection, except while it is being typed in.
+      // The field follows the lookup, except while it is being typed in.
       if (text !== shown && shadow.activeElement !== query) query.value = text;
       shown = text;
-      body.replaceChildren(...(model.state ? renderState(model.state) : []));
+      const parts = model.state ? renderState(model, model.state) : [];
+      if (model.status) {
+        const status = element('section', undefined, 'block');
+        status.append(element('p', model.status));
+        parts.unshift(status);
+      }
+      body.replaceChildren(...parts);
+      body.querySelector('[data-current="true"]')?.scrollIntoView({ block: 'nearest' });
+    },
+    focusPanel() {
+      host.focus({ preventScroll: true });
+    },
+    focusField() {
+      query.focus({ preventScroll: true });
     },
     dispose() {
       host.remove();

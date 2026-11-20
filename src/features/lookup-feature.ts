@@ -1,20 +1,33 @@
-import { BABEL_TRANSCRIPT_ROW_SELECTOR } from '../core/babel-editor-contract';
-import { lookupQuery, runLookup, type LookupState } from '../core/lookup';
+import {
+  emptyLookup, lookupQuery, lookupSuggestions, runLookup, sentenceAround, type LookupState, type LookupSuggestion
+} from '../core/lookup';
 import { NATIVE_ROUTE_EVENT, NATIVE_SESSION_EVENT } from '../core/native-session';
 import { findTranscriptCard } from '../site/transcript-card';
 import { createLookupPanelView, LOOKUP_PANEL_ATTRIBUTE, type LookupPanelView } from '../ui/lookup-panel';
 
 const STORAGE_KEY = 'babel-helper:lookup';
 const PAGE_EVENTS = [NATIVE_SESSION_EVENT, NATIVE_ROUTE_EVENT, 'popstate', 'pageshow'];
-/** A selection being dragged or extended is looked up once it rests. */
-const SETTLE_MS = 220;
 const CACHE_SIZE = 60;
 
 /** The part of `chrome.storage.local` the feature uses. */
 export type LookupStorage = { get(key: string): Promise<Record<string, unknown>>; set(items: Record<string, unknown>): Promise<void> };
+
+/** The part of a row's editor the lookup needs: read what is there now, replace it, give focus back. */
+export type LookupEditor = {
+  readonly isConnected: boolean;
+  readonly value: string;
+  replaceValue(text: string, options: { start: number; end: number; focus: boolean }): boolean;
+  setSelectionRange(start: number, end: number): boolean;
+  focus(): boolean;
+};
+/** The selection the shortcut was pressed on: `[start, end)` of `value` in `editor`. */
+export type LookupTarget = { editor: LookupEditor; value: string; start: number; end: number };
+
 export interface LookupService {
   enable(): Promise<void>;
   disable(): void;
+  /** Looks up the selection and offers to replace it. False when it is not a word or short name. */
+  request(target: LookupTarget): boolean;
 }
 
 function extensionStorage(): LookupStorage {
@@ -23,31 +36,10 @@ function extensionStorage(): LookupStorage {
   return area;
 }
 
-/** The sentence of `value` around `[start, end)`: what tells a model which sense of the word is meant. */
-function sentenceAround(value: string, start: number, end: number): string {
-  const before = value.slice(0, start).search(/[^.!?…]*$/);
-  const after = value.slice(end).search(/[.!?…]/);
-  return value.slice(Math.max(before, start - 250), after < 0 ? end + 250 : Math.min(end + after + 1, end + 250)).replace(/\s+/g, ' ').trim();
-}
-
-/** What is selected in a transcript row: in a Classic or Tiling text box, or in Babel's own editor. */
-function readSelection(doc: Document): { text: string; context: string } | null {
-  const active = doc.activeElement;
-  if (active instanceof HTMLTextAreaElement && active.closest(BABEL_TRANSCRIPT_ROW_SELECTOR)) {
-    const { selectionStart: start, selectionEnd: end, value } = active;
-    return start === end ? null : { text: value.slice(start, end), context: sentenceAround(value, start, end) };
-  }
-  const selection = doc.getSelection();
-  if (!selection || selection.isCollapsed) return null;
-  const anchor = selection.anchorNode instanceof Element ? selection.anchorNode : selection.anchorNode?.parentElement;
-  const row = anchor?.closest(BABEL_TRANSCRIPT_ROW_SELECTOR);
-  return row ? { text: selection.toString(), context: (row.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 500) } : null;
-}
-
 /**
- * The lookup panel: while it is open, a word or name selected in the transcript is looked up at
- * once (spelling, proper names, the project's rules, one sentence). Nothing is sent while the
- * panel is closed.
+ * The lookup panel. A shortcut pressed on a selection in the transcript opens the panel and looks
+ * the selection up; Enter puts the chosen suggestion in its place and closes the panel. The strip
+ * opens the panel by hand for a typed word. Nothing is sent until one of the two happens.
  */
 export function createLookupService(options: { storage?: LookupStorage; fetch?: typeof fetch } = {}): LookupService {
   const fetchFn = options.fetch ?? ((input: string, init?: RequestInit) => fetch(input, init));
@@ -57,19 +49,24 @@ export function createLookupService(options: { storage?: LookupStorage; fetch?: 
   let open = false;
   let install = '';
   let state: LookupState | null = null;
+  let target: LookupTarget | null = null;
+  let highlight = 0;
+  /** Enter was pressed on the model's suggestion before it arrived: it is applied when it does. */
+  let armed = false;
+  let status = '';
   let request: AbortController | null = null;
-  let settle: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   const cache = new Map<string, LookupState>();
   let card: HTMLElement | null = null;
   let observer: MutationObserver | null = null;
   let checking = false;
 
+  const suggestions = (): LookupSuggestion[] => state ? lookupSuggestions(state) : [];
   function render(): void {
     if (!active) return;
     card = findTranscriptCard(document);
     view ??= createLookupPanelView(document, actions);
-    view.render({ card, open, state });
+    view.render({ card, open, state, suggestions: suggestions(), highlight, armed, replaces: Boolean(target), status });
   }
   /** Babel builds the card after the page event and rebuilds it for the next task: the panel follows it. */
   function onMutation(): void {
@@ -82,60 +79,121 @@ export function createLookupService(options: { storage?: LookupStorage; fetch?: 
       if (active && (current !== card || (current && !current.firstElementChild?.hasAttribute(LOOKUP_PANEL_ATTRIBUTE)))) render();
     });
   }
-  const save = () => storage.set({ [STORAGE_KEY]: { open, install } });
+
+  function close(restore: boolean): void {
+    request?.abort();
+    request = null;
+    open = false;
+    armed = false;
+    status = '';
+    const last = target;
+    target = null;
+    render();
+    // The caret goes back where the person left it.
+    if (restore && last?.editor.isConnected && last.editor.focus()) last.editor.setSelectionRange(last.start, last.end);
+  }
+
+  function apply(text: string): void {
+    if (!target) {
+      void navigator.clipboard.writeText(text);
+      status = 'Скопировано.';
+      return render();
+    }
+    const { editor, value, start, end } = target;
+    if (!editor.isConnected || editor.value !== value) {
+      status = 'Текст сегмента изменился. Выделите слово заново.';
+      armed = false;
+      return render();
+    }
+    if (text !== value.slice(start, end)) {
+      const cursor = start + text.length;
+      if (!editor.replaceValue(`${value.slice(0, start)}${text}${value.slice(end)}`, { start: cursor, end: cursor, focus: true })) {
+        status = 'Babel не принял замену. Впишите слово вручную.';
+        armed = false;
+        return render();
+      }
+      target = null;
+    }
+    close(true);
+  }
+
+  /** New facts about the lookup on screen: an armed Enter fires, a lost first choice hands over to the next. */
+  function settle(): void {
+    const list = suggestions();
+    if (armed && state?.replacement) {
+      armed = false;
+      return apply(state.replacement);
+    }
+    if (armed && list[0]?.source !== 'model') armed = false;
+    if (highlight >= list.length) highlight = Math.max(0, list.length - 1);
+    render();
+  }
 
   async function lookup(text: string, context: string): Promise<void> {
     request?.abort();
     request = null;
-    const cached = cache.get(text);
+    highlight = 0;
+    armed = false;
+    status = '';
+    const cached = cache.get(`${text}\n${context}`);
     if (cached) {
       state = cached;
       return render();
     }
     if (!install) {
       install = crypto.randomUUID().replace(/-/g, '');
-      void save();
+      void storage.set({ [STORAGE_KEY]: { install } });
     }
+    // The first choice has its place before anything arrives, so an early Enter waits for it.
+    state = emptyLookup(text);
+    render();
     const controller = request = new AbortController();
     const final = await runLookup(fetchFn, { install, text, context }, next => {
       if (request !== controller) return;
       state = next;
-      render();
+      settle();
     }, controller.signal);
     if (request !== controller) return;
     request = null;
-    // A complete answer is kept for the task; a refused or broken one is asked again.
+    // A complete answer is kept for the page; a refused or broken one is asked again.
     if (final.done && !final.failure && !final.failed.length) {
-      cache.set(text, final);
+      cache.set(`${text}\n${context}`, final);
       if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
     }
   }
 
-  function onSelection(): void {
-    if (!open || !card) return;
-    clearTimeout(settle);
-    settle = setTimeout(() => {
-      const selected = readSelection(document);
-      const text = selected ? lookupQuery(selected.text) : '';
-      if (!text || text === state?.text) return;
-      void lookup(text, selected!.context);
-    }, SETTLE_MS);
-  }
-
   const actions = {
     toggle(next: boolean) {
-      open = next;
-      if (!open) request?.abort();
-      void save();
+      if (!next) return close(true);
+      open = true;
+      target = null;
       render();
-      if (open) onSelection();
+      view?.focusField();
     },
     lookup(typed: string) {
       const text = lookupQuery(typed);
-      if (text) void lookup(text, '');
+      if (!text) return;
+      // A typed word is not tied to a place in the transcript: its suggestions are copied.
+      target = null;
+      void lookup(text, '');
     },
-    copy(text: string) {
-      void navigator.clipboard.writeText(text);
+    apply,
+    move(step: number) {
+      const count = suggestions().length;
+      if (!count) return;
+      highlight = (highlight + step + count) % count;
+      armed = false;
+      render();
+    },
+    confirm() {
+      const chosen = suggestions()[highlight];
+      if (!chosen) return;
+      if (chosen.text !== null) return apply(chosen.text);
+      armed = true;
+      render();
+    },
+    cancel() {
+      close(true);
     }
   };
 
@@ -144,13 +202,11 @@ export function createLookupService(options: { storage?: LookupStorage; fetch?: 
     active = true;
     const run = ++generation;
     storage = options.storage ?? extensionStorage();
-    document.addEventListener('selectionchange', onSelection);
     for (const event of PAGE_EVENTS) window.addEventListener(event, render);
     observer = new MutationObserver(onMutation);
     observer.observe(document.documentElement, { childList: true, subtree: true });
-    const stored = (await storage.get(STORAGE_KEY))[STORAGE_KEY] as { open?: unknown; install?: unknown } | undefined;
+    const stored = (await storage.get(STORAGE_KEY))[STORAGE_KEY] as { install?: unknown } | undefined;
     if (run !== generation) return;
-    open = stored?.open === true;
     install = typeof stored?.install === 'string' ? stored.install : '';
     render();
   }
@@ -158,17 +214,32 @@ export function createLookupService(options: { storage?: LookupStorage; fetch?: 
     if (!active) return;
     active = false;
     generation++;
-    clearTimeout(settle);
     request?.abort();
     request = null;
-    document.removeEventListener('selectionchange', onSelection);
     for (const event of PAGE_EVENTS) window.removeEventListener(event, render);
     observer?.disconnect();
     observer = null;
     card = null;
+    open = false;
+    target = null;
     view?.dispose();
     view = null;
   }
 
-  return { enable, disable };
+  return {
+    enable,
+    disable,
+    request(next) {
+      const text = lookupQuery(next.value.slice(next.start, next.end));
+      if (!active || !text || !findTranscriptCard(document)) return false;
+      // The selection is replaced as a whole, so it is looked up as selected, edges included.
+      target = next;
+      open = true;
+      state = null;
+      render();
+      view?.focusPanel();
+      void lookup(text, sentenceAround(next.value, next.start, next.end));
+      return true;
+    }
+  };
 }

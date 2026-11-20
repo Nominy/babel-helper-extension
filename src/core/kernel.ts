@@ -22,7 +22,7 @@ import { createAnalyticsStore } from './analytics-store';
 import { createPerfRuntime } from './perf';
 import { registerExtendedDiffViewService } from '../features/extended-diff-view-feature';
 import { createFaultReportService, type FaultReportService } from '../features/fault-report-feature';
-import { createLookupService, type LookupService } from '../features/lookup-feature';
+import { createLookupService, type LookupService, type LookupTarget } from '../features/lookup-feature';
 import { registerRecoveredEditorSnapshotService } from '../services/recovered-editor-snapshot-service';
 import type * as SessionRuntimeModule from '../content/lazy-session';
 import { createModController } from '../content/mod-controller';
@@ -272,9 +272,12 @@ export function createHelperKernel() {
       faultReport?.disable();
     }
     if (helper.isFeatureEnabled('wordLookup')) {
-      lookup ??= createLookupService();
-      void lookup.enable();
+      const service = lookup ??= createLookupService();
+      // The session's shortcut hands a selection to the panel through the helper.
+      helper.lookupSelection = (target: LookupTarget) => service.request(target);
+      void service.enable();
     } else {
+      delete helper.lookupSelection;
       lookup?.disable();
     }
   }
@@ -521,6 +524,7 @@ export function createHelperKernel() {
           kernelViewServicesReady = false;
           helper.unbindExtendedDiffView?.();
           faultReport?.disable();
+          delete helper.lookupSelection;
           lookup?.disable();
         });
         reconcileKernelViewServices();

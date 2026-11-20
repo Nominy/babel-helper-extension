@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
 const bundle = await build({ entryPoints: ['src/core/lookup.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
-const { lookupQuery, parseLookupEvent, applyLookupEvent, emptyLookup, runLookup, LOOKUP_URL } =
+const { lookupQuery, lookupRange, lookupSuggestions, wordAt, sentenceAround, parseLookupEvent, applyLookupEvent, emptyLookup, runLookup, LOOKUP_URL } =
   await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
 
 test('a selection is looked up when it is one to six words with a letter, without the punctuation and tag brackets around it', () => {
@@ -33,8 +33,39 @@ test('events build the answer up source by source; unknown shapes are ignored', 
   assert.deepEqual(state, {
     text: 'шварцнегер', spelling: ['Шварценеггер'],
     names: { suggestion: 'шварценеггер', titles: [{ title: 'Шварценеггер, Арнольд', url: 'https://ru.wikipedia.org/wiki/X' }] },
-    rules: null, answer: 'Пишите «Шварценеггер».', failed: ['rules'], failure: '', done: true
+    rules: null, replacement: null, answer: 'Пишите «Шварценеггер».', failed: ['rules'], failure: '', done: true
   });
+  assert.equal(feed({ type: 'replacement', text: '' }), null);
+  feed({ type: 'replacement', text: 'Шварценеггер' });
+  assert.equal(state.replacement, 'Шварценеггер');
+});
+
+test('what is replaced is the selection without the punctuation and spaces at its edges, or the word at the caret', () => {
+  const value = 'Был «прецендент», да.';
+  assert.deepEqual(lookupRange(value, 3, 17), [5, 15], 'the quotes, the comma and the space stay in the text');
+  assert.equal(value.slice(5, 15), 'прецендент');
+  assert.deepEqual(lookupRange(value, 5, 15), [5, 15]);
+  assert.equal(lookupRange(value, 15, 18), null, 'only punctuation');
+  assert.equal(lookupRange(value, 0, 1), null, 'one letter');
+  assert.deepEqual(wordAt(value, 9), [5, 15]);
+  assert.deepEqual(wordAt(value, 5), [5, 15], 'the caret before the first letter');
+  assert.deepEqual(wordAt(value, 15), [5, 15], 'the caret after the last letter');
+  assert.deepEqual(wordAt('всё-таки да', 2), [0, 8], 'a hyphenated word is one word');
+  assert.deepEqual(wordAt(value, 4), [4, 4], 'no word at a space');
+  assert.equal(sentenceAround('Раз. Был прецендент уже. Два.', 9, 19), 'Был прецендент уже.');
+});
+
+test('the model’s text is the first choice and keeps its place while it is on the way; Speller’s different corrections follow', () => {
+  const texts = state => lookupSuggestions(state).map(entry => [entry.text, entry.source]);
+  let state = { ...emptyLookup('скурпулезно'), spelling: ['скрупулезно', 'скрупулёзно'] };
+  assert.deepEqual(texts(state), [[null, 'model'], ['скрупулезно', 'speller'], ['скрупулёзно', 'speller']]);
+  state = { ...state, replacement: 'скрупулезно' };
+  assert.deepEqual(texts(state), [['скрупулезно', 'model'], ['скрупулёзно', 'speller']], 'no duplicate of the model’s text');
+  // The model failed or the stream ended without its text: Speller's first correction leads.
+  for (const lost of [{ failed: ['model'] }, { done: true }, { failure: 'network' }]) {
+    assert.deepEqual(texts({ ...state, replacement: null, ...lost })[0], ['скрупулезно', 'speller'], JSON.stringify(lost));
+  }
+  assert.deepEqual(texts({ ...emptyLookup('да'), done: true }), []);
 });
 
 /** A response whose body arrives in the given chunks, cut wherever the network cut them. */
