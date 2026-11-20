@@ -5,6 +5,7 @@ import { createClassicControls } from './classic-controls';
 import { createClassicRuntime, createClassicViewBoundary, classicAutocomplete, classicOrderedRows, assertClassicTranscript } from '../classic/runtime';
 import { createClassicScrollPolicy, isClassicNativeFollowEffect } from './classic-scroll';
 import { createTilingLayout } from './tiling-layout';
+import { createTilingToolbar, isDiffRow } from './tiling-toolbar';
 import { flushBabelClassicInputs, isNativeText, nativeText } from '@nominy/babel-babel-runtime';
 import { revealTilingRow } from '../core/tiling-layout';
 import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
@@ -43,6 +44,17 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
   let React, jsx, nativeJsx, ReactDOM, Context, ViewBoundary, TilingLayout, controls, runtime, portals, released = false, unsupportedReported = false;
   const workbenches = new WeakMap(), panels = new WeakMap();
   let panelScope = null;
+  let toolbar;
+  /** Tiling's toolbar relocation, or null when the live React/ReactDOM imports cannot carry it.
+   * It renders outside the transcript's error boundary, so it never throws: the toolbar then
+   * stays in Babel's place and the startup check reports it. */
+  function tilingToolbar() {
+    if (toolbar === undefined && React && jsx) {
+      const dom = nativeRequire(91284);
+      toolbar = objectLike(dom) && typeof dom.createPortal === 'function' ? createTilingToolbar(React, jsx, dom.createPortal) : null;
+    }
+    return toolbar ?? null;
+  }
   const scrollPolicies = new Set();
   const unsupported = error => {
     if (unsupportedReported) return;
@@ -295,7 +307,11 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     }, [nativeProps.onJumpToIssue]);
     const previous = panelScope;
     panelScope = { scroll, playing: Boolean(nativeProps.isAnyPlaying), tilingFilter };
-    try { return nativeType(tiling ? { ...nativeProps, onJumpToIssue: jumpToIssue } : nativeProps); }
+    try {
+      if (!tiling) return nativeType(nativeProps);
+      const element = nativeType({ ...nativeProps, onJumpToIssue: jumpToIssue });
+      return tilingToolbar()?.relocate(element) ?? element;
+    }
     finally { panelScope = previous; }
   }
   function panelFor(type) {
@@ -380,6 +396,9 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
         for (const name of ['jsx', 'jsxs']) override[name] = function(type, props, key) {
           if (released) return adapted[name](type, props, key);
           const scope = panelScope;
+          if (tiling && props && typeof type === 'function' && isDiffRow(props) && tilingToolbar()) {
+            return adapted[name](tilingToolbar().TopRow, { nativeType: type, nativeProps: props }, key);
+          }
           if (scope?.tilingFilter && typeof props?.onValueChange === 'function' &&
               Array.isArray(props.children) && props.children.some(child => Array.isArray(child?.props?.children) &&
                 child.props.children.some(option => option?.props?.value === 'all'))) {

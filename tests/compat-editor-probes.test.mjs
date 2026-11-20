@@ -485,11 +485,17 @@ test('loading screen: passes once Babel’s loader was recognised among the edit
   assert.equal((await probe('loading-screen', context(nativeTask(), { renderLease: null }))).status, 'fail');
 });
 
-test('Tiling: every pane carries Babel’s track colour, because speaker names are no longer on screen', async () => {
+function tilingContext() {
   const task = nativeTask({ mode: 'tiling' });
   const ctx = context(task, { renderLease: lease({ states: { ...HEALTHY, 'tiling-transcript': { state: 'installed' } } }) });
   pageDocument.queries['[data-babel-classic-row="true"][data-annotation-id]'] = task.rows;
   for (const row of task.rows) task.classicInputs.set(row.getAttribute('data-annotation-id'), { row });
+  pageDocument.queries['[data-babel-tiling-toolbar]'] = [new Element()];
+  return ctx;
+}
+
+test('Tiling: every pane carries Babel’s track colour, because speaker names are no longer on screen', async () => {
+  const ctx = tilingContext();
   const pane = color => Object.assign(new Element(), { style: { getPropertyValue: name => name === '--babel-tiling-speaker' ? color : '' } });
   pageDocument.queries['[data-babel-tiling-pane]'] = [pane('#64B5F6'), pane('#B083FF')];
   assert.equal((await probe('classic-editor', ctx)).status, 'pass');
@@ -497,4 +503,20 @@ test('Tiling: every pane carries Babel’s track colour, because speaker names a
   const result = await probe('classic-editor', ctx);
   assert.equal(result.status, 'fail');
   assert.equal(result.detail, 'Tiling can’t show the speakers’ colours.');
+});
+
+test('Tiling: Babel’s toolbar is taken out of the panel, and sits in the Diff View row whenever Babel renders that row', async () => {
+  const ctx = tilingContext();
+  const diffSwitch = '#diff-mode[role="switch"], #show-answer[role="switch"]';
+  assert.equal((await probe('classic-editor', ctx)).status, 'pass', 'no Diff View row: the toolbar stays in the panel');
+  pageDocument.queries[diffSwitch] = [new Element()];
+  const unmoved = await probe('classic-editor', ctx);
+  assert.equal(unmoved.status, 'fail');
+  assert.equal(unmoved.detail, 'Tiling couldn’t move the toolbar next to Diff View.');
+  pageDocument.queries['[data-babel-tiling-toolbar-slot] [data-babel-tiling-toolbar]'] = [new Element()];
+  assert.equal((await probe('classic-editor', ctx)).status, 'pass');
+  pageDocument.queries['[data-babel-tiling-toolbar]'] = [];
+  const absent = await probe('classic-editor', ctx);
+  assert.equal(absent.status, 'fail');
+  assert.equal(absent.detail, 'Tiling couldn’t take over Babel’s toolbar.');
 });

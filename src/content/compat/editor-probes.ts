@@ -4,7 +4,9 @@ import {
   findBabelEditorFiber, readBabelClassicInput, readBabelTranscriptBindings, subscribeBabelEditorCommits
 } from '@nominy/babel-babel-runtime';
 import type { EDITOR_COMPAT_CHECKS } from '../../core/compat/editor';
-import { BABEL_PLAY_ALL_SELECTOR, BABEL_ROW_ACTION_LABELS, BABEL_TRANSCRIPT_ROW_SELECTOR, CLASSIC_ROW_SELECTOR } from '../../core/babel-editor-contract';
+import {
+  BABEL_DIFF_SWITCH_SELECTOR, BABEL_PLAY_ALL_SELECTOR, BABEL_ROW_ACTION_LABELS, BABEL_TRANSCRIPT_ROW_SELECTOR, CLASSIC_ROW_SELECTOR
+} from '../../core/babel-editor-contract';
 import { getActiveEditorMode } from '../../core/editor-mode';
 import { NATIVE_FIND_REPLACE_ATTRIBUTE } from '../../core/native-compatibility';
 import { RECOVERED_EDITOR_BRIDGE_EVENTS } from '../../core/window-bridge';
@@ -255,6 +257,16 @@ const classicEditor: CompatProbe = async context => {
     const uncoloured = [...context.documentRef.querySelectorAll('[data-babel-tiling-pane]')]
       .filter(pane => !pane.style?.getPropertyValue('--babel-tiling-speaker'));
     if (uncoloured.length) return fail('Tiling can’t show the speakers’ colours.', `${uncoloured.length} panes have no track colour`);
+    if (context.mode === 'tiling') {
+      // Tiling takes Babel's toolbar out of the panel and shows it beside the Diff View switch.
+      if (!context.documentRef.querySelector('[data-babel-tiling-toolbar]')) {
+        return fail('Tiling couldn’t take over Babel’s toolbar.', 'the panel is not a card with a [toolbar, transcript] column');
+      }
+      if (context.documentRef.querySelector(BABEL_DIFF_SWITCH_SELECTOR) &&
+          !context.documentRef.querySelector('[data-babel-tiling-toolbar-slot] [data-babel-tiling-toolbar]')) {
+        return fail('Tiling couldn’t move the toolbar next to Diff View.', 'the Diff View row has no slot holding the toolbar');
+      }
+    }
     return pass('Ready.');
   };
   return untilFinal(context, BOUNDARY_DEADLINE, evaluate);

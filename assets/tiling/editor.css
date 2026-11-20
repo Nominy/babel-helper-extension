@@ -95,10 +95,16 @@
 /* A comparison ghost row always renders four leading cells: its ++/-- mark, then speaker,
    start and end. The mark stays. */
 [data-babel-tiling] [data-babel-classic-surface] tr[data-babel-classic-ghost] td:nth-child(n+2):nth-child(-n+4) { display: none; }
-/* The speaker is told by colour: a faint tint of Babel's track colour (set on the pane; the
-   website theme sets its own). The hovered and the active row keep their own highlight. */
+/* The speaker is told by colour. Babel's track colour (set on the pane; the website theme sets
+   its own on the row) keeps only its hue: lightness and chroma are fixed so that every speaker
+   gets an equally bright, saturated colour, and a row is washed with 16% of it. A plain share of
+   the track colour reads grey. The hovered and the active row keep their own highlight. */
+[data-babel-tiling] .babel-tiling-pane tr[data-babel-classic-row] {
+  --babel-tiling-neon: oklch(from var(--babel-tiling-speaker, transparent) 0.9 0.2 h);
+  border-bottom-color: color-mix(in oklch, var(--babel-tiling-neon) 40%, var(--babel-tiling-row, transparent));
+}
 [data-babel-tiling] .babel-tiling-pane tr[data-babel-classic-row]:not(:hover):not([data-babel-classic-active='true']) {
-  background-color: color-mix(in srgb, var(--babel-tiling-speaker, transparent) 7%, var(--babel-tiling-row, transparent));
+  background-color: color-mix(in oklch, var(--babel-tiling-neon) 16%, var(--babel-tiling-row, transparent));
 }
 [data-babel-tiling] textarea { max-width: 100%; }
 [data-babel-tiling] td > div { max-width: 100%; }
@@ -108,3 +114,11 @@
 [data-babel-tiling] [data-slate-editor="true"] { text-align: var(--babel-tiling-text-align, start); }
 [data-babel-tiling] td:has(+ td [data-babel-classic-lint-status]) > div,
 [data-babel-tiling] [data-babel-classic-ghost] td > div { justify-content: var(--babel-tiling-text-justify, normal); }
+/* Babel's toolbar is shown in the Diff View row when Babel renders one
+   (src/content/tiling-toolbar.ts). These nodes are outside the Tiling root. */
+[data-babel-tiling-toolbar-home] { flex: none; }
+[data-babel-tiling-toolbar-home]:empty { display: none; }
+/* Below 480px of free width the toolbar takes a line of its own in that row. */
+[data-babel-tiling-toolbar-slot] { flex: 1 1 480px; min-width: 0; margin-left: 16px; }
+[data-babel-tiling-toolbar-slot]:empty,
+[data-babel-tiling-toolbar-slot]:has(> [data-babel-tiling-toolbar][hidden]) { display: none; }

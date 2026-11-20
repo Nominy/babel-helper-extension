@@ -213,10 +213,26 @@ track (processed recording) ID, never by position or label.
   speaker, start and end.
 - Panes have no title bar. The speaker is told by colour: each pane carries Babel's
   track colour (`colors.progress` of `trackColorsMap[trackId] ?? track.colors`) as
-  `--babel-tiling-speaker`, and every row that is neither hovered nor active is tinted
-  with 7% of it. Under the website theme the tint sits on the themed surface and a
-  row stamped with a lane slot takes that slot's colour. The **Classic editor**
+  `--babel-tiling-speaker`. Only its hue is used: every row that is neither hovered
+  nor active is washed with 16% of `oklch(0.9 0.2 hue)`, because a plain share of the
+  track colour reads grey. Under the website theme the wash sits on the themed surface
+  and a row stamped with a lane slot takes that slot's colour. The **Classic editor**
   startup check fails when a pane has no colour.
+- Babel's toolbar (track select, transport, undo, errors, Save, Submit) is shown in
+  Babel's Diff View row above the waveform whenever Babel renders that row, which
+  gives its height to the transcript. In tasks without that row it stays above the
+  transcript. While Diff View is on, the toolbar is hidden; in practice and
+  assessment ("Show answer") it stays, because their next step is a toolbar button.
+  How (`src/content/tiling-toolbar.ts`): Babel's panel (module 95009) returns a card
+  whose first child is a column of `[toolbar, transcript]`. The toolbar element is
+  portalled into a node Helper owns (`[data-babel-tiling-toolbar]`), and that node is
+  put into a slot appended to the root of Babel's Diff View row component (recognised
+  by its `onToggleDiffMode`, `availableReviewActions` and `assessmentPhase` props; it
+  has no hooks and is called directly) or back into the panel. The toolbar is never
+  remounted, so buttons added to it (appearance, reset, enhancement, Gold) stay. A
+  panel or row of another shape is left as Babel rendered it and the **Classic
+  editor** startup check reports the toolbar that did not move. The annotation diff
+  row is not used.
 - Default arrangement: up to three speakers side by side in one row, four in a
   2×2 grid, more in rows of ⌈√N⌉ panes.
 - Every boundary between panes has a divider: drag it, or focus it and use
