@@ -407,7 +407,7 @@ export const FEATURE_REGISTRATIONS = [
       key: 'playedRowHighlight',
       defaultEnabled: true,
       label: 'Mark each speaker\'s last played segment',
-      description: 'For every speaker, the segment that played last is shaded (in Tiling, its speaker\'s colour twice as strong) until it is the active segment.'
+      description: 'For every speaker, the segment that played last is shaded (in Tiling, a stronger tint of its speaker\'s colour) until it is the active segment.'
     },
     moduleOrder: 91,
     createModule: createPlayedRowHighlightFeature
