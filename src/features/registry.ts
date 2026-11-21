@@ -407,7 +407,7 @@ export const FEATURE_REGISTRATIONS = [
       key: 'playedRowHighlight',
       defaultEnabled: true,
       label: 'Mark the last played segment',
-      description: 'The segment that played last is outlined in the ghost cursor colour while the cursor is not in it.'
+      description: 'The segment that played last is shaded blue until it is the active segment again, so you can find where playback was.'
     },
     moduleOrder: 91,
     createModule: createPlayedRowHighlightFeature
