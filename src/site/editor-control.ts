@@ -70,6 +70,13 @@ export function readTurnIdentity(row: HTMLElement): NativeTurnIdentity | null {
   return request<NativeTurnIdentity>(row, 'identity');
 }
 
+/** The Diff View word at a point of the row: its position in the turn's text, and that text; null off Diff View text. */
+export function readDiffTextOffsetAtPoint(row: HTMLElement, x: number, y: number): { offset: number; text: string } | null {
+  const point = request<{ offset?: unknown; text?: unknown }>(row, 'diffOffsetAtPoint', { x, y });
+  return point && typeof point.offset === 'number' && Number.isInteger(point.offset) && typeof point.text === 'string'
+    ? { offset: point.offset, text: point.text } : null;
+}
+
 function requestDocument<T>(documentRef: Document, operation: 'identities' | 'session'): T | null {
   const root = documentRef.documentElement;
   return root instanceof HTMLElement ? request<T>(root, operation) : null;

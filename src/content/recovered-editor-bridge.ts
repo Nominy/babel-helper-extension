@@ -7,6 +7,7 @@ import {
   findNativeStartEdit, readNativeTurn, readNativeSlateSelection, replaceNativeTurn, replaceClassicTurns, selectNativeSlate, nativeDomPointOffset,
   TRANSCRIPT_ROW_SELECTOR, TRANSCRIPT_EDITOR_SELECTOR
 } from './native-transcript';
+import { diffTextOffsetAtPoint } from './native-diff-text';
 import { formatTimeLabel } from '../hooks/parsing';
 import {
   getRootFiber, getTranscriptionDiffToolbarProps, matchesCurrentTranscriptionDiffResult, findCurrentTranscriptionDiffObserver,
@@ -1033,6 +1034,13 @@ export function initRecoveredEditorBridge() {
       const identity = annotationId === request.annotationId ? readBabelTurnIdentity(annotationId) : null;
       const ok = Boolean(identity && matchesRequestIdentity(request, identity));
       responseRow.setAttribute(EDITOR_RESULT_ATTRIBUTE, JSON.stringify({ ...identity, id: request.id, ok }));
+      return;
+    }
+    // Diff View shows compared words instead of the editor, in Babel's layout and in Classic.
+    if (request.operation === 'diffOffsetAtPoint') {
+      const annotationId = responseRow.getAttribute('data-annotation-id');
+      const point = annotationId === request.annotationId ? diffTextOffsetAtPoint(responseRow, request.x, request.y) : null;
+      responseRow.setAttribute(EDITOR_RESULT_ATTRIBUTE, JSON.stringify({ ...point, id: request.id, ok: Boolean(point) }));
       return;
     }
     if (responseRow.getAttribute('data-babel-classic-row') === 'true') {

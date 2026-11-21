@@ -276,12 +276,11 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
   }
 
 
-  helper.getL0TimestampForRowOffset = function getL0TimestampForRowOffset(row, offset) {
+  /** `text` is the turn's text when the row shows no editor (Diff View); otherwise the editor's text is read. */
+  helper.getL0TimestampForRowOffset = function getL0TimestampForRowOffset(row, offset, text = helper.getRowEditor(row)?.value) {
     const range = api.time.getRowTimeRange(row);
-    const textarea = helper.getRowEditor(row);
-    if (!range || !textarea) return null;
-    return computePreparedL0TimestampAtCharacterOffset(
-      getL0AlignmentForRow(textarea.value || '', row, range), offset);
+    if (!range || typeof text !== 'string') return null;
+    return computePreparedL0TimestampAtCharacterOffset(getL0AlignmentForRow(text, row, range), offset);
   };
 
 

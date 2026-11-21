@@ -1,11 +1,13 @@
 // @ts-nocheck
 import { BABEL_TRANSCRIPT_ROW_SELECTOR, BABEL_ROW_EDITOR_SELECTOR } from '../core/babel-editor-contract';
-import { getEditorControlFromTarget } from '../site/editor-control';
+import { getEditorControlFromTarget, readDiffTextOffsetAtPoint } from '../site/editor-control';
 
 export function registerPlaybackRowTracking(helper: any) {
   const isFeatureEnabled = (key) => helper.isFeatureEnabled?.(key) ?? true;
   let unsubscribePlayback = null;
   let trackingGeneration = 0;
+  /** The Diff View word an Alt-press is seeking to, from its mousedown until its click. */
+  let diffWordSeek = null;
 
   /** The transcript row (with an editor) an interactive-session event targets, if any. */
   function eventEditorRow(event) {
@@ -66,11 +68,56 @@ export function registerPlaybackRowTracking(helper: any) {
     }
   }
 
+  function isWordSeekPress(event) {
+    return helper.runtime.isSessionInteractive() && isFeatureEnabled('rowActions') && event.altKey &&
+      !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0;
+  }
+
+  // The click was swallowed; a listening guide hears that the word has no timing.
+  function noTimings() {
+    if (helper.skillEvents?.listening) helper.skillEvents.emit('skill:noop', { action: 'word-seek', reason: 'no-timings' });
+  }
+
+  /** Seeks to the word at `offset` of the row's text (`text`: Diff View's; otherwise the editor's). */
+  function seekToWord(row, offset, text, isLive) {
+    void helper.getPlaybackState()
+      .then((playback) => {
+        if (!isLive() || !Number.isFinite(playback?.currentTime) ||
+            typeof helper.seekPlaybackBySeconds !== 'function') return false;
+        const targetSeconds = helper.getL0TimestampForRowOffset(row, offset, text);
+        if (!Number.isFinite(targetSeconds)) {
+          noTimings();
+          return false;
+        }
+        return Promise.resolve(helper.seekPlaybackBySeconds(targetSeconds - playback.currentTime))
+          .then(seekResult => ({ seekResult, targetSeconds }));
+      })
+      .then((result) => {
+        if (!result) return;
+        const { seekResult, targetSeconds } = result;
+        const rowId = helper.getRowIdentity(row)?.annotationId ?? null;
+        if (seekResult !== false) helper.analytics?.record('playback:seek', {
+          source: text === undefined ? 'timestamp-word-alt-click' : 'timestamp-diff-word-alt-click',
+          targetSeconds,
+          rowId,
+          characterOffset: offset
+        });
+        if (seekResult === true && rowId && helper.skillEvents?.listening) {
+          helper.skillEvents.emit('playback:word-seek', { rowId, targetSeconds });
+        }
+      });
+  }
+
   function handleTimestampWordSeekClick(event) {
-    if (!helper.runtime.isSessionInteractive() || !isFeatureEnabled('rowActions') || !event.altKey ||
-        event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
+    if (!isWordSeekPress(event) || !(event.target instanceof Element)) {
+      if (event.type === 'mousedown') diffWordSeek = null;
+      return;
+    }
     const editor = getEditorControlFromTarget(event.target);
-    if (!editor) return;
+    if (!editor) {
+      handleDiffWordSeek(event);
+      return;
+    }
     // Native text and Slate handlers may play on mouseup.
     // Own the complete gesture before native approximate seeking can run.
     event.preventDefault();
@@ -88,42 +135,44 @@ export function registerPlaybackRowTracking(helper: any) {
     // Activate/select only after the whole gesture has finished dispatching.
     queueMicrotask(() => {
       if (!isLive()) return;
-      // The click was swallowed above; a listening guide hears that the word has no timing.
-      const noTimings = () => {
-        if (helper.skillEvents?.listening) helper.skillEvents.emit('skill:noop', { action: 'word-seek', reason: 'no-timings' });
-      };
-      let targetSeconds = helper.getL0TimestampForRowOffset(row, offset);
-      if (!Number.isFinite(targetSeconds)) return noTimings();
+      if (!Number.isFinite(helper.getL0TimestampForRowOffset(row, offset))) return noTimings();
       if (helper.getActiveRowEditor()?.row === row) {
         if (!editor.setSelectionRange(offset, offset)) return;
       } else if (!helper.focusRow(row, { selectionStart: offset, selectionEnd: offset, scroll: false })) {
         return;
       }
       helper.setCurrentRow(row);
-      void helper.getPlaybackState()
-        .then((playback) => {
-          if (!isLive() || !Number.isFinite(playback?.currentTime) ||
-              typeof helper.seekPlaybackBySeconds !== 'function') return false;
-          targetSeconds = helper.getL0TimestampForRowOffset(row, offset);
-          if (!Number.isFinite(targetSeconds)) {
-            noTimings();
-            return false;
-          }
-          return helper.seekPlaybackBySeconds(targetSeconds - playback.currentTime);
-        })
-        .then((seekResult) => {
-          const rowId = helper.getRowIdentity(row)?.annotationId ?? null;
-          if (seekResult !== false) helper.analytics?.record('playback:seek', {
-            source: 'timestamp-word-alt-click',
-            targetSeconds,
-            rowId,
-            characterOffset: offset
-          });
-          if (seekResult === true && rowId && helper.skillEvents?.listening) {
-            helper.skillEvents.emit('playback:word-seek', { rowId, targetSeconds });
-          }
-        });
+      seekToWord(row, offset, undefined, isLive);
     });
+  }
+
+  /**
+   * Diff View shows the turn's words compared with another version instead of its editor, so
+   * there is no caret to place. Babel's own layout plays from an estimated word time on
+   * Alt+mousedown; Classic's Diff View (from the September 5 editor) does nothing. With word
+   * timestamps Helper owns the gesture and seeks to the word; without, Babel's own estimate
+   * stays where it exists.
+   */
+  function handleDiffWordSeek(event) {
+    if (event.type === 'mousedown') {
+      diffWordSeek = null;
+      const row = event.target.closest(BABEL_TRANSCRIPT_ROW_SELECTOR);
+      if (!(row instanceof HTMLElement) || typeof helper.getL0TimestampForRowOffset !== 'function') return;
+      const point = readDiffTextOffsetAtPoint(row, event.clientX, event.clientY);
+      if (!point) return;
+      if (!Number.isFinite(helper.getL0TimestampForRowOffset(row, point.offset, point.text))) return noTimings();
+      diffWordSeek = { row, ...point, revision: helper.state.sessionLifecycleRevision };
+    }
+    const seek = diffWordSeek;
+    if (!seek || !seek.row.contains(event.target)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type !== 'click') return;
+    diffWordSeek = null;
+    const isLive = () => seek.row.isConnected && seek.revision === helper.state.sessionLifecycleRevision &&
+      helper.runtime.isSessionInteractive() && isFeatureEnabled('rowActions');
+    helper.setCurrentRow(seek.row);
+    seekToWord(seek.row, seek.offset, seek.text, isLive);
   }
 
   function stopPlayback() {
