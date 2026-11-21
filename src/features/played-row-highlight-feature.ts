@@ -10,11 +10,14 @@ const STYLE_ID = 'babel-helper-played-row';
  * is Babel's own mark, the one the website theme also reads: `border-orange-300` on its rows,
  * `data-babel-classic-active` on Classic/Tiling rows.
  *
- * In Tiling a row is washed with its speaker's colour (5% of `--babel-tiling-neon`, border 12%,
- * assets/tiling/editor.css); a played row gets the same colour at 20% (border 40%). Twice the
- * wash, 10%, was tried on a real task and could not be told from its neighbours. The hovered
- * row keeps its own highlight there as on every row. Babel's layout and Classic have no row
- * colour, so there it is a blue layer over the row's own background and a 1px ring.
+ * In Tiling a row is washed with its speaker's colour (assets/tiling/editor.css); a played row
+ * gets 20% of that speaker's hue (border 40%), the hovered row keeps its own highlight as on
+ * every row. The hue is taken at lightness 0.8 and chroma 0.095, not from the wash's
+ * `--babel-tiling-neon` (0.9 / 0.2): no hue reaches chroma 0.2 at 0.9 in sRGB, and the browser's
+ * clipping leaves cyan (up to 0.127) more than twice as vivid as purple (0.056). At 0.8 every
+ * hue reaches 0.100, so every speaker's mark is equally strong. Twice the wash, 10%, was tried
+ * on a real task and could not be told from its neighbours. Babel's layout and Classic have no
+ * row colour, so there it is a blue layer over the row's own background and a 1px ring.
  *
  * Rules keyed by annotation id, so a row React remounts keeps its mark without Helper touching
  * the row. Ids are quoted CSS strings; annotation ids are UUIDs.
@@ -30,12 +33,13 @@ ${rows('[data-babel-classic-row="true"]', ':not([data-babel-classic-active="true
   box-shadow: 0 0 0 1px rgb(59 130 246 / 0.6) !important;
 }
 ${rows(tiling, ':not([data-babel-classic-active="true"])')} {
+  --babel-played-hue: oklch(from var(--babel-tiling-speaker, transparent) 0.8 0.095 h);
   background-image: none !important;
   box-shadow: none !important;
-  border-bottom-color: color-mix(in oklch, var(--babel-tiling-neon) 40%, var(--babel-tiling-row, transparent)) !important;
+  border-bottom-color: color-mix(in oklch, var(--babel-played-hue) 40%, var(--babel-tiling-row, transparent)) !important;
 }
 ${rows(tiling, ':not(:hover):not([data-babel-classic-active="true"])')} {
-  background-color: color-mix(in oklch, var(--babel-tiling-neon) 20%, var(--babel-tiling-row, transparent)) !important;
+  background-color: color-mix(in oklch, var(--babel-played-hue) 20%, var(--babel-tiling-row, transparent)) !important;
 }`;
 }
 
