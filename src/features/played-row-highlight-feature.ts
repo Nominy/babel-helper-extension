@@ -11,7 +11,7 @@ const STYLE_ID = 'babel-helper-played-row';
  * `data-babel-classic-active` on Classic/Tiling rows.
  *
  * In Tiling a row is washed with its speaker's colour (5% of `--babel-tiling-neon`, border 12%,
- * assets/tiling/editor.css); a played row gets the same colour at 25% (border 40%). Twice the
+ * assets/tiling/editor.css); a played row gets the same colour at 20% (border 40%). Twice the
  * wash, 10%, was tried on a real task and could not be told from its neighbours. The hovered
  * row keeps its own highlight there as on every row. Babel's layout and Classic have no row
  * colour, so there it is a blue layer over the row's own background and a 1px ring.
@@ -35,7 +35,7 @@ ${rows(tiling, ':not([data-babel-classic-active="true"])')} {
   border-bottom-color: color-mix(in oklch, var(--babel-tiling-neon) 40%, var(--babel-tiling-row, transparent)) !important;
 }
 ${rows(tiling, ':not(:hover):not([data-babel-classic-active="true"])')} {
-  background-color: color-mix(in oklch, var(--babel-tiling-neon) 25%, var(--babel-tiling-row, transparent)) !important;
+  background-color: color-mix(in oklch, var(--babel-tiling-neon) 20%, var(--babel-tiling-row, transparent)) !important;
 }`;
 }
 
