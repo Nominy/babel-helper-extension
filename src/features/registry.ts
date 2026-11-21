@@ -406,8 +406,8 @@ export const FEATURE_REGISTRATIONS = [
     setting: {
       key: 'playedRowHighlight',
       defaultEnabled: true,
-      label: 'Mark the last played segment',
-      description: 'The segment that played last is shaded blue until it is the active segment again, so you can find where playback was.'
+      label: 'Mark each speaker\'s last played segment',
+      description: 'For every speaker, the segment that played last is shaded (in Tiling, its speaker\'s colour twice as strong) until it is the active segment.'
     },
     moduleOrder: 91,
     createModule: createPlayedRowHighlightFeature

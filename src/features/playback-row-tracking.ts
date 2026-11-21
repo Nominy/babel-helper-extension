@@ -190,6 +190,10 @@ export function registerPlaybackRowTracking(helper: any) {
     if (!helper.runtime.isSessionInteractive()) return;
     helper.perf?.count?.('playback.sync.tick');
     helper.syncCurrentRowToPlayback?.(playback);
+    // The played-row marks follow every sample, playing or paused, whatever the ghost cursor does.
+    if (helper.playedRowsChanged && playback?.ok) {
+      helper.playedRowsChanged(helper.getPlayedRowIdsBySpeaker?.(playback.currentTime) ?? []);
+    }
   }
 
   const documentListeners = [
@@ -235,7 +239,7 @@ export function registerPlaybackRowTracking(helper: any) {
     for (const [type, listener] of documentListeners) document.removeEventListener(type, listener, true);
     helper.state.lastPlaybackRow = null;
     helper.state.lastPlaybackRowIdentity = null;
-    helper.playedRowChanged?.(null);
+    helper.playedRowsChanged?.([]);
     helper.state.rowTrackingBound = false;
   };
 }

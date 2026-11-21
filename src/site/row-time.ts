@@ -227,6 +227,23 @@ export function createRowTimeApi(helper: any) {
     return index.latest[upperBound(index.entries, playbackTime) - 1] || null;
   }
 
+  /**
+   * For each speaker, the segment playback is in or, between that speaker's segments, the one
+   * that played last: the row each speaker's lane last played. Annotation ids.
+   */
+  helper.getPlayedRowIdsBySpeaker = function getPlayedRowIdsBySpeaker(playbackTime) {
+    if (typeof playbackTime !== 'number' || !Number.isFinite(playbackTime)) return [];
+    const entries = getRowTimeEntries();
+    const ids = [];
+    for (const speakerKey of indexEntries(entries).lanes.keys()) {
+      const options = { speakerKey };
+      const entry = findRowEntryByPlaybackTime(playbackTime, options, entries) ||
+        findLatestRowEntryBeforePlaybackTime(playbackTime, options, entries);
+      if (entry?.identity?.annotationId) ids.push(entry.identity.annotationId);
+    }
+    return ids;
+  };
+
 
   function hasRowsForSpeakerKey(speakerKey, entries = null) {
     if (!speakerKey) {
@@ -263,12 +280,10 @@ export function createRowTimeApi(helper: any) {
   }
 
 
-  /** The single writer of the last played row; the played-row highlight hears every write. */
   function rememberPlaybackRow(row) {
     const connected = row instanceof HTMLElement && row.isConnected ? row : null;
     helper.state.lastPlaybackRow = connected;
     helper.state.lastPlaybackRowIdentity = connected ? helper.getRowIdentity(connected) : null;
-    helper.playedRowChanged?.(helper.state.lastPlaybackRowIdentity?.annotationId ?? null);
     return connected;
   }
 
