@@ -263,16 +263,13 @@ export function createRowTimeApi(helper: any) {
   }
 
 
+  /** The single writer of the last played row; the played-row highlight hears every write. */
   function rememberPlaybackRow(row) {
-    if (row instanceof HTMLElement && row.isConnected) {
-      helper.state.lastPlaybackRow = row;
-      helper.state.lastPlaybackRowIdentity = helper.getRowIdentity(row);
-      return row;
-    }
-
-    helper.state.lastPlaybackRow = null;
-    helper.state.lastPlaybackRowIdentity = null;
-    return null;
+    const connected = row instanceof HTMLElement && row.isConnected ? row : null;
+    helper.state.lastPlaybackRow = connected;
+    helper.state.lastPlaybackRowIdentity = connected ? helper.getRowIdentity(connected) : null;
+    helper.playedRowChanged?.(helper.state.lastPlaybackRowIdentity?.annotationId ?? null);
+    return connected;
   }
 
 

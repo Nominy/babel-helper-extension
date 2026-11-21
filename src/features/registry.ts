@@ -15,6 +15,7 @@ import { createMinimapFeature } from './minimap-feature';
 import { createNativeFindReplaceFeature } from './native-find-replace-feature';
 import { createQuickRegionAutocompleteFeature } from './quick-region-autocomplete-feature';
 import { createRowActionsFeature } from './row-actions-feature';
+import { createPlayedRowHighlightFeature } from './played-row-highlight-feature';
 
 export type HotkeysHelpRow = [shortcut: string, description: string];
 export type FeatureSettingsLike = Record<string, boolean | undefined>;
@@ -398,6 +399,18 @@ export const FEATURE_REGISTRATIONS = [
       description:
         'After Focus toggle, put the cursor near where playback is.'
     }
+  }),
+  defineFeature({
+    id: 'played-row-highlight',
+    compat: ['playback'],
+    setting: {
+      key: 'playedRowHighlight',
+      defaultEnabled: true,
+      label: 'Mark the last played segment',
+      description: 'The segment that played last is outlined in the ghost cursor colour while the cursor is not in it.'
+    },
+    moduleOrder: 91,
+    createModule: createPlayedRowHighlightFeature
   }),
   defineFeature({
     id: 'wavesurfer-tooltip-ellipsis',

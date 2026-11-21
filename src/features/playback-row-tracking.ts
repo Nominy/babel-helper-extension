@@ -235,6 +235,7 @@ export function registerPlaybackRowTracking(helper: any) {
     for (const [type, listener] of documentListeners) document.removeEventListener(type, listener, true);
     helper.state.lastPlaybackRow = null;
     helper.state.lastPlaybackRowIdentity = null;
+    helper.playedRowChanged?.(null);
     helper.state.rowTrackingBound = false;
   };
 }
