@@ -47,6 +47,7 @@ function harness({ startupCheck = {}, features = {}, signals = {}, reportedFailu
   const recorded = [];
   const reports = [];
   let applied = 0;
+  let readies = 0;
   let onChange = null;
   let actions = null;
   let reportFailure = null;
@@ -86,11 +87,13 @@ function harness({ startupCheck = {}, features = {}, signals = {}, reportedFailu
       return () => { reportFailure = null; };
     },
     recordChecks: result => recorded.push(result),
-    reportDiagnostics: request => reports.push(request)
+    reportDiagnostics: request => reports.push(request),
+    onReady: () => { readies += 1; }
   });
   return {
     gate, settings, view, selfTests, selections, updateChecks, replays, copies, recorded, reports,
     get applied() { return applied; },
+    get readies() { return readies; },
     get actions() { return actions; },
     get subscribed() { return onChange !== null; },
     step: id => view.model?.steps.find(item => item.id === id),
@@ -323,6 +326,35 @@ test('contract C-STARTUP-2: continue is always available and closes this entry o
   await h.change({ session: editable(), helperSessionReviewActionId: 'task-a' });
   assert.equal(h.view.open, true, 'reopening the same task on the same URL is held again');
   assert.equal(h.selfTests.length, 3, 'and checked again, though it passed before');
+});
+
+test('the ready cue sounds once when a held task finishes loading, never when the user continued or a check failed', async () => {
+  const h = harness();
+  h.gate.start();
+  await h.change({ session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle') });
+  passAll(h.selfTests[0]);
+  await h.change({ timing: timing('available') });
+  assert.equal(h.readies, 0, 'still loading');
+  await h.change({ audio: audio('ready', { strength: 100, desiredStrength: 100 }) });
+  assert.equal(h.view.open, false);
+  assert.equal(h.readies, 1);
+  await h.change({ audio: audio('ready', { strength: 100, desiredStrength: 100, revision: 2 }) });
+  assert.equal(h.readies, 1, 'once per entry');
+
+  const continued = harness();
+  continued.gate.start();
+  await continued.change({ session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle') });
+  continued.actions.continueTask();
+  passAll(continued.selfTests[0]);
+  await continued.change({ timing: timing('available'), audio: audio('ready', { strength: 100, desiredStrength: 100 }) });
+  assert.equal(continued.readies, 0, 'the user already left the loading screen');
+
+  const failing = harness();
+  failing.gate.start();
+  await failing.change({ session: editable(), helperSessionReviewActionId: 'task-a', audio: audio('idle') });
+  bridgeResult(failing.selfTests[0], [['playback', 'fail'], ['streaming-audio', 'pass'], ['transcript', 'pass']], true);
+  await failing.change({ timing: timing('available'), audio: audio('ready', { strength: 100, desiredStrength: 100 }) });
+  assert.equal(failing.readies, 0, 'a failed check shows its explanation instead');
 });
 
 test('closing the editor ends the entry without covering Babel\'s project page; reopening it is held and checked', async () => {

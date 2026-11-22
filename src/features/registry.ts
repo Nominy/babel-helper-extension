@@ -495,6 +495,16 @@ export const FEATURE_REGISTRATIONS = [
     }
   }),
   defineFeature({
+    id: 'ready-chime',
+    compat: { none: 'Plays a short sound when Helper\'s own loading screen releases the task; reads nothing from Babel.' },
+    setting: {
+      key: 'readyChime',
+      defaultEnabled: true,
+      label: 'Sound when the task is ready',
+      description: 'A short, quiet chime when the task has finished loading behind Helper\'s loading screen.'
+    }
+  }),
+  defineFeature({
     id: 'send-diagnostics',
     compat: { none: 'Sends failed startup check ids and reason codes, and the class and place of Helper\'s own errors, from Helper\'s background; reads nothing from Babel.' },
     setting: {

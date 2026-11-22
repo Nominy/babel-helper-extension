@@ -19,6 +19,7 @@ import { createStartupGateDialog } from '../ui/startup-gate-dialog';
 import { createLoadingScreenView, type LoadingScreenView } from './loading-screen-view';
 import { createLoadingTipsSource } from './loading-tips-source';
 import { requestL0TimingReplay, type TimingState } from './l0-timing-listener';
+import { playReadyChime } from './ready-chime';
 import { BABEL_MOD_CONTROLLER_EVENT } from '../mod-platform/protocol';
 import { SELF_TEST_EVENTS } from '../core/window-bridge';
 import { createBridgeScriptLoader } from '../services/bridge-script-loader';
@@ -188,6 +189,11 @@ export interface StartupGateDeps {
   reportDiagnostics(request: DiagnosticsRequest): void;
   /** The dialog was shown or hidden; Helper's in-task guides stay out of its way. */
   onOpenChange?(open: boolean): void;
+  /**
+   * The task finished loading while Helper's loading screen was holding it, and the editor is
+   * now open (not called when the user continued past it or a check failed).
+   */
+  onReady?(): void;
 }
 
 interface GateRun {
@@ -664,7 +670,9 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     model.loading = heldLoading(target, model.loading);
     // Helper failures reported during the check stay on screen until the user continues.
     if (model.phase !== 'failed' && model.steps.every(item => item.status === 'pass' || item.status === 'skip')) {
+      const wasHolding = open;
       close(target);
+      if (wasHolding) deps.onReady?.();
       return;
     }
     if (model.phase === 'failed' && target.update.state === 'idle') {
@@ -977,7 +985,10 @@ export function createStartupGate(options: {
         console.warn('[Babel Helper] The anonymous startup check report was not delivered:', errorMessage(error));
       });
     },
-    onOpenChange: options.onOpenChange
+    onOpenChange: options.onOpenChange,
+    onReady() {
+      if (options.getSettings().features.readyChime) playReadyChime();
+    }
   });
   return {
     ...gate,
