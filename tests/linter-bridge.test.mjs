@@ -1551,3 +1551,63 @@ test('native all-row acknowledgement records task/source-bound highlighted clear
   fixture.setText('Теперь новый контроль.');
   assert.equal(record(annotation, 'task', reason), false, 'old source cannot clear edited text');
 });
+
+const lintingProject = nickname => ({ id: 'project', nickname, language: 'ru', category: 'i18n-emotion',
+  productKind: 'transcription', transcriptionVariant: null });
+
+test('contract C-IMPROV-1: on an improv task the guide’s own stammers, ё and addresses are not Helper errors, and its fixes leave them', async () => {
+  const guide = [
+    '<заикаясь> Как насчёт- как насчёт? </заикаясь>',
+    '<заикаясь> Это к- это какой? </заикаясь>',
+    '<заикаясь> Й- я </заикаясь> хотел сказать, что не знаю.',
+    'Мне нужно ещё {*10 минут*} {СКАЗ: десять минут} хотя бы.',
+    'Зайди на google.com.',
+    'Открой пример.ру/прайс или напиши на john@gmail.com.',
+  ];
+  const lint = async nickname => {
+    const fixture = nativeLintFixture();
+    if (nickname) fixture.props.lintingProject = lintingProject(nickname);
+    return (await bootLinterBridgeOverNativeFetch(fixture)).linter;
+  };
+  const improv = await lint('emotion-tx-improv-ru');
+  for (const text of guide) {
+    assert.deepEqual(improv.buildIssues([{ annotationId: 'row', text }]).map(issue => issue.reason), [], text);
+    assert.equal(improv.applyFixes(text), text);
+  }
+  // A sentence that follows an address still needs its space.
+  const reasons = improv.buildIssues([{ annotationId: 'row', text: 'Зайди на google.com.Потом расскажешь.' }])
+    .map(issue => issue.reason);
+  assert.ok(reasons.some(reason => reason.startsWith('Periods must be spaced')), String(reasons));
+
+  // Every other project, a scripted emotion one included, keeps the gold guide's rules.
+  for (const nickname of [null, 'emotion-tx-ru']) {
+    const linter = await lint(nickname);
+    const rules = new Map(linter.getRules().map(rule => [rule.id, rule.reason]));
+    const found = text => linter.buildIssues([{ annotationId: 'row', text }]).map(issue => issue.reason);
+    assert.ok(found(guide[0]).includes(rules.get('normalized-stutters')), String(nickname));
+    assert.ok(found(guide[3]).includes(rules.get('unnecessary-yo')), String(nickname));
+    assert.ok(found(guide[4]).includes(rules.get('period-spacing')), String(nickname));
+  }
+});
+
+test('contract C-IMPROV-1: a sentence that starts with {written} {СКАЗ: spoken} needs no capital after it', async () => {
+  const { linter, window } = await bootLinterBridgeOverNativeFetch();
+  window.location.href = 'https://babel.test/transcription/emotion-tx-improv-ru';
+  const capitalization = new Set(['sentence-boundary-capitalization', 'segment-start-capitalization']
+    .map(id => linter.getRules().find(rule => rule.id === id).reason));
+  const capitals = text => linter.buildIssues([{ annotationId: 'row', text }]).filter(issue => capitalization.has(issue.reason));
+  for (const text of [
+    '{14} {СКАЗ: четырнадцать} человек пришло.',
+    'Да. {14} {СКАЗ: четырнадцать} человек пришло.',
+    '[смех] {1}, {СКАЗ: одна} а не две.',
+    'Да! {*10 минут*} {СКАЗ: десять минут} хотя бы.',
+    '{PDF} {СКАЗ: пэ-дэ-эф} не открылся.',
+  ]) {
+    assert.deepEqual(capitals(text), [], text);
+    assert.equal(window.__babelHelperLinterBridge.fixSentenceBoundaryCapitalization(text), text);
+    assert.equal(window.__babelHelperLinterBridge.fixSegmentStartCapitalization(text, ''), text);
+  }
+  // The word after a pair that ends a sentence still starts the next one.
+  assert.equal(capitals('Это {2}. {СКАЗ: два} потом ушли.').length, 1);
+  assert.equal(capitals('да, {14} {СКАЗ: четырнадцать} человек.').length, 1);
+});

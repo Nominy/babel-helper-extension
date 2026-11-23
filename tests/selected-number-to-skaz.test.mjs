@@ -146,3 +146,16 @@ test("buildAutoConvertedNumberText handles direct digits and digit patterns", ()
   assert.equal(buildAutoConvertedNumberText("один миллион"), null);
   assert.equal(buildAutoConvertedNumberText("две третьих"), null);
 });
+
+test("contract C-IMPROV-1: the paired form puts the written text in braces of its own", () => {
+  const paired = (text) => buildAutoConvertedNumberText(text, true);
+  assert.equal(paired("30"), "{30} {СКАЗ: тридцать}");
+  assert.equal(paired("-12"), "{-12} {СКАЗ: минус двенадцать}");
+  assert.equal(paired("1000"), "{1 000} {СКАЗ: одна тысяча}");
+  assert.equal(paired("100 %"), "{100 %} {СКАЗ: сто процентов}");
+  assert.equal(paired("2/3"), "{2/3} {СКАЗ: две третьих}");
+  assert.equal(paired("1,5"), "{1,5} {СКАЗ: один и пять}");
+  assert.equal(paired("20-30"), "{20-30} {СКАЗ: двадцать тридцать}");
+  assert.equal(paired("пять шесть"), "{5-6} {СКАЗ: пять шесть}");
+  assert.equal(paired("hello"), null);
+});

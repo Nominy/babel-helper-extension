@@ -2,6 +2,7 @@
 import { errorMessage } from '../core/error-message';
 import { findBabelEditorFiber, subscribeBabelEditorCommits, readBabelTranscriptBindings, readBabelTrackBindings, readBabelPlaybackBindings, readBabelSessionState, readBabelTurnIdentity, createBabelRowIdentityIndex, readBabelClassicInput, flushBabelClassicInputs, nativeText } from '@nominy/babel-babel-runtime';
 import { BABEL_EDITOR_CONTRACT_VERSION } from '../core/babel-editor-contract';
+import { readBabelProjectKind } from '../core/babel-project';
 import { babelAppealRows } from '../core/appeal';
 import {
   findNativeStartEdit, readNativeTurn, readNativeSlateSelection, replaceNativeTurn, replaceClassicTurns, selectNativeSlate, nativeDomPointOffset,
@@ -1022,6 +1023,15 @@ export function initRecoveredEditorBridge() {
       document.documentElement.setAttribute(EDITOR_RESULT_ATTRIBUTE, JSON.stringify({
         id: request.id, ok, reviewActionId: ok ? binding.reviewActionId : '',
         readOnly: ok ? binding.readOnly : true, routeKey: getRouteKey(), error: sessionError
+      }));
+      return;
+    }
+    if (request.operation === 'project') {
+      if (event.target !== document.documentElement) return;
+      const editor = !sessionError && sessionUnsubscribe ? findBabelEditorFiber() : null;
+      document.documentElement.setAttribute(EDITOR_RESULT_ATTRIBUTE, JSON.stringify({
+        id: request.id, ok: Boolean(editor), routeKey: getRouteKey(),
+        kind: readBabelProjectKind(editor?.memoizedProps?.lintingProject)
       }));
       return;
     }

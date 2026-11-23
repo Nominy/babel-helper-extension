@@ -181,7 +181,15 @@ function integerTextToRussianWords(numberText: string, lastTriadFeminine = false
   return `${signPrefix}${parts.join(' ')}`;
 }
 
-export function buildSkazFromSlashFraction(selectedText: string) {
+/**
+ * The note for `written` said as `spoken`. `paired` is Babel's emotion form, where the written
+ * text has braces of its own: `{30} {СКАЗ: тридцать}`.
+ */
+function skazNote(written: string, spoken: string, paired: boolean) {
+  return `${paired ? `{${written}}` : written} {СКАЗ: ${spoken}}`;
+}
+
+export function buildSkazFromSlashFraction(selectedText: string, paired = false) {
   const trimmed = selectedText.trim();
   const match = trimmed.match(SLASH_FRACTION_PATTERN);
   if (!match) {
@@ -197,7 +205,7 @@ export function buildSkazFromSlashFraction(selectedText: string) {
 
   const [singular, plural] = denominator;
   const denominatorWord = pickPluralForm(Number(numeratorText), singular, denominatorText === '4' ? 'четверти' : plural, plural);
-  return `${trimmed} {СКАЗ: ${numeratorWords} ${denominatorWord}}`;
+  return skazNote(trimmed, `${numeratorWords} ${denominatorWord}`, paired);
 }
 
 export function formatGroupedIntegerText(numberText: string) {
@@ -224,7 +232,7 @@ export function formatGroupedDecimalText(numberText: string) {
   return `${sign}${formatGroupedIntegerText(integerPart)},${fractionPart}`;
 }
 
-export function buildExpandedSkazText(selectedText: string) {
+export function buildExpandedSkazText(selectedText: string, paired = false) {
   const trimmed = selectedText.trim();
   if (DECIMAL_COMMA_PATTERN.test(trimmed)) {
     const signPrefix = trimmed.startsWith('-') ? 'минус ' : '';
@@ -235,7 +243,7 @@ export function buildExpandedSkazText(selectedText: string) {
     }
 
     const fractionWords = Array.from(fractionPart, (digit) => DIGIT_WORDS[Number(digit)]).join(' ');
-    return `${formatGroupedDecimalText(trimmed)} {СКАЗ: ${signPrefix}${integerWords} и ${fractionWords}}`;
+    return skazNote(formatGroupedDecimalText(trimmed), `${signPrefix}${integerWords} и ${fractionWords}`, paired);
   }
 
   if (!INTEGER_PATTERN.test(trimmed)) {
@@ -243,10 +251,10 @@ export function buildExpandedSkazText(selectedText: string) {
   }
 
   const words = integerTextToRussianWords(trimmed);
-  return words ? `${formatGroupedIntegerText(trimmed)} {СКАЗ: ${words}}` : null;
+  return words ? skazNote(formatGroupedIntegerText(trimmed), words, paired) : null;
 }
 
-export function buildExpandedSkazForNumericPattern(selectedText: string) {
+export function buildExpandedSkazForNumericPattern(selectedText: string, paired = false) {
   const trimmed = selectedText.trim();
   const percentMatch = trimmed.match(PERCENT_PATTERN);
   if (percentMatch) {
@@ -257,7 +265,7 @@ export function buildExpandedSkazForNumericPattern(selectedText: string) {
     }
 
     const percentWord = pickPluralForm(Number(digits), 'процент', 'процента', 'процентов');
-    return `${formatGroupedIntegerText(digits)} % {СКАЗ: ${words} ${percentWord}}`;
+    return skazNote(`${formatGroupedIntegerText(digits)} %`, `${words} ${percentWord}`, paired);
   }
 
   if (!INTEGER_RANGE_PATTERN.test(trimmed)) {
@@ -270,10 +278,10 @@ export function buildExpandedSkazForNumericPattern(selectedText: string) {
     return null;
   }
 
-  return `${parts.map(formatGroupedIntegerText).join('-')} {СКАЗ: ${words.join(' ')}}`;
+  return skazNote(parts.map(formatGroupedIntegerText).join('-'), words.join(' '), paired);
 }
 
-export function buildSkazFromSpokenDigitSequence(selectedText: string) {
+export function buildSkazFromSpokenDigitSequence(selectedText: string, paired = false) {
   const trimmed = selectedText.trim();
   const tokens = trimmed.toLowerCase().split(/\s+/);
   if (tokens.length < 2) {
@@ -285,15 +293,15 @@ export function buildSkazFromSpokenDigitSequence(selectedText: string) {
     return null;
   }
 
-  return `${digits.join('-')} {СКАЗ: ${trimmed}}`;
+  return skazNote(digits.join('-'), trimmed, paired);
 }
 
-export function buildAutoConvertedNumberText(selectedText: string) {
+export function buildAutoConvertedNumberText(selectedText: string, paired = false) {
   return (
-    buildExpandedSkazText(selectedText) ??
-    buildSkazFromSlashFraction(selectedText) ??
-    buildExpandedSkazForNumericPattern(selectedText) ??
-    buildSkazFromSpokenDigitSequence(selectedText)
+    buildExpandedSkazText(selectedText, paired) ??
+    buildSkazFromSlashFraction(selectedText, paired) ??
+    buildExpandedSkazForNumericPattern(selectedText, paired) ??
+    buildSkazFromSpokenDigitSequence(selectedText, paired)
   );
 }
 
@@ -340,7 +348,8 @@ function getSelectedTextFromTextControl(control: TextSelectionControl) {
   return control.value.slice(start, end);
 }
 
-export function autoConvertSelectedNumberText(target?: EventTarget | null) {
+/** `isPaired` is asked only once a selection is about to be converted. */
+export function autoConvertSelectedNumberText(target?: EventTarget | null, isPaired: () => boolean = () => false) {
   const targetNode = target ?? null;
   let activeTarget: TextSelectionControl | null = getEditorControlFromTarget(targetNode);
   if (!activeTarget && targetNode instanceof Element && targetNode.closest(BABEL_TRANSCRIPT_ROW_SELECTOR)) return false;
@@ -353,7 +362,8 @@ export function autoConvertSelectedNumberText(target?: EventTarget | null) {
 
   if (activeTarget) {
     const selectedText = getSelectedTextFromTextControl(activeTarget);
-    const replacement = buildAutoConvertedNumberText(selectedText);
+    if (!selectedText) return false;
+    const replacement = buildAutoConvertedNumberText(selectedText, isPaired());
     if (!replacement) {
       return false;
     }
@@ -364,7 +374,7 @@ export function autoConvertSelectedNumberText(target?: EventTarget | null) {
   return false;
 }
 
-export function convertSelectionWithDigit(target: EventTarget | null, digit: string) {
+export function convertSelectionWithDigit(target: EventTarget | null, digit: string, isPaired: () => boolean = () => false) {
   const control = getEditorControlFromTarget(target) || (isTextControl(target) ? target : null);
   if (!control || !/^\d$/.test(digit)) {
     return false;
@@ -375,6 +385,7 @@ export function convertSelectionWithDigit(target: EventTarget | null, digit: str
     return false;
   }
 
-  const replacement = `${digit} {СКАЗ: ${selectedText}}`;
-  return replaceSelectionInTextControl(control, replacement, digit.length);
+  // The caret stays after the digit, inside the braces of a paired note, so more digits can follow.
+  const paired = isPaired();
+  return replaceSelectionInTextControl(control, skazNote(digit, selectedText, paired), digit.length + (paired ? 1 : 0));
 }

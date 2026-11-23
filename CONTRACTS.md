@@ -134,3 +134,14 @@ With Remember zoom on, the waveform zoom is restored and saved against the lates
 Why: zoom persistence lost saves made in other tabs.
 Guarded by:
 - `tests/zoom-persistence.test.mjs` — `contract C-ZOOM-1: Remember zoom applies and saves against the record as stored now, including another tab’s save`
+
+## C-IMPROV-1 — Emotion improv tasks follow their own guide
+A task of Babel's emotion improv project (category `i18n-emotion`, nickname `emotion-tx-improv-<language>`, as Babel's own linter tells it) passes the startup check, and text its style guide accepts is not a Helper error: stammered phrases and sound-alike fragments, ё, and addresses written as they are. In emotion projects a converted number is written `{30} {СКАЗ: тридцать}`, and a sentence that starts with such a pair needs no capital after it. Every other project keeps the gold guide's rules.
+Why: Helper 1.0.333 failed three startup checks on every emotion task and reported the improv guide's own examples as errors (2026-11-23).
+Guarded by:
+- `tests/babel-project.test.mjs` — `contract C-IMPROV-1: a project is improv or emotion exactly when Babel’s own linter configuration says so`
+- `tests/linter-bridge.test.mjs` — `contract C-IMPROV-1: on an improv task the guide’s own stammers, ё and addresses are not Helper errors, and its fixes leave them`
+- `tests/linter-bridge.test.mjs` — `contract C-IMPROV-1: a sentence that starts with {written} {СКАЗ: spoken} needs no capital after it`
+- `tests/selected-number-to-skaz.test.mjs` — `contract C-IMPROV-1: the paired form puts the written text in braces of its own`
+- `tests/e2e/improv-project.spec.mjs` — `contract C-IMPROV-1: an improv task passes the startup check, and text its guide accepts gets no Helper error`
+- `tests/e2e/improv-project.spec.mjs` — `contract C-IMPROV-1: on an improv task a converted number is written as {written} {СКАЗ: spoken}`

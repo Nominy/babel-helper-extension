@@ -44,11 +44,15 @@ export function registerWaveformScaleService(helper: any) {
 
   function getWaveformScaleRows() {
     const snapshot = helper.getEditorSnapshot();
-    return Array.from(document.querySelectorAll<HTMLElement>(WAVEFORM_SCALE_SELECTOR))
+    const sliders = Array.from(document.querySelectorAll<HTMLElement>(WAVEFORM_SCALE_SELECTOR));
+    return sliders
       .map((slider, index) => {
         const { lane, heading } = getWaveformScaleLane(slider);
         const label = heading ? helper.normalizeText(heading) : '';
-        const tracks = (snapshot?.tracks || []).filter(track => track.label === label);
+        // Babel names no lane where it hides timestamps: a task's only lane is its only track.
+        const tracks = heading || sliders.length !== 1
+          ? (snapshot?.tracks || []).filter(track => track.label === label)
+          : snapshot?.tracks || [];
         return {
           key: label || 'lane-' + index,
           trackId: tracks.length === 1 ? tracks[0].id : '',

@@ -310,7 +310,10 @@ function probeTimelineZoom(context: CompatProbeContext): CompatProbeOutcome {
   return pass('Timeline zoom is ready.');
 }
 
-/** Waveform height unlock: one height slider per shown track, its React limits, its lane heading and Babel's track control. */
+/**
+ * Waveform height unlock: one height slider per shown track, its React limits, its lane heading and Babel's track control.
+ * Babel names no lane where it hides timestamps; the feature then takes a task's only lane for its only track.
+ */
 function probeWaveformScale(context: CompatProbeContext): CompatProbeOutcome {
   const bindings: Native = readBabelTrackBindings(context.documentRef);
   if (!bindings || bindings.reviewActionId !== context.reviewActionId || typeof bindings.isCurrent !== 'function') {
@@ -328,7 +331,9 @@ function probeWaveformScale(context: CompatProbeContext): CompatProbeOutcome {
     const limits = ['min', 'max', 'step'].map(name => getSliderNumericProp(slider, name, NaN));
     if (!limits.every(Number.isFinite)) return fail('Helper couldn’t read a height slider’s range.', `Slider props min/max/step: ${limits.join(', ')}.`);
     const heading = getWaveformScaleLane(slider).heading?.textContent?.replace(/\s+/g, ' ').trim();
-    if (heading !== track.label) {
+    const loneLane = heading === undefined && bindings.tracks.length === 1 &&
+      context.documentRef.querySelectorAll(WAVEFORM_SCALE_SELECTOR).length === 1;
+    if (heading !== track.label && !loneLane) {
       return fail('Helper couldn’t tell which speaker a height slider belongs to.', `Lane heading "${heading}" for track "${track.label}".`);
     }
   }

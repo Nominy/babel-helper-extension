@@ -1,3 +1,4 @@
+import type { BabelProjectKind } from '../core/babel-project';
 import { BABEL_ROW_EDITOR_SELECTOR, BABEL_TRANSCRIPT_ROW_SELECTOR } from '../core/babel-editor-contract';
 
 const REQUEST_EVENT = 'babel-helper:editor-control';
@@ -46,7 +47,7 @@ export type NativeRowIdentityIndex = {
 };
 
 function request<T = NativeEditorState>(row: HTMLElement, operation: string, payload: Record<string, unknown> = {}): T | null {
-  if (!row.isConnected || (operation === 'session' || operation === 'identities'
+  if (!row.isConnected || (operation === 'session' || operation === 'identities' || operation === 'project'
     ? row !== row.ownerDocument.documentElement
     : !row.matches(BABEL_TRANSCRIPT_ROW_SELECTOR))) return null;
   const id = `editor-control-${++requestId}`;
@@ -77,7 +78,7 @@ export function readDiffTextOffsetAtPoint(row: HTMLElement, x: number, y: number
     ? { offset: point.offset, text: point.text } : null;
 }
 
-function requestDocument<T>(documentRef: Document, operation: 'identities' | 'session'): T | null {
+function requestDocument<T>(documentRef: Document, operation: 'identities' | 'session' | 'project'): T | null {
   const root = documentRef.documentElement;
   return root instanceof HTMLElement ? request<T>(root, operation) : null;
 }
@@ -94,6 +95,13 @@ export function readNativeSessionState(documentRef: Document = document): Native
       typeof state.readOnly !== 'boolean' ||
       state.routeKey !== `${documentRef.location?.pathname || ''}${documentRef.location?.search || ''}`) return null;
   return state;
+}
+
+/** The open task's project kind as Babel's workbench tells it; null for other projects and without a task. */
+export function readNativeProjectKind(documentRef: Document = document): BabelProjectKind | null {
+  const project = requestDocument<{ routeKey: string; kind: BabelProjectKind | null }>(documentRef, 'project');
+  return project?.routeKey === `${documentRef.location?.pathname || ''}${documentRef.location?.search || ''}`
+    ? project.kind : null;
 }
 
 export type EditorReplacementOptions = {

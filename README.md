@@ -827,6 +827,21 @@ When the current page URL contains `emotion` (case-insensitive), the curly-tag p
 
 Detection reads the current URL on each check, including after navigation between projects. This is a URL-substring heuristic, not a project metadata lookup; any occurrence of `emotion` in the URL enables it.
 
+## Emotion and improv projects
+
+Babel's workbench receives the project it lints with as the `lintingProject` prop (`nickname`, `language`, `category`, `productKind`, `transcriptionVariant`; for a practice project, the project it graduates to). `src/core/babel-project.ts` applies Babel's own tests to it: an **emotion** project has category `i18n-emotion`, product `transcription` and no variant; it is **improv** when its nickname is `emotion-tx-improv-<language>` (`emotion-tx-improv-ru`). Isolated features ask MAIN for the kind through the `project` editor-control operation (`readNativeProjectKind`); the linter reads the prop once per pass.
+
+On every emotion task Babel hides timestamps and locks segments (`hideTimestamps`, `lockSegments`), so its layout has no transcript speaker filter, no lane headings and, for a task's only segment, no row menu. The startup check skips **Speaker shortcuts** and **Segment shortcuts** there, and **Bigger waveform scale** takes the only lane of a one-track task for its only track.
+
+Emotion projects write a pronunciation as `{written} {СКАЗ: spoken}` (Babel's `pairsWithWritten` curly tag). **Convert selected number to words** and a digit typed over a selection write that form there (`{30} {СКАЗ: тридцать}`; after a digit the caret stays inside the braces). In any project, a sentence or segment that starts with such a pair has nothing to capitalize: the capitalization rules and their fixes stop at the written group (`Да. {14} {СКАЗ: четырнадцать} человек`).
+
+On an improv task the linter follows that project's guide where it contradicts the gold one:
+
+- **Normalized stutters** and **Unnecessary ё** are off, with their autofixes, whatever Options says: the guide stammers phrases and sound-alike fragments (`<заикаясь> как насчёт- как насчёт </заикаясь>`, `Й- я`; Babel's own stammer linters check the form) and writes ё freely.
+- A period glued between a letter or digit and a lowercase letter or digit belongs to an address (`google.com`, `пример.ру/прайс`, `john@gmail.com`) and is neither spaced nor followed by a capital. A missing space before a lowercase word (`слово.слово`) is therefore not reported there.
+
+Tag names come from Babel's `tagOptions` in every project, so tag autocomplete already offers the improv taxonomy.
+
 ## Stutter prefix validation
 
 Since **1.0.276**, **Normalized stutters** requires contiguous, case-insensitive prefixes of the completed word, not arbitrary internal substrings. `к- никто` is an error; `ни- никто`, `ник- никто`, and `Ни- ник- никто` are valid. Existing fragment-chain length checks still apply. Invalid fragments are highlighted but not automatically rewritten because their intended speech cannot be inferred safely.

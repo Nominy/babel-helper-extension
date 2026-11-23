@@ -23,6 +23,7 @@ import { reportCompatibilityFailure } from '../../ui/native-automation-failure';
 import { BRIDGE_TEARDOWN_EVENT } from '../../core/window-bridge';
 import { errorMessage } from '../../core/error-message';
 import { NATIVE_SESSION_EVENT, parseNativeSessionPublication } from '../../core/native-session';
+import { readBabelProjectKind } from '../../core/babel-project';
 
 export function initLinterBridge() {
   if (window.__babelHelperLinterBridge) {
@@ -95,6 +96,12 @@ export function initLinterBridge() {
   const SQUARE_BRACKET_TAG_PATTERN = /\[[^[\]\r\n]*\]/gu;
   const POLITE_PRONOUN_PATTERN =
     /(^|[^\p{L}\p{N}\p{M}])(вы|вас|вам|вами|ваш(?:а|е|и|его|ему|им|ем|у|ей|ею|их|ими)?)(?=$|[^\p{L}\p{N}\p{M}])/giu;
+  // Babel's emotion projects write a pronounced text as "{written} {СКАЗ: spoken}", with
+  // punctuation allowed between the two.
+  const WRITTEN_FORM_PATTERN = /\{[^{}:\r\n]*\}[.,?!:;]*[ \t]*\{(?:СКАЗ|SKAZ):/iuy;
+  // Rules of the gold guide that Babel's improv guide contradicts: it writes ё freely and accepts
+  // stammered phrases and sound-alike fragments (<заикаясь> как насчёт- как насчёт </заикаясь>, Й- я).
+  const IMPROV_OFF_RULE_IDS = ["normalized-stutters", "unnecessary-yo"];
 
   const fallbackFetch = (
     window.fetch.__babelHelperLinterOriginal || window.fetch
@@ -135,6 +142,8 @@ export function initLinterBridge() {
   let highlightedWordsEnabled = true;
   let highlightedWords = normalizeHighlightedWords(DEFAULT_HIGHLIGHTED_WORDS);
   let disabledCustomLinterRuleIds = [];
+  // Whether the linted task is an improv project, by Babel's own test; read once per pass.
+  let improvProject = false;
   let pageLinterServiceDisposer = null;
   let builtInLintRules = null;
   let cachedRuleDefinitions = [];
@@ -398,6 +407,21 @@ export function initLinterBridge() {
     return nativeAnnotationEntries;
   }
 
+  function readImprovProject() {
+    improvProject = readBabelProjectKind(findBabelEditorFiber()?.memoizedProps?.lintingProject) === "improv";
+    return improvProject;
+  }
+
+  function getDisabledRuleIds() {
+    return improvProject ? disabledCustomLinterRuleIds.concat(IMPROV_OFF_RULE_IDS) : disabledCustomLinterRuleIds;
+  }
+
+  // The improv guide writes addresses as they are (google.com, пример.ру/прайс, john@gmail.com):
+  // a period glued between a letter or digit and a lowercase letter or digit ends no sentence.
+  function isAddressPeriodAt(text, index) {
+    return improvProject && /[\p{L}\p{N}]/u.test(text[index - 1] || "") && /[\p{Ll}\p{N}]/u.test(text[index + 1] || "");
+  }
+
   function isStandalonePeriodAt(
     text,
     index,
@@ -414,6 +438,10 @@ export function initLinterBridge() {
     }
 
     if (/\d/.test(prevChar) && /\d/.test(nextChar)) {
+      return false;
+    }
+
+    if (isAddressPeriodAt(text, index)) {
       return false;
     }
 
@@ -595,11 +623,16 @@ export function initLinterBridge() {
     return -1;
   }
 
+  // Past the tags before a sentence's first word. A sentence that starts with a written form
+  // ("{14} {СКАЗ: четырнадцать} человек") has no initial to capitalize: the scan ends there.
   function skipLeadingCapitalizationTokens(text, startIndex = 0) {
     const closers = { "[": "]", "{": "}", "<": ">" };
     let index = Math.max(0, startIndex);
     while (index < text.length) {
       const char = text[index];
+      if (char === "{" && (WRITTEN_FORM_PATTERN.lastIndex = index, WRITTEN_FORM_PATTERN.test(text))) {
+        return text.length;
+      }
       if (/\s/.test(char)) {
         index += 1;
         continue;
@@ -717,7 +750,7 @@ export function initLinterBridge() {
 
       if (
         char === "." &&
-        (text[index - 1] === "." || text[index + 1] === ".")
+        (text[index - 1] === "." || text[index + 1] === "." || isAddressPeriodAt(text, index))
       ) {
         continue;
       }
@@ -1531,8 +1564,8 @@ export function initLinterBridge() {
 
   function buildBuiltInCustomIssues(annotationEntries) {
     if (!Array.isArray(annotationEntries)) return [];
-    // Project-dependent rules read href (including Emotion mode).
-    const route = `${getRouteKey()}\u0000${window.location.href || ""}`;
+    // Project-dependent rules read href (Emotion mode) and Babel's project (improv).
+    const route = `${getRouteKey()}\u0000${window.location.href || ""}\u0000${readImprovProject()}`;
     if (cachedLintRoute !== route) {
       cachedRowIssues.clear();
       cachedRuleDefinitions = [];
@@ -1554,6 +1587,7 @@ export function initLinterBridge() {
     const externalRules = getExternalLintRules();
     const rules = externalRules.length ? builtIns.concat(externalRules) : builtIns;
     const previousTextBySpeaker = new Map();
+    const disabledRuleIds = getDisabledRuleIds();
     const nextRows = new Map();
     const issues = [];
     for (let index = 0; index < annotationEntries.length; index += 1) {
@@ -1583,7 +1617,7 @@ export function initLinterBridge() {
       for (let ruleIndex = 0; ruleIndex < rules.length; ruleIndex += 1) {
         const rule = rules[ruleIndex];
         const builtIn = ruleIndex < builtIns.length;
-        if (disabledCustomLinterRuleIds.includes(rule?.id)) continue;
+        if (disabledRuleIds.includes(rule?.id)) continue;
         // Only shipped rules have known dependencies. Registry rules retain the
         // full transcript/index context and run every pass, including closed-over state.
         if (builtIn && unchanged && !previous.failed &&
@@ -2325,7 +2359,7 @@ export function initLinterBridge() {
   function getBuiltInVisibleTooltipEntries(rowText, bodyText) {
     return getVisibleTooltipEntries(rowText, bodyText, resolveCustomLintRules(), {
       createTextContext: createTranscriptTextContext,
-      disabledRuleIds: disabledCustomLinterRuleIds,
+      disabledRuleIds: getDisabledRuleIds(),
       onRuleError: recordCustomLinterRuleError,
     });
   }
@@ -3448,13 +3482,14 @@ export function initLinterBridge() {
       return text;
     }
 
+    readImprovProject();
     const broadTextRules = resolveCustomLintRules().filter(
       (rule) =>
         rule.id !== "polite-pronoun-case" &&
         rule.id !== "segment-start-capitalization",
     );
     return applyRuleFixes(text, broadTextRules, context, {
-      disabledRuleIds: disabledCustomLinterRuleIds,
+      disabledRuleIds: getDisabledRuleIds(),
       onRuleError: recordCustomLinterRuleError,
     });
   }

@@ -1,5 +1,5 @@
 import { errorMessage } from '../../core/error-message';
-import { findBabelEditorFiber, readBabelPlaybackBindings, readBabelTrackBindings } from '@nominy/babel-babel-runtime';
+import { findBabelEditorFiber, readBabelPlaybackBindings, readBabelTrackBindings, readBabelTranscriptBindings } from '@nominy/babel-babel-runtime';
 import type { AUDIO_COMPAT_CHECKS } from '../../core/compat/audio';
 import { readNativeCoverageBinding } from '../native-coverage-performance';
 import { subscribeNativePlayback } from '../native-playback-events';
@@ -149,6 +149,10 @@ function probeSpeakerTracks(context: CompatProbeContext): CompatProbeOutcome {
     return fail('Helper can’t show, hide or mute speaker lanes.', `Lane controls changed: ${broken.map((track: Native) => track.label).join(', ')}`);
   }
   if (typeof bindings.setFilter !== 'function' || typeof bindings.filterValue !== 'string') {
+    // Babel shows no speaker filter where it hides timestamps (its emotion projects).
+    if (readBabelTranscriptBindings(context.documentRef)?.panel?.hideTimestamps) {
+      return skip('Babel shows no speaker filter in this project.');
+    }
     return fail('Helper couldn’t find Babel’s speaker filter.', 'Transcript filter select not found.');
   }
   const lanes = bindings.tracks.filter((track: Native) => SPEAKER_LABEL.test(track.label));

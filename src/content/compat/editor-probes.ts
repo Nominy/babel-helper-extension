@@ -304,6 +304,10 @@ const segmentMenu: CompatProbe = async context => {
   const { binding, result } = taskBindings(context);
   if (result) return result;
   if (binding.readOnly) return skip('Read-only task.');
+  // Babel shows no row menu for the only segment of a task whose segments are locked.
+  if ((binding.panel?.lockSegments || binding.transcript?.lockSegments) && transcriptionCount(binding) <= 1) {
+    return skip('Segments are locked on this task.');
+  }
   const row = await waitForRow(context, binding, () => null);
   if (!row) return transcriptionCount(binding) ? fail('Helper couldn’t find the segments on the page.') : pass('No segments yet.');
   const trigger = row.querySelector('button[aria-haspopup="menu"]');
