@@ -11,6 +11,7 @@ import { registerRowActionInput } from './row-actions-feature';
 import { registerPlaybackRewindInput } from './playback-rewind';
 import { registerSelectedNumberInput } from './selected-number-feature';
 import { registerLookupInput } from './lookup-input';
+import { registerCommaFixInput } from './comma-fix-input';
 import { registerSpeakerInput } from './speaker-workflow';
 import { registerTextMoveInput } from './text-move-feature';
 import { registerLinterInput } from './custom-linter/feature';
@@ -113,6 +114,7 @@ export function createEditorInput(helper: any) {
   registerPlaybackRewindInput(helper, hooks, input);
   registerSelectedNumberInput(helper, hooks, input);
   registerLookupInput(helper, hooks, input);
+  registerCommaFixInput(helper, hooks, input);
   registerSpeakerInput(helper, hooks, input);
   registerTextMoveInput(helper, hooks, input);
   registerLinterInput(helper, hooks, input);

@@ -68,6 +68,7 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
   action('text.next', 'Move text to next segment', 'BracketRight', { altKey: true }, 'text'),
   action('number.convert', 'Convert selected number to words', 'KeyA', { altKey: true, ignoreModifiers: ['ctrlKey'] }, 'text'),
   action('lookup.selection', 'Look up selected word', 'KeyQ', { altKey: true }, 'text'),
+  action('commas.fix', 'Fix commas in current segment (AI)', 'KeyZ', { altKey: true }, 'text'),
   action('lint.current', 'Fix lint in current segment', 'KeyF', { altKey: true }),
   action('lint.all', 'Fix lint in all segments', 'KeyF', { altKey: true, shiftKey: true }),
   action('warnings.acceptAll', 'Accept all linter warnings', 'KeyA', { altKey: true, shiftKey: true }),

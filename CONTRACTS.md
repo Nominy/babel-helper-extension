@@ -145,3 +145,12 @@ Guarded by:
 - `tests/selected-number-to-skaz.test.mjs` — `contract C-IMPROV-1: the paired form puts the written text in braces of its own`
 - `tests/e2e/improv-project.spec.mjs` — `contract C-IMPROV-1: an improv task passes the startup check, and text its guide accepts gets no Helper error`
 - `tests/e2e/improv-project.spec.mjs` — `contract C-IMPROV-1: on an improv task a converted number is written as {written} {СКАЗ: spoken}`
+
+## C-COMMA-1 — The comma check changes only commas, in the segment it was asked for, and Undo takes it back
+With **Fix commas (AI)** on, the comma shortcut (Alt+Z) in an editable segment hands that segment's text, and nothing else, to Gold Drafting's AI broker, which sends it on the person's own OpenRouter key; nothing is sent before the shortcut, and nothing at all without a key saved in Gold Drafting. Helper writes the answer only when it differs from the sent text in commas alone (a comma between two digits is not one), and only into the same segment of the same task with its text unchanged since; the write is one step of Babel's own Undo. A refusal, a failure or an answer that changes anything else writes nothing and says so.
+Why: the answer comes from a language model and is written into the transcript without a preview; Helper's own check, not the server's, decides what reaches the text. The person's key pays, by the owner's decision (2026-11-23).
+Guarded by:
+- `tests/punctuation.test.mjs` — `contract C-COMMA-1: an answer is accepted only when nothing but commas differs`
+- `tests/e2e/comma-fix.spec.mjs` — `contract C-COMMA-1: the comma shortcut writes the corrected commas into the segment and native Undo takes them back`
+- `tests/e2e/comma-fix.spec.mjs` — `contract C-COMMA-1: an answer that changes a letter leaves the segment as it was`
+- `tests/e2e/comma-fix.spec.mjs` — `contract C-COMMA-1: without an OpenRouter key in Gold Drafting nothing is sent and the segment stays as it was`

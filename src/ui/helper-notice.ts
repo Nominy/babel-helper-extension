@@ -6,8 +6,9 @@ export const HELPER_NOTICE_DURATION_MS = 5000;
 
 /**
  * A calm, non-modal status for a user action that didn't happen (for example
- * "The task changed. Try again."). Never for compatibility failures. A new
- * notice replaces the current one; each notice removes itself after ~5 s.
+ * "The task changed. Try again."), and for the outcome of the comma check the
+ * person asked for. Never for compatibility failures. A new notice replaces
+ * the current one; each notice removes itself after ~5 s.
  */
 export function showHelperNotice(text: string): HTMLElement | null {
   const parent = document.body ?? document.documentElement;

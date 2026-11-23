@@ -66,6 +66,7 @@ type AnalyticsEventType =
   | 'hotkey:arrow-suppressed'          // Native arrow seek suppressed
   | 'hotkey:ghost-lane-toggle'         // Tab ghost cursor lane switch
   | 'hotkey:lint-autofix'              // Alt+F / Alt+Shift+F lint auto-fix
+  | 'hotkey:commas-fix'                // Alt+Z comma check wrote its answer
 
   // Row tracking
   | 'row:focus-in'                     // Row focused via focusin

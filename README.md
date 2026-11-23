@@ -846,6 +846,14 @@ Tag names come from Babel's `tagOptions` in every project, so tag autocomplete a
 
 Since **1.0.276**, **Normalized stutters** requires contiguous, case-insensitive prefixes of the completed word, not arbitrary internal substrings. `к- никто` is an error; `ни- никто`, `ник- никто`, and `Ни- ник- никто` are valid. Existing fragment-chain length checks still apply. Invalid fragments are highlighted but not automatically rewritten because their intended speech cannot be inferred safely.
 
+## Comma check (AI)
+
+**Fix commas (AI)** (on by default; **Alt + Z** with the caret in a segment, rebindable under **Shortcuts → Fix commas in current segment (AI)**) sends that one segment's text through Gold Drafting's AI broker (operation `punctuateText`) to the review backend (`POST /api/broker/punctuate-text`) on the OpenRouter key saved in Gold Drafting, and writes the answer back through Babel's editor, so Babel's Undo reverts it. Helper itself makes no request and stores nothing for it. The backend's model only moves commas; its README ("Comma check") has what the model was measured to do and where a comma is placed around tags and `{written} {СКАЗ: …}` pairs.
+
+Helper checks the answer itself before writing (`onlyCommasDiffer`, `src/core/punctuation.ts`): apart from commas and the spacing around them the two texts must be identical, and a comma between two digits is part of a number. The answer is written only into the segment and task it was asked for, and only if the segment's text has not changed meanwhile; one check runs at a time. Every outcome is a notice in the corner (`Commas: 3 added, 0 removed.`, `Commas are already right.`, or why nothing was written). The caret keeps its place among the letters.
+
+The check does not hear the recording and knows nothing of the task but that segment's text. It needs Gold Drafting with the `punctuateText` operation, an OpenRouter key saved there, Gold's Helper-AI provider not set to Gemini Nano, and the backend route deployed. Without Gold the notice is `The comma check needs Gold Drafting. Install it, or reload the page.`; Gold's own refusals (no key, Gemini Nano, a key OpenRouter rejects) are shown as Gold words them.
+
 ## Accept all linter warnings
 
 Press **Alt + Shift + A** on an editable transcription task to acknowledge current ordinary linter warnings, including offscreen segments. The action uses native history-backed callbacks and observes their commits; it does not depend on issue cards being visible in every row. Errors, signal questions, already-accepted warnings, transcript text and native selection are preserved. It does not explicitly save or submit, never toggles an accepted warning off, and stops if task, root, route, permissions or source identity changes.

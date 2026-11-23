@@ -474,6 +474,21 @@ export const FEATURE_REGISTRATIONS = [
     ]
   }),
   defineFeature({
+    id: 'ai-commas',
+    compat: ['transcript', 'text-editing'],
+    setting: {
+      key: 'aiCommas',
+      defaultEnabled: true,
+      label: 'Fix commas (AI)',
+      description:
+        'Put the caret in a segment and press the shortcut: the segment’s text goes through Gold Drafting to OpenRouter on your own key and comes back with its commas corrected; nothing else changes. Babel’s Undo takes the change back. Needs Gold Drafting with an OpenRouter key; nothing is sent until you ask.'
+    },
+    hotkeysHelpOrder: 46,
+    hotkeysHelp: (_featureSettings, shortcuts) => [
+      [formatShortcut(shortcuts, 'commas.fix'), 'Send the segment to the comma check; only commas change']
+    ]
+  }),
+  defineFeature({
     id: 'feedback-draft-restore',
     compat: ['linter-bridge', 'feedback-draft'],
     setting: {

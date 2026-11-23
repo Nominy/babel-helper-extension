@@ -39,7 +39,7 @@ const GOLD_DRAFTING_BROKER_PORT_IDLE_TIMEOUT_MS = 20000;
 const ENHANCE_AUDIO_PORT_IDLE_TIMEOUT_MS = 300000;
 const UNREACHABLE_MESSAGE = "Couldn't reach Gold Drafting. Reload the page.";
 
-type GoldDraftingAiBrokerOperation = 'ping' | 'transcribeSegment' | 'transcribeSegmentL0' | 'redistributeText' | 'enhanceAudio' |
+type GoldDraftingAiBrokerOperation = 'ping' | 'transcribeSegment' | 'transcribeSegmentL0' | 'redistributeText' | 'punctuateText' | 'enhanceAudio' |
   GoldDraftingCommunityOperation;
 /** Community Center operations: one-shot messages answered by Gold's background. */
 export type GoldDraftingCommunityOperation = 'communityStatus' | 'settingsSchema' | 'settingsUpdate' | 'openOptions';
@@ -49,6 +49,7 @@ const BROKER_TIMEOUT_MS: Record<GoldDraftingAiBrokerOperation, number> = {
   transcribeSegment: 300000,
   transcribeSegmentL0: 300000,
   redistributeText: 120000,
+  punctuateText: 45000,
   enhanceAudio: 1800000,
   // Gold checks up to three servers with an ~8 s timeout each.
   communityStatus: 30000,
