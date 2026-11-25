@@ -43,8 +43,9 @@ function requireSource(binding: BabelNativeTranscriptBindings, annotation: Babel
 
 const WARNING_ASSERTION_CONTRACT: Array<[RegExp, string]> = [
   [/\.find\(\(?\w+\)?=>\w+\.id===\w+\)/, 'segment lookup'],
-  [/\(\w+=\w+\)\?\w+:/, 'explicit reason'],
-  [/\.asserted\.includes\(\w+\)\)\{?\w+=\[\.\.\.\w+\.asserted,\w+\]/, 'reason added'],
+  // `(r=t)?r:…` before 2026-11-25; since then an inlined `function(e,t,n){if(n)return n;…}(…,reason)`.
+  [/\(\w+=\w+\)\?\w+:|function\(\w+,\w+,(\w+)\)\{if\(\1\)return \1;/, 'explicit reason'],
+  [/\.asserted\.includes\(\w+\)\)\{?(?:var \w+;)?\w+=\[\.\.\.\w+\.asserted,\w+\]/, 'reason added'],
   [/metadata:\{\.\.\.\w+\.metadata,assertedWarnings:\w+/, 'assertedWarnings write']
 ];
 /**

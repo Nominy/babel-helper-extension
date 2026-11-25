@@ -2,7 +2,7 @@ import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeFactorySource, nativeFactoryExports, nativeMediaModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeFactorySource, nativeFactoryExports, nativeMediaModuleId, nativeEmitterModuleId, nativeTimelineModuleId, nativeRegionsModuleId, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/native-render-wave.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
@@ -13,7 +13,7 @@ function nativeClass(id) {
   require.d = (target, entries) => { for (const [key, value] of Object.entries(entries)) Object.defineProperty(target, key, { get: value }); };
   // Only the test oracle evaluates captured native source.
   new Function(`return (${nativeFactorySource(id)})`)()({}, exports, require);
-  return exports.Z;
+  return exports.A;
 }
 function nativeNode(id, accepts) {
   const ast = ts.createSourceFile('native.js', nativeFactorySource(id), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -37,9 +37,9 @@ function transformCurrent(visitor, printOptions = {}) {
     return ts.createPrinter(printOptions).printNode(ts.EmitHint.Expression, transformed.transformed[0].statements[0].expression.expression, ast);
   } finally { transformed.dispose(); }
 }
-const scrollSource = nativeNode(99407, node => ts.isMethodDeclaration(node) && node.name.getText() === 'scrollIntoView');
+const scrollSource = nativeNode(nativeWaveModuleId, node => ts.isMethodDeclaration(node) && node.name.getText() === 'scrollIntoView');
 const nativeScroll = new Function(`return ({${scrollSource}}).scrollIntoView`)();
-const waveCapture = nativeCapture(99407);
+const waveCapture = nativeCapture(nativeWaveModuleId);
 const signalNode = waveCapture.one(node => ts.isFunctionDeclaration(node) && waveCapture.hasProperties(node, 'subscribe') && waveCapture.hasMembers(node, 'is', 'forEach', 'set', 'add', 'delete'));
 const nativeSignal = waveCapture.evaluate(signalNode);
 function evaluate(source, scope) { return new Function(...Object.keys(scope), `return (${source})`)(...Object.values(scope)); }
@@ -112,7 +112,7 @@ class WaveHarness extends Emitter {
   destroy() { for (const plugin of this.options.plugins) plugin.destroy?.(); this.emit('destroy'); }
 }
 function editorFixture(adapter, timeOverride, Wave = WaveHarness, options = {}) {
-  const Regions = nativeClass(94846), Timeline = nativeClass(60039), tracks = { current: {} }, effects = [];
+  const Regions = nativeClass(nativeRegionsModuleId), Timeline = nativeClass(nativeTimelineModuleId), tracks = { current: {} }, effects = [];
   const trackId = options.trackId ?? 'track', trackIds = options.trackIds ?? [trackId];
   const playback = Object.fromEntries(trackIds.map(id => [id, { playing: true, volume: 1, rate: 1, duration: 100 }]));
   const player = id => ({
@@ -142,12 +142,12 @@ function editorFixture(adapter, timeOverride, Wave = WaveHarness, options = {}) 
     node.expression.getText(editorCapture.ast) === sharedClock.name.text, createNode);
   const nativeCreate = editorCapture.evaluate(createNode, editorCapture.bindings([
     [trackWrite.expression.expression, tracks], [setterCall.expression, updater => effects.push(['state', typeof updater])],
-    imported(94846, adaptImport({ Z: Regions })), imported(60039, adaptImport({ Z: Timeline })), imported(99407, adaptImport({ Z: Wave })),
-    imported(33466, { Z: { create: () => ({}) } }), imported(34156, { Z: { create: () => ({}) } }), imported(88832, { Z: { create: () => ({}) } }),
+    imported(nativeRegionsModuleId, adaptImport({ A: Regions })), imported(nativeTimelineModuleId, adaptImport({ A: Timeline })), imported(nativeWaveModuleId, adaptImport({ A: Wave })),
+    imported(75354, { A: { create: () => ({}) } }), imported(48113, { A: { create: () => ({}) } }), imported(38817, { A: { create: () => ({}) } }),
     // This oracle isolates browser/media construction, not native wave callbacks.
     // SoundTouch playback itself is exercised by the current-native browser smoke.
-    imported(nativeMediaModuleId, { Z: class { constructor() { return clockMedia(); } } }),
-    imported(74275, nativeFactoryExports(74275)),
+    imported(nativeMediaModuleId, { A: class { constructor() { return clockMedia(); } } }),
+    imported(nativeEmitterModuleId, nativeFactoryExports(nativeEmitterModuleId)),
     [clockConstruction.parent.left.expression, { current: null }],
     // Force the native whole-file path; transport bytes are outside this callback oracle.
     [streamSource.name, class { static async open() { return { error: new Error('Not a streamed WAV'), abort() {} }; } }],
@@ -200,7 +200,7 @@ function clockMedia() {
   });
 }
 function clockWave(options = { plugins: [] }) {
-  const NativeWave = nativeClass(99407), Player = Object.getPrototypeOf(NativeWave);
+  const NativeWave = nativeClass(nativeWaveModuleId), Player = Object.getPrototypeOf(NativeWave);
   const wave = new Player({ media: clockMedia() }), wrapper = new Element();
   // Keep the captured player, signals, reactive effects and event methods intact;
   // only isolate DOM rendering and the browser's RAF scheduling.
@@ -319,7 +319,7 @@ test('pause clock contracts decline changed or locked setters and preserve newer
 
 test('factory-local native class facades preserve constructors, initialization and unrelated exports', async () => {
   const notices = [], adapter = createNativeWaveAdapters(value => notices.push(value));
-  const Regions = nativeClass(94846), Timeline = nativeClass(60039);
+  const Regions = nativeClass(nativeRegionsModuleId), Timeline = nativeClass(nativeTimelineModuleId);
   const regionsPrototype = Regions.prototype.virtualAppend, timelinePrototype = Timeline.prototype.updateVisibleNotches;
   const exports = Object.freeze({ renamedRegions: Regions, unrelated: () => 'native' });
   const facade = adapter.adaptImport(exports);
@@ -364,7 +364,7 @@ test('factory-local native class facades preserve constructors, initialization a
 
 test('native event callback keeps overlap order, marker endpoints and private previous state through release', async () => {
   const run = async optimized => {
-    const adapter = createNativeWaveAdapters(() => {}), Regions = nativeClass(94846);
+    const adapter = createNativeWaveAdapters(() => {}), Regions = nativeClass(nativeRegionsModuleId);
     const Plugin = optimized ? adapter.adaptImport({ arbitrary: Regions }).arbitrary : Regions;
     const plugin = Plugin.create(), wave = waveFixture(), events = [];
     plugin._init(wave);
@@ -581,7 +581,7 @@ test('native renderer clamping and drag rules use a single write without shared 
 
 test('timeline visibility keeps native edge widths and restores live methods without undoing a newer owner', () => {
   const run = optimized => {
-    const adapter = createNativeWaveAdapters(() => {}), Timeline = nativeClass(60039);
+    const adapter = createNativeWaveAdapters(() => {}), Timeline = nativeClass(nativeTimelineModuleId);
     const plugin = (optimized ? adapter.adaptImport({ timeline: Timeline }).timeline : Timeline).create();
     const container = new Element();
     for (let index = 0; index < 100; index++) {
@@ -615,7 +615,7 @@ test('unknown query and event shapes leave native side effects intact and disabl
   assert.ok(notice(notices, 'wave-active-query', 'unsupported'));
   assert.ok(notice(notices, 'wave-regions-viewport', 'installed'));
   assert.ok(notice(notices, 'wave-scroll', 'installed'));
-  const Regions = nativeClass(94846);
+  const Regions = nativeClass(nativeRegionsModuleId);
   class Changed extends Regions {
     static create() { return new Changed(); }
     onInit() { this.subscriptions.push(this.wavesurfer.on('timeupdate', time => { calls.push(['changed', time]); this.getRegions().filter(region => region.start < time); })); }

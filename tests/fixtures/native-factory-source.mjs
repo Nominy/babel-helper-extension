@@ -5,6 +5,12 @@ const sources = JSON.parse(readFileSync(new URL('./native-factories.json', impor
 const manifest = JSON.parse(readFileSync(new URL('./native-factories.manifest.json', import.meta.url), 'utf8'));
 export const nativeEditorModuleId = Number(manifest.editorModuleId);
 export const nativeMediaModuleId = Number(manifest.mediaModuleId);
+export const nativeEmitterModuleId = Number(manifest.emitterModuleId);
+export const nativeTimelineModuleId = Number(manifest.timelineModuleId);
+export const nativeRegionsModuleId = Number(manifest.regionsModuleId);
+export const nativeWaveModuleId = Number(manifest.waveModuleId);
+export const nativePcmModuleId = Number(manifest.pcmModuleId);
+export const nativeKeydownHookModuleId = Number(manifest.keydownHookModuleId);
 export const nativeCjkModuleId = Number(manifest.cjkModuleId);
 for (const [id, expected] of Object.entries(manifest.sourceSHA256)) {
   if (typeof sources[id] !== 'string' || createHash('sha256').update(sources[id]).digest('hex') !== expected) {

@@ -29,3 +29,10 @@ export function readEditorSources(windowRef: Window): string[] {
   return sources && typeof sources === 'object'
     ? Object.values(sources).filter((source): source is string => typeof source === 'string') : [];
 }
+
+/** Source text of the functions a native module exported to Babel's editor (e.g. its keydown hook), or null. */
+export function readEditorImportSource(windowRef: Window, moduleId: string): string | null {
+  const lease = (windowRef as unknown as Record<symbol, { importSource?: unknown } | undefined>)[RENDER_LEASE];
+  const source = typeof lease?.importSource === 'function' ? lease.importSource(moduleId) : null;
+  return typeof source === 'string' ? source : null;
+}

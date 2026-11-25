@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { fileURLToPath } from 'node:url';
 import { importBundle } from './fixtures/bundle.mjs';
-import { nativeEditorModuleId, nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeEditorModuleId, nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 import { Clock, Media, Pcm } from './fixtures/native-streaming.mjs';
 
@@ -55,10 +55,10 @@ Object.assign(globalThis, { window: pageWindow, document: pageDocument, Node, HT
 
 const Wave = new Function('AudioBuffer', `
   const exports = {};
-  (${nativeFactorySource(99407)})({}, exports, {
+  (${nativeFactorySource(nativeWaveModuleId)})({}, exports, {
     d(target, definitions) { for (const [name, get] of Object.entries(definitions)) Object.defineProperty(target, name, { get }); }
   });
-  return exports.Z;
+  return exports.A;
 `)({ prototype: {} });
 const capture = nativeCapture(nativeEditorModuleId);
 const [StoreDeclaration] = capture.nodes(node => ts.isClassDeclaration(node) &&

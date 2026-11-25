@@ -92,7 +92,7 @@ function assertReleased(h) {
 }
 
 test('native reactive seeking order stays owned through initial play and every wrap', async () => {
-  // Captured 99407: media seeking first sets the reactive seeking signal
+  // Captured wavesurfer factory: media seeking first sets the reactive seeking signal
   // (whose time is stale), then forwards actual time. The ensuing media
   // timeupdate updates the signal and emits seeking again before play.
   class CapturedOrderWave extends Wave {

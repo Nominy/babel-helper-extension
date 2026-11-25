@@ -24,7 +24,7 @@ function recoveredFacade(client = {}) {
       throw new Error(`Unexpected facade import: ${name}`);
     }
   });
-  return module.exports.createTrpcFacade(client, {}).h;
+  return module.exports.createTrpcFacade(client, {}).F;
 }
 
 function payload() {

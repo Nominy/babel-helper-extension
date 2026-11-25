@@ -2,14 +2,25 @@
 import type { EditorHooks } from '../core/editor-hooks';
 import type { EditorInputState } from './editor-input';
 
+const SEEK_BRANCHES = /"ArrowLeft"===[\w$]+\?\([\w$]+\.preventDefault\(\),[\w$]+\(\)\):"ArrowRight"===[\w$]+\?\([\w$]+\.preventDefault\(\),[\w$]+\(\)\)/;
+const BUBBLING_KEYDOWN = /window\.addEventListener\("keydown",[\w$]+\)/;
+
 /**
  * Suppression stops propagation at document, so it holds only while Babel's
  * playback hotkeys stay a bubbling window keydown listener that seeks on
- * ArrowLeft/ArrowRight. Both parts are read from Babel's editor source.
+ * ArrowLeft/ArrowRight. The seek handler is read from Babel's editor source;
+ * since 2026-11-25 the editor passes it to an imported keydown hook, whose own
+ * source (`importSource(id)`) must register the bubbling window listener.
  */
-export function hasNativeArrowSeekContract(source: string): boolean {
-  return /window\.addEventListener\("keydown",\w+\)/.test(source) &&
-    /"ArrowLeft"===\w+\?\(\w+\.preventDefault\(\),\w+\(\)\):"ArrowRight"===\w+\?\(\w+\.preventDefault\(\),\w+\(\)\)/.test(source);
+export function hasNativeArrowSeekContract(source: string, importSource: (moduleId: string) => string | null = () => null): boolean {
+  const seek = SEEK_BRANCHES.exec(source);
+  if (!seek) return false;
+  if (BUBBLING_KEYDOWN.test(source)) return true;
+  const hook = [...source.slice(0, seek.index).matchAll(/\(0,([\w$]+)\.[\w$]+\)\([\w$]+=>\{/g)].at(-1)?.[1];
+  if (!hook) return false;
+  const moduleId = new RegExp(`(?:^|[,;{\\s])${hook.replaceAll('$', '\\$')}=[\\w$]+\\((\\d+)\\)`).exec(source)?.[1];
+  const hookSource = moduleId ? importSource(moduleId) : null;
+  return typeof hookSource === 'string' && BUBBLING_KEYDOWN.test(hookSource);
 }
 
 export function registerNativeArrowInput(helper: any, hooks: EditorHooks, input: EditorInputState) {

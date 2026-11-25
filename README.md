@@ -255,7 +255,7 @@ track (processed recording) ID, never by position or label.
   gives its height to the transcript. In tasks without that row it stays above the
   transcript. While Diff View is on, the toolbar is hidden; in practice and
   assessment ("Show answer") it stays, because their next step is a toolbar button.
-  How (`src/content/tiling-toolbar.ts`): Babel's panel (module 88307) returns a card
+  How (`src/content/tiling-toolbar.ts`): Babel's panel (module 23859) returns a card
   whose first child is a column of `[toolbar, transcript, …dialogs]`. The toolbar element is
   portalled into a node Helper owns (`[data-babel-tiling-toolbar]`), and that node is
   put into a slot appended to the root of Babel's Diff View row component (recognised
@@ -323,9 +323,15 @@ speaker without a recording stops the extended diff with a reported failure.
 
 ## Current Babel editor
 
-Helper targets the turn/Slate editor captured on 2026-11-20 (module `88307`), not the archived
+Helper targets the turn/Slate editor captured on 2026-11-25 (module `23859`), not the archived
 table editor. Both `/transcription/...` and `/projects/:projectId/work` activate the
 same native-state checks; a project ID never substitutes for a review-action ID.
+Babel's 2026-11-25 build renumbered every webpack module, renamed default exports (`Z` → `A`),
+moved to React 19 and an arrow-function/`!=` minifier target. Helper locates the editor and its
+imports by structure, so only source-text contracts followed: the playback hotkeys (including the
+ArrowLeft/ArrowRight seek) now register through an imported bubbling `window` keydown hook, whose
+source the **Arrow keys** check reads through the render lease (`importSource`); the warning
+acknowledgement callback inlines its reason choice.
 Babel redirects between the two shapes server-side with `noredirect=1` (work to
 transcription on 2026-11-06; transcription to work on 2026-11-09, observed at the
 daily task limit), so the URL difference alone does not establish an editor A/B test.
@@ -365,8 +371,8 @@ rows therefore hand their `<tr>` to nothing; playback follow stays Helper's scro
 A turn's speaker control is Babel's Select: a `button#speaker-<annotation id>[role="combobox"]`
 trigger showing the label, with no `<select>` and no recording id in the DOM. A turn's
 recording comes from the annotation (`readBabelTurnIdentity`), which is how the theme stamps
-the native speaker column. Babel's tooltips, toasts (`A.error(…)`) and tRPC hooks
-(`WE(procedure, input, options)`, `uC(procedure, options)`) come from imported modules.
+the native speaker column. Babel's tooltips, toasts (`toast.error(…)`) and tRPC hooks
+(`useQuery(procedure, input, options)`, `useMutation(procedure, options)`) come from imported modules.
 
 
 Gold L0 segmentation replacement sends one guarded MAIN-world batch: flush pending
@@ -694,7 +700,7 @@ Every nonzero strength has a stable model/source/mix identity; timing and draft 
 
 With Gold's current-task word timing available, the ghost cursor and Alt-click seeking use absolute word timestamps. Helper resolves visible speaker labels through Gold's task-scoped recording metadata, so UUID-named timing tracks work without access to page-world React internals. Stale or ambiguous mappings are not used. The cursor falls back to proportional positioning when no usable current-task timing or matching word anchors exist.
 
-Alt-click works on Diff View text too, in Babel's layout and in Classic/Tiling. There a turn shows its words compared with another version instead of its editor, so no caret is placed. Babel's own layout plays from an estimated word time on Alt+mousedown (`it` in module 88307); Classic's Diff View, built from the September 5 editor, has no such handler. When the word has a timestamp, Helper takes the whole gesture and seeks to it; without one, Babel's estimate runs where it exists. Which word was pressed is read in the page world (`src/content/native-diff-text.ts`): the word list is the component with `wordDiffs` props (one child element per word), the diff text above it has `diffInfo` and the turn's `content`, and the other version's status comes from its `otherSideStatus` or the transcript's `diffOtherSide`. The word's position in the text follows Babel's own rule (`src/core/diff-text-offsets.ts`, ported, not redesigned: NFKC graphemes mapped back to raw positions, whole-word search from the previous word's end, the other version's words placed where the previous word ended). Checked against Babel's function on 20,000 random inputs with no difference.
+Alt-click works on Diff View text too, in Babel's layout and in Classic/Tiling. There a turn shows its words compared with another version instead of its editor, so no caret is placed. Babel's own layout plays from an estimated word time on Alt+mousedown (module 23859); Classic's Diff View, built from the September 5 editor, has no such handler. When the word has a timestamp, Helper takes the whole gesture and seeks to it; without one, Babel's estimate runs where it exists. Which word was pressed is read in the page world (`src/content/native-diff-text.ts`): the word list is the component with `wordDiffs` props (one child element per word), the diff text above it has `diffInfo` and the turn's `content`, and the other version's status comes from its `otherSideStatus` or the transcript's `diffOtherSide`. The word's position in the text follows Babel's own rule (`src/core/diff-text-offsets.ts`, ported, not redesigned: NFKC graphemes mapped back to raw positions, whole-word search from the previous word's end, the other version's words placed where the previous word ended). Checked against Babel's function on 20,000 random inputs with no difference.
 
 Without word timing, rewinds reset the proportional cursor's lower bound on the
 same reaction-compensated clock used during forward playback. Lane toggles and
@@ -873,7 +879,7 @@ Off by default. In every editor mode it hides Babel's toolbar transport with CSS
 On a feedback page with Diff View on, the comparison controls get a **Разбор проверки** button. Its panel lists the reviewer's changes; the transcriber ticks the ones they dispute (or Alt+clicks a row), each ticked change gets a style-guide point and a one-line wording, and **Открыть заполненную форму** opens Babel's Google Form with the answers in it. Helper sends nothing to Google: the person reviews the form and presses Отправить.
 
 - **Changes** come from Babel's own comparison (`transcriptions.getTranscriptionDiff`, read through the diff bridge): per segment mapping a text change or a segmentation change, and per segment pair a timestamp shift of 20 ms or more (`src/core/appeal.ts`). The transcriber's version is the lower review level.
-- **IDs** are Babel's ID column: transcription annotations with a recording and both bounds, sorted by start time, numbered from 1 (Babel's `na` in module 88307). Helper computes them because Tiling does not show the column. A change whose segment is not on the page is named by its time.
+- **IDs** are Babel's ID column: transcription annotations with a recording and both bounds, sorted by start time, numbered from 1 (as Babel's editor, module 23859, numbers them). Helper computes them because Tiling does not show the column. A change whose segment is not on the page is named by its time.
 - **WER** is Babel's own `diffResult.overallWordErrorRate` (its "Word Diff"). The form accepts a task from 2 %; below that the button is disabled.
 - **Guide points** are the numbered headings of the project's style guide. Babel serves Library documents as markdown: `project.listProjectDocuments({ projectId })` lists them and `project.getProjectDocument({ projectId, documentId })` returns `body.content`. The guide is the one markdown document whose name or label matches `style guide` / `Гайд проекта` (`src/core/guide-library.ts`, `src/core/guide-points.ts`); headings look like `#### 2.7.7 Единицы измерения` and `### **2.9 …**`. The parsed points are kept in `chrome.storage.local` per project and document version.
 - **Suggestions** (point and wording) come from the review backend, `POST https://reviewgen.ovh/api/helper/appeal/suggest`, which runs on the backend's own model key with a daily limit per install. Only ticked changes are sent (old and new text of the segment, the kind of change, the guide's point numbers and titles), with a random install id that exists only for that limit. The checkbox in the panel turns suggestions off; point and wording can always be typed. A point is shown only when the guide has it.

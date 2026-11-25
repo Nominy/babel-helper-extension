@@ -26,6 +26,8 @@ export function installNativeRenderPerformance({ windowRef = window, onStatus = 
   const wrappers = new WeakMap();
   const inspected = new WeakSet();
   let disposed = false;
+  // Exports each editor import returned, by module ID; read only on demand by source-text contracts.
+  const imported = new Map();
   // An unsupported boundary stays unsupported for this document: a later
   // healthy row must never hide that another row fell off the adapter.
   const report = (moduleId, status) => {
@@ -67,7 +69,9 @@ export function installNativeRenderPerformance({ windowRef = window, onStatus = 
           adapters.add(adapter);
           const scopedRequire = new Proxy(webpackRequire, {
             apply(target, receiver, args) {
-              return adapter.adaptImport(Reflect.apply(target, receiver, args), args[0]);
+              const namespace = Reflect.apply(target, receiver, args);
+              imported.set(String(args[0]), namespace);
+              return adapter.adaptImport(namespace, args[0]);
             }
           });
           report(moduleId, { boundary: 'editor-imports', state: 'installed' });
@@ -119,6 +123,18 @@ export function installNativeRenderPerformance({ windowRef = window, onStatus = 
   release.status = () => Object.fromEntries(statuses);
   /** Source text of each recognized editor factory, for contracts of lazily mounted components. */
   release.sources = () => Object.fromEntries(sources);
+  /** Source text of the functions a native module exported to the editor (e.g. a keydown hook), or null. */
+  release.importSource = id => {
+    const namespace = imported.get(String(id));
+    if (!namespace || (typeof namespace !== 'object' && typeof namespace !== 'function')) return null;
+    const texts = [];
+    for (const key of Object.keys(namespace)) {
+      let value;
+      try { value = namespace[key]; } catch { continue; }
+      if (typeof value === 'function') texts.push(Function.prototype.toString.call(value));
+    }
+    return texts.length ? texts.join('\n') : null;
+  };
   windowRef[leaseKey] = release;
   try {
     for (const payload of chunk) inspect(payload);

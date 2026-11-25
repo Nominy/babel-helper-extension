@@ -27,7 +27,7 @@ import {
   findNativeDescendant, findNativeStartEdit, missingNativeSlateHistoryContract, NATIVE_SLATE_HISTORY, readNativeTurn
 } from '../native-transcript';
 import { assignable } from './assignable';
-import { boundaryStates, readEditorSources, readRenderLease } from './render-lease';
+import { boundaryStates, readEditorImportSource, readEditorSources, readRenderLease } from './render-lease';
 import { babelAppealRows } from '../../core/appeal';
 import { readReviewLevel } from '../fault-request';
 import { findTranscriptCard } from '../../site/transcript-card';
@@ -452,7 +452,7 @@ const tagDropdownKeyboard: CompatProbe = context => {
 const arrowSeek: CompatProbe = context => {
   const source = editorSource(context.windowRef);
   if (!source) return fail(RECONNECT, 'Babel’s editor source was not recorded.');
-  return hasNativeArrowSeekContract(source) ? pass('Ready.')
+  return hasNativeArrowSeekContract(source, moduleId => readEditorImportSource(context.windowRef, moduleId)) ? pass('Ready.')
     : fail('Babel’s arrow-key shortcuts changed.', 'Bubbling window keydown listener with ArrowLeft/ArrowRight seek not found.');
 };
 

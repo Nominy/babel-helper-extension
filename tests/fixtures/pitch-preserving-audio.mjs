@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { nativeFactorySource } from './native-factory-source.mjs';
+import { nativeFactorySource, nativeWaveModuleId } from './native-factory-source.mjs';
 
 const exports = {};
 const require = () => { throw new Error('Unexpected captured native dependency'); };
 require.d = (target, entries) => { for (const [key, get] of Object.entries(entries)) Object.defineProperty(target, key, { get }); };
-new Function(`return (${nativeFactorySource(99407)})`)()({}, exports, require);
-export const NativeWave = exports.Z;
+new Function(`return (${nativeFactorySource(nativeWaveModuleId)})`)()({}, exports, require);
+export const NativeWave = exports.A;
 const NativePlayer = Object.getPrototypeOf(NativeWave);
 
 export class Clock {

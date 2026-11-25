@@ -624,7 +624,7 @@ test('captured WebAudio listening uses native ticks and never credits seeks, mut
     createBufferSource: () => ({ playbackRate: { value: 1 }, connect() {}, disconnect() {}, start() {}, stop() {} }),
     decodeAudioData: async () => ({ duration: 30 })
   };
-  const media = new exports.Z(context);
+  const media = new exports.A(context);
   media.currentSrc = 'blob:original';
   media.buffer = { duration: 30 };
   wave.media = media;

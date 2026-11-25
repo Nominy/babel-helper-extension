@@ -15,6 +15,28 @@ import { formatTimeLabel } from '../hooks/parsing';
 import { showHelperNotice } from '../ui/helper-notice';
 
 const objectLike = value => value !== null && (typeof value === 'object' || typeof value === 'function');
+/** react-dom entry module IDs of captured Babel builds (2026-11-25; 2026-11-06 to 11-20), for
+ * loaders without webpack's module map, such as the e2e recreation. */
+const CAPTURED_REACT_DOM_IDS = [71869, 91284];
+/**
+ * Babel's ReactDOM namespace, or null. Its webpack module ID changes with Babel's builds, so it is
+ * found in webpack's module map (`require.m`): react-dom's entry factories are the ones that run React
+ * DevTools' `checkDCE`, and the right one exports createPortal and flushSync. Only the map's own data
+ * property is read; fixture/proxy loaders without one try the captured IDs.
+ */
+export function findNativeReactDom(nativeRequire) {
+  const map = Object.getOwnPropertyDescriptor(nativeRequire, 'm')?.value;
+  const ids = objectLike(map)
+    ? Object.keys(map).filter(id => typeof map[id] === 'function' && Function.prototype.toString.call(map[id]).includes('checkDCE'))
+    : CAPTURED_REACT_DOM_IDS;
+  for (const id of ids) {
+    let namespace;
+    try { namespace = nativeRequire(typeof id === 'string' && /^\d+$/.test(id) ? Number(id) : id); } catch { continue; }
+    if (objectLike(namespace) && Object.hasOwn(namespace, 'createPortal') && Object.hasOwn(namespace, 'flushSync') &&
+        typeof namespace.createPortal === 'function' && typeof namespace.flushSync === 'function') return namespace;
+  }
+  return null;
+}
 const emptyIssues = Object.freeze([]);
 /** The captured row hands its `<tr>` to `regionRowRef`. Babel's panel no longer takes row
  * elements (no `regionRowRefs` prop since the 2026-11-20 editor; it finds the active row by
@@ -49,14 +71,15 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
   let React, jsx, nativeJsx, ReactDOM, Context, ViewBoundary, TilingLayout, controls, runtime, portals, released = false, unsupportedReported = false;
   const workbenches = new WeakMap(), panels = new WeakMap();
   let panelScope = null;
-  let toolbar;
+  let toolbar, reactDom;
+  const liveReactDom = () => reactDom === undefined ? (reactDom = findNativeReactDom(nativeRequire)) : reactDom;
   /** Tiling's toolbar relocation, or null when the live React/ReactDOM imports cannot carry it.
    * It renders outside the transcript's error boundary, so it never throws: the toolbar then
    * stays in Babel's place and the startup check reports it. */
   function tilingToolbar() {
     if (toolbar === undefined && React && jsx) {
-      const dom = nativeRequire(91284);
-      toolbar = objectLike(dom) && typeof dom.createPortal === 'function' ? createTilingToolbar(React, jsx, dom.createPortal) : null;
+      const dom = liveReactDom();
+      toolbar = dom ? createTilingToolbar(React, jsx, dom.createPortal) : null;
     }
     return toolbar ?? null;
   }
@@ -108,11 +131,8 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
   function ready() {
     if (runtime) return runtime;
     ensureContext();
-    // 91284 is the verified ReactDOM namespace in both captures and the native
-    // fixture. Do not enumerate/probe arbitrary require or tRPC proxy members.
-    ReactDOM = nativeRequire(91284);
-    if (!objectLike(ReactDOM) || !Object.hasOwn(ReactDOM, 'createPortal') || !Object.hasOwn(ReactDOM, 'flushSync') ||
-        typeof ReactDOM.createPortal !== 'function' || typeof ReactDOM.flushSync !== 'function') return fail('Classic requires the live ReactDOM portal/flush contract');
+    ReactDOM = liveReactDom();
+    if (!ReactDOM) return fail('Classic requires the live ReactDOM portal/flush contract');
     controls = {
       ...createClassicControls(React, () => React.useContext(Context)),
       TagPanel: createClassicTagPanel(React, {

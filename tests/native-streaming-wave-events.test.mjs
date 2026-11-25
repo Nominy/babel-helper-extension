@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { importBundle } from './fixtures/bundle.mjs';
-import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
 import { Clock, Media, Pcm } from './fixtures/native-streaming.mjs';
 
 // Minimal detached DOM for the captured WaveSurfer: no layout, so nothing renders.
@@ -43,10 +43,10 @@ Object.assign(globalThis, {
 
 const Wave = new Function('AudioBuffer', `
   const exports = {};
-  (${nativeFactorySource(99407)})({}, exports, {
+  (${nativeFactorySource(nativeWaveModuleId)})({}, exports, {
     d(target, definitions) { for (const [name, get] of Object.entries(definitions)) Object.defineProperty(target, name, { get }); }
   });
-  return exports.Z;
+  return exports.A;
 `)({ prototype: {} });
 const { createNativeWaveAdapters } = await importBundle({ entryPoints: ['src/content/native-render-wave.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });

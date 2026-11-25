@@ -91,7 +91,7 @@ test('destroyed or invalid native readiness cannot replay zoom or hide a failure
   assert.equal(unsupported.zoom, original);
 });
 
-const WebAudioPlayer = nativeFactoryExports(nativeMediaModuleId).Z;
+const WebAudioPlayer = nativeFactoryExports(nativeMediaModuleId).A;
 
 test('captured native WebAudio ready cannot reuse its old buffer while the separate media decoder is pending', async t => {
   const priorFetch = globalThis.fetch;

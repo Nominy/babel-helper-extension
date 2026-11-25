@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { importBundle } from './fixtures/bundle.mjs';
-import { nativeEditorModuleId, nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeEditorModuleId, nativeFactorySource, nativeKeydownHookModuleId } from './fixtures/native-factory-source.mjs';
 import ts from 'typescript';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
@@ -114,13 +114,15 @@ function nativeTask({ mode = 'native', readOnly = false } = {}) {
   return { binding, editor, rows, items, menus, panelFiber, handlers, mode, subscriptions: 0, classicInputs: new Map() };
 }
 
-function lease({ states = {}, sources = { [nativeEditorModuleId]: editorSource } } = {}) {
+function lease({ states = {}, sources = { [nativeEditorModuleId]: editorSource },
+  modules = { [nativeKeydownHookModuleId]: nativeFactorySource(nativeKeydownHookModuleId) } } = {}) {
   const release = () => {};
   release.status = () => Object.fromEntries(Object.entries(states).map(([boundary, status]) => [`${nativeEditorModuleId}:${boundary}`, status]));
   release.sources = () => sources;
+  release.importSource = id => modules[id] ?? null;
   return release;
 }
-const HEALTHY = { 'editor-imports': { state: 'installed' }, 'slate-history-import': { state: 'installed', reason: '66333/VC' },
+const HEALTHY = { 'editor-imports': { state: 'installed' }, 'slate-history-import': { state: 'installed', reason: '29859/$k' },
   'turn-memo': { state: 'installed' }, 'turn-playhead': { state: 'fallback' } };
 
 /** Installs the task and page state; waitFor evaluates once, then (as at the deadline) its timeout. */
@@ -178,9 +180,9 @@ test('editor: an unsupported boundary fails with its cause; wave boundaries belo
 });
 
 test('editor: every Slate editor must get the wrapped history, in source and when mounted', async () => {
-  const historyAlias = editorSource.match(/(?:^|[,;{\s])([\w$]+)=[\w$]+\(66333\)/)?.[1];
+  const historyAlias = editorSource.match(/(?:^|[,;{\s])([\w$]+)=[\w$]+\(29859\)/)?.[1];
   assert.ok(historyAlias, 'The captured editor imports the native history module');
-  const wrap = new RegExp(`\\(0,${historyAlias}\\.VC\\)\\((\\(0,[\\w$]+\\.[\\w$]+\\)\\(\\(0,[\\w$]+\\.[\\w$]+\\)\\(\\)\\))\\)`);
+  const wrap = new RegExp(`\\(0,${historyAlias}\\.\\$k\\)\\((\\(0,[\\w$]+\\.[\\w$]+\\)\\(\\(0,[\\w$]+\\.[\\w$]+\\)\\(\\)\\))\\)`);
   assert.ok(wrap.test(editorSource), 'The captured editor creates Slate through withHistory');
   const unwrapped = editorSource.replace(wrap, '$1');
   let result = await probe('native-editor', context(nativeTask(), { renderLease: lease({ states: HEALTHY, sources: { 1: unwrapped } }) }));
@@ -331,9 +333,15 @@ test('tag menu keys: Babel’s picker contract is proven from its editor source 
 test('arrow keys: Babel’s bubbling window seek listener is required', () => {
   const task = nativeTask();
   assert.equal(probe('arrow-seek', context(task)).status, 'pass');
-  const capture = editorSource.replace(/window\.addEventListener\("keydown",([\w$]+)\)/g, 'window.addEventListener("keydown",$1,!0)');
-  assert.notEqual(capture, editorSource, 'The captured bubbling listeners were changed');
-  assert.equal(probe('arrow-seek', context(task, { renderLease: lease({ states: HEALTHY, sources: { 1: capture } }) })).status, 'fail');
+  // The editor passes its seek handler to an imported hook that owns the window listener.
+  const hook = nativeFactorySource(nativeKeydownHookModuleId);
+  const capture = hook.replace(/window\.addEventListener\("keydown",([\w$]+)\)/g, 'window.addEventListener("keydown",$1,!0)');
+  assert.notEqual(capture, hook, 'The captured bubbling listener was changed');
+  const withHook = source => lease({ states: HEALTHY, modules: { [nativeKeydownHookModuleId]: source } });
+  assert.equal(probe('arrow-seek', context(task, { renderLease: withHook(capture) })).status, 'fail');
+  assert.equal(probe('arrow-seek', context(task, { renderLease: withHook(undefined) })).status, 'fail');
+  const unseeking = editorSource.replace(/"ArrowLeft"===/g, '"KeyQ"===');
+  assert.equal(probe('arrow-seek', context(task, { renderLease: lease({ states: HEALTHY, sources: { 1: unseeking } }) })).status, 'fail');
 });
 
 test('quick region tags: vocabulary and the region text box are found', () => {

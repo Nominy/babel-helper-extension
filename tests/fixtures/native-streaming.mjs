@@ -1,13 +1,18 @@
 import ts from 'typescript';
-import { nativeFactorySource, nativeFactoryExports } from './native-factory-source.mjs';
+import { nativeFactorySource, nativeFactoryExports, nativeEmitterModuleId, nativePcmModuleId, nativeWaveModuleId } from './native-factory-source.mjs';
 import { nativeCapture } from './native-render-capture.mjs';
 
 const capture = nativeCapture();
+// The editor imports its WAV/PCM codec helpers (errors, header parsing, sample conversion).
+const pcmImport = capture.one(node => ts.isVariableDeclaration(node) && node.initializer && ts.isCallExpression(node.initializer) &&
+  node.initializer.arguments.length === 1 && ts.isNumericLiteral(node.initializer.arguments[0]) &&
+  Number(node.initializer.arguments[0].text) === nativePcmModuleId);
 function nativeClass(...methods) {
   const node = capture.one(node => ts.isClassDeclaration(node) &&
     methods.every(name => node.members.some(member => member.name?.getText(capture.ast) === name)));
   const parent = node.heritageClauses?.[0]?.types[0]?.expression;
-  const bindings = parent ? capture.bindings([[parent.expression, nativeFactoryExports(74275)]]) : new Map();
+  const bindings = capture.bindings([[pcmImport.name, nativeFactoryExports(nativePcmModuleId)],
+    ...parent ? [[parent.expression, nativeFactoryExports(nativeEmitterModuleId)]] : []]);
   return capture.evaluate(node, bindings, { setInterval: () => 1, clearInterval() {} });
 }
 export const Clock = nativeClass('setBounds', 'coveredUntil', 'broadcast');
@@ -15,12 +20,12 @@ export const Pcm = nativeClass('open', 'requestFrom', 'appendAhead');
 export const Media = nativeClass('joinClock', 'onTransportReset', 'startSegment');
 const Wave = new Function('AudioBuffer', `
   const exports = {};
-  (${nativeFactorySource(99407)})({}, exports, {
+  (${nativeFactorySource(nativeWaveModuleId)})({}, exports, {
     d(target, definitions) {
       for (const [name, get] of Object.entries(definitions)) Object.defineProperty(target, name, { get });
     }
   });
-  return exports.Z;
+  return exports.A;
 `)({ prototype: {} });
 
 export function audioBuffer(channels, sampleRate = 32000) {

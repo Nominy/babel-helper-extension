@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeFactorySource, nativeTimelineModuleId, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 async function load(entry) {
@@ -27,7 +27,7 @@ function exportPlugin(id) {
   const require = () => { throw new Error('Unexpected plugin import'); };
   require.d = (target, values) => { for (const key of Object.keys(values)) Object.defineProperty(target, key, { get: values[key] }); };
   factory({}, exports, require);
-  return exports.Z;
+  return exports.A;
 }
 
 test('interval lookup retains native first-match order, gaps and half-open ends', () => {
@@ -63,7 +63,7 @@ test('word subscriptions notify only changed snapshots, including backwards seek
 
 test('real captured timeline visibility agrees for edge widths and backward scroll', () => {
   const run = optimized => {
-    const Plugin = exportPlugin(60039);
+    const Plugin = exportPlugin(nativeTimelineModuleId);
     const plugin = Object.create(Plugin.prototype);
     const visible = new Set();
     const container = { appendChild(element) { visible.add(element.id); } };
@@ -140,7 +140,7 @@ test('region viewport has one scroll subscription and moves only intersecting na
 });
 
 test('auto-center uses one clamped write with the captured renderer final position', () => {
-  const original = nativeFactorySource(99407);
+  const original = nativeFactorySource(nativeWaveModuleId);
   const source = ts.createSourceFile('renderer.js', `(${original})`, ts.ScriptTarget.Latest, true);
   let method;
   const visit = node => {
@@ -243,7 +243,7 @@ function transcriptScenario(optimized) {
     [editorCapture.jsxType(transcriptNode, 'turn', 'number', 'history'), NativeTurn],
     [editorCapture.jsxType(transcriptNode, 'segment', 'showAsAdded'), NativeGhost],
     [editorCapture.property(transcriptNode, 'onCopy'), copy],
-    [editorCapture.member(serializeLeaf, 'isText').expression.expression, { xv: { isText: node => typeof node.text === 'string' } }]
+    [editorCapture.member(serializeLeaf, 'isText').expression.expression, { EY: { isText: node => typeof node.text === 'string' } }]
   ]);
   const props = {
     turns: [{ id: 'late', content: 'late \t word', startTimeInSeconds: 3, endTimeInSeconds: 7 }, { id: 'early', content: 'first second', startTimeInSeconds: 0, endTimeInSeconds: 4 }],
