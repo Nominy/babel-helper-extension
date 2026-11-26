@@ -3,7 +3,7 @@ import { rows as nativeRows } from '@nominy/babel-extension-e2e/native-helpers';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
-import { transcriptSelector as TEXT, readRows as rows, fillText } from './helper-editing-utils.mjs';
+import { transcriptSelector as TEXT, readRows as rows, fillText, blockedErrorTask } from './helper-editing-utils.mjs';
 import { fitNativeTimeline as fit } from './native-audio-utils.mjs';
 const HOST = '[data-babel-helper-minimap-host]';
 const PREVIEW = '[data-babel-helper-cut-preview]';
@@ -152,10 +152,13 @@ test('edge drag shows a decoded 3x magnifier and commits the native timestamp', 
       await expect(magnifier).toHaveAttribute('data-babel-helper-magnifier-state', 'shown');
       await expect(magnifier.locator('canvas').first()).toBeVisible();
       // Both live updates happen before pointerup. Annotation times and native
-      // tooltip labels still describe the committed region during this drag.
+      // tooltip labels still describe the committed region during this drag; the native
+      // region element itself follows the pointer (the lens no longer prints its time, 2657cab).
       await expect.poll(async () => {
-        const time = Number((await magnifier.textContent()).match(/@\s+([\d.]+)s/)?.[1]);
-        return Math.abs(time - seconds);
+        const [region, wrapper] = await Promise.all([sourceRegion.boundingBox(),
+          page.locator('[part="scroll"]').first().locator(':scope > [part="wrapper"]').boundingBox()]);
+        const edgeX = side === 'left' ? region.x : region.x + region.width;
+        return Math.abs((edgeX - wrapper.x) / wrapper.width * 12 - seconds);
       }).toBeLessThan(TOLERANCE);
       const rendered = magnifier.locator(`[data-babel-helper-magnifier-region="${regionId}"]`);
       await expect(rendered).toHaveCount(1);
@@ -522,13 +525,21 @@ test('long-track minimap navigates both ends without losing region tooltips or t
   await expect.poll(async () => (await tooltip.textContent()).endsWith(words.at(-1))).toBe(true);
 });
 
+// Babel's ?readOnly=true pages keep a local copy Helper edits (C-REVIEW-1); the read-only
+// timeline is a task Babel blocks editing on, its error review.
 test('read-only timeline rejects every mutating Helper gesture', async ({ page, babel }) => {
-  await babel.reset('readonly');
-  await expect(nativeRows(page)).toHaveCount(4);
-  await expect(page.locator('[part="scroll"]')).toHaveCount(2);
+  await babel.reset('readonly', blockedErrorTask());
+  await expect(nativeRows(page)).toHaveCount(1);
+  await expect(page.locator('section[data-annotation-id="row-1"]')).toBeVisible();
   await expect.poll(async () => (await media(page)).filter((track) => track.duration === 12).length).toBe(2);
   await fit(page);
-  const before = await rows(page);
+  const shape = annotations => annotations.map(({ id, content, startTimeInSeconds, endTimeInSeconds, processedRecordingId }) =>
+    ({ id, content, startTimeInSeconds, endTimeInSeconds, processedRecordingId }));
+  const nativeAnnotations = async () => shape(await page.evaluate(() => window.__BABEL_E2E__.snapshot().annotations));
+  // The error review renders the turn's text with its error marks, not as an editor.
+  const focusedRow = page.locator('section[data-annotation-id="row-1"]');
+  const before = await focusedRow.innerText();
+  const beforeNative = await nativeAnnotations();
   const point = await pointAt(page, 1.5);
   await page.mouse.click(point.x, point.y);
   for (const shortcut of ['Alt+KeyR', 'Alt+Shift+KeyR', 'Alt+Shift+KeyS', 'Alt+KeyC', 'Alt+Shift+KeyG', 'KeyD', 'Alt+Shift+ArrowDown']) await page.keyboard.press(shortcut);
@@ -543,8 +554,9 @@ test('read-only timeline rejects every mutating Helper gesture', async ({ page, 
   await page.keyboard.press('Shift+KeyS');
   await expect(page.locator(PREVIEW)).toHaveCount(0);
   await expect(page.locator('[data-babel-helper-magnifier]')).toHaveCount(0);
-  expect(await rows(page)).toEqual(before);
+  expect(await focusedRow.innerText()).toBe(before);
+  expect(await nativeAnnotations()).toEqual(beforeNative);
   const state = await babel.state();
-  expect(state.action.annotations.map((row) => row.content)).toEqual(before.map((row) => row.text));
+  expect(shape(state.action.annotations)).toEqual(beforeNative);
   expect(state.calls.filter((call) => /saveAnnotations|submit|transcribeSegment/.test(call.procedure || call.path || ''))).toEqual([]);
 });

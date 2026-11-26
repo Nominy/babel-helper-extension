@@ -16,15 +16,17 @@ const facadeBundle = await build({
 
 function recoveredFacade(client = {}) {
   const module = { exports: {} };
+  // The editor runtime's own query-core skipToken, which the facade compares inputs against.
+  const skipToken = Symbol('fixture-skip-token');
   vm.runInNewContext(facadeBundle.outputFiles[0].text, {
     module, exports: module.exports,
     require(name) {
       if (name === 'react') return { createContext: value => ({ Provider: Symbol('fixture-provider'), value }) };
-      if (name === '@tanstack/react-query') return { useQuery: options => options, useMutation: options => options };
+      if (name === '@tanstack/react-query') return { useQuery: options => options, useMutation: options => options, skipToken };
       throw new Error(`Unexpected facade import: ${name}`);
     }
   });
-  return module.exports.createTrpcFacade(client, {}).F;
+  return module.exports.createTrpcFacade(client, {}, () => skipToken).F;
 }
 
 function payload() {

@@ -474,7 +474,11 @@ html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-gradie
 
 /* Native text stays searchable; only unfocused rows use layout/paint containment.
  * Focus releases containment synchronously, keeping native editing and caret
- * layout unrestricted without a separate JavaScript focus observer. */
+ * layout unrestricted without a separate JavaScript focus observer.
+ * The focused row keeps `contain-intrinsic-size: auto`, so its last remembered size follows
+ * its real height: clearing it made a row that lost focus (e.g. to a row menu) lay out at the
+ * 96px placeholder for a frame, shifting every row below by ~19px between the press and
+ * release of a click — a release that then landed on the menu's Delete. */
 .babel-helper-native-turn {
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
@@ -482,5 +486,4 @@ html[data-babel-helper-appearance='enabled'][data-babel-helper-appearance-gradie
 
 .babel-helper-native-turn:focus-within {
   content-visibility: visible;
-  contain-intrinsic-size: none;
 }

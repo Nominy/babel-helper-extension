@@ -2,7 +2,7 @@ import {
   findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput, isNativeText, nativeText,
   type BabelNativeAnnotation, type BabelNativeTranscriptBindings
 } from '@nominy/babel-babel-runtime';
-import { findNativeDescendant, findNativeTurnFiber, getNativeSlateEditor, serializeNativeSlate, TRANSCRIPT_EDITOR_SELECTOR } from './native-transcript';
+import { findNativeDescendant, getNativeSlateEditor, indexNativeTurnFibers, serializeNativeSlate, TRANSCRIPT_EDITOR_SELECTOR } from './native-transcript';
 import { resolveNativeAnnotationTransaction } from './native-annotation-transaction';
 import { isBabelEditBlocked } from '../core/babel-editor-contract';
 import {
@@ -131,10 +131,11 @@ function readStructure(binding: BabelNativeTranscriptBindings): SegmentIdentity[
   return structure;
 }
 
-function readSource(annotation: BabelNativeAnnotation, binding: BabelNativeTranscriptBindings): NativeSource {
+/** `turns`: one `indexNativeTurnFibers()` per pass over the rows. */
+function readSource(annotation: BabelNativeAnnotation, binding: BabelNativeTranscriptBindings, turns: Map<string, NativeFiber>): NativeSource {
   if (!isNativeText(annotation.content)) throw new Error('native-find-replace-text-unavailable');
   const model = nativeText(annotation.content);
-  const turn: NativeFiber | null = findNativeTurnFiber(annotation.id);
+  const turn: NativeFiber | null = turns.get(annotation.id) ?? null;
   const classic = readBabelClassicInput(annotation.id);
   if (classic) {
     const state = classic.input.read();
@@ -145,7 +146,7 @@ function readSource(annotation: BabelNativeAnnotation, binding: BabelNativeTrans
   if (findNativeDescendant(turn, (fiber: NativeFiber) => fiber.memoizedProps?.['data-babel-classic-row'] === 'true')) {
     throw new Error('native-find-replace-classic-input-unavailable');
   }
-  const editor: NativeSlateEditor | null = getNativeSlateEditor(annotation.id);
+  const editor: NativeSlateEditor | null = getNativeSlateEditor(annotation.id, turn);
   if (editor?.isComposing === true) throw new Error('native-find-replace-composition-active');
   let slate = model;
   if (editor) {
@@ -183,10 +184,11 @@ function requireRecoverable(context: ReplacementContext, receipt: RecoveryReceip
     return row.id !== expected.id || row.recordingId !== expected.recordingId || row.start !== expected.start || row.end !== expected.end;
   })) throw new Error('native-find-replace-structure-changed');
   const annotations = new Map(context.binding.annotations.map(annotation => [annotation.id, annotation]));
+  const turns = indexNativeTurnFibers();
   for (const change of receipt.changes) {
     const annotation = annotations.get(change.id);
     if (!annotation) throw new Error('native-find-replace-source-changed');
-    const source = readSource(annotation, context.binding);
+    const source = readSource(annotation, context.binding, turns);
     if (source.model !== nativeText(change.after) || source.live !== nativeText(change.after)) throw new Error('native-find-replace-source-changed');
     if (isBabelEditBlocked(source.turn?.memoizedProps)) throw new Error('native-find-replace-turn-read-only');
     if (requireBlur) requireCommittedSource(source);
@@ -212,8 +214,9 @@ function refreshRecovery(context: ReplacementContext, owned: ReplacementSession)
 export function inspectNativeReplacement(): { segmentCount: number } {
   const context = currentContext();
   const structure = readStructure(context.binding);
+  const turns = indexNativeTurnFibers();
   for (const annotation of context.binding.annotations) {
-    if (annotation.type === 'transcription') readSource(annotation, context.binding);
+    if (annotation.type === 'transcription') readSource(annotation, context.binding, turns);
   }
   resolveNativeAnnotationTransaction(context.root, context.binding);
   return { segmentCount: structure.length };
@@ -274,9 +277,10 @@ export function runNativeReplacementRules(request: { sessionId: string; rules: R
   const structure = readStructure(context.binding);
   const changes: ReplacementChange[] = [];
   let count = 0;
+  const turns = indexNativeTurnFibers();
   for (const annotation of context.binding.annotations) {
     if (annotation.type !== 'transcription') continue;
-    const source = readSource(annotation, context.binding);
+    const source = readSource(annotation, context.binding, turns);
     const replacement = replaceTextWithRules(source.model, rules);
     // A stale model must never turn an affected pending edit into a false noop.
     const pendingAffected = source.live !== source.model && replaceTextWithRules(source.live, rules).text !== source.live;

@@ -554,6 +554,11 @@ test('Classic paused focus and playback use the same segment center', async ({ p
 });
 
 test('auto segmentation splits known long silence and aligns text using genuine Gold L0 timing', async ({ page, babel }) => {
+  // Gold 0.4 times a task with downloaded, tested local models or on its Remote GPU. This spec is
+  // about Helper's use of Gold's timing, so it takes the Remote GPU: the scenario server's shared
+  // E2E coordinator answers genuine CTC timing for the task's Original audio.
+  await babel.setExtensionSettings('gold', { executionLocation: 'remote', backendBaseUrl: babel.apiURL, l0CustomBaseUrl: babel.apiURL,
+    audioEnhancementBaseUrl: babel.apiURL });
   const state = await babel.state();
   const lane = state.action.annotations.filter((row) => row.processedRecordingId === 'speaker-1');
   const otherLane = state.action.annotations.filter((row) => row.processedRecordingId !== 'speaker-1');

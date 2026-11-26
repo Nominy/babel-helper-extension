@@ -69,6 +69,21 @@ export function findNativeTurnFiber(annotationId) {
     fiber.memoizedProps?.turn?.id === annotationId && fiber.memoizedProps?.handlers);
 }
 
+/**
+ * Every turn's fiber by annotation id from one walk of the editor, in the order
+ * `findNativeTurnFiber` finds them. A pass over all rows reads this once: a walk
+ * per row is quadratic and freezes the page on long tasks (650 rows: ~35 s).
+ */
+export function indexNativeTurnFibers(root = findBabelEditorFiber()) {
+  const turns = new Map();
+  findNativeDescendant(root, fiber => {
+    const id = fiber.memoizedProps?.turn?.id;
+    if (typeof id === 'string' && fiber.memoizedProps.handlers && !turns.has(id)) turns.set(id, fiber);
+    return false;
+  });
+  return turns;
+}
+
 /** A static (not edited) turn's native entry into editing. */
 export function findNativeStartEdit(annotationId) {
   return findNativeDescendant(findNativeTurnFiber(annotationId),
@@ -81,8 +96,9 @@ function isNativeSlateHost(fiber) {
     typeof editor.insertData === 'function';
 }
 
-export function getNativeSlateEditor(annotationId) {
-  return findNativeDescendant(findNativeTurnFiber(annotationId), isNativeSlateHost)?.memoizedProps.editor || null;
+/** `turn`: the row's fiber when the caller already found it (`indexNativeTurnFibers`). */
+export function getNativeSlateEditor(annotationId, turn = findNativeTurnFiber(annotationId)) {
+  return findNativeDescendant(turn, isNativeSlateHost)?.memoizedProps.editor || null;
 }
 
 export function serializeNativeSlate(editor) {

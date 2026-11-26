@@ -292,16 +292,40 @@ test.describe('Helper native editing', () => {
       annotation.content === createdText && annotation.startTimeInSeconds === 2.6 && annotation.endTimeInSeconds === 2.9)).toBe(true);
   });
 
-  test(featureScenarios.quickRegionAutocomplete[1], async ({ page }) => {
+  test(featureScenarios.quickRegionAutocomplete[1], async ({ page, babel }) => {
     const editor = editors(page).first();
     await fillText(editor, '<шепот> Тихо </шепот>');
     await selectText(editor, 7);
     await page.keyboard.press('Backspace');
     await expect.poll(() => readText(editor)).toBe(' Тихо </шепот>');
-    await fillText(editor, '<иностранная-речь> hello </иностранная-речь>');
-    await selectText(editor, '<иностранная-речь>'.length);
+    // Foreign speech is left to Babel: its project tag set decides what Backspace removes
+    // (<иностранная-речь> is one of the RU project's style tags), with or without Helper.
+    const foreign = '<иностранная-речь> hello </иностранная-речь>';
+    const backspaceAfterOpeningTag = async () => {
+      await fillText(editor, foreign);
+      await selectText(editor, '<иностранная-речь>'.length);
+      await page.keyboard.press('Backspace');
+      await expect.poll(() => readText(editor)).not.toBe(foreign);
+      return readText(editor);
+    };
+    await babel.setExtensionSettings('helper', { features: { quickRegionAutocomplete: false } });
+    const native = await backspaceAfterOpeningTag();
+    await babel.setExtensionSettings('helper', { features: { quickRegionAutocomplete: true } });
+    expect(await backspaceAfterOpeningTag()).toBe(native);
+    // A project whose tag set has no foreign-speech style tag (English): Babel treats the opening
+    // tag as plain text, so Backspace removes one character, while Helper still removes a whole
+    // ordinary tag part. Here a lost foreign-speech exclusion would remove the whole opening tag.
+    await babel.reset('baseline', { project: { language: 'en', transcriptionVariant: 'gold-non-bg' } });
+    await ready(page);
+    const english = editors(page).first();
+    await fillText(english, '<шепот> Тихо </шепот>');
+    await selectText(english, 7);
     await page.keyboard.press('Backspace');
-    await expect.poll(() => readText(editor)).toBe('<иностранная-речь hello </иностранная-речь>');
+    await expect.poll(() => readText(english)).toBe(' Тихо </шепот>');
+    await fillText(english, foreign);
+    await selectText(english, '<иностранная-речь>'.length);
+    await page.keyboard.press('Backspace');
+    await expect.poll(() => readText(english)).toBe('<иностранная-речь hello </иностранная-речь>');
   });
 
   test(featureScenarios.speakerWorkflowHotkeys[0], async ({ page }) => {

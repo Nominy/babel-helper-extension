@@ -7,6 +7,20 @@ import {
 export { transcriptSelector, row, rowMenu, transcriptScroll, readText, selectText, textSelection, fillText, lintStatus };
 export const editors = (page) => page.locator(transcriptSelector);
 
+/**
+ * Overrides for a task Babel blocks editing on: its error review renders the editor with every
+ * feature off (23859: a non-synthetic `transcriptionError` selects `features: cu`, so the transcript
+ * is read-only without `localEdits`). Babel's `?readOnly=true` pages instead keep a local copy
+ * ("Read-only: edits are not saved") that Helper edits too (C-REVIEW-1).
+ */
+export function blockedErrorTask(segmentId = 'row-1') {
+  return { project: { category: 'error-categorization', language: 'ru' },
+    action: { transcriptionError: { source: 'real', segmentId, language: 'ru', diffType: 'substitution',
+      humanNormalizedText: 'Привет это тестовая запись', machineNormalizedText: 'Привет это пробная запись',
+      humanNormalizedSpanStart: 11, humanNormalizedSpanEnd: 19, machineNormalizedSpanStart: 11, machineNormalizedSpanEnd: 18,
+      priorLabels: [], submittedLabel: null } } };
+}
+
 
 export async function readRows(page) {
   const seconds = (value) => value.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);

@@ -423,6 +423,15 @@ test('comparison marks need the MAIN lane responder, the same recording per lane
   outcome = await run('extended-diff-lanes', task);
   assert.match(outcome.debug, /notches give 100\.00 px\/s, the waveform 50\.00 px\/s/);
 
+  // A zoom redraws the waveform before its timeline: a scale that agrees again by the deadline passes.
+  task = babelTask();
+  task.mainLanes.set(task.lanes[0].host, { trackId: 'rec-1', pixelsPerSecond: 10 });
+  outcome = await run('extended-diff-lanes', task, { beforeDeadline({ wake }) {
+    task.mainLanes.set(task.lanes[0].host, { trackId: 'rec-1', pixelsPerSecond: 100 });
+    wake();
+  } });
+  assert.equal(outcome.status, 'pass');
+
   task = babelTask();
   task.editor.memoizedProps.transcriptionChunkProcessedRecordings[1].speaker = 'two';
   outcome = await run('extended-diff-lanes', task);

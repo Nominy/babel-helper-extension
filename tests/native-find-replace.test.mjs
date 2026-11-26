@@ -21,7 +21,7 @@ const bundled = await build({
           if (!root) return null;
           return [root, ...(root.nodes || []), ...(root.fibers || [])].find(predicate) || null;
         };
-        export const findNativeTurnFiber = id => globalThis.bulkFixture.turns[id] || null;
+        export const indexNativeTurnFibers = () => new Map(Object.entries(globalThis.bulkFixture.turns));
         export const getNativeSlateEditor = id => globalThis.bulkFixture.states[id]?.editor || null;
         export const serializeNativeSlate = editor => editor.children[0].children.map(node => node.text ?? node.raw).join('');
         export const TRANSCRIPT_EDITOR_SELECTOR = '[data-slate-editor="true"], textarea[data-babel-classic-input="true"]';`,

@@ -24,19 +24,30 @@ test(featureScenarios.nativeMergeAcrossGaps[0], async ({ page, babel }) => {
   ] } });
   await ready(page);
   const before = await annotations(page);
+  // Babel's Radix row menu opens on pointerdown and selects the item under the pointer on
+  // pointerup. A click must open it without any row moving under the pointer: Helper's row
+  // containment once shifted the rows for a frame, so clicking the last row's menu deleted it.
+  const clickMenu = async row => {
+    await row.locator('button[aria-haspopup="menu"]').click();
+    await expect(page.getByRole('menu')).toHaveCount(1);
+    expect((await annotations(page)).map(turn => turn.id)).toEqual(before.map(turn => turn.id));
+  };
   const first = page.locator('section[data-annotation-id="merge-first"]');
-  await first.locator('button[aria-haspopup="menu"]').click();
+  await clickMenu(first);
   await expect(page.getByRole('menuitem', { name: 'Merge With Above', exact: true })).toBeDisabled();
   await expect(page.getByRole('menuitem', { name: 'Merge With Below', exact: true })).toBeEnabled();
   await page.mouse.click(1, 1);
   await expect(page.getByRole('menu')).toHaveCount(0);
   const last = page.locator('section[data-annotation-id="merge-last"]');
-  await last.locator('button[aria-haspopup="menu"]').click();
+  await clickMenu(last);
   await expect(page.getByRole('menuitem', { name: 'Merge With Below', exact: true })).toBeDisabled();
   await page.mouse.click(1, 1);
   await expect(page.getByRole('menu')).toHaveCount(0);
+  // The keyboard opens the same native menu; Helper's merge policy follows Enter on a trigger too.
   const middle = page.locator('section[data-annotation-id="merge-middle"]');
-  await middle.locator('button[aria-haspopup="menu"]').click();
+  await middle.locator('button[aria-haspopup="menu"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menu')).toHaveCount(1);
   await expect(page.getByRole('menuitem', { name: 'Merge With Above', exact: true })).toBeEnabled();
   await expect(page.getByRole('menuitem', { name: 'Merge With Below', exact: true })).toBeEnabled();
   await page.getByRole('menuitem', { name: 'Merge With Above', exact: true }).click();

@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { errorMessage } from '../core/error-message';
 import { findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput, flushBabelClassicInputs, subscribeBabelEditorCommits, isNativeText, nativeText } from '@nominy/babel-babel-runtime';
-import { findNativeDescendant, findNativeTurnFiber, getNativeSlateEditor, serializeNativeSlate, TRANSCRIPT_EDITOR_SELECTOR } from './native-transcript';
+import { findNativeDescendant, getNativeSlateEditor, indexNativeTurnFibers, serializeNativeSlate, TRANSCRIPT_EDITOR_SELECTOR } from './native-transcript';
 import { resolveNativeAnnotationTransaction } from './native-annotation-transaction';
 import { isBabelEditBlocked } from '../core/babel-editor-contract';
 
@@ -99,6 +99,7 @@ function context(expectedReviewActionId) {
 function source(context) {
   let pending = false;
   const ids = new Set();
+  const turns = indexNativeTurnFibers();
   const rows = context.binding.annotations.map(annotation => {
     if (!annotation?.id || ids.has(annotation.id)) fail('baseline-current-source-invalid');
     ids.add(annotation.id);
@@ -106,7 +107,7 @@ function source(context) {
     if (annotation.type === 'transcription') {
       if (!isNativeText(annotation.content)) fail('baseline-current-source-invalid');
       const classic = readBabelClassicInput(annotation.id);
-      const turn = findNativeTurnFiber(annotation.id);
+      const turn = turns.get(annotation.id) ?? null;
       if (isBabelEditBlocked(turn?.memoizedProps) || classic?.readOnly) fail('baseline-read-only');
       let live = nativeText(annotation.content);
       if (classic) {
@@ -115,7 +116,7 @@ function source(context) {
         live = state.text;
       } else {
         if (findNativeDescendant(turn, fiber => fiber.memoizedProps?.['data-babel-classic-row'] === 'true')) fail('baseline-classic-input-unavailable');
-        const editor = getNativeSlateEditor(annotation.id);
+        const editor = getNativeSlateEditor(annotation.id, turn);
         if (editor?.isComposing) fail('baseline-composition-active');
         if (editor) {
           if (editor.children.length !== 1 || !Array.isArray(editor.children[0]?.children) ||

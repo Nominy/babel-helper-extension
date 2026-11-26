@@ -1,6 +1,6 @@
 import { test, expect } from '@nominy/babel-extension-e2e/test';
 import { saved, rows as nativeRows } from '@nominy/babel-extension-e2e/native-helpers';
-import { editors, ready, fillText, readText, selectText, row, readRows, caret } from './helper-editing-utils.mjs';
+import { editors, ready, fillText, readText, selectText, row, readRows, caret, blockedErrorTask } from './helper-editing-utils.mjs';
 import { selectedAudioReady } from './native-audio-utils.mjs';
 
 const MENU = '[data-babel-helper-quick-region-listbox]';
@@ -10,9 +10,9 @@ export const featureScenarios = {
   quickRegionAutocomplete: [
     'native autocomplete: wrapping and tag-part deletion retain native undo and save',
     'native autocomplete: native picker remains authoritative and disabling closes pending wrapping',
-    'native readonly: Helper mutations stay denied while native local edits retain Undo without saving',
+    'native readonly: Helper edits the local copy of a read-only page without saving and stays denied where Babel blocks editing',
   ],
-  customLinter: ['native readonly: Helper mutations stay denied while native local edits retain Undo without saving'],
+  customLinter: ['native readonly: Helper edits the local copy of a read-only page without saving and stays denied where Babel blocks editing'],
   minimap: ['native minimap: dense and empty transcripts survive live disable and re-enable'],
   hotkeysHelp: ['native visual settings: open shortcut help and tooltip styles clean up live'],
   wavesurferTooltipEllipsis: ['native visual settings: open shortcut help and tooltip styles clean up live'],
@@ -79,58 +79,64 @@ test(featureScenarios.quickRegionAutocomplete[1], async ({ page, babel }) => {
   await expect(page.locator(MENU)).toHaveCount(1);
 });
 
+const editorControl = (row, operations) => row.evaluate((element, operations) => operations.map(({ operation, ...rest }) => {
+  const id = crypto.randomUUID();
+  element.dispatchEvent(new CustomEvent('babel-helper:editor-control', {
+    bubbles: true, detail: JSON.stringify({ id, annotationId: element.dataset.annotationId, operation, ...rest })
+  }));
+  const result = JSON.parse(element.getAttribute('data-babel-helper-editor-result'));
+  element.removeAttribute('data-babel-helper-editor-result');
+  if (result.id !== id) throw new Error('Native editor bridge did not answer this request');
+  return { operation, ok: result.ok, reason: result.reason };
+}), operations);
+
 test(featureScenarios.quickRegionAutocomplete[2], async ({ page, babel }) => {
+  // Babel's read-only page keeps a local copy ("Read-only: edits are not saved"); Helper's
+  // commands work on it as on a task (C-REVIEW-1) and nothing is saved.
   await babel.reset('readonly');
   await expect(nativeRows(page)).toHaveCount(4);
+  await expect(page.getByText('Read-only: edits are not saved', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Website Appearance', exact: true })).toBeVisible();
   const before = await readRows(page);
+  const committed = (await babel.state()).action.annotations.map(annotation => annotation.content);
   await expect(editors(page)).toHaveCount(4);
-  await expect(page.locator(MENU)).toBeHidden();
-  expect(await readRows(page)).toEqual(before);
-
-  // Oct15 intentionally permits a local native draft on read-only tasks.
-  // Its visible textbox is not permission for Helper to write that draft.
   const editor = editors(page).first();
-  const local = '  Локальный  черновик.';
+  const local = 'Тихая речь.';
   await fillText(editor, local);
   await expect.poll(() => readText(editor)).toBe(local);
-  await selectText(editor, local.length);
-  // These are Helper commands. Plain typing/Backspace and the native picker
-  // intentionally remain available for local-only edits on this task.
-  for (const key of ['Alt+KeyF', 'Alt+Shift+KeyF']) await page.keyboard.press(key);
-  await expect.poll(() => readText(editor)).toBe(local);
-  await caret(editor, local.length);
+  // Helper's tag wrapping runs on the local copy.
+  await selectText(editor, 0, 5);
+  await page.keyboard.press('Shift+Comma');
+  await expect(page.locator(MENU).getByRole('option').first()).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(page.locator(MENU)).toBeHidden();
-  const denied = await nativeRows(page).first().evaluate(element => {
-    return ['replace', 'focus', 'select', 'syncSelection'].map(operation => {
-      const id = crypto.randomUUID();
-      element.dispatchEvent(new CustomEvent('babel-helper:editor-control', {
-        bubbles: true, detail: JSON.stringify({ id, annotationId: element.dataset.annotationId,
-          operation, text: 'Must not change the local draft.', start: 0, end: 0 })
-      }));
-      const result = JSON.parse(element.getAttribute('data-babel-helper-editor-result'));
-      element.removeAttribute('data-babel-helper-editor-result');
-      if (result.id !== id) throw new Error('Native editor bridge did not answer this request');
-      return { operation, ok: result.ok, reason: result.reason };
-    });
-  });
-  expect(denied).toEqual(['replace', 'focus', 'select', 'syncSelection']
-    .map(operation => ({ operation, ok: false, reason: 'read-only' })));
   await expect.poll(() => readText(editor)).toBe(local);
-  await caret(editor, local.length);
+  // Helper's editor bridge writes the local draft, and native Undo takes it back.
+  const replaced = await editorControl(nativeRows(page).first(), [{ operation: 'replace', text: 'Локальная правка.', start: 0, end: 0 }]);
+  expect(replaced).toEqual([{ operation: 'replace', ok: true, reason: undefined }]);
+  await expect.poll(() => readText(editor)).toBe('Локальная правка.');
+  await editor.focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => readText(editor)).toBe(local);
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => readText(editor)).toBe(before[0].text);
-  await page.keyboard.press('Enter');
-  expect(await readRows(page)).toEqual(before);
-  // Native typing and its picker remain available; only Helper wrapping is denied.
-  await editor.click();
-  await page.keyboard.press('Shift+Comma');
-  await expect(nativeRows(page).first().getByRole('list')).toBeVisible();
-  await expect(page.locator(MENU)).toBeHidden();
-  await expect.poll(() => readText(editor)).toContain('<');
   await page.keyboard.press('Escape');
-  await page.keyboard.press('Enter');
-  expect((await babel.state()).action.annotations.map(annotation => annotation.content)).toEqual(before.map(turn => turn.text));
+  expect(await readRows(page)).toEqual(before);
+  expect((await babel.state()).action.annotations.map(annotation => annotation.content)).toEqual(committed);
+  expect((await babel.state()).calls.filter((call) => /saveAnnotations|submit/.test(call.procedure || call.path || ''))).toEqual([]);
+
+  // A task Babel blocks editing on: every Helper editor command is refused and nothing changes.
+  await babel.reset('readonly', blockedErrorTask());
+  const blockedRow = page.locator('section[data-annotation-id="row-1"]');
+  await expect(blockedRow).toBeVisible();
+  await expect(page.getByText('Read-only: edits are not saved', { exact: true })).toHaveCount(0);
+  const blockedText = (await babel.state()).action.annotations.find(annotation => annotation.id === 'row-1').content;
+  const denied = await editorControl(blockedRow, ['replace', 'focus', 'select', 'syncSelection'].map(operation =>
+    ({ operation, text: 'Must not change the transcript.', start: 0, end: 0 })));
+  expect(denied).toEqual(['replace', 'focus', 'select', 'syncSelection']
+    .map(operation => ({ operation, ok: false, reason: 'read-only' })));
+  await expect(page.locator(MENU)).toBeHidden();
+  expect((await page.evaluate(() => window.__BABEL_E2E__.snapshot().annotations)).find(annotation => annotation.id === 'row-1').content).toBe(blockedText);
   expect((await babel.state()).calls.filter((call) => /saveAnnotations|submit/.test(call.procedure || call.path || ''))).toEqual([]);
 });
 

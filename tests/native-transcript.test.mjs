@@ -236,3 +236,24 @@ test('long tasks keep early rows findable beyond 20k Fibers', async () => {
     assert.equal(findNativeDescendant(editor, fiber => fiber.memoizedProps?.turn?.id === id)?.memoizedProps.turn.id, id);
   }
 });
+
+test('one walk indexes every row of a long task as the per-row search finds it', async () => {
+  const { findNativeDescendant, indexNativeTurnFibers } = await import(moduleUrl);
+  const transcript = { memoizedProps: { turns: [] } };
+  let previous = null;
+  for (let index = 0; index < 1200; index++) {
+    let controls = null;
+    for (let depth = 0; depth < 24; depth++) controls = { memoizedProps: {}, child: controls };
+    const row = { memoizedProps: { turn: { id: `row-${index}` }, handlers: {} }, child: controls };
+    if (previous) previous.sibling = row; else transcript.child = row;
+    previous = row;
+  }
+  // A second fiber naming the first row later in the tree (no handlers) is not its turn.
+  previous.sibling = { memoizedProps: { turn: { id: 'row-0' } } };
+  const editor = { memoizedProps: {}, child: transcript };
+  const turns = indexNativeTurnFibers(editor);
+  assert.equal(turns.size, 1200);
+  for (const id of ['row-0', 'row-600', 'row-1199']) {
+    assert.equal(turns.get(id), findNativeDescendant(editor, fiber => fiber.memoizedProps?.turn?.id === id && fiber.memoizedProps?.handlers));
+  }
+});

@@ -5,10 +5,9 @@ test.use({ extensions: ['helper'] });
 test('native tag labels remain readable across editing and playback without changing removal or Undo', async ({ page, babel }, testInfo) => {
   await babel.setExtensionSettings('helper', { features: { audioEnhancement: false }, websiteAppearance: { enabled: false } });
   const { action } = await babel.state();
-  // A sound tag from the scenario project's vocabulary. The scenario project carries no language or
-  // transcription variant, so since the 2026-10-23 recreation capture (platform c04c8fa) Babel applies
-  // its default English tag set and flags [смех] as invalid, rendering no chip for it.
-  const original = 'До [laugh] после.';
+  // A sound tag from the scenario project's vocabulary: the RU gold-non-bg project's tag set
+  // (language and transcription variant, as real Babel delivers them) renders [смех] as a chip.
+  const original = 'До [смех] после.';
   await babel.reset('baseline', { action: { annotations: action.annotations.map((turn, index) => index === 0
     ? { ...turn, content: original } : turn) } });
   await ready(page);
@@ -58,7 +57,7 @@ test('native tag labels remain readable across editing and playback without chan
   await expect(row.locator('[data-slate-editor="true"]')).toBeVisible();
   const beforeHover = await measure();
   await chip.hover();
-  const remove = row.getByRole('button', { name: 'Remove laugh tag', exact: true });
+  const remove = row.getByRole('button', { name: 'Remove смех tag', exact: true });
   await expect(remove).toHaveCSS('opacity', '1');
   await assertReadable(beforeHover);
   expect((await measure()).width).toBeCloseTo(beforeHover.width, 1);
@@ -70,7 +69,7 @@ test('native tag labels remain readable across editing and playback without chan
   });
   expect(overlapsLabel).toBe(false);
   await remove.click();
-  await expect.poll(() => readText(editor)).not.toContain('[laugh]');
+  await expect.poll(() => readText(editor)).not.toContain('[смех]');
   await editor.press('ControlOrMeta+KeyZ');
   await expect.poll(() => readText(editor)).toBe(original);
   await expect(chip).toHaveCount(1);

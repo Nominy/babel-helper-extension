@@ -21,7 +21,7 @@ const bundled = await build({
           const f = globalThis.resetFixture; f.listeners.add(callback); return () => f.listeners.delete(callback);
         };`,
       transcript: `export const findNativeDescendant = (root, predicate) => root ? [root, ...(root.nodes || [])].find(predicate) || null : null;
-        export const findNativeTurnFiber = () => null;
+        export const indexNativeTurnFibers = () => new Map();
         export const getNativeSlateEditor = id => globalThis.resetFixture.slate[id] || null;
         export const serializeNativeSlate = editor => editor.children[0].children.map(node => node.raw ?? node.text).join('');
         export const TRANSCRIPT_EDITOR_SELECTOR = '[data-slate-editor="true"]';`,

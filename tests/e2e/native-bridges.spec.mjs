@@ -1,5 +1,6 @@
 import { test, expect } from '@nominy/babel-extension-e2e/test';
 import { ready, rows, readText, textSelection, saved, history, fillText, editText } from '@nominy/babel-extension-e2e/native-helpers';
+import { blockedErrorTask } from './helper-editing-utils.mjs';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
@@ -62,12 +63,24 @@ test('native session status supports empty writable and feedback tasks and fails
     readOnly: false, routeKey: feedbackURL.pathname + feedbackURL.search });
   expect(await nativeAnnotations(page)).toEqual(reviewAnnotations);
 
+  // Babel's read-only page keeps a local copy ("Read-only: edits are not saved"): Helper's session
+  // treats it as editable (C-REVIEW-1); nothing there is saved.
   const readonly = await babel.reset('readonly');
   await expect(page.locator('[data-transcript-scroll]')).toBeVisible();
+  await expect(page.getByText('Read-only: edits are not saved', { exact: true })).toBeVisible();
   await loadBridge(page, babel, 'recovered-editor', '__babelHelperRecoveredEditorBridge');
   const readonlyAnnotations = await nativeAnnotations(page);
-  expect(await session()).toMatchObject({ ok: true, reviewActionId: readonly.action.reviewActionId, readOnly: true });
+  expect(await session()).toMatchObject({ ok: true, reviewActionId: readonly.action.reviewActionId, readOnly: false });
   expect(await nativeAnnotations(page)).toEqual(readonlyAnnotations);
+
+  // A task Babel blocks editing on (read-only without a local copy) stays read-only for Helper.
+  const blocked = await babel.reset('readonly', blockedErrorTask());
+  await expect(page.locator('section[data-annotation-id="row-1"]')).toBeVisible();
+  await expect(page.getByText('Read-only: edits are not saved', { exact: true })).toHaveCount(0);
+  await loadBridge(page, babel, 'recovered-editor', '__babelHelperRecoveredEditorBridge');
+  const blockedAnnotations = await nativeAnnotations(page);
+  expect(await session()).toMatchObject({ ok: true, reviewActionId: blocked.action.reviewActionId, readOnly: true });
+  expect(await nativeAnnotations(page)).toEqual(blockedAnnotations);
 
   await page.goto(`${babel.baseURL}/projects`);
   await expect(page.getByRole('link', { name: /RU-tx-gold/ })).toBeVisible();
@@ -425,8 +438,25 @@ test('MAIN transcript mutations deny readonly and stale task requests without na
     expectedReviewActionId: 'a-different-task', expectedHistoryRevision: before.historyRevision, expectedHistoryToken: before.historyToken });
   expect(stale.reason).toBe('stale-task');
   expect((await timestamp(page, 'snapshotTranscript')).rows).toEqual(before.rows);
+
+  // Babel's read-only page edits a local copy (C-REVIEW-1): Helper's command changes it, nothing is saved.
   await babel.reset('readonly');
   await ready(page);
+  await loadBridge(page, babel, 'timestamp', '__babelHelperTimestampBridge');
+  const review = await timestamp(page, 'snapshotTranscript');
+  expect(review.readOnly).toBe(false);
+  const first = review.rows[0];
+  const local = await timestamp(page, 'setBoundaryTime', { annotationId: first.annotationId, side: 'right',
+    targetSeconds: first.endSeconds - 0.1, expectedReviewActionId: review.reviewActionId,
+    expectedHistoryRevision: review.historyRevision, expectedHistoryToken: review.historyToken });
+  expect(local.ok, JSON.stringify(local)).toBe(true);
+  await expect.poll(async () => (await timestamp(page, 'snapshotTranscript')).rows[0].endSeconds).toBeCloseTo(first.endSeconds - 0.1, 2);
+  expect((await babel.state()).action.annotations.find(row => row.id === first.annotationId).endTimeInSeconds).toBe(first.endSeconds);
+  expect((await babel.state()).calls.filter(call => /saveAnnotations|submit/.test(call.procedure || ''))).toEqual([]);
+
+  // A task Babel blocks editing on refuses every Helper mutation.
+  await babel.reset('readonly', blockedErrorTask());
+  await expect(page.locator('section[data-annotation-id="row-1"]')).toBeVisible();
   await loadBridge(page, babel, 'timestamp', '__babelHelperTimestampBridge');
   await loadBridge(page, babel, 'recovered-editor', '__babelHelperRecoveredEditorBridge');
   const readonly = await timestamp(page, 'snapshotTranscript');

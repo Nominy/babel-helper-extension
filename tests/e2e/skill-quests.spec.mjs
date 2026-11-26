@@ -4,7 +4,7 @@ import {
   CUT_PREVIEW, MAGNIFIER, ROW_EDITOR, altDragWaveform, annotations, clickGuideAction, clickMinimap, clickToolbarUndo,
   dragRegionEdge, editorText, expectGuideHidden, expectQuestComplete, expectTaskRestored, fitNativeTimeline, focusRow,
   holdRegionEdge, installGracefulStop, installGuideDiagnostics, leaveText, openHelperPopup, openHotkeys, placeCaret,
-  playbackState, pressChord, pressShortcut, progress, readGuide, readQuestProgress, readStorage, rowEditor,
+  playbackState, pressChord, pressShortcut, progress, readGuide, readQuestProgress, readStorage, rowEditor, shortcutActions,
   seedQuestProgress, selectWord, setEditorMode, taskFacts, taskReady, timelineReady, togglePlayback, traceGuide, tryUndo,
   undoUntilComplete, waitForGuide, waitForStep, waveformPoint, zoomMax
 } from './quest-utils.mjs';
@@ -158,8 +158,14 @@ test('quest esc-pause: a second Esc right after the first pauses at once and fin
   expect(await rowFocused(page)).toBe(true);
 });
 
+// The speed keys a user kept on characters only (Shift+2 / Shift+1): the caret in text blocks them.
+const TYPING_SPEED_KEYS = {
+  'playback.slower': [{ code: 'Digit2', ctrlKey: false, altKey: false, shiftKey: true, metaKey: false }],
+  'playback.faster': [{ code: 'Digit1', ctrlKey: false, altKey: false, shiftKey: true, metaKey: false }],
+};
+
 test('quest playback-speed: blocked in text, leave-text fix, slower, faster, speed restored', async ({ page, babel, context }) => {
-  await begin({ page, babel, context }, 'playback-speed');
+  await begin({ page, babel, context }, 'playback-speed', { settings: { shortcuts: TYPING_SPEED_KEYS } });
   await placeCaret(page, 0, 3);
   const blocked = await waitForStep(page, 'speed-change', { status: 'blocked' });
   expect(blocked.blocker).toBeTruthy();
@@ -168,12 +174,34 @@ test('quest playback-speed: blocked in text, leave-text fix, slower, faster, spe
   await waitForStep(page, 'speed-change', { status: 'ready' });
   expect(await rowFocused(page)).toBe(false);
   const rate0 = (await playbackState(page)).rate;
-  await pressShortcut(page, 'playback.slower');
+  await pressShortcut(page, 'playback.slower', TYPING_SPEED_KEYS);
   await waitForStep(page, 'speed-back');
   expect((await playbackState(page)).rate).toBeLessThan(rate0);
-  await pressShortcut(page, 'playback.faster');
+  await pressShortcut(page, 'playback.faster', TYPING_SPEED_KEYS);
   await expectQuestComplete(page, babel, context, 'playback-speed');
   expect((await playbackState(page)).rate).toBe(rate0);
+});
+
+test('quest playback-speed: the default Alt speed keys work in text, slower, faster, speed restored', async ({ page, babel, context }) => {
+  const keys = Object.fromEntries((await shortcutActions())
+    .filter(action => action.id === 'playback.slower' || action.id === 'playback.faster')
+    .map(action => [action.id, action.defaults.filter(binding => binding.altKey)]));
+  expect(keys['playback.slower']).toHaveLength(1);
+  expect(keys['playback.faster']).toHaveLength(1);
+  await begin({ page, babel, context }, 'playback-speed');
+  await placeCaret(page, 0, 3);
+  // The caret reaches the guide's live state after the step first renders.
+  const inText = await waitForGuide(page, { kind: 'step', step: 'speed-change', status: 'ready', hint: /не печатает символ/ });
+  expect(inText.blocker).toBeNull();
+  const rate0 = (await playbackState(page)).rate;
+  await pressShortcut(page, 'playback.slower', keys);
+  await waitForStep(page, 'speed-back');
+  expect((await playbackState(page)).rate).toBeLessThan(rate0);
+  expect(await rowFocused(page)).toBe(true);
+  await pressShortcut(page, 'playback.faster', keys);
+  await expectQuestComplete(page, babel, context, 'playback-speed');
+  expect((await playbackState(page)).rate).toBe(rate0);
+  expect(await rowFocused(page)).toBe(true);
 });
 
 test('quest rewind: after seeking past 2s, Alt+X rewinds and completes', async ({ page, babel, context }) => {

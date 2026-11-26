@@ -268,6 +268,8 @@ async function probeAppeal(context: CompatProbeContext): Promise<CompatProbeOutc
 
 // Timeline notches and the waveform renderer measure the same lane width; allow for rounding.
 const SCALE_TOLERANCE = 0.15;
+// A zoom redraws the waveform before its timeline: the two scales agree again within this bound.
+const SCALE_SETTLE_DEADLINE = 2_000;
 
 /**
  * Where the extended diff view draws overlays: the comparison's speakers name current recordings
@@ -294,32 +296,36 @@ async function probeExtendedDiffLanes(context: CompatProbeContext): Promise<Comp
       `Comparison speaker ${JSON.stringify(unknown.processedRecordingId)} names no current recording.`);
   }
   const playback: Native = context.playback;
-  let rendered = 0;
-  for (const { wave, trackId } of playback.waveTracks) {
-    const host = wave.getWrapper?.()?.getRootNode?.()?.host;
-    if (!(host instanceof HTMLElement) || !isVisibleWaveHost(host)) continue;
-    rendered += 1;
-    const lane = queryWaveformLane(host);
-    const expected = readWaveformLane(host);
-    if (!lane || !expected || lane.trackId !== trackId || expected.trackId !== trackId) {
-      return fail('Helper’s comparison marks can’t tell the speakers apart.',
-        `Lane query for ${trackId} returned ${JSON.stringify(lane)}; MAIN resolves ${JSON.stringify(expected)}.`);
+  // Identity and overlay failures are final; a scale read mid-zoom is re-read until the deadline.
+  const evaluate = (final: boolean): CompatProbeOutcome | undefined => {
+    let rendered = 0;
+    for (const { wave, trackId } of playback.waveTracks) {
+      const host = wave.getWrapper?.()?.getRootNode?.()?.host;
+      if (!(host instanceof HTMLElement) || !isVisibleWaveHost(host)) continue;
+      rendered += 1;
+      const lane = queryWaveformLane(host);
+      const expected = readWaveformLane(host);
+      if (!lane || !expected || lane.trackId !== trackId || expected.trackId !== trackId) {
+        return fail('Helper’s comparison marks can’t tell the speakers apart.',
+          `Lane query for ${trackId} returned ${JSON.stringify(lane)}; MAIN resolves ${JSON.stringify(expected)}.`);
+      }
+      const root = host.shadowRoot!;
+      if (!getWaveformOverlayContainer(root)) {
+        return fail('Helper can’t draw comparison marks on a waveform.', `Track ${trackId}: no regions layer or wrapper part.`);
+      }
+      const scale = readTimelineNotchScale(root);
+      if (!(scale > 0)) {
+        return final ? fail('Helper can’t place comparison marks in time.', `Track ${trackId}: no readable timeline notches.`) : undefined;
+      }
+      if (expected.pixelsPerSecond > 0 && Math.abs(scale - expected.pixelsPerSecond) / expected.pixelsPerSecond > SCALE_TOLERANCE) {
+        return final ? fail('Helper can’t place comparison marks in time.',
+          `Track ${trackId}: notches give ${scale.toFixed(2)} px/s, the waveform ${expected.pixelsPerSecond.toFixed(2)} px/s.`) : undefined;
+      }
     }
-    const root = host.shadowRoot!;
-    if (!getWaveformOverlayContainer(root)) {
-      return fail('Helper can’t draw comparison marks on a waveform.', `Track ${trackId}: no regions layer or wrapper part.`);
-    }
-    const scale = readTimelineNotchScale(root);
-    if (!(scale > 0)) {
-      return fail('Helper can’t place comparison marks in time.', `Track ${trackId}: no readable timeline notches.`);
-    }
-    if (expected.pixelsPerSecond > 0 && Math.abs(scale - expected.pixelsPerSecond) / expected.pixelsPerSecond > SCALE_TOLERANCE) {
-      return fail('Helper can’t place comparison marks in time.',
-        `Track ${trackId}: notches give ${scale.toFixed(2)} px/s, the waveform ${expected.pixelsPerSecond.toFixed(2)} px/s.`);
-    }
-  }
-  return rendered ? pass('Comparison marks will line up with the waveforms.')
-    : fail('Helper couldn’t find a waveform for comparison marks.', 'No visible wave host.');
+    return rendered ? pass('Comparison marks will line up with the waveforms.')
+      : fail('Helper couldn’t find a waveform for comparison marks.', 'No visible wave host.');
+  };
+  return context.waitFor(() => evaluate(false), SCALE_SETTLE_DEADLINE, () => evaluate(true)!);
 }
 
 /**

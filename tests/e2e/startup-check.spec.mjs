@@ -1,5 +1,6 @@
 import { test, expect } from '@nominy/babel-extension-e2e/test';
 import { editors, ready } from './helper-editing-utils.mjs';
+import { readStorage } from './quest-utils.mjs';
 
 // Helper alone: Gold Drafting is genuinely absent, so the waited-on timestamp and
 // denoising steps must explain their failure while Babel stays mounted underneath.
@@ -51,30 +52,39 @@ test(featureScenarios.startupCheck[0], async ({ page, babel }, testInfo) => {
 });
 
 // Babel delivers a digit-only segment text as a JSON number (content 11). Reset, Replace text and
-// the custom linter read it as "11" and their startup checks pass.
-test(featureScenarios.startupCheck[1], async ({ page, babel }) => {
+// the custom linter read it as "11" and their startup checks pass. While the check holds the task
+// Babel's own loading screen stays (efe8b9e); the dialog opens only for a failed check, so the
+// finished check is read from the record Helper keeps of it.
+test(featureScenarios.startupCheck[1], async ({ page, babel, context }) => {
   test.setTimeout(180_000);
   await babel.setExtensionSettings('helper', {
     startupCheck: { enabled: true, waitForTimestamps: false, waitForDenoising: false, selfTest: true },
   });
   const { action } = await babel.state();
   const annotations = action.annotations.map((row, index) => index === 1 ? { ...row, content: 11 } : row);
-  await babel.reset('baseline', { action: { annotations } });
+  const since = Date.now();
+  const task = await babel.reset('baseline', { action: { annotations } });
   expect((await babel.state()).action.annotations[1].content).toBe(11);
-  const gate = page.locator('[data-babel-helper-startup-gate]').getByRole('dialog');
-  await expect(gate).toBeVisible();
-  // Either every check passes (the gate closes and is removed) or it stops on the remaining failures.
-  const proceed = gate.getByRole('button', { name: 'Continue anyway', exact: true });
-  await expect.poll(async () => await gate.isHidden() || await proceed.isVisible(), { timeout: 120_000 }).toBe(true);
-  const shown = await gate.count() ? await gate.textContent() : '';
-  for (const failure of [/can’t reset this task/, /can’t run replacement rules/, /can’t read Babel’s segment text/,
-    /native-find-replace-text-unavailable/, /baseline-current-source-invalid/]) {
-    expect(shown).not.toMatch(failure);
-  }
+  // The fixture's first entry of the same task kept a record too; only this entry's counts.
+  const record = async () => {
+    const value = await readStorage(babel, context, 'babel-helper:community-health');
+    return value?.reviewActionId === task.action.reviewActionId && Date.parse(value.at) >= since ? value : null;
+  };
+  await expect.poll(record, { timeout: 120_000 }).not.toBeNull();
+  const { checks } = await record();
   for (const title of ['Find and replace', 'Reset to earlier version', 'Linter']) {
-    await expect(gate.getByLabel(`${title}: not working`, { exact: true })).toHaveCount(0);
+    expect(checks.find(check => check.title === title), title).toMatchObject({ status: 'pass' });
   }
-  if (await proceed.isVisible()) await proceed.click();
+  const gate = page.locator('[data-babel-helper-startup-gate]').getByRole('dialog');
+  const proceed = gate.getByRole('button', { name: 'Continue anyway', exact: true });
+  if (await proceed.isVisible()) {
+    const shown = await gate.textContent();
+    for (const failure of [/can’t reset this task/, /can’t run replacement rules/, /can’t read Babel’s segment text/,
+      /native-find-replace-text-unavailable/, /baseline-current-source-invalid/]) {
+      expect(shown).not.toMatch(failure);
+    }
+    await proceed.click();
+  }
   await expect(gate).toBeHidden();
   await ready(page);
 });

@@ -77,7 +77,12 @@ test('native playback ghost motion measurement preserves speed rewind and pause 
   const normal = await measureMotion(page, 2200);
   await page.keyboard.press('Shift+Digit1');
   await page.keyboard.press('Shift+Digit1');
+  const nativeTime = () => page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks[0].currentTime);
   await expect.poll(() => page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks[0].playbackRate)).toBe(2);
+  // Babel's streamed player holds its clock while the time-stretched audio restarts at the new
+  // rate (its processing delay); the motion at 2x is measured once that clock runs again.
+  const held = await nativeTime();
+  await expect.poll(nativeTime).toBeGreaterThan(held);
   const fast = await measureMotion(page, 1000);
   const beforeRewind = await page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks[0].currentTime);
   await page.keyboard.press('Alt+KeyX');
