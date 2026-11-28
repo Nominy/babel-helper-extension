@@ -306,6 +306,23 @@ test('contract C-TEXT-1: linter state reads Babel’s numeric segment content as
   assertUntouched(task);
 });
 
+test('warning compatibility accepts Babel’s instance-aware callback only when it commits the updated reasons', async () => {
+  // Callback from the deployed workbench (module 7791). The probe must not execute it.
+  const source = `(e,t)=>{let a=m.find(t=>t.id===e);if(!a)return;let n=W(e),r=a3(a.metadata),s=function(e,t,a){if(a)return a;let n=e.find(e=>!t.includes(e));return n||[...t].reverse().find(t=>e.includes(t))}(Object.keys(n),r.asserted,t);if(!s)return;let{[s]:i,...o}=r.instances,l=r.asserted.filter(e=>e!==s);r.asserted.includes(s)||(l=[...r.asserted,s],o[s]=n[s]??""),P(a,{...a,metadata:{...a.metadata,assertedWarnings:l,assertedWarningInstances:o},updatedAt:new Date().toISOString()})}`;
+  for (const [callback, expected] of [
+    [source, 'pass'],
+    [source.replace('assertedWarnings:l', 'assertedWarnings:r.asserted'), 'fail']
+  ]) {
+    const task = babelTask();
+    const toggleWarningAssertion = new Function(`return (${callback})`)();
+    task.transcript.controller = { toggleWarningAssertion };
+    task.hooks.at(-1).memoizedState = [toggleWarningAssertion, [task.annotations]];
+    const outcome = await run('lint-warnings', task);
+    assert.equal(outcome.status, expected, outcome.debug);
+    assertUntouched(task);
+  }
+});
+
 test('warning actions fail without Babel’s lint issues or accept callback', async () => {
   let task = babelTask();
   delete task.transcript.transcript.lintIssues;

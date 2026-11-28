@@ -1,6 +1,6 @@
 {
   "name": "babel-helper-extension",
-  "version": "1.0.336",
+  "version": "1.0.337",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -28,6 +28,7 @@
     "@nominy/babel-babel-runtime": "file:../shared/babel-extension-platform/packages/babel-babel-runtime",
     "@nominy/babel-extension-frontend": "file:../shared/babel-extension-platform/packages/babel-extension-frontend",
     "acorn": "8.15.0",
-    "estree-toolkit": "1.7.13"
+    "estree-toolkit": "1.7.13",
+    "unique-names-generator": "4.7.1"
   }
 }

@@ -154,3 +154,10 @@ Guarded by:
 - `tests/e2e/comma-fix.spec.mjs` — `contract C-COMMA-1: the comma shortcut writes the corrected commas into the segment and native Undo takes them back`
 - `tests/e2e/comma-fix.spec.mjs` — `contract C-COMMA-1: an answer that changes a letter leaves the segment as it was`
 - `tests/e2e/comma-fix.spec.mjs` — `contract C-COMMA-1: without an OpenRouter key in Gold Drafting nothing is sent and the segment stays as it was`
+
+## C-REVIEW-ANALYTICS-1 — Attribute L2 feedback only on a verified match
+Review Analytics reads the signed-in worker’s project feedback. The bulk list’s `peerReviewActionId` refers to their L1 submission, not the L2 action. Match the detail’s completed form ID and author against L2 chunk history before displaying an attribution or grouping by reviewer. The filter, chart, submissions and L2 history use the same generated adjective–animal name for a worker across sessions. Filters and grouping use the opaque reviewer key, not the name. Analytics does not look up nicknames or expose worker IDs in its UI.
+The reviewer comparison sorts by name, average, or sample size (default: largest sample first). Submissions sort by submission date, feedback date (default: newest feedback first), or reviewer name. Header clicks reverse the active sort; submission sorting applies before pagination and keeps rows without a known reviewer last when sorting by name.
+Guarded by:
+- `tests/review-analytics.test.mjs` — `contract C-REVIEW-ANALYTICS-1: attribution checks the form and author even when the matching L2 action is ambiguous`
+- `tests/review-analytics.test.mjs` — `contract C-REVIEW-ANALYTICS-1: stable reviewer aliases do not disclose nicknames or worker IDs`

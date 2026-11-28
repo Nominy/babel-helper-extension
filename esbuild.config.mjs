@@ -130,6 +130,11 @@ const tasks = [
     outfile: 'dist/content/entry.js'
   },
   {
+    ...shared,
+    entryPoints: ['src/content/review-analytics.css'],
+    outfile: 'dist/content/review-analytics.css'
+  },
+  {
     ...sharedModule,
     entryPoints: ['src/content/lazy-session.ts'],
     outfile: 'dist/content/lazy-session.js'

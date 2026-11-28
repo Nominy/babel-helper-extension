@@ -45,9 +45,13 @@ const WARNING_ASSERTION_CONTRACT: Array<[RegExp, string]> = [
   [/\.find\(\(?\w+\)?=>\w+\.id===\w+\)/, 'segment lookup'],
   // `(r=t)?r:…` before 2026-11-25; since then an inlined `function(e,t,n){if(n)return n;…}(…,reason)`.
   [/\(\w+=\w+\)\?\w+:|function\(\w+,\w+,(\w+)\)\{if\(\1\)return \1;/, 'explicit reason'],
-  [/\.asserted\.includes\(\w+\)\)\{?(?:var \w+;)?\w+=\[\.\.\.\w+\.asserted,\w+\]/, 'reason added'],
   [/metadata:\{\.\.\.\w+\.metadata,assertedWarnings:\w+/, 'assertedWarnings write']
 ];
+const LEGACY_REASON_ADD = /\.asserted\.includes\(\w+\)\)\{?(?:var \w+;)?\w+=\[\.\.\.\w+\.asserted,\w+\]/;
+// Babel now records the warning instance alongside its reason. Check that the
+// same reason is added to both and that both updated values reach the native write.
+const INSTANCE_REASON_WRITE =
+  /(\w+)\.asserted\.includes\((\w+)\)\|\|\((\w+)=\[\.\.\.\1\.asserted,\2\],(\w+)\[\2\]=\w+\[\2\]\?\?""\),\w+\(\w+,\{\.\.\.\w+,metadata:\{\.\.\.\w+\.metadata,assertedWarnings:\3,assertedWarningInstances:\4\}/;
 /**
  * What acceptAllNativeWarnings relies on, proven without calling it: Babel's
  * acknowledgement callback looks the segment up in the current annotation list,
@@ -61,6 +65,7 @@ export function missingNativeWarningAssertionContract(editor: unknown, binding: 
   if (toggle.length !== 2) return 'toggleWarningAssertion(annotationId, reason)';
   const callback = Function.prototype.toString.call(toggle);
   const missing = WARNING_ASSERTION_CONTRACT.filter(([pattern]) => !pattern.test(callback)).map(([, part]) => part);
+  if (!LEGACY_REASON_ADD.test(callback) && !INSTANCE_REASON_WRITE.test(callback)) missing.push('reason added');
   if (missing.length) return missing.join(', ');
   if (currentMemoDependencies(editor, toggle)?.[0] !== binding.annotations) return 'current annotation list';
   return '';

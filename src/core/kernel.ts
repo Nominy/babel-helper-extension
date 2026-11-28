@@ -35,6 +35,7 @@ import { registerL0ReplaceListener } from '../content/l0-replace-listener';
 import { registerL0TimingListener } from '../content/l0-timing-listener';
 import { createStartupGate, type StartupGate } from '../content/startup-gate';
 import { createCommunityCenterLauncher, type CommunityCenterLauncher } from '../content/community-center-launcher';
+import { registerReviewAnalytics } from '../content/review-analytics';
 import { registerCustomLinterSettingsForwarding } from '../features/custom-linter/feature';
 import { createSkillEventBus } from './skill-events';
 import { createQuestGuide, type QuestGuide } from '../content/quest-guide';
@@ -514,6 +515,7 @@ export function createHelperKernel() {
           launcher.dispose();
         });
         launcher.refresh();
+        kernelScope.defer(registerReviewAnalytics());
         const disposeL0ReplaceListener = registerL0ReplaceListener(helper);
         kernelScope.defer(disposeL0ReplaceListener);
         const disposeL0TimingListener = registerL0TimingListener(helper.state, helper);
