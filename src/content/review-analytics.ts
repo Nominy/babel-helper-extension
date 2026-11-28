@@ -566,12 +566,10 @@ function mountAnalytics(anchor: HTMLButtonElement, projectId: string): Analytics
 }
 
 export function registerReviewAnalytics() {
+  if (typeof window === 'undefined') return () => undefined;
   let projectId = '';
   let mounted: AnalyticsMount | undefined;
-  const observer = new MutationObserver(() => {
-    if (mounted?.anchor.isConnected && mounted.tab.isConnected && mounted.panel.isConnected) return;
-    mount();
-  });
+  let observer: MutationObserver | undefined;
   function mount() {
     const anchor = document.querySelector<HTMLButtonElement>(ANCHOR);
     if (anchor && mounted?.anchor === anchor && mounted.tab.isConnected && mounted.panel.isConnected) return;
@@ -583,10 +581,14 @@ export function registerReviewAnalytics() {
     const next = ROUTE.exec(window.location.pathname)?.[1] ?? '';
     if (projectId === next) return;
     projectId = next;
-    observer.disconnect();
+    observer?.disconnect();
     mounted?.dispose();
     mounted = undefined;
     if (!projectId) return;
+    observer ??= new MutationObserver(() => {
+      if (mounted?.anchor.isConnected && mounted.tab.isConnected && mounted.panel.isConnected) return;
+      mount();
+    });
     observer.observe(document, { childList: true, subtree: true });
     mount();
   }
@@ -594,5 +596,5 @@ export function registerReviewAnalytics() {
   for (const event of [NATIVE_ROUTE_EVENT, 'popstate', 'pageshow']) window.addEventListener(event, refresh, options);
   (window as Window & { navigation?: EventTarget }).navigation?.addEventListener('currententrychange', refresh, options);
   refresh();
-  return () => { routeListener.abort(); observer.disconnect(); mounted?.dispose(); };
+  return () => { routeListener.abort(); observer?.disconnect(); mounted?.dispose(); };
 }
