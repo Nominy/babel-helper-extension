@@ -1,4 +1,4 @@
-import { confirmDialog, UI_STYLES, themeRoot } from '@nominy/babel-extension-frontend';
+import { UI_STYLES, themeRoot } from '@nominy/babel-extension-frontend';
 import {
   isAudioEnhancementProgress, isAudioEnhancementStrength, type AudioEnhancementProgress, type AudioEnhancementState
 } from '@nominy/babel-babel-runtime';
@@ -22,7 +22,6 @@ const STRENGTH_KEYS: Record<string, true> = {
   ArrowLeft: true, ArrowRight: true, ArrowUp: true, ArrowDown: true, Home: true, End: true, PageUp: true, PageDown: true
 };
 const STRENGTH_DEBOUNCE_MS = 200;
-const FULL_STRENGTH_APPROVAL_PREFIX = 'babel-helper:audio-enhancement:full-strength-approved:';
 const UNREADABLE_AUDIO_MESSAGE = "Couldn't read this task's audio. Original audio still plays.";
 const INJECTION_FAILED_MESSAGE = "Denoising couldn't start. Reload the page.";
 const PHASE_STAGES: Record<AudioEnhancementProgress['phase'], string> = {
@@ -88,8 +87,6 @@ export function createAudioEnhancementFeature(): FeatureModule {
   let sliderSession = '';
   let sliderTask = '';
   let sliderInteraction: 'pointer' | 'keyboard' | 'direct' | null = null;
-  let strengthConfirmation: { controller: AbortController; href: string } | null = null;
-  const fullStrengthApprovals = new Set<string>();
   const disabledRequests = new Map<string, () => void>();
 
   function post(type: string, payload: Record<string, unknown> = {}, transfer: Transferable[] = []): void {
@@ -132,25 +129,11 @@ export function createAudioEnhancementFeature(): FeatureModule {
   function scheduleStrengthCommit(delayMs: number): void {
     strengthTimeout = window.setTimeout(() => {
       strengthTimeout = null;
-      void commitStrengthSelection();
+      commitStrengthSelection();
     }, delayMs);
   }
 
-  function cancelStrengthConfirmation(): void {
-    const pending = strengthConfirmation;
-    strengthConfirmation = null;
-    pending?.controller.abort();
-  }
-
-  function handleSelectionNavigation(): void {
-    if (strengthConfirmation && strengthConfirmation.href !== window.location.href) {
-      cancelStrengthSelection();
-      render();
-    }
-  }
-
   function cancelStrengthSelection(resetHeld = false): void {
-    cancelStrengthConfirmation();
     clearStrengthTimeout();
     localOriginalMix = null;
     sliderSession = '';
@@ -180,7 +163,6 @@ export function createAudioEnhancementFeature(): FeatureModule {
     return Math.round(value / 10) * 10;
   }
   function beginStrengthSelection(slider: HTMLInputElement, interaction: 'pointer' | 'keyboard' | 'direct'): void {
-    cancelStrengthConfirmation();
     clearStrengthTimeout();
     sliderSession = currentSession;
     sliderTask = currentTask;
@@ -198,61 +180,16 @@ export function createAudioEnhancementFeature(): FeatureModule {
     if (label) label.title = selectionLabel(state?.strength ?? 0);
   }
 
-  function hasFullStrengthApproval(taskId: string): boolean {
-    if (fullStrengthApprovals.has(taskId)) return true;
-    try {
-      if (window.sessionStorage.getItem(FULL_STRENGTH_APPROVAL_PREFIX + taskId) === '1') {
-        fullStrengthApprovals.add(taskId);
-        return true;
-      }
-    } catch {
-      // Blocked site storage must not bypass the warning.
-    }
-    return false;
-  }
-
-  function rememberFullStrengthApproval(taskId: string): void {
-    fullStrengthApprovals.add(taskId);
-    try {
-      window.sessionStorage.setItem(FULL_STRENGTH_APPROVAL_PREFIX + taskId, '1');
-    } catch {
-      // The current page still remembers approval when tab storage is unavailable.
-    }
-  }
-
-  async function commitStrengthSelection(): Promise<void> {
+  function commitStrengthSelection(): void {
     clearStrengthTimeout();
     if (sliderPointerId !== null || heldSliderKeys.size) return;
     if (!sliderSelectionIsCurrent() || localOriginalMix === null) return;
     const strength = 100 - localOriginalMix;
     const sessionId = currentSession;
     const taskId = currentTask;
-    const activation = lifecycleRevision;
     const desiredStrength = state?.desiredStrength;
     cancelStrengthSelection();
     if (!isAudioEnhancementStrength(strength) || strength === desiredStrength) return;
-    if (strength === 100 && !hasFullStrengthApproval(taskId)) {
-      // A pending warning is not a selection: keep the previous thumb and native audio.
-      render();
-      const pending = { controller: new AbortController(), href: window.location.href };
-      strengthConfirmation = pending;
-      try {
-        const confirmed = await confirmDialog({
-          title: 'Use 100% enhanced audio?',
-          message: 'Full strength can suppress or remove speech. 90% keeps more of the voice.',
-          confirmLabel: 'Use 100% enhanced',
-          cancelLabel: 'Cancel',
-          signal: pending.controller.signal
-        });
-        if (!confirmed || pending.controller.signal.aborted || strengthConfirmation !== pending ||
-            !canSelectStrength() || lifecycleRevision !== activation ||
-            currentSession !== sessionId || currentTask !== taskId ||
-            window.location.href !== pending.href || state?.desiredStrength !== desiredStrength) return;
-        rememberFullStrengthApproval(taskId);
-      } finally {
-        if (strengthConfirmation === pending) strengthConfirmation = null;
-      }
-    }
     post('select-strength', { sessionId, taskId, strength });
   }
 
@@ -439,7 +376,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
     slider.addEventListener('change', () => {
       if (!sliderSelectionIsCurrent() || sliderPointerId !== null || heldSliderKeys.size) return;
       if (sliderInteraction === 'keyboard') queueStrengthSelection();
-      else void commitStrengthSelection();
+      else commitStrengthSelection();
     });
     slider.addEventListener('keydown', event => {
       event.stopPropagation();
@@ -460,7 +397,7 @@ export function createAudioEnhancementFeature(): FeatureModule {
         cancelStrengthSelection();
         render();
       } else {
-        void commitStrengthSelection();
+        commitStrengthSelection();
       }
     });
     render();
@@ -528,7 +465,6 @@ export function createAudioEnhancementFeature(): FeatureModule {
       lastStateRevision = data.state.revision;
       const next = data.state;
       if (data.sessionId !== currentSession || next.taskId !== currentTask) resetTask(data.sessionId, next.taskId);
-      if (next.desiredStrength !== state?.desiredStrength) cancelStrengthConfirmation();
       generationQueued = false;
       state = next;
       const variant = `${currentSession}:${next.taskId}:${next.strength}:${next.variantKey}`;
@@ -560,7 +496,6 @@ export function createAudioEnhancementFeature(): FeatureModule {
     for (const [type, listener, capture] of windowListeners) window.addEventListener(type, listener, capture);
     if (!observer) {
       observer = new MutationObserver(() => {
-        handleSelectionNavigation();
         if (active) ensurePanel();
       });
       observer.observe(document.documentElement, { childList: true, subtree: true });
@@ -655,7 +590,6 @@ export function createAudioEnhancementFeature(): FeatureModule {
   const windowListeners: ReadonlyArray<readonly [string, EventListener, boolean?]> = [
     [BABEL_MOD_CONTROLLER_EVENT, handleSettingsChange],
     ['pagehide', handlePageHide],
-    ['popstate', handleSelectionNavigation],
     [BRIDGE_TEARDOWN_EVENT, handlePageHide],
     ['pointerup', handleSliderPointerEnd as EventListener, true],
     ['pointercancel', handleSliderPointerEnd as EventListener, true]

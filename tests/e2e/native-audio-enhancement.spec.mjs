@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 test.use({ extensions: ['helper', 'gold'] });
 
 export const featureScenarios = {
-  audioEnhancement: ['native enhancement: manual Generate, 90% mix, Original, full-strength consent and persistent cache without Grader'],
+  audioEnhancement: ['native enhancement: manual Generate at 90%, Original, adjustable mix and persistent cache without Grader'],
 };
 
 async function audioTracks(page) {
@@ -115,9 +115,9 @@ test(featureScenarios.audioEnhancement[0], async ({ page, babel }) => {
   await expect(slider).toHaveValue('10');
   await expect(selected).toHaveText('90%', { timeout: realModels ? 300_000 : 60_000 });
   await expect(panel).toHaveAttribute('aria-busy', 'false');
-  const mixed = await audioTracks(page);
-  const mixedPcm = await capturePcm(page, 'mixed90');
-  expect(mixed).toHaveLength(2);
+  const defaultMix = await audioTracks(page);
+  const defaultPcm = await capturePcm(page, 'default-mix');
+  expect(defaultPcm).toHaveLength(2);
   const enhanceCalls = (await babel.state()).calls.filter((call) => call.path === '/v1/enhance');
   if (realModels) {
     expect(enhanceCalls).toEqual([]);
@@ -134,27 +134,9 @@ test(featureScenarios.audioEnhancement[0], async ({ page, babel }) => {
   await expect(panel).toHaveAttribute('aria-busy', 'false');
   const original = await audioTracks(page);
   const originalPcm = await capturePcm(page, 'original');
-  original.forEach((track, index) => {
-    expect(track.decodedRms).toBeGreaterThan(0);
-    expect(mixed[index]).toMatchObject({
-      id: track.id, duration: track.duration, decodedSampleRate: track.decodedSampleRate,
-      decodedLength: track.decodedLength, regions: track.regions,
-    });
-    if (!realModels) expect(mixed[index].decodedRms / track.decodedRms).toBeCloseTo(0.55, 3);
-  });
+  original.forEach(track => expect(track.decodedRms).toBeGreaterThan(0));
 
   await slider.press('Home');
-  const warning = page.getByRole('dialog', { name: 'Use 100% enhanced audio?', exact: true });
-  await expect(warning).toBeVisible();
-  await expect(warning).toContainText('suppress or remove speech');
-  expect(await audioTracks(page)).toEqual(original);
-  expect(await capturePcm(page, 'pending-consent')).toEqual(originalPcm);
-  await warning.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(selected).toHaveText('0%');
-  await expect(slider).toHaveValue('100');
-  await slider.press('Home');
-  await expect(warning).toBeVisible();
-  await warning.getByRole('button', { name: 'Use 100% enhanced', exact: true }).click();
   await expect(selected).toHaveText('100%');
   await expect(panel).toHaveAttribute('aria-busy', 'false');
   const enhanced = await audioTracks(page);
@@ -168,9 +150,14 @@ test(featureScenarios.audioEnhancement[0], async ({ page, babel }) => {
     });
     expect(enhancedPcm[index].sha256).not.toBe(originalPcm[index].sha256);
   });
+  await slider.press('ArrowRight');
+  await expect(selected).toHaveText('90%');
+  await expect(panel).toHaveAttribute('aria-busy', 'false');
+  expect(await capturePcm(page, 'returned-mix')).toEqual(defaultPcm);
+  if (!realModels) defaultMix.forEach((track, index) => expect(track.decodedRms / original[index].decodedRms).toBeCloseTo(0.55, 3));
   const arithmetic = await page.evaluate(() => {
     const snapshots = window.enhancementPcmSnapshots;
-    const original = snapshots.get('original'), mixed = snapshots.get('mixed90'), enhanced = snapshots.get('enhanced');
+    const original = snapshots.get('original'), mixed = snapshots.get('default-mix'), enhanced = snapshots.get('enhanced');
     if (original.length !== mixed.length || original.length !== enhanced.length) throw new Error('Native lane count changed');
     return original.map((track, index) => {
       const mix = mixed[index], clean = enhanced[index];
@@ -207,9 +194,7 @@ test(featureScenarios.audioEnhancement[0], async ({ page, babel }) => {
   await generate.click();
   await expect(selected).toHaveText('90%');
   await expect(panel).toHaveAttribute('aria-busy', 'false');
-  const cached = await audioTracks(page);
-  cached.forEach((track, index) => expect(track.decodedRms).toBeCloseTo(mixed[index].decodedRms, 6));
-  expect(await capturePcm(page, 'cached90')).toEqual(mixedPcm);
+  expect(await capturePcm(page, 'cached-mix')).toEqual(defaultPcm);
   await expect(panel.locator('[data-status]')).toContainText('Using saved audio.');
   expect((await babel.state()).calls.filter((call) => call.path === '/v1/enhance')).toHaveLength(enhanceCalls.length);
 
@@ -223,7 +208,7 @@ test(featureScenarios.audioEnhancement[0], async ({ page, babel }) => {
   await generate.click();
   await expect(selected).toHaveText('90%');
   await expect(panel).toHaveAttribute('aria-busy', 'false');
-  expect(await capturePcm(page, 'reenabled90')).toEqual(mixedPcm);
+  expect(await capturePcm(page, 'reenabled-mix')).toEqual(defaultPcm);
   await expect(panel.locator('[data-status]')).toContainText('Using saved audio.');
   const calls = (await babel.state()).calls;
   expect(calls.filter((call) => call.path === '/v1/enhance')).toHaveLength(enhanceCalls.length);

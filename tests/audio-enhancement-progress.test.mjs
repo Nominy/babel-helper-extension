@@ -208,11 +208,6 @@ async function featureHarness(t, { deferredInjection = false, deferredDisposal =
   playbackButton.setAttribute('aria-label', 'Play all tracks');
   toolbar.appendChild(playbackButton);
   const scripts = [];
-  const tabStorage = new Map();
-  harness.window.sessionStorage = {
-    getItem: key => tabStorage.get(key) ?? null,
-    setItem: (key, value) => tabStorage.set(key, String(value))
-  };
   let panel;
   let minimapBinds = 0;
   let observerDisconnects = 0;
@@ -241,7 +236,7 @@ async function featureHarness(t, { deferredInjection = false, deferredDisposal =
     if (data.type === 'dispose' && !deferredDisposal) queueMicrotask(() => deliver({ source: streamModule.AUDIO_ENHANCEMENT_EVENT_SOURCE, type: 'disabled', requestId: data.requestId }));
   };
   installGlobals(t, { MutationObserver: class { observe() {} disconnect() { observerDisconnects += 1; } } });
-  let feature = featureModule.createAudioEnhancementFeature();
+  const feature = featureModule.createAudioEnhancementFeature();
   const context = { helper: { settings: { features: { minimap: true, audioEnhancement: true } } },
     services: { minimap: { bindMinimap: () => { minimapBinds += 1; } } } };
   feature.start(context);
@@ -250,13 +245,7 @@ async function featureHarness(t, { deferredInjection = false, deferredDisposal =
   else await Promise.resolve();
   return {
     ...harness, posts, listeners, scripts, activation, context,
-    get feature() { return feature; },
-    async restartFeature() {
-      await feature.stop();
-      feature = featureModule.createAudioEnhancementFeature();
-      feature.start(context);
-      await feature.activate();
-    },
+    feature,
     get panel() { return panel; },
     dialog: () => harness.document.body.children.find(child => child.tagName === 'dialog'),
     dispatchWindow: (type, details = {}) => {
@@ -682,11 +671,6 @@ test('native keyboard defaults remain available while releases coalesce and blur
   input(0);
   slider.dispatch('keyup', { key: 'Home' });
   slider.dispatch('blur');
-  assert.deepEqual(requests().map(value => value.strength), [0], 'Home requires confirmation before sending 100%');
-  const dialog = harness.dialog();
-  assert.ok(dialog);
-  dialog.all().find(node => node.textContent === 'Use 100% enhanced').dispatch('click');
-  await Promise.resolve();
   assert.deepEqual(requests().map(value => value.strength), [0, 100]);
   slider.dispatch('change');
   harness.timer.advance(500);
@@ -747,162 +731,22 @@ test('pointer cancellation, task or session replacement and disable cannot leak 
   await harness.feature.stop();
 });
 
-test('full enhancement remembers confirmed approval per task across selections and feature recreation, not cancellation', async t => {
+test('full enhancement applies directly without a confirmation for each task', async t => {
   const harness = await featureHarness(t);
   const slider = harness.node('[data-strength]');
-  const requests = () => harness.posts.filter(value => value.type === 'select-strength');
-  const select = original => { slider.value = String(original); slider.dispatch('input'); slider.dispatch('change'); };
-  harness.publish(state({ status: 'ready', strength: 90, variantKey: 'a'.repeat(64) }));
-  select(0);
-  const first = harness.dialog();
-  assert.ok(first?.open);
-  assert.equal(harness.document.activeElement.textContent, 'Cancel');
-  assert.equal(slider.value, '10');
-  assert.equal(harness.node('[data-selection]').textContent, '90%');
-  harness.timer.advance(1000);
-  assert.equal(requests().length, 0, 'Opening the warning cannot request full enhancement');
-  first.all().find(node => node.textContent === 'Cancel').dispatch('click');
-  await Promise.resolve();
-  assert.equal(harness.dialog(), undefined);
-  assert.equal(requests().length, 0);
-  assert.equal(slider.value, '10', 'Cancellation keeps the prior selection');
-
-  select(0);
-  const second = harness.dialog();
-  assert.notEqual(second, first);
-  harness.publish(state({ revision: 2, status: 'ready', strength: 90, variantKey: 'a'.repeat(64) }));
-  assert.equal(harness.dialog(), second, 'Progress/state refresh without a new choice retains the warning');
-  second.all().find(node => node.textContent === 'Use 100% enhanced').dispatch('click');
-  assert.equal(requests().length, 0, 'The async confirmation must finish before requesting full enhancement');
-  await Promise.resolve();
-  assert.deepEqual(requests().map(value => value.strength), [100]);
-  harness.publish(state({ revision: 3, status: 'ready', strength: 100, desiredStrength: 100, variantKey: 'b'.repeat(64) }));
-  select(0);
-  assert.equal(harness.dialog(), undefined, 'An unchanged full-enhancement selection is not a new transition');
-  select(10);
-  assert.deepEqual(requests().map(value => value.strength), [100, 90]);
-  harness.publish(state({ revision: 4, status: 'ready', strength: 90, variantKey: 'a'.repeat(64) }));
-  select(0);
-  assert.equal(harness.dialog(), undefined, 'The approved task must not warn again');
-  assert.deepEqual(requests().map(value => value.strength), [100, 90, 100]);
-
-  harness.publish(state({ revision: 5, taskId: 'task-2', status: 'ready', strength: 90, variantKey: 'a'.repeat(64) }), 'session-2');
-  select(0);
-  assert.ok(harness.dialog()?.open, 'A different task needs its own approval');
-  harness.dialog().dispatch('cancel');
-  await Promise.resolve();
-  harness.publish(state({ revision: 6, status: 'ready', strength: 90, variantKey: 'a'.repeat(64) }), 'session-3');
-  select(0);
-  assert.equal(harness.dialog(), undefined, 'Returning to an approved task retains its approval');
-  assert.equal(requests().at(-1).taskId, 'task-1');
-
-  await harness.restartFeature();
-  harness.publish(state({ status: 'ready', strength: 90, variantKey: 'a'.repeat(64) }), 'session-4');
-  const reloadedSlider = harness.node('[data-strength]');
-  reloadedSlider.value = '0';
-  reloadedSlider.dispatch('input');
-  reloadedSlider.dispatch('change');
-  assert.equal(harness.dialog(), undefined, 'A new feature instance reads the task approval from tab storage');
-  assert.equal(requests().at(-1).sessionId, 'session-4');
-  assert.equal(requests().at(-1).strength, 100);
-  await harness.feature.stop();
-});
-
-test('blocked tab storage retains current-page approval but never silently approves after recreation', async t => {
-  const harness = await featureHarness(t);
-  Object.defineProperty(harness.window, 'sessionStorage', { get() { throw new Error('Storage blocked'); } });
-  const select = original => {
-    const slider = harness.node('[data-strength]');
-    slider.value = String(original);
-    slider.dispatch('input');
-    slider.dispatch('change');
-  };
-  harness.publish(state({ status: 'ready', strength: 90, variantKey: 'a'.repeat(64) }));
-  select(0);
-  harness.dialog().all().find(node => node.textContent === 'Use 100% enhanced').dispatch('click');
-  await Promise.resolve();
-  harness.publish(state({ revision: 2, status: 'ready', strength: 100, desiredStrength: 100, variantKey: 'a'.repeat(64) }));
-  select(10);
-  harness.publish(state({ revision: 3, status: 'ready', strength: 90, variantKey: 'a'.repeat(64) }));
-  select(0);
-  assert.equal(harness.dialog(), undefined);
-  assert.deepEqual(harness.posts.filter(value => value.type === 'select-strength').map(value => value.strength), [100, 90, 100]);
-  await harness.restartFeature();
-  harness.publish(state({ status: 'ready', strength: 90, variantKey: 'a'.repeat(64) }), 'session-2');
-  select(0);
-  assert.ok(harness.dialog()?.open, 'Unavailable storage cannot manufacture approval');
-  await harness.feature.stop();
-});
-
-for (const previousStrength of [0, 40, 90]) {
-  test(`cancelling full enhancement retains the previous ${previousStrength}% selection`, async t => {
-    const harness = await featureHarness(t);
-    harness.publish(state({ status: 'ready', strength: previousStrength, desiredStrength: previousStrength,
-      variantKey: previousStrength ? 'a'.repeat(64) : '' }));
-    const slider = harness.node('[data-strength]');
+  for (const [revision, taskId, previousStrength] of [[1, 'task-1', 0], [2, 'task-2', 40], [3, 'task-3', 90]]) {
+    harness.publish(state({ revision, taskId, status: 'ready', strength: previousStrength, desiredStrength: previousStrength,
+      variantKey: previousStrength ? 'a'.repeat(64) : '' }), `session-${revision}`);
     slider.value = '0';
     slider.dispatch('input');
     slider.dispatch('change');
-    harness.dialog().all().find(node => node.textContent === 'Cancel').dispatch('click');
-    await Promise.resolve();
-    assert.equal(slider.value, String(100 - previousStrength));
-    assert.equal(harness.node('[data-selection]').textContent, `${previousStrength}%`);
-    assert.equal(harness.posts.some(value => value.type === 'select-strength'), false);
-    await harness.feature.stop();
-  });
-}
-
-for (const scenario of ['task', 'session', 'published-choice', 'superseding-selection', 'confirmed-then-superseded',
-  'confirmed-then-task', 'confirmed-then-disable', 'confirmed-then-setting-disabled',
-  'navigation', 'navigation-before-await', 'disable', 'stop', 'pagehide', 'teardown']) {
-  test(`pending full-enhancement confirmation cannot survive ${scenario}`, async t => {
-    const harness = await featureHarness(t);
-    const slider = harness.node('[data-strength]');
-    const requests = () => harness.posts.filter(value => value.type === 'select-strength');
-    const select = original => { slider.value = String(original); slider.dispatch('input'); slider.dispatch('change'); };
-    const publishSelection = (overrides, sessionId) => {
-      const next = state({ variantKey: 'b'.repeat(64), ...overrides });
-      assert.equal(streamModule.isAudioEnhancementState(next), true, 'Replacement selections must satisfy the native state protocol');
-      harness.publish(next, sessionId);
-    };
-    harness.publish(state({ status: 'ready', strength: 90, variantKey: 'a'.repeat(64) }));
-    select(0);
-    const dialog = harness.dialog();
-    const confirm = dialog.all().find(node => node.textContent === 'Use 100% enhanced');
-    if (scenario.startsWith('confirmed-then-')) confirm.dispatch('click');
-    if (scenario === 'task' || scenario === 'confirmed-then-task') publishSelection({ revision: 2, taskId: 'task-2', status: 'ready', strength: 90 });
-    if (scenario === 'session') publishSelection({ revision: 2, status: 'ready', strength: 90 }, 'session-2');
-    if (scenario === 'published-choice') publishSelection({ revision: 2, status: 'ready', strength: 70, desiredStrength: 70 });
-    if (scenario === 'superseding-selection' || scenario === 'confirmed-then-superseded') select(30);
-    if (scenario === 'navigation' || scenario === 'navigation-before-await') {
-      harness.window.location.href = 'https://babel.test/transcription?reviewActionId=task-2';
-      if (scenario === 'navigation') harness.dispatchWindow('popstate');
-    }
-    if (scenario === 'disable' || scenario === 'confirmed-then-disable') await harness.feature.deactivate();
-    if (scenario === 'confirmed-then-setting-disabled') harness.context.helper.settings.features.audioEnhancement = false;
-    if (scenario === 'stop') await harness.feature.stop();
-    if (scenario === 'pagehide') harness.dispatchWindow('pagehide');
-    if (scenario === 'teardown') harness.dispatchWindow('babel-helper-bridge-teardown');
-    if (scenario !== 'navigation-before-await') assert.equal(harness.dialog(), undefined, 'Invalidation removes the warning immediately');
-    confirm.dispatch('click');
-    await Promise.resolve();
-    assert.equal(requests().some(value => value.strength === 100), false, 'A stale confirmation must never select full enhancement');
-    assert.deepEqual(requests().map(value => value.strength),
-      scenario === 'superseding-selection' || scenario === 'confirmed-then-superseded' ? [70] : []);
-    await harness.feature.stop();
     assert.equal(harness.dialog(), undefined);
-    assert.equal(harness.timer.timers.size, 0);
-    harness.context.helper.settings.features.audioEnhancement = true;
-    await harness.restartFeature();
-    harness.publish(state({ status: 'ready', strength: 90, variantKey: 'a'.repeat(64) }), 'fresh-session');
-    const freshSlider = harness.node('[data-strength]');
-    freshSlider.value = '0';
-    freshSlider.dispatch('input');
-    freshSlider.dispatch('change');
-    assert.ok(harness.dialog()?.open, 'A stale confirmation must not persist approval for its old task');
-    await harness.feature.stop();
-  });
-}
+    assert.equal(harness.node('[data-selection]').textContent, `${previousStrength}%`, 'The label waits for the native commit');
+  }
+  assert.deepEqual(harness.posts.filter(value => value.type === 'select-strength').map(({ taskId, strength }) => [taskId, strength]),
+    [['task-1', 100], ['task-2', 100], ['task-3', 100]]);
+  await harness.feature.stop();
+});
 
 function tinyWav() {
   const bytes = new ArrayBuffer(48);

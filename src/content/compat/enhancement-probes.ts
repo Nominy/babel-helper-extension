@@ -309,7 +309,7 @@ async function runPrivateWorker(workerUrl: string): Promise<void> {
   }
 }
 
-/** Mixed strengths (default 90%) and the non-streaming capture fallback run on the bridge's worker. */
+/** Mixed strengths and the non-streaming capture fallback run on the bridge's worker. */
 async function probeMix(context: CompatProbeContext): Promise<CompatProbeOutcome> {
   const bridge = context.windowRef.__babelHelperAudioEnhancementBridge;
   if (!bridge) return fail('Denoising isn’t running on this page.', 'window.__babelHelperAudioEnhancementBridge is missing.');

@@ -462,7 +462,7 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.equal(messages.filter(message => message.type === 'sources-ready').length, 1);
     const sources = await captured;
     if (scenario.initiallyPaused) for (const wave of waves) wave.pause();
-    assert.equal(facade.getState().desiredStrength, 90, 'Explicit Generate requests the safe 90/10 mix');
+    assert.equal(facade.getState().desiredStrength, 90, 'Generate requests the default mix');
     if (scenario.generationRetry) {
       for (const listener of listeners.get('message')) listener({ source: window, origin: window.location.origin, data: {
         source: stream.AUDIO_ENHANCEMENT_COMMAND_SOURCE, type: 'error', sessionId: sources.sessionId,
@@ -526,12 +526,12 @@ test(`real native split and paired selection remain correct with ${scenario.name
     }
     assert.equal(facade.getState().strength, 90);
     assert.equal(facade.getState().status, 'ready');
-    const enhancedNotice = facade.getState().message;
-    assert.ok(enhancedNotice, 'The committed selection retains a terminal status notice');
+    const mixNotice = facade.getState().message;
+    assert.match(mixNotice, /^90% denoised\./);
     if (scenario.cache.cacheStatus === 'unavailable') {
-      assert.ok(enhancedNotice.includes(scenario.cache.cacheMessage), 'Cache failure remains visible while valid Enhanced is usable');
+      assert.ok(mixNotice.includes(scenario.cache.cacheMessage), 'Cache failure remains visible while the mix is usable');
     }
-    assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), laneIds.map(() => 190), 'Inference and cached pairs both load real 90/10 samples');
+    assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), laneIds.map(() => 190), 'Inference and cached pairs load the 90/10 mix');
     if (scenario.heldLoad) {
       const loadTimeouts = new Map();
       let nextLoadTimeout = 0;
@@ -588,7 +588,7 @@ test(`real native split and paired selection remain correct with ${scenario.name
       assert.equal(beyond.headers.get('Content-Range'), `bytes */${bytes.byteLength}`);
     }
     assert.deepEqual(facade.getActiveAudio('default-original', 'task-native', 'original').tracks.map(track => track.bytes),
-      laneIds.map(() => sourceWav(100)), 'Default mixing never overwrites byte-exact Original');
+      laneIds.map(() => sourceWav(100)), 'Default Enhanced never overwrites byte-exact Original');
     assert.deepEqual(loading.map(value => value.id), laneIds);
     const duplicateLoads = waves.map(wave => wave.loads.length);
     const workerRequests = AudioWorkerFixture.instances.flatMap(worker => worker.requests).length;
@@ -598,7 +598,7 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.equal(AudioWorkerFixture.instances.flatMap(worker => worker.requests).length, workerRequests, 'Same-source replays never allocate another mix');
     assert.ok(loading.every(value => value.counterpartDecoded), 'Native cross-lane zoom must always have decoded audio');
     assert.ok(loading.every(value => !value.active && value.state.strength === 0 && value.state.status === 'switching'), 'Paired strength is unavailable and uncommitted while either lane loads');
-    if (!scenario.originalBefore) assert.ok(publications.filter(value => value.status === 'ready').every(value => value.strength === 90), 'Ready cannot precede the initial paired native commit');
+    if (!scenario.originalBefore) assert.ok(publications.filter(value => value.status === 'ready').every(value => value.strength === 90), 'Ready cannot precede the initial native commit');
     for (const wave of waves) {
       assert.equal(wave.time, 0.4);
       assert.equal(wave.rate, 1.25);
@@ -732,7 +732,7 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.equal(facade.getState().strength, 0);
     assert.equal(facade.getState().status, 'ready');
     assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [100, 100]);
-    assert.notEqual(facade.getState().message, enhancedNotice, 'Original selection cannot retain the Enhanced-playing notice');
+    assert.notEqual(facade.getState().message, mixNotice, 'Original selection cannot retain the mix-playing notice');
     if (scenario.cache.cacheStatus === 'unavailable') assert.ok(facade.getState().message.includes(scenario.cache.cacheMessage));
     const originalCapture = facade.getActiveAudio('original-capture', 'task-native');
     assert.equal(originalCapture.available, true);
@@ -742,8 +742,9 @@ test(`real native split and paired selection remain correct with ${scenario.name
     assert.deepEqual(waves.map(wave => wave.loadedBytes), [sourceWav(100), sourceWav(100)]);
     await splitCurrent();
     await facade.selectStrength(90);
-    assert.equal(facade.getState().message, enhancedNotice, 'Re-selecting the default mix restores its cache notice');
+    assert.equal(facade.getState().message, mixNotice, 'Returning to the default mix keeps the cache notice');
     await facade.selectStrength(100);
+    assert.equal(facade.getState().message, mixNotice.replace('90% denoised.', 'Denoised audio.'), 'Full enhancement keeps the cache notice');
     assert.deepEqual(waves.map(wave => wave.getDecodedData().marker), [200, 200]);
     assert.equal(facade.getState().strength, 100);
     await splitCurrent();

@@ -2,7 +2,7 @@ import { expect } from '@nominy/babel-extension-e2e/test';
 
 const ZOOM = '[role="slider"][data-orientation="horizontal"][aria-valuemin="10"][aria-valuemax="2000"]';
 
-// Success-path setup: commit the selected 90% enhanced pair before a journey
+// Success-path setup: commit the default 90% enhanced mix before a journey
 // touches audio. Since Helper 1.0.290 (1550e5d) a loaded task stays on
 // Original until the user presses Generate (zipEnhancer.autoGenerate is an
 // opt-in, default off), so press it as a user would; duration alone is true
