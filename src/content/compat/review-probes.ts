@@ -43,6 +43,7 @@ const BROKEN_DRAFT_RELEASES = ['no-definitions-request', 'commit-grace-elapsed',
 const HOTKEYS_TRIGGER_LABEL = 'Hotkeys';
 const JSX_TEXT = /children:"((?:[^"\\]|\\.)*)"/g;
 const DESTRUCTURED_PROPS = /let\{([^{}]*)\}=[\w$]+/g;
+const DIFF_TOOLBAR_PARAMETERS = /\bfunction\s+[\w$]+\(\{([^{}]*)\}\)/g;
 const DIFF_SWITCH_ID = /\bid:"(?:diff-mode|show-answer)"/;
 const TURN_SECTION = /\("section",\{[^{}]{0,200}?"data-annotation-id":/;
 const TURN_ISSUES = /"data-turn-issues":/;
@@ -170,10 +171,12 @@ async function probeInlineIssues(context: CompatProbeContext): Promise<CompatPro
 /** Whether an editor component takes the comparison toolbar's props and renders the diff switch. */
 function hasDiffToolbarContract(source: string): boolean {
   if (!DIFF_SWITCH_ID.test(source)) return false;
-  for (const [, block] of source.matchAll(DESTRUCTURED_PROPS)) {
-    const keys = new Set(block.split(',').map(entry => entry.split(/[:=]/)[0].trim()));
-    if (['availableReviewActions', 'onToggleDiffMode', 'onSelectCompareAction'].every(key => keys.has(key)) &&
-        ['diffResult', 'referenceLabel', 'hypothesisLabel'].some(key => keys.has(key))) return true;
+  for (const pattern of [DIFF_TOOLBAR_PARAMETERS, DESTRUCTURED_PROPS]) {
+    for (const [, block] of source.matchAll(pattern)) {
+      const keys = new Set(block.split(',').map(entry => entry.split(/[:=]/)[0].trim()));
+      if (['availableReviewActions', 'onToggleDiffMode', 'onSelectCompareAction'].every(key => keys.has(key)) &&
+          ['diffResult', 'referenceLabel', 'hypothesisLabel'].some(key => keys.has(key))) return true;
+    }
   }
   return false;
 }
@@ -193,8 +196,10 @@ function waitForWaveformResponder(context: CompatProbeContext): Promise<boolean>
  * data only once comparison is on, so those are checked against the editor source Babel renders them from.
  */
 async function probeExtendedDiff(context: CompatProbeContext): Promise<CompatProbeOutcome> {
-  const observer: Native = await context.waitFor(() => findEditorQueryObserver((candidate: Native) =>
-    queryKeyProcedure(readQueryObserverKey(candidate)) === TRANSCRIPTION_DIFF_PROCEDURE) ?? undefined,
+  const { documentRef, reviewActionId } = context;
+  const ownsEditor = () => (findBabelEditorFiber(documentRef) as Native)?.memoizedProps?.reviewActionId === reviewActionId;
+  const observer: Native = await context.waitFor(() => ownsEditor() ? findEditorQueryObserver((candidate: Native) =>
+    queryKeyProcedure(readQueryObserverKey(candidate)) === TRANSCRIPTION_DIFF_PROCEDURE) ?? undefined : undefined,
   EDITOR_STATE_DEADLINE, () => null);
   if (!observer) {
     return fail('Helper couldn’t find Babel’s comparison data.', `No ${TRANSCRIPTION_DIFF_PROCEDURE} query in the editor hooks.`);
@@ -213,26 +218,32 @@ async function probeExtendedDiff(context: CompatProbeContext): Promise<CompatPro
   if (!sources.some(source => SPEAKER_DIFFS.test(source))) {
     return fail('Helper can’t read Babel’s comparison results.', 'The editor no longer reads speakerDiffs from the diff result.');
   }
-  const toolbar: Native = getTranscriptionDiffToolbarProps();
-  if (toolbar) {
-    if (!toolbar.availableReviewActions.every((action: Native) => typeof action?.id === 'string')) {
-      return fail('Helper can’t read Babel’s comparison list.', 'availableReviewActions entries need a string id.');
-    }
-    const selected = typeof toolbar.selectedCompareActionId === 'string' ? toolbar.selectedCompareActionId : '';
-    if (toolbar.isDiffMode === true && !toolbar.isLoading && selected && !findCurrentTranscriptionDiffObserver({ id: selected })) {
-      return fail('Helper couldn’t find the comparison Babel is showing.', `No diff query for compare action ${selected}.`);
+  let sourceHasToolbar: boolean | undefined;
+  function checkToolbar(): CompatProbeOutcome | undefined {
+    if (!ownsEditor()) return;
+    const toolbar: Native = getTranscriptionDiffToolbarProps();
+    if (!toolbar) {
+      // On SPA task entry the switch can be present before the committed editor
+      // exposes its props. Let the next editor commit settle that disagreement.
+      if (documentRef.querySelector(BABEL_DIFF_SWITCH_SELECTOR)) return;
+      if (!(sourceHasToolbar ??= sources.some(hasDiffToolbarContract))) return;
+    } else {
+      if (!toolbar.availableReviewActions.every((action: Native) => typeof action?.id === 'string')) {
+        return fail('Helper can’t read Babel’s comparison list.', 'availableReviewActions entries need a string id.');
+      }
+      const selected = typeof toolbar.selectedCompareActionId === 'string' ? toolbar.selectedCompareActionId : '';
+      if (toolbar.isDiffMode === true && !toolbar.isLoading && selected && !findCurrentTranscriptionDiffObserver({ id: selected })) {
+        return fail('Helper couldn’t find the comparison Babel is showing.', `No diff query for compare action ${selected}.`);
+      }
     }
     return pass('The comparison view is ready.');
   }
-  if (context.documentRef.querySelector(BABEL_DIFF_SWITCH_SELECTOR)) {
-    return fail('Helper doesn’t recognise Babel’s comparison toolbar.',
-      'A diff switch is on the page, but no component has the toolbar props getTranscriptionDiffToolbarProps needs.');
-  }
-  if (!sources.some(hasDiffToolbarContract)) {
-    return fail('Helper doesn’t recognise Babel’s comparison toolbar.',
-      'No editor component takes availableReviewActions, onToggleDiffMode, onSelectCompareAction and diffResult, or the diff switch id changed.');
-  }
-  return pass('The comparison view is ready.');
+  return context.waitFor(checkToolbar, EDITOR_STATE_DEADLINE, () => checkToolbar() ??
+    fail('Helper doesn’t recognise Babel’s comparison toolbar.', !ownsEditor()
+      ? 'The current task’s editor did not remain mounted while checking its comparison toolbar.'
+      : documentRef.querySelector(BABEL_DIFF_SWITCH_SELECTOR)
+        ? 'A diff switch is on the page, but no component has the toolbar props getTranscriptionDiffToolbarProps needs.'
+        : 'No editor component takes availableReviewActions, onToggleDiffMode, onSelectCompareAction and diffResult, or the diff switch id changed.'));
 }
 
 /**

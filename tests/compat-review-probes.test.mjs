@@ -370,6 +370,39 @@ test('inline issues need Babel’s issue list in the editor source and native ro
   assert.equal(outcome.detail, 'Helper couldn’t read Babel’s editor code.');
 });
 
+test('comparison view accepts the deployed parameter-destructured toolbar before it mounts', async () => {
+  const task = babelTask({ toolbar: false });
+  task.windowRef[RENDER_LEASE] = { sources: () => ({
+    // Deployed workbench declares its toolbar props in the function signature.
+    7791: 'function rD({isDiffMode:e,onToggleDiffMode:t,availableReviewActions:a,selectedCompareActionId:n,onSelectCompareAction:s,isLoading:i,disabled:o=!1,hasUnsavedChanges:l=!1,diffResult:c}){return jsx(Switch,{id:"diff-mode",checked:e,onCheckedChange:t})}function read(e){return e.speakerDiffs}'
+  }) };
+  const outcome = await run('extended-diff', task);
+  assert.equal(outcome.status, 'pass', outcome.debug);
+  assertUntouched(task);
+});
+
+test('comparison view waits for the new task and its toolbar commit after in-page navigation', async () => {
+  const task = babelTask({ toolbar: false, diffSwitch: true });
+  task.editor.memoizedProps.reviewActionId = 'previous-task';
+  const { context, wake, deadline } = probeContext(task);
+  let settled = false;
+  const result = REVIEW_COMPAT_PROBES['extended-diff'](context).then(outcome => { settled = true; return outcome; });
+  await tick();
+  assert.equal(settled, false, 'A retired task cannot satisfy the new task’s probe');
+  task.editor.memoizedProps.reviewActionId = TASK;
+  wake();
+  await tick();
+  assert.equal(settled, false, 'A switch without committed toolbar props is not a compatibility failure yet');
+  task.editor.child = { return: task.editor, memoizedProps: task.toolbarProps, memoizedState: null };
+  wake();
+  await tick();
+  const resolvedOnCommit = settled;
+  deadline();
+  assert.equal(resolvedOnCommit, true, 'The native commit completes the check without waiting out its deadline');
+  assert.equal((await result).status, 'pass');
+  assertUntouched(task);
+});
+
 test('comparison view fails on an unknown toolbar, a missing diff query or a changed toolbar contract', async () => {
   // Babel's metrics toolbar (annotation projects) has the switch but no diffResult/labels.
   let task = babelTask();

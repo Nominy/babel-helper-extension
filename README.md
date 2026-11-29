@@ -335,6 +335,10 @@ acknowledgement callback inlines its reason choice.
 The later workbench (module `7791`) stores `assertedWarningInstances` alongside
 `assertedWarnings`. Helper’s startup check recognizes that native write; the bulk
 shortcut still passes the explicit reason and waits for the native annotation commit.
+That workbench destructures comparison-toolbar props in the function signature.
+On in-page task transitions, the diff switch can appear before the new editor's
+toolbar props are readable. The startup check waits on native commits for that
+task instead of treating the intermediate state as a broken toolbar.
 Babel redirects between the two shapes server-side with `noredirect=1` (work to
 transcription on 2026-11-06; transcription to work on 2026-11-09, observed at the
 daily task limit), so the URL difference alone does not establish an editor A/B test.
