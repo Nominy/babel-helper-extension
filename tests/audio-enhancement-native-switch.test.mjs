@@ -31,7 +31,7 @@ const createNativeHistory = (() => {
     capture.hasProperties(node, 'restore', 'save', 'recordCommit', 'isOwnCommit', 'forgetCommits'));
   const requireParameter = capture.ast.statements[0].expression.expression.parameters[2];
   return capture.evaluate(owner, capture.bindings([[requireParameter.name, id => {
-    assert.equal(id, 31625);
+    assert.equal(id, 37883);
     return { EY: { isText: node => typeof node.text === 'string' } };
   }]]));
 })();

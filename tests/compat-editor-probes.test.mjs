@@ -5,6 +5,7 @@ import { importBundle } from './fixtures/bundle.mjs';
 import { nativeEditorModuleId, nativeFactorySource, nativeKeydownHookModuleId } from './fixtures/native-factory-source.mjs';
 import ts from 'typescript';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
+import { nativeCommandScope, nativeRegionScope } from './fixtures/native-compiled-scopes.mjs';
 
 const RENDER_LEASE = Symbol.for('babel-helper/native-render-performance');
 const MERGE_LEASE = Symbol.for('babel-helper.native-merge-policy/v1');
@@ -67,9 +68,10 @@ function nativeTask({ mode = 'native', readOnly = false } = {}) {
     { id: 'turn-2', type: 'transcription', processedRecordingId: 'rec-a', startTimeInSeconds: 5, endTimeInSeconds: 6, content: 'two' }
   ];
   const history = { undoStack: [], redoStack: [], undo() {}, redo() {}, executeAndPush() {} };
-  const execute = command => { history.executeAndPush(command); };
   const state = { isSyncingAnnotationsToWaveSurferRef: { current: false } };
   const writer = update => { if (!state.isSyncingAnnotationsToWaveSurferRef.current && "function" == typeof update) update(annotations); };
+  // Babel's compiled command scope; its memo cache keeps the history right before `execute`.
+  const { commands: { executeCustomCommand: execute }, memoCache } = nativeCommandScope(history, writer);
   const nativeMerge = (id, direction) => ({ content: direction === "above" ? 'a' : 'b',
     start: Math.min(1, 2), end: Math.max(3, 4), lowConfidenceResolved: true, do: () => {}, undo: () => {} });
   const onMergeUp = id => { nativeMerge(id, "above"); return "There's no earlier turn within "; };
@@ -102,12 +104,14 @@ function nativeTask({ mode = 'native', readOnly = false } = {}) {
     child: { memoizedProps: { onStartEdit() {} }, child: menus[index] } }));
   turns[0].sibling = turns[1];
   const eligibility = Object.fromEntries(annotations.map(turn => [turn.id, { canMergeAbove: false, canMergeBelow: false }]));
+  // The panel's compiled eligibility scope: `eM[20]=lockSegments, eM[21]=turns, eM[22]=records`.
   const panelFiber = { memoizedProps: panel, child: turns[0],
-    memoizedState: { memoizedState: [eligibility, [annotations, false]], next: null } };
-  const hooks = [[nativeMerge, [annotations, execute, writer]], [execute, [history]],
+    updateQueue: { memoCache: { data: [[Symbol.for('react.memo_cache_sentinel'), false, annotations, eligibility]], index: 0 } } };
+  const hooks = [[nativeMerge, [annotations, execute, writer]],
     [controller, [nativeMerge]], [controller.toggleWarningAssertion, [annotations, () => {}, () => {}]]];
   const editor = { memoizedProps: { reviewActionId: 'task-a', projectCategory: 'transcription' }, child: panelFiber,
-    memoizedState: hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null) };
+    memoizedState: hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null),
+    updateQueue: { memoCache } };
   const rows = annotations.map((turn, index) => new Element({ 'data-annotation-id': turn.id },
     { 'button[aria-haspopup="menu"]': [triggers[index]], '[data-offset]': [new Element()] }));
   for (const row of rows) row.ownerDocument = pageDocument;
@@ -122,7 +126,7 @@ function lease({ states = {}, sources = { [nativeEditorModuleId]: editorSource }
   release.importSource = id => modules[id] ?? null;
   return release;
 }
-const HEALTHY = { 'editor-imports': { state: 'installed' }, 'slate-history-import': { state: 'installed', reason: '29859/$k' },
+const HEALTHY = { 'editor-imports': { state: 'installed' }, 'slate-history-import': { state: 'installed', reason: '8252/$k' },
   'turn-memo': { state: 'installed' }, 'turn-playhead': { state: 'fallback' } };
 
 /** Installs the task and page state; waitFor evaluates once, then (as at the deadline) its timeout. */
@@ -180,7 +184,7 @@ test('editor: an unsupported boundary fails with its cause; wave boundaries belo
 });
 
 test('editor: every Slate editor must get the wrapped history, in source and when mounted', async () => {
-  const historyAlias = editorSource.match(/(?:^|[,;{\s])([\w$]+)=[\w$]+\(29859\)/)?.[1];
+  const historyAlias = editorSource.match(/(?:^|[,;{\s])([\w$]+)=[\w$]+\(8252\)/)?.[1];
   assert.ok(historyAlias, 'The captured editor imports the native history module');
   const wrap = new RegExp(`\\(0,${historyAlias}\\.\\$k\\)\\((\\(0,[\\w$]+\\.[\\w$]+\\)\\(\\(0,[\\w$]+\\.[\\w$]+\\)\\(\\)\\))\\)`);
   assert.ok(wrap.test(editorSource), 'The captured editor creates Slate through withHistory');
@@ -426,17 +430,17 @@ test('accept all warnings: Babel’s acknowledgement callback writes the given r
   assert.match(missingNativeWarningAssertionContract(task.editor, task.binding), /assertedWarnings write/);
 });
 
-/** Adds Babel's query-client provider, recording list and waveform region registry to a task. */
-function baselineTask(query) {
+/** Adds Babel's query-client provider, recording list and compiled waveform region hook to a task. */
+function baselineTask(query, registry = { 'rec-a': { plugins: { regions: { getRegions: () => [] } } } }) {
   const task = nativeTask();
-  const registry = { 'rec-a': { plugins: { regions: { getRegions: () => [] } } } };
-  const readRegistry = () => registry;
-  const remove = id => readRegistry()[id]?.plugins.regions.getRegions();
-  const helpers = { isSyncingAnnotationsToWaveSurferRef: { current: false }, deleteRegionFromWaveSurfer: remove };
+  const { helpers: regionHelpers, memoCache } = nativeRegionScope(() => registry);
+  const helpers = { isSyncingAnnotationsToWaveSurferRef: regionHelpers.isSyncingAnnotationsToWaveSurferRef,
+    deleteRegionFromWaveSurfer: regionHelpers.deleteRegionFromWaveSurfer };
   const writer = task.editor.memoizedState.memoizedState[1][2];
   let last = task.editor.memoizedState;
   while (last.next) last = last.next;
-  last.next = { memoizedState: [writer, [helpers]], next: { memoizedState: [remove, [readRegistry]], next: null } };
+  last.next = { memoizedState: [writer, [helpers]], next: null };
+  task.editor.updateQueue.memoCache.data.push(...memoCache.data);
   Object.assign(task.editor.memoizedProps, { mode: 'transcription', transcriptionChunkProcessedRecordings: [{ processedRecordingId: 'rec-a' }] });
   const client = Object.create({ query, mutation() {}, requestAsPromise() {} });
   task.editor.return = { memoizedProps: { value: { client, queryClient: {} } } };
@@ -470,8 +474,7 @@ test('reset to earlier version: unreachable Babel skips; a changed endpoint or r
   const changed = await probe('baseline-reset', context(baselineTask(async path =>
     path === 'transcriptions.getAnnotationsByReviewActionId' ? { rows: [] } : baselineRows[path])));
   assert.deepEqual([changed.status, changed.debug], ['fail', 'baseline-response-incomplete']);
-  const regionless = baselineTask(async path => baselineRows[path]);
-  regionless.editor.memoizedState.next.next.next.next.next.memoizedState[1] = [() => ({})];
+  const regionless = baselineTask(async path => baselineRows[path], {});
   assert.deepEqual((await probe('baseline-reset', context(regionless))).debug, 'baseline-regions-unavailable');
 });
 

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { importBundle } from './fixtures/bundle.mjs';
-import { nativeEditorModuleId, nativeFactorySource, nativeFactoryExports, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeEditorModuleId, nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeTransportImports } from './fixtures/native-transport.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 const nativeFixturePlugin = { name: 'native-fixture', setup(build) {
@@ -407,15 +408,8 @@ const hooks = capture.nodes(node => ts.isFunctionExpression(node) && node.body.s
     statement.expression.properties.some(property => property.name?.getText(capture.ast) === name))));
 assert.equal(hooks.length, 1, 'The current native transport hook must be uniquely identifiable');
 // The current transport also recognizes streaming media and delegates its bounds
-// to their shared clock. Keep that real class (and its emitter import) intact;
+// to their shared clock. Keep that real streaming import (and its media class) intact;
 // these browser-media fixtures exercise the non-streaming deadline fallback.
-const streamingMedia = capture.one(node => ts.isClassDeclaration(node) &&
-  node.members.some(member => member.name?.getText(capture.ast) === 'setPlaybackBounds'));
-const emitterReference = streamingMedia.heritageClauses[0].types[0].expression.expression;
-const emitterImport = capture.declaration(emitterReference).initializer;
-assert.ok(ts.isCallExpression(emitterImport) && ts.isNumericLiteral(emitterImport.arguments[0]),
-  'The captured streaming media emitter is an explicit native module dependency');
-const emitterExports = nativeFactoryExports(Number(emitterImport.arguments[0].text));
 
 function boundedPlaybackFixture(f) {
   const waves = [f.wave, wave()], cleanups = [];
@@ -432,7 +426,7 @@ function boundedPlaybackFixture(f) {
   const transport = capture.evaluate(hooks[0],
     capture.bindings([
       [capture.member(hooks[0], 'useCallback').expression, react],
-      [emitterReference, emitterExports]
+      ...nativeTransportImports(capture)
     ]),
     { window: f.window, performance: { now: () => f.now } })({
     getTracksRef: () => Object.fromEntries(waves.map((player, index) => [index, { wavesurfer: player }])),

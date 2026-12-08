@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { nativeCommandScope } from './fixtures/native-compiled-scopes.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/native-annotation-transaction.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
@@ -12,13 +13,14 @@ function fixture() {
   const initial = annotations;
   const commands = [];
   const history = { executeAndPush(command) { command.do(); commands.push(command); } };
-  const execute = command => history.executeAndPush(command);
   const writer = update => {
     const native = { isSyncingAnnotationsToWaveSurferRef: { current: false } };
     if (!native.isSyncingAnnotationsToWaveSurferRef.current) {
       annotations = "function" == typeof update ? update(annotations) : update;
     }
   };
+  // Babel's compiled command scope; its memo cache keeps the history right before `execute`.
+  const { commands: { executeCustomCommand: execute }, memoCache } = nativeCommandScope(history, writer);
   const makeMerge = () => (id, direction) => ({
     content: direction === "above" ? 'previous current' : 'current next',
     start: Math.min(1, 2), end: Math.max(3, 4), do: () => {}, undo: () => {}
@@ -27,9 +29,9 @@ function fixture() {
   const retainedWrapper = () => { throw new Error('The old panel callback must never choose or execute the transaction'); };
   const controller = { editTurn() {}, updateText() {}, split() {}, remove() {}, mergeUp(id) { merge(id, 'above'); } };
   const dependencies = [controller.editTurn, controller.updateText, merge, controller.split, controller.remove];
-  const entries = [[merge, [initial, execute, writer]], [execute, [history]], [controller, dependencies]];
+  const entries = [[merge, [initial, execute, writer]], [controller, dependencies]];
   const alternate = { memoizedState: hooks([[() => {}, []]]) };
-  const current = { alternate, memoizedState: hooks(entries) };
+  const current = { alternate, memoizedState: hooks(entries), updateQueue: { memoCache } };
   alternate.alternate = current;
   const binding = { annotations: initial, panel: { onMergeAnnotations: retainedWrapper }, controller, history };
   return { current, binding, commands, entries, dependencies, makeMerge, merge, execute, writer,

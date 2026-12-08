@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeEditorModuleId, nativeFactoryExports } from './fixtures/native-factory-source.mjs';
+import { nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeTransportImports } from './fixtures/native-transport.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 import { Clock, BrowserAudio, NativeWave, createNativeWave } from './fixtures/pitch-preserving-audio.mjs';
 
@@ -36,13 +37,6 @@ const transportHooks = capture.nodes(node => ts.isFunctionExpression(node) && no
     statement.expression.properties.some(property => property.name?.getText(capture.ast) === name))));
 assert.equal(transportHooks.length, 1, 'The current native transport hook must be uniquely identifiable');
 const transportHook = transportHooks[0];
-const streamingMedia = capture.one(node => ts.isClassDeclaration(node) &&
-  node.members.some(member => member.name?.getText(capture.ast) === 'setPlaybackBounds'));
-const emitterReference = streamingMedia.heritageClauses[0].types[0].expression.expression;
-const emitterImport = capture.declaration(emitterReference).initializer;
-assert.ok(ts.isCallExpression(emitterImport) && ts.isNumericLiteral(emitterImport.arguments[0]),
-  'The captured streaming media emitter is an explicit native module dependency');
-const emitterExports = nativeFactoryExports(Number(emitterImport.arguments[0].text));
 const transportEvents = Object.fromEntries(['play', 'pause'].map(kind => {
   const callbacks = capture.nodes(node => ts.isPropertyAssignment(node) &&
     node.name.getText(capture.ast) === (kind === 'play' ? 'onPlay' : 'onPause') &&
@@ -67,7 +61,7 @@ function pairedNativeTransport(t) {
   };
   const transport = capture.evaluate(transportHook, capture.bindings([
     [capture.member(transportHook, 'useCallback').expression, react],
-    [emitterReference, emitterExports]
+    ...nativeTransportImports(capture)
   ]), { window: shared.documentRef.defaultView, performance: { now: () => clock.now } })({
     getTracksRef: () => Object.fromEntries(players.map((f, key) => [String(key), { wavesurfer: f.wave }])),
     tracks: {}, localAnnotations: [], getTimelineIntervals: () => ({}), updateActiveRegion() {}, onTracksScrolled() {}
@@ -79,8 +73,8 @@ function pairedNativeTransport(t) {
         [capture.member(callback, 'playbackSyncingRef').expression, transport],
         [capture.member(callback, 'id').expression, { id: String(key) }]
       ]));
-      // The adapter owns only the asynchronous grouped-event suppression. Run
-      // the real native event callback, including its synchronous guard, intact.
+      // Babel's queued media events re-enter its synchronous transport guard after it cleared.
+      // isGroupedTransport classifies those queued events; run the real native callback intact.
       f.wave.on(kind, () => queueMicrotask(() => {
         if (!f.helper.isGroupedTransport(kind)) onTransport();
       }));

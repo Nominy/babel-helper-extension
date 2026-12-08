@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 import { nativeCjkModuleId, nativeFactoryExports } from './fixtures/native-factory-source.mjs';
+import { nativeCommandScope } from './fixtures/native-compiled-scopes.mjs';
 
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'babel-native-merge-'));
 await build({ entryPoints: {
@@ -64,13 +65,34 @@ for (const direction of ['above', 'below']) {
 const nativeMergeCapture = nativeCapture();
 const nativeDirectionalMerge = nativeMergeCapture.one(node => ts.isArrowFunction(node) && node.parameters.length === 2 &&
   nativeMergeCapture.hasMembers(node, 'min', 'max') && nativeMergeCapture.hasProperties(node, 'do', 'undo'));
-// The join reads Babel's CJK ranges through the editor's import of their own factory.
+// The join is inlined into the merge (2026-12-08) and reads Babel's CJK ranges through the
+// editor's import of their own factory. Run the whole native merge on one pair of rows.
 const nativeCjkImport = nativeMergeCapture.one(node => ts.isVariableDeclaration(node) && node.initializer &&
   ts.isCallExpression(node.initializer) && node.initializer.arguments.length === 1 &&
   ts.isNumericLiteral(node.initializer.arguments[0]) && Number(node.initializer.arguments[0].text) === nativeCjkModuleId);
-const nativeJoin = nativeMergeCapture.evaluate(nativeMergeCapture.one(node => ts.isFunctionExpression(node) &&
-  node.parameters.length === 2 && nativeMergeCapture.hasMembers(node, 'trim', 'concat'), nativeDirectionalMerge),
-  new Map([[nativeCjkImport, nativeFactoryExports(nativeCjkModuleId)]]));
+const mergeCalls = nativeMergeCapture.nodes(node => ts.isCallExpression(node), nativeDirectionalMerge);
+const mergeAnnotations = mergeCalls.find(call => ts.isPropertyAccessExpression(call.expression) && call.expression.name.text === 'find').expression.expression;
+const mergeNeighbor = mergeCalls.find(call => ts.isIdentifier(call.expression) && call.arguments.length === 3 &&
+  ts.isIdentifier(call.arguments[0]) && call.arguments[0].text === mergeAnnotations.text).expression;
+const mergeExecute = mergeCalls.find(call => call.arguments.length === 1 && ts.isObjectLiteralExpression(call.arguments[0]) &&
+  nativeMergeCapture.hasProperties(call.arguments[0], 'do', 'undo'));
+const mergeWrite = nativeMergeCapture.property(mergeExecute.arguments[0], 'do').body.statements[0].expression.expression;
+const mergeRows = [];
+let mergeWritten = null;
+const nativeMerge = nativeMergeCapture.evaluate(nativeDirectionalMerge, nativeMergeCapture.bindings([
+  [nativeCjkImport.name, nativeFactoryExports(nativeCjkModuleId)],
+  [mergeAnnotations, mergeRows],
+  [mergeNeighbor, rows => rows.find(row => row.id === 'neighbor')],
+  [mergeExecute.expression, command => command.do()],
+  [mergeWrite, update => { mergeWritten = update(mergeRows); }]
+]));
+function nativeJoin(left, right) {
+  mergeRows.splice(0, mergeRows.length,
+    { id: 'neighbor', processedRecordingId: 'a', startTimeInSeconds: 0, endTimeInSeconds: 1, content: left },
+    { id: 'turn', processedRecordingId: 'a', startTimeInSeconds: 2, endTimeInSeconds: 3, content: right });
+  nativeMerge('turn', 'above');
+  return mergeWritten.find(row => row.id === 'turn').content;
+}
 for (const direction of ['above', 'below']) {
   for (const [left, right, expected] of [
     ['你', '好', '你好'], ['𠀀', '界', '𠀀界'], ['foo', '你', 'foo 你'], ['你', 'foo', '你 foo'],
@@ -178,22 +200,24 @@ test('unknown native callback identity fails before any annotation or history wr
 function nativeFixture() {
   const f = fixture();
   const history = { executeAndPush: f.capability.execute, undoStack: [] };
-  const execute = command => { history.executeAndPush(command); };
   const state = { isSyncingAnnotationsToWaveSurferRef: { current: false } };
   const writer = update => {
     if (!state.isSyncingAnnotationsToWaveSurferRef.current && "function" == typeof update) {
       f.capability.writeAnnotations(update);
     }
   };
+  // Babel's compiled command scope; its memo cache keeps the history right before `execute`.
+  const { commands: { executeCustomCommand: execute }, memoCache } = nativeCommandScope(history, writer);
   const nativeMerge = (id, direction) => ({ content: direction === "above" ? 'previous current' : 'current next',
     start: Math.min(1, 2), end: Math.max(3, 4), do: () => {}, undo: () => {} });
   f.binding.panel.onMergeAnnotations = nativeMerge;
   f.binding.history = history;
   f.binding.controller = { editTurn() {}, updateText() {}, split() {}, remove() {},
     mergeUp(id) { nativeMerge(id, 'above'); } };
-  const hooks = [[nativeMerge, [f.binding.annotations, execute, writer]], [execute, [history]],
+  const hooks = [[nativeMerge, [f.binding.annotations, execute, writer]],
     [f.binding.controller, [f.binding.controller.updateText, nativeMerge, f.binding.controller.split, f.binding.controller.remove]]];
-  const editor = { memoizedState: hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null) };
+  const editor = { memoizedState: hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null),
+    updateQueue: { memoCache } };
   const items = ['Above', 'Below'].map(suffix => ({ props: { disabled: true,
     onClick() { assert.fail('gap-limited native command must not be called'); },
     children: `Merge With ${suffix}` } }));
@@ -207,9 +231,9 @@ function nativeFixture() {
     mergeAboveHint: "This speaker's previous turn is more than 2s away",
     mergeBelowHint: "This speaker's next turn is more than 2s away"
   }]));
-  editor.child = { memoizedProps: f.binding.panel, child: menu, memoizedState: {
-    memoizedState: [eligibility, [f.binding.annotations, false]], next: null
-  } };
+  // The panel's compiled eligibility scope: `eM[20]=lockSegments, eM[21]=turns, eM[22]=records`.
+  editor.child = { memoizedProps: f.binding.panel, child: menu,
+    updateQueue: { memoCache: { data: [[Symbol.for('react.memo_cache_sentinel'), false, f.binding.annotations, eligibility]], index: 0 } } };
   return { ...f, editor, items, menuProps, hooks, eligibility, nativeMerge };
 }
 
@@ -288,7 +312,7 @@ test('menu merge waits on native text commits without changing raw tags or selec
     f.binding.annotations = f.binding.annotations.map(turn => turn.id === 'segment05'
       ? { ...turn, content: '[noise] Pending' } : turn);
     f.hooks[0][1][0] = f.binding.annotations;
-    f.editor.child.memoizedState.memoizedState[1][0] = f.binding.annotations;
+    f.editor.child.updateQueue.memoCache.data[0][2] = f.binding.annotations;
     f.binding.pendingTextById = {};
     listener();
     assert.equal(f.undo.length, 1);
@@ -412,7 +436,7 @@ test('unknown native eligibility memo fails before enabling a gap menu', () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
-  f.editor.child.memoizedState = null;
+  f.editor.child.updateQueue = null;
   try {
     assert.throws(() => policy.installNativeMergePolicy({ onFailure(error) { throw error; },
       readBindings: () => f.binding, findEditor: () => f.editor }), /eligibility-unsupported/);
@@ -426,7 +450,7 @@ test('obsolete unrestricted keyboard contracts fail before any native mutation',
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
   const nativeCalls = [];
-  f.editor.child.memoizedState = null;
+  f.editor.child.updateQueue = null;
   delete f.menuProps.mergeAboveHint;
   delete f.menuProps.mergeBelowHint;
   f.menuProps.canMergeAbove = f.menuProps.canMergeBelow = true;

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { nativeRegionScope } from './fixtures/native-compiled-scopes.mjs';
 
 const NATIVE_TEXT = fileURLToPath(new URL('../node_modules/@nominy/babel-babel-runtime/src/native-text.mjs', import.meta.url));
 
@@ -72,16 +73,18 @@ function fixture(t) {
   f.client = new NativeClient();
   f.root.return = { memoizedProps: { value: { client: f.client, queryClient: {} } } };
   const registry = Object.fromEntries(f.binding.tracks.map(track => [track.id, { plugins: { regions: { rows: [], getRegions() { return this.rows; } } } }]));
-  const getTracksRef = () => registry;
-  function deleteRegionFromWaveSurfer(row) { return getTracksRef()[row.processedRecordingId].plugins.regions; }
+  // Babel's compiled region hook: its memo cache keeps the registry reader right before deletion.
+  const { helpers: regionHelpers, memoCache } = nativeRegionScope(() => registry);
   function writeAnnotations(rows) {
     f.writes++;
     f.binding.annotations = rows;
     for (const [id, track] of Object.entries(registry)) track.plugins.regions.rows = rows.filter(row => row.processedRecordingId === id)
       .map(row => ({ id: row.id, start: row.startTimeInSeconds, end: row.endTimeInSeconds, data: { label: row.content ?? '' } }));
   }
-  const helpers = { isSyncingAnnotationsToWaveSurferRef: { current: false }, deleteRegionFromWaveSurfer };
-  f.root.memoizedState = { memoizedState: [writeAnnotations, [helpers]], next: { memoizedState: [deleteRegionFromWaveSurfer, [getTracksRef]], next: null } };
+  const helpers = { isSyncingAnnotationsToWaveSurferRef: regionHelpers.isSyncingAnnotationsToWaveSurferRef,
+    deleteRegionFromWaveSurfer: regionHelpers.deleteRegionFromWaveSurfer };
+  f.root.memoizedState = { memoizedState: [writeAnnotations, [helpers]], next: null };
+  f.root.updateQueue = { memoCache };
   f.transaction = { writeAnnotations, execute(command) {
     command.do(); f.binding.history.undoStack = [...f.binding.history.undoStack, command]; f.binding.history.redoStack = []; queueMicrotask(f.emit);
   } };

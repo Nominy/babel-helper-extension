@@ -11,8 +11,8 @@ const styles = `
 [data-babel-error-focus] > div > div:has(> [data-babel-error-panel]) { height: auto; flex: 0 0 auto; }
 [data-babel-error-panel], [data-babel-error-panel] > div { height: auto; min-height: 0; }
 [data-babel-error-panel] [data-transcript-scroll] { overflow: visible; }
-[data-babel-error-panel] button:has(svg.lucide-undo2),
-[data-babel-error-panel] button:has(svg.lucide-redo2),
+[data-babel-error-panel] button[aria-label="Undo"],
+[data-babel-error-panel] button[aria-label="Redo"],
 [data-babel-error-panel] button[aria-label="Jump back 5 seconds"],
 [data-babel-error-panel] button[aria-label="Jump forward 5 seconds"] { display: none; }
 [data-babel-error-panel] > div > div > div:first-child > div > div:last-child:not(:has(button)) { display: none; }

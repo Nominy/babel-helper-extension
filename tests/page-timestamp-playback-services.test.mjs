@@ -7,12 +7,12 @@ import { importBundleFile } from './fixtures/bundle.mjs';
 import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
 import { createNativeSource } from './fixtures/native-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
+import { nativeTransportImports } from './fixtures/native-transport.mjs';
+import { nativeCommandScope } from './fixtures/native-compiled-scopes.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const currentNativeEditor = createNativeSource(nativeFactorySource(nativeEditorModuleId));
 const currentNativeCapture = nativeCapture();
-const nativeCommandHook = currentNativeCapture.one(node => ts.isFunctionExpression(node) &&
-  currentNativeCapture.hasProperties(node, 'create', 'update', 'delete', 'executeCustomCommand'));
 
 function importBundledTs(relativePath) {
   return importBundleFile({
@@ -309,14 +309,9 @@ function installCapturedReplacementModel(pageWindow, initial, { autoCommit = tru
       queueMicrotask(() => { commits++; queued = false; model.commit(); });
     }
   };
-  // Execute the captured command hook, not a hand-written approximation of its
+  // Execute the captured compiled command scope, not a hand-written approximation of its
   // functional updates. Its panel callbacks retain the original annotation array.
-  const historyBinding = currentNativeCapture.declaration(
-    currentNativeCapture.member(nativeCommandHook, 'executeAndPush').expression);
-  const commands = currentNativeCapture.evaluate(nativeCommandHook, currentNativeCapture.bindings([
-    [historyBinding.initializer.expression, () => model.history],
-    [currentNativeCapture.member(nativeCommandHook, 'useCallback').expression, { useCallback: callback => callback }]
-  ]))(update);
+  const { commands } = nativeCommandScope(model.history, update);
   model.panel.memoizedProps.onDeleteAnnotation =
     currentNativeEditor.callbackFor('deleteAnnotation', [initial, commands.delete]);
   model.panel.memoizedProps.onCreateAnnotation =
@@ -1239,7 +1234,8 @@ test('native seek preserves the exact partially-playing lane subset while synchr
     [capture.member(transportHook, 'useCallback').expression, { useCallback: callback => callback, useRef: current => ({ current }) }],
     [capture.property(transportHook, 'seekSyncRef'), seekSyncRef],
     [registryRead.arguments[0], registry],
-    [cleanupReset.left.expression, boundedCleanup]
+    [cleanupReset.left.expression, boundedCleanup],
+    ...nativeTransportImports(capture)
   ]));
   const panelSeek = capture.one(node => ts.isArrowFunction(node) &&
     capture.hasMembers(node, 'seekAllTracksToTime', 'startTimeInSeconds', 'processedRecordingId'));

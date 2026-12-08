@@ -188,17 +188,33 @@ const editorCapture = nativeCapture();
 const transcriptNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasMembers(node, 'ghosts', 'lintIssues', 'renderActions') && editorCapture.hasProperties(node, 'history', 'ghost'));
 const rowNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasProperties(node, 'data-annotation-id', 'onDraftTag') && editorCapture.hasMembers(node, 'onActivate', 'onChangeText'));
 const copyNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasMembers(node, 'getSelection', 'createTreeWalker', 'clipboardData'));
+/** `(0,X.c)(size)`: the React Compiler memo-cache hook a compiled component calls first. */
+function compilerRuntimeOf(node) {
+  const call = editorCapture.nodes(value => ts.isCallExpression(value) && ts.isParenthesizedExpression(value.expression) &&
+    ts.isBinaryExpression(value.expression.expression) && ts.isPropertyAccessExpression(value.expression.expression.right) &&
+    value.expression.expression.right.name.text === 'c' && value.arguments.length === 1 && ts.isNumericLiteral(value.arguments[0]), node)[0];
+  return call?.expression.expression.right.expression;
+}
+/** Compiled components hoist JSX values into locals (`n=cs`, `K=(0,r.jsx)(…)`): the value a local was assigned. */
+function assignedValue(within, reference) {
+  if (!ts.isIdentifier(reference)) return reference;
+  return editorCapture.one(node => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isIdentifier(node.left) && node.left.text === reference.text && !ts.isElementAccessExpression(node.right), within).right;
+}
 function capturedFunction(optimized, node, React, bindings = [], globals = {}) {
-  let scopedJsx = jsx;
+  let scopedJsx = jsx, compiler = React?.compiler;
   if (React) {
     if (optimized) {
       const adapter = createNativeEditorAdapter();
       React = adapter.adaptImport(React);
       scopedJsx = adapter.adaptImport(jsx);
+      compiler = adapter.adaptImport(compiler);
     }
+    const runtime = compilerRuntimeOf(node);
     bindings = [...bindings,
       [editorCapture.member(node, 'useState').expression, React],
-      [editorCapture.member(node, 'jsxs').expression, scopedJsx]
+      [editorCapture.member(node, 'jsxs').expression, scopedJsx],
+      ...runtime ? [[runtime, compiler]] : []
     ];
   }
   const original = editorCapture.evaluate(node, editorCapture.bindings(bindings), globals);
@@ -221,6 +237,10 @@ function hookState() {
   return {
     begin() { cursor = 0; },
     memo: value => value,
+    compiler: {
+      c: size => memo(() => Array.from({ length: size }, () => Symbol.for('react.memo_cache_sentinel')), []),
+      $dispatcherGuard() {}, $structuralCheck() {}
+    },
     forwardRef: render => props => render(props, props.ref),
     useLayoutEffect: callback => callback(),
     useMemo: memo,
@@ -242,7 +262,7 @@ function transcriptScenario(optimized) {
   const NativeTranscript = capturedFunction(optimized, transcriptNode, React, [
     [editorCapture.jsxType(transcriptNode, 'turn', 'number', 'history'), NativeTurn],
     [editorCapture.jsxType(transcriptNode, 'segment', 'showAsAdded'), NativeGhost],
-    [editorCapture.property(transcriptNode, 'onCopy'), copy],
+    [assignedValue(transcriptNode, editorCapture.property(transcriptNode, 'onCopy')), copy],
     [editorCapture.member(serializeLeaf, 'isText').expression.expression, { EY: { isText: node => typeof node.text === 'string' } }]
   ]);
   const props = {
@@ -255,7 +275,7 @@ function transcriptScenario(optimized) {
   };
   const render = () => {
     React.begin();
-    const panel = NativeTranscript(props);
+    const panel = NativeTranscript({ ...props });
     assert.equal(panel.props.onCopy, copy);
     assert.equal(panel.props.children[2], false);
     return panel.props.children[1].map(element => element.type === 'div' ? element.props.children : element);
@@ -319,7 +339,7 @@ test('native row keeps local editing, draft suppression, history and current cal
   for (const optimized of [false, true]) {
     const React = hookState(), calls = [];
     const playButton = editorCapture.one(node => ts.isObjectLiteralExpression(node) && node.properties.some(property => ts.isPropertyAssignment(property) && property.name.text === 'aria-label' && ts.isStringLiteral(property.initializer) && property.initializer.text === 'Play segment'), rowNode);
-    const icon = editorCapture.property(playButton, 'children').arguments[0];
+    const icon = assignedValue(rowNode, editorCapture.property(playButton, 'children')).arguments[0];
     const collapseButton = editorCapture.one(node => ts.isObjectLiteralExpression(node) &&
       editorCapture.hasProperties(node, 'aria-expanded', 'aria-label') &&
       editorCapture.hasMembers(node, 'onToggleCollapsed'), rowNode);
@@ -349,7 +369,7 @@ test('native row keeps local editing, draft suppression, history and current cal
         [emotionReason.name.text]: id => `native reason: ${id}` }],
       [editorCapture.member(rowNode, 'cn').expression, { cn: (...values) => values.filter(Boolean).join(' ') }],
       [editorCapture.jsxType(rowNode, 'turnId', 'field', 'start', 'end'), 'timestamp'],
-      [icon.expression, { Z: 'play-icon' }],
+      [icon.expression, { [icon.name.text]: 'play-icon' }],
       [speakerSelect, speakerParts],
       ...iconBindings,
       [editorCapture.jsxType(rowNode, 'issues', 'assertedReasons', 'lintIsCurrent'), 'status'],
@@ -359,8 +379,12 @@ test('native row keeps local editing, draft suppression, history and current cal
       [editorCapture.jsxType(rowNode, 'onApplyText', 'onConfirmWarnings'), 'issues']
     // Native blur and outside-click checks test `instanceof Node`; this harness has no DOM nodes.
     ], { document: { hasFocus: () => true }, Node: class Node {} });
-    const reasonsNode = editorCapture.one(node => ts.isObjectLiteralExpression(node) && editorCapture.hasProperties(node, 'STYLE_TAG_EMPTY', 'DOUBLE_SPACES'));
-    const draftReason = editorCapture.evaluate(reasonsNode).STYLE_TAG_EMPTY;
+    // Babel's draft-suppressed reasons: a module Set of the empty style-tag, empty emotion-tag and double-space reasons.
+    const draftReasons = editorCapture.one(node => ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Set' &&
+      node.arguments?.length === 1 && ts.isArrayLiteralExpression(node.arguments[0]) && node.arguments[0].elements.some(element =>
+        ts.isCallExpression(element) && element.arguments.some(value => ts.isStringLiteral(value) && value.text === 'emotion-tag-empty')));
+    const draftReason = editorCapture.evaluate(draftReasons.arguments[0].elements[0]);
+    assert.equal(draftReason, 'Style tags cannot be empty');
     const history = { save() {}, restore() {} };
     const props = {
       turn: { id: 'row', content: '<soft></soft> text', startTimeInSeconds: 0, endTimeInSeconds: 1 },
@@ -377,7 +401,8 @@ test('native row keeps local editing, draft suppression, history and current cal
       vocabulary: { styleTags: new Set(['soft']), bracketTypes: [], tags: new Set() }, tagOptions: [], playhead: new algorithms.NativeRenderPlayhead(),
       readOnly: true, localEdits: true, isEditing: true, highlightCjkSpaces: true, diffMap: null, lintVersion: 1, history
     };
-    const render = () => { React.begin(); return NativeTurn(props); };
+    // React passes a new props object on every render; compiled caches compare against it.
+    const render = () => { React.begin(); return NativeTurn({ ...props }); };
     let tree = render();
     assert.equal(elementOf(tree, 'text').props.readOnly, false);
     assert.equal(elementOf(tree, 'text').props.highlightCjkSpaces, true);

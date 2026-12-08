@@ -427,12 +427,12 @@ for (const extend of [false, true]) {
       .toHaveValue(state.action.annotations.find(row => row.id === 'row-3').content);
     if (extend) {
       // Text entry and the structural merge retain their separate native Undo steps.
-      await page.locator('button:has(svg.lucide-undo2)').click();
+      await page.locator('button[aria-label="Undo"]').click();
       await expect(target).toHaveValue(annotations[0].content);
-      await page.locator('button:has(svg.lucide-undo2)').click();
+      await page.locator('button[aria-label="Undo"]').click();
       await expect(inputs).toHaveCount(54);
       await expect(page.locator('tr[data-annotation-id="row-1"] textarea')).toHaveValue(annotations[0].content);
-      await page.locator('button:has(svg.lucide-redo2)').click();
+      await page.locator('button[aria-label="Redo"]').click();
       await expect(inputs).toHaveCount(53);
       await expect(inputs.first()).toHaveValue(annotations[0].content);
     }

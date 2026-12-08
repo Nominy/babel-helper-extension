@@ -42,7 +42,8 @@ const BROKEN_DRAFT_RELEASES = ['no-definitions-request', 'commit-grace-elapsed',
 // Babel's dialog trigger reads "Hotkeys" and sits outside the dialog, so text it also matches can't identify the dialog.
 const HOTKEYS_TRIGGER_LABEL = 'Hotkeys';
 const JSX_TEXT = /children:"((?:[^"\\]|\\.)*)"/g;
-const DESTRUCTURED_PROPS = /let\{([^{}]*)\}=[\w$]+/g;
+// Compiled components declare their cache locals first: `let t,n,l=(0,i.c)(33),{isDiffMode:c,…}=e`.
+const DESTRUCTURED_PROPS = /(?:\blet|,)\{([^{}]*)\}=[\w$]+/g;
 const DIFF_TOOLBAR_PARAMETERS = /\bfunction\s+[\w$]+\(\{([^{}]*)\}\)/g;
 const DIFF_SWITCH_ID = /\bid:"(?:diff-mode|show-answer)"/;
 const TURN_SECTION = /\("section",\{[^{}]{0,200}?"data-annotation-id":/;

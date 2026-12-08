@@ -1,0 +1,49 @@
+import ts from 'typescript';
+import { nativeCapture } from './native-render-capture.mjs';
+
+// Babel's editor inlines compiled hooks; each `(0,i.c)(size)` call appends one array to the
+// editor fiber's `updateQueue.memoCache.data`. These run the captured scopes unmodified.
+const capture = nativeCapture();
+const memoCache = () => {
+  const data = [];
+  const compiler = { c: size => { const cache = Array(size).fill(Symbol.for('react.memo_cache_sentinel')); data.push(cache); return cache; } };
+  return { compiler, memoCache: { data, index: 0 } };
+};
+
+// `{create,update,delete,executeCustomCommand}=(b=(0,i.c)(16),x=ar(),…,y)`.
+const commandScope = capture.one(node => ts.isVariableDeclaration(node) &&
+  ts.isObjectBindingPattern(node.name) && node.name.elements.some(element =>
+    element.propertyName?.getText(capture.ast) === 'executeCustomCommand')).initializer;
+const commandHistory = capture.member(commandScope, 'executeAndPush').expression;
+const commandHistoryHook = capture.one(node => ts.isBinaryExpression(node) &&
+  node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left) &&
+  node.left.text === commandHistory.text, commandScope).right.expression;
+const commandWriter = capture.property(capture.one(node =>
+  ts.isObjectLiteralExpression(node) && capture.hasProperties(node, 'do', 'undo'), commandScope), 'do').body.expression;
+const commandCompiler = capture.member(commandScope, 'c').expression;
+
+/** The compiled command scope over a history and annotation writer, with the memo cache it wrote. */
+export function nativeCommandScope(history, writeAnnotations) {
+  const { compiler, memoCache: cache } = memoCache();
+  const commands = capture.evaluate(commandScope, capture.bindings([
+    [commandHistoryHook, () => history], [commandWriter, writeAnnotations], [commandCompiler, compiler]
+  ]));
+  return { commands, memoCache: cache };
+}
+
+// The inlined region hook `function(e){…g=(0,i.c)(33)…}({trackIds,…,getTracksRef,…})`.
+const regionHook = capture.one(node => ts.isFunctionExpression(node) && ts.isCallExpression(node.parent) &&
+  node.parent.expression === node && capture.hasProperties(node, 'deleteRegionFromWaveSurfer', 'createRegionInWaveSurfer'));
+const regionCompiler = capture.member(regionHook, 'c').expression;
+const regionReact = capture.member(regionHook, 'useRef').expression;
+
+/** The compiled region hook over a waveform registry reader, with the memo cache it wrote. */
+export function nativeRegionScope(getTracksRef) {
+  const { compiler, memoCache: cache } = memoCache();
+  const hook = capture.evaluate(regionHook, capture.bindings([
+    [regionCompiler, compiler], [regionReact, { useRef: current => ({ current }) }]
+  ]));
+  const helpers = hook({ trackIds: [], tracks: {}, getTracksRef,
+    setActiveRegion() {}, applyRegionBorderStyles() {}, updateRegionTooltip() {} });
+  return { helpers, memoCache: cache };
+}

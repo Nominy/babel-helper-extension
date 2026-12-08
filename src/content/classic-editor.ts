@@ -15,9 +15,9 @@ import { formatTimeLabel } from '../hooks/parsing';
 import { showHelperNotice } from '../ui/helper-notice';
 
 const objectLike = value => value !== null && (typeof value === 'object' || typeof value === 'function');
-/** react-dom entry module IDs of captured Babel builds (2026-11-25; 2026-11-06 to 11-20), for
- * loaders without webpack's module map, such as the e2e recreation. */
-const CAPTURED_REACT_DOM_IDS = [71869, 91284];
+/** react-dom entry module ID of the captured Babel build (2026-12-08), for loaders without
+ * webpack's module map, such as the e2e recreation. */
+const CAPTURED_REACT_DOM_IDS = [1072];
 /**
  * Babel's ReactDOM namespace, or null. Its webpack module ID changes with Babel's builds, so it is
  * found in webpack's module map (`require.m`): react-dom's entry factories are the ones that run React
@@ -321,7 +321,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
     }
     return wrapper;
   }
-  function ClassicNativePanel({ nativeType, scroll, tilingFilter, ...nativeProps }) {
+  function ClassicNativePanel({ nativeType, scroll, ...nativeProps }) {
     React.useLayoutEffect(() => {
       scrollPolicies.add(scroll);
       return () => { scroll.release(); scrollPolicies.delete(scroll); };
@@ -331,7 +331,7 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
       if (revealJumpTarget(annotation)) return nativeProps.onJumpToIssue(annotation);
     }, [nativeProps.onJumpToIssue]);
     const previous = panelScope;
-    panelScope = { scroll, playing: Boolean(nativeProps.isAnyPlaying), tilingFilter };
+    panelScope = { scroll, playing: Boolean(nativeProps.isAnyPlaying) };
     try {
       if (!tiling) return nativeType(nativeProps);
       const element = nativeType({ ...nativeProps, onJumpToIssue: jumpToIssue });
@@ -362,7 +362,6 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
           ReactDOM.flushSync(() => setSelection({ task: parent.reviewActionId, trackId }));
           return true;
         }, [parent.reviewActionId, parent.taskOwner, nativeProps.tracks]);
-        const tilingFilter = tiling ? { value: visibility ?? 'all', onValueChange: value => setVisibility(value === 'all' ? null : value) } : null;
         const original = nativeProps.renderTranscript;
         const renderTranscript = React.useCallback((...args) => {
           const element = original(...args);
@@ -370,12 +369,20 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
         }, [original]);
         const value = { ...parent, panelProps: nativeProps, scroll, visibility, setVisibility };
         return jsx.jsx(Context.Provider, { value, children: jsx.jsx(ClassicNativePanel, {
-          ...nativeProps, renderTranscript, nativeType, scroll, tilingFilter
+          ...nativeProps, renderTranscript, nativeType, scroll
         }) });
       };
       panels.set(type, wrapper);
     }
     return wrapper;
+  }
+  // Babel's compiled panel caches its filter Select element by native state only,
+  // so pane visibility is read from context when the Select renders, never baked
+  // into the element's props.
+  function TilingFilter({ nativeType, nativeProps }) {
+    const { visibility, setVisibility } = React.useContext(Context);
+    const onValueChange = React.useCallback(value => setVisibility(value === 'all' ? null : value), [setVisibility]);
+    return nativeJsx.jsx(nativeType, { ...nativeProps, value: visibility ?? 'all', onValueChange });
   }
   function ProjectTranscriptPanel({ nativeType, nativeProps }) {
     ensureContext();
@@ -424,10 +431,10 @@ export function createClassicEditorAdapter(report, nativeRequire, mode: 'classic
           if (tiling && props && typeof type === 'function' && isDiffRow(props) && tilingToolbar()) {
             return adapted[name](tilingToolbar().topRowFor(type), props, key);
           }
-          if (scope?.tilingFilter && typeof props?.onValueChange === 'function' &&
+          if (tiling && scope && typeof props?.onValueChange === 'function' &&
               Array.isArray(props.children) && props.children.some(child => Array.isArray(child?.props?.children) &&
                 child.props.children.some(option => option?.props?.value === 'all'))) {
-            return adapted[name](type, { ...props, ...scope.tilingFilter }, key);
+            return adapted[name](TilingFilter, { nativeType: type, nativeProps: props }, key);
           }
           if (props && typeof type === 'function') {
             if (typeof props.reviewActionId === 'string' && Array.isArray(props.annotations) && Array.isArray(props.transcriptionChunkProcessedRecordings) && Object.hasOwn(props, 'projectId')) {

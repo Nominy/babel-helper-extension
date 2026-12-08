@@ -5,7 +5,7 @@ import {
   updateVisibleNotches, virtualAppendRegion
 } from './native-render-algorithms';
 import { createPitchPreservingMedia } from './pitch-preserving-media';
-import { readNativeActiveQuery } from './native-active-query';
+import { readNativeTrackInit } from './native-active-query';
 import { methods, nativeWaveClassKind } from './native-wave-classes';
 
 const identifier = '[A-Za-z_$][\\w$]*';
@@ -104,9 +104,15 @@ function eventContract(callback) {
   const ending = rest.match(new RegExp(`;${next}\\.forEach\\((${identifier})=>\\{(${identifier})\\.includes\\(\\1\\)\\|\\|this\\.emit\\("region-in",\\1\\)\\}\\),\\2\\.forEach\\((${identifier})=>\\{${next}\\.includes\\(\\3\\)\\|\\|this\\.emit\\("region-out",\\3\\)\\}\\),\\2=${next}\\}$`));
   return !!ending && rest === `${region}.start<=${time}&&(${region}.end===${region}.start?${region}.start+0.05:${region}.end)>=${time})${ending[0]}`;
 }
+/** Babel's track initializer forwards each wave tick to `handlers.onTimeUpdate`. */
+function forwardsTimeUpdate(callback) {
+  if (typeof callback !== 'function') return false;
+  const match = source(callback).match(new RegExp(`^(${identifier})=>(${identifier})\\?\\.onTimeUpdate\\?\\.\\(\\1\\)$`));
+  return !!match && match[1] !== match[2];
+}
 
 export function createNativeWaveAdapters(report) {
-  let released = false;
+  let released = false, trackInit = null;
   const notices = new Map(), namespaces = new WeakMap(), classes = new WeakMap(), callbacks = new WeakMap();
   const instances = new WeakMap(), owned = new Set();
   const notify = (boundary, state, reason) => {
@@ -153,6 +159,7 @@ export function createNativeWaveAdapters(report) {
   }
   function bindRegions(plugin) {
     if (instances.has(plugin)) return;
+    trackInit?.regions.push(plugin);
     if (!Array.isArray(plugin.regions) || !methods(plugin, ['on', 'onInit', 'getRegions', 'virtualAppend'])) {
       unsupported('wave-regions-index', 'Regions instance lacks its native owned array or lifecycle'); return;
     }
@@ -306,6 +313,7 @@ export function createNativeWaveAdapters(report) {
   function bindWave(wave) {
     if (instances.has(wave)) return;
     const state = record(wave), renderer = wave.renderer;
+    if (trackInit) bindTrackTime(wave, trackInit);
     bindPauseClock(wave, state);
     if (methods(wave, ['on', 'getMediaElement'])) bindNativeMedia(wave, state);
     if (!renderer || !methods(renderer, ['scrollIntoView']) || !scrollContract(renderer.scrollIntoView) || !renderer.scrollContainer || !renderer.options) {
@@ -379,70 +387,73 @@ export function createNativeWaveAdapters(report) {
     namespaces.set(namespace, facade);
     return facade;
   }
+  /** Index the active-region query of the handler the track initializer forwards
+   * this wave's ticks to, using only the regions plugin registered on that wave. */
+  function indexActiveQuery(wave, scope, forward) {
+    const plugins = scope.regions.filter(plugin => plugin.wavesurfer === wave);
+    if (plugins.length !== 1) {
+      unsupported('wave-active-query', 'Native track regions plugin is not registered on its wave');
+      return null;
+    }
+    const [plugin] = plugins, query = scope.query;
+    return function(time) {
+      const call = () => Reflect.apply(forward, this, arguments);
+      if (released || !instances.get(plugin)?.indexSupported) return call();
+      const array = plugin.regions;
+      return withOwnFilter(array, function(predicate, thisArg, restore) {
+        if (this !== array || typeof predicate !== 'function' ||
+            Function.prototype.toString.call(predicate) !== query.predicateSource) {
+          return Array.prototype.filter.call(this, predicate, thisArg);
+        }
+        restore();
+        const candidates = readNativeRegionState(plugin).index.query(time, time, true);
+        // Evaluate Babel's actual exclusion predicate, including its closure,
+        // against the current tail. The inclusive end rule belongs only to it.
+        let last;
+        for (let index = array.length - 1; index >= 0; index--) {
+          if (predicate.call(thisArg, array[index], index, array)) { last = array[index]; break; }
+        }
+        if (last && !candidates.includes(last)) candidates.push(last);
+        return candidates.filter(predicate, thisArg);
+      }, call, () => unsupported('wave-active-query', 'Native regions filter is not locally writable'));
+    };
+  }
+  /** Waves created by a track initializer: wrap its `timeupdate` forwarder while it registers. */
+  function bindTrackTime(wave, scope) {
+    const on = wave.on;
+    if (typeof on !== 'function') return;
+    scope.waves++;
+    const restore = ownMethod(wave, 'on', function(name, callback, ...options) {
+      if (name === 'timeupdate' && forwardsTimeUpdate(callback)) {
+        const indexed = indexActiveQuery(wave, scope, callback);
+        if (indexed) { scope.indexed++; callback = indexed; }
+      }
+      return Reflect.apply(on, this, [name, callback, ...options]);
+    });
+    if (restore) scope.restores.push(restore);
+    else unsupported('wave-active-query', 'Wave event registration is not locally writable');
+  }
+  /** Babel's track initializer (a workbench useCallback) passes its per-track handlers
+   * to the compiled wave creation function; only the initializer's source exposes them. */
   function adaptCallback(callback) {
     if (typeof callback !== 'function') return callback;
     if (callbacks.has(callback)) return callbacks.get(callback);
     if (released) return callback;
-    const text = source(callback);
+    const query = readNativeTrackInit(callback);
     let adapted = callback;
-    if (text.includes('onTimeUpdate') && text.includes('onReady') && text.includes('wavesurfer:') && text.includes('plugins:') && text.includes('regions:')) {
-      adapted = function(track, container, handlers) {
+    if (query === null) unsupported('wave-active-query', 'Native active-region query changed');
+    else if (query) {
+      adapted = function() {
         if (released) return Reflect.apply(callback, this, arguments);
-        let plugin, createdWave;
-        const original = handlers?.onTimeUpdate, restores = [];
-        for (const [name, kind] of [['onPlay', 'play'], ['onPause', 'pause']]) {
-          const handler = handlers?.[name];
-          if (typeof handler !== 'function') continue;
-          const restore = ownMethod(handlers, name, function(...args) {
-            const state = instances.get(createdWave);
-            if (!released && state?.live && state.pitchMedia?.isGroupedTransport(kind)) return;
-            return Reflect.apply(handler, this, args);
-          });
-          if (restore) restores.push(restore);
+        const outer = trackInit, scope = { query, regions: [], restores: [], waves: 0, indexed: 0 };
+        trackInit = scope;
+        try { return Reflect.apply(callback, this, arguments); }
+        finally {
+          trackInit = outer;
+          for (const restore of scope.restores) restore();
+          if (scope.indexed) notify('wave-active-query', 'installed');
+          else if (scope.waves) unsupported('wave-active-query', 'Native track time forwarding changed');
         }
-        let restoreTime;
-        const query = readNativeActiveQuery(original);
-        if (query) {
-          restoreTime = ownMethod(handlers, 'onTimeUpdate', function(time) {
-            const call = () => Reflect.apply(original, this, arguments);
-            if (released || !plugin || !instances.get(plugin)?.indexSupported) return call();
-            const array = plugin.regions;
-            return withOwnFilter(array, function(predicate, thisArg, restore) {
-              if (this !== array || typeof predicate !== 'function' ||
-                  Function.prototype.toString.call(predicate) !== query.predicateSource) {
-                return Array.prototype.filter.call(this, predicate, thisArg);
-              }
-              restore();
-              const candidates = readNativeRegionState(plugin).index.query(time, time, true);
-              // Evaluate Babel's actual exclusion predicate, including its closure,
-              // against the current tail. The inclusive end rule belongs only to it.
-              let last;
-              for (let index = array.length - 1; index >= 0; index--) {
-                if (predicate.call(thisArg, array[index], index, array)) { last = array[index]; break; }
-              }
-              if (last && !candidates.includes(last)) candidates.push(last);
-              return candidates.filter(predicate, thisArg);
-            }, call, () => unsupported('wave-active-query', 'Native regions filter is not locally writable'));
-          });
-          if (restoreTime) restores.push(restoreTime);
-          else unsupported('wave-active-query', 'Native onTimeUpdate is not locally writable');
-        } else if (typeof original === 'function') unsupported('wave-active-query', 'Native active-region query changed');
-        const restoreAll = () => { for (const restore of restores) restore(); };
-        let result;
-        try { result = Reflect.apply(callback, this, arguments); }
-        catch (error) { restoreAll(); throw error; }
-        plugin = result?.plugins?.regions;
-        createdWave = result?.wavesurfer;
-        if (result?.wavesurfer && plugin && methods(plugin, ['getRegions', 'on']) && Array.isArray(plugin.regions)) {
-          bindWave(result.wavesurfer); bindRegions(plugin);
-          if (result.plugins.timeline) bindTimeline(result.plugins.timeline);
-          record(result.wavesurfer).releases.push(...restores);
-          if (restoreTime) notify('wave-active-query', 'installed');
-        } else {
-          restoreAll();
-          if (result != null) unsupported('wave-active-query', 'Native create callback did not return an owned track');
-        }
-        return result;
       };
     }
     callbacks.set(callback, adapted);

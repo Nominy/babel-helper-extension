@@ -3,6 +3,7 @@ import { errorMessage } from '../core/error-message';
 import { findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput, flushBabelClassicInputs, subscribeBabelEditorCommits, isNativeText, nativeText } from '@nominy/babel-babel-runtime';
 import { findNativeDescendant, getNativeSlateEditor, indexNativeTurnFibers, serializeNativeSlate, TRANSCRIPT_EDITOR_SELECTOR } from './native-transcript';
 import { resolveNativeAnnotationTransaction } from './native-annotation-transaction';
+import { compiledLastDependencies } from './native-memo-cache';
 import { isBabelEditBlocked } from '../core/babel-editor-contract';
 
 let prepared = null;
@@ -254,9 +255,12 @@ function regionReader(root, transaction, ids) {
     typeof own(value, 'deleteRegionFromWaveSurfer') === 'function');
   if (helpers?.length !== 1) fail('baseline-region-reader-unavailable');
   const remove = helpers[0].deleteRegionFromWaveSurfer;
-  const deps = memoDependencies(root, remove);
-  if (deps?.length !== 1 || typeof deps[0] !== 'function' || !/\.plugins\.regions/.test(Function.prototype.toString.call(remove))) fail('baseline-region-reader-unavailable');
-  const registry = deps[0]();
+  // Compiled region hook: `g[12]=getTracksRef, g[13]=remove`; `remove` recurs as the helpers
+  // object's dependency after the two-argument create callback.
+  const readers = new Set(compiledLastDependencies(root, remove).filter(value => typeof value === 'function' && value.length === 0));
+  if (readers.size !== 1 || !/\.plugins\.regions/.test(Function.prototype.toString.call(remove))) fail('baseline-region-reader-unavailable');
+  const [readRegistry] = readers;
+  const registry = readRegistry();
   const plugins = new Map();
   for (const id of ids) {
     const plugin = registry?.[id]?.plugins?.regions;
@@ -264,7 +268,7 @@ function regionReader(root, transaction, ids) {
     plugins.set(id, plugin);
   }
   return (annotations, removed) => {
-    if (deps[0]() !== registry) fail('baseline-waveforms-changed');
+    if (readRegistry() !== registry) fail('baseline-waveforms-changed');
     const regions = new Map();
     for (const [id, plugin] of plugins) {
       if (registry[id]?.plugins?.regions !== plugin) fail('baseline-waveforms-changed');

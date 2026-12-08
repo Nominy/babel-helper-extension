@@ -52,14 +52,15 @@ function readPicker(turn: NativePickerFiber | null): NativeInsertion | undefined
  * The picker only mounts inside a turn being edited. Babel's editor source
  * proves its shape for every other turn: wrap state fields (a mouse-opened
  * menu starts at -1), the insertion controller, the pickers' list props and
- * the role=list element this keyboard handler scrolls.
+ * the role=list element this keyboard handler scrolls. Minified identifiers
+ * may contain `$`.
  */
 const NATIVE_TAG_PICKER_CONTRACT: Array<[RegExp, string]> = [
-  [/\{kind:\w+,span:\w+,filter:"",highlighted:\w+\?0:-1,anchor:[^,]+,byKeyboard:\w+\}/, 'wrap state'],
-  [/\{tags:\w+,wrap:\w+,pickTag:\w+,pickWrap:\w+/, 'insertion controller'],
-  [/\{insertion:\w+\}=\w+,\{tags:\w+,wrap:\w+\}=\w+/, 'picker owner'],
-  [/options:\w+\.query\.options,(?:filter:\w+\.query\.filter,)?highlighted:\w+\.highlighted,anchor:[\w.]+,onPick:\w+\.pickTag/, 'tag list'],
-  [/options:\w+\.options,(?:filter:\w+\.state\.filter,)?highlighted:\w+\.state\.highlighted,anchor:[\w.]+,onPick:\w+\.pickWrap/, 'wrap list'],
+  [/\{kind:[\w$]+,span:[\w$]+,filter:"",highlighted:[\w$]+\?0:-1,anchor:[^,]+,byKeyboard:[\w$]+\}/, 'wrap state'],
+  [/\{tags:[\w$]+,wrap:[\w$]+,pickTag:[\w$]+,pickWrap:[\w$]+/, 'insertion controller'],
+  [/\{insertion:[\w$]+\}=[\w$]+,\{tags:[\w$]+,wrap:[\w$]+\}=[\w$]+/, 'picker owner'],
+  [/options:[\w$]+\.query\.options,(?:filter:[\w$]+\.query\.filter,)?highlighted:[\w$]+\.highlighted,anchor:[\w$.]+,onPick:[\w$]+\.pickTag/, 'tag list'],
+  [/options:[\w$]+\.options,(?:filter:[\w$]+\.state\.filter,)?highlighted:[\w$]+\.state\.highlighted,anchor:[\w$.]+,onPick:[\w$]+\.pickWrap/, 'wrap list'],
   [/"ul",\{role:"list"/, 'list element']
 ];
 

@@ -2,7 +2,7 @@ import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeFactorySource, nativeFactoryExports, nativeMediaModuleId, nativeEmitterModuleId, nativeTimelineModuleId, nativeRegionsModuleId, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeFactorySource, nativeTimelineModuleId, nativeRegionsModuleId, nativeWaveModuleId, nativeStreamingModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/native-render-wave.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
@@ -24,8 +24,11 @@ function nativeNode(id, accepts) {
   return matches.sort((left, right) => left.length - right.length)[0];
 }
 const editorCapture = nativeCapture();
+// The compiled tracks hook creates one wave per track; the workbench's track initializer
+// (a plain useCallback) hands it the per-track handlers, onTimeUpdate among them.
 const createNode = editorCapture.one(node => ts.isArrowFunction(node) && editorCapture.hasMembers(node, 'onTimeUpdate', 'onReady') && editorCapture.hasProperties(node, 'wavesurfer', 'regions'));
 const timeNode = editorCapture.one(node => ts.isArrowFunction(node) && ts.isPropertyAssignment(node.parent) && node.parent.name.text === 'onTimeUpdate' && editorCapture.hasMembers(node, 'recordTime', 'getRegions'));
+const initNode = editorCapture.one(node => ts.isArrowFunction(node) && node !== timeNode && node.pos <= timeNode.pos && timeNode.end <= node.end && editorCapture.hasProperties(node, 'onReady'));
 const currentTimeSource = timeNode.getText(editorCapture.ast);
 function transformCurrent(visitor, printOptions = {}) {
   const ast = ts.createSourceFile('current-time.js', `(${currentTimeSource})`, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -43,6 +46,20 @@ const waveCapture = nativeCapture(nativeWaveModuleId);
 const signalNode = waveCapture.one(node => ts.isFunctionDeclaration(node) && waveCapture.hasProperties(node, 'subscribe') && waveCapture.hasMembers(node, 'is', 'forEach', 'set', 'add', 'delete'));
 const nativeSignal = waveCapture.evaluate(signalNode);
 function evaluate(source, scope) { return new Function(...Object.keys(scope), `return (${source})`)(...Object.values(scope)); }
+/** Workbench state the track initializer only passes through: callable, iterable, writable, inert. */
+const inert = new Proxy(function() {}, {
+  get: (_target, key) => key === Symbol.iterator ? function* () {} : key === 'then' ? undefined : inert,
+  apply: () => inert, construct: () => inert, set: () => true
+});
+const withInert = values => new Proxy(values, { get: (target, key) => key in target ? target[key] : inert });
+/** Evaluates the track initializer's source over the workbench: named values, and inert state for the rest. */
+function evaluateInit(source, values) {
+  const scope = new Proxy(values, {
+    has: (_target, key) => typeof key === 'string' && !(key in globalThis),
+    get: (target, key) => key === Symbol.unscopables ? undefined : key in target ? target[key] : inert
+  });
+  return new Function('scope', `with (scope) return (${source});`)(scope);
+}
 
 class Emitter {
   listeners = new Map();
@@ -109,9 +126,10 @@ class WaveHarness extends Emitter {
   getDuration() { return this.duration; }
   getCurrentTime() { return 0; }
   getWrapper() { return this.wrapper; }
+  zoom() {}
   destroy() { for (const plugin of this.options.plugins) plugin.destroy?.(); this.emit('destroy'); }
 }
-function editorFixture(adapter, timeOverride, Wave = WaveHarness, options = {}) {
+function editorFixture(adapter, Wave = WaveHarness, options = {}) {
   const Regions = nativeClass(nativeRegionsModuleId), Timeline = nativeClass(nativeTimelineModuleId), tracks = { current: {} }, effects = [];
   const trackId = options.trackId ?? 'track', trackIds = options.trackIds ?? [trackId];
   const playback = Object.fromEntries(trackIds.map(id => [id, { playing: true, volume: 1, rate: 1, duration: 100 }]));
@@ -127,40 +145,28 @@ function editorFixture(adapter, timeOverride, Wave = WaveHarness, options = {}) 
     return [declaration.name, value];
   };
   const trackWrite = editorCapture.one(node => ts.isElementAccessExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'current' && ts.isBinaryExpression(node.parent) && node.parent.left === node && node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken, createNode);
+  const clockWrite = editorCapture.one(node => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isNewExpression(node.right) && ts.isPropertyAccessExpression(node.left), createNode);
   const setterCall = editorCapture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments.length === 1 && ts.isArrowFunction(node.arguments[0]), createNode);
   const wheelSetter = editorCapture.one(node => ts.isCallExpression(node) && node.arguments[1] && ts.isStringLiteral(node.arguments[1]) && node.arguments[1].text === 'onWheel', createNode);
   const wheelFactory = editorCapture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression), wheelSetter);
-  const soundTouch = editorCapture.one(node => ts.isClassDeclaration(node) &&
-    node.members.some(member => ts.isMethodDeclaration(member) && member.name.getText(editorCapture.ast) === 'applyPlaybackRate'));
-  const soundTouchConstructor = soundTouch.members.find(ts.isConstructorDeclaration);
-  const streamSource = editorCapture.one(node => ts.isClassDeclaration(node) &&
-    node.members.some(member => ts.isMethodDeclaration(member) && member.name.getText(editorCapture.ast) === 'requestFrom') &&
-    node.members.some(member => ts.isMethodDeclaration(member) && member.name.getText(editorCapture.ast) === 'abort'));
-  const sharedClock = editorCapture.one(node => ts.isClassDeclaration(node) &&
-    node.members.some(member => ts.isMethodDeclaration(member) && member.name.getText(editorCapture.ast) === 'clockFor'));
-  const clockConstruction = editorCapture.one(node => ts.isNewExpression(node) &&
-    node.expression.getText(editorCapture.ast) === sharedClock.name.text, createNode);
-  const nativeCreate = editorCapture.evaluate(createNode, editorCapture.bindings([
-    [trackWrite.expression.expression, tracks], [setterCall.expression, updater => effects.push(['state', typeof updater])],
+  const plugin = () => ({ A: { create: () => ({}) } });
+  const nativeInit = editorCapture.evaluate(createNode, editorCapture.bindings([
+    [trackWrite.expression.expression, tracks], [clockWrite.left.expression, { current: null }],
+    [setterCall.expression, updater => effects.push(['state', typeof updater])],
     imported(nativeRegionsModuleId, adaptImport({ A: Regions })), imported(nativeTimelineModuleId, adaptImport({ A: Timeline })), imported(nativeWaveModuleId, adaptImport({ A: Wave })),
-    imported(75354, { A: { create: () => ({}) } }), imported(48113, { A: { create: () => ({}) } }), imported(38817, { A: { create: () => ({}) } }),
-    // This oracle isolates browser/media construction, not native wave callbacks.
-    // SoundTouch playback itself is exercised by the current-native browser smoke.
-    imported(nativeMediaModuleId, { A: class { constructor() { return clockMedia(); } } }),
-    imported(nativeEmitterModuleId, nativeFactoryExports(nativeEmitterModuleId)),
-    [clockConstruction.parent.left.expression, { current: null }],
-    // Force the native whole-file path; transport bytes are outside this callback oracle.
-    [streamSource.name, class { static async open() { return { error: new Error('Not a streamed WAV'), abort() {} }; } }],
-    [soundTouch.name, class {}], [soundTouchConstructor.parameters[2].initializer, () => {
-      throw new Error('SoundTouch loading is outside the isolated wave-callback oracle');
-    }],
+    // Zoom, hover and spectrogram plugins.
+    imported(45775, plugin()), imported(6964, plugin()), imported(6919, plugin()),
+    // This oracle isolates browser/media construction and transport bytes, not native wave callbacks.
+    // Streamed SoundTouch playback itself is exercised by the current-native browser smoke.
+    imported(nativeStreamingModuleId, { hj: () => clockMedia(), J$: class {}, SM: () => ({ cancel() {}, fullyLoaded: new Promise(() => {}) }) }),
     [wheelFactory.expression, () => () => {}]
-  ]), { AudioContext: class { state = 'running'; }, window: { addEventListener() {} } }), create = adaptCallback(nativeCreate);
+  ]));
   const excluded = { id: 'loop', prefix: 'overlay-' }, playFromTime = () => {};
   const clock = { update: time => effects.push(['clock', time]) };
   const coverage = {
     recordTime: (...args) => effects.push(['coverage', ...args]),
-    recordEligible: regions => effects.push(['eligible', ...regions.map(region => region.id)])
+    recordEligible: regions => effects.push(['eligible', ...regions.map(region => region.id)]),
+    setTrackDuration: (...args) => effects.push(['duration', ...args])
   };
   const active = (...args) => effects.push(['active', ...args]), loop = (...args) => effects.push(['loop', ...args]);
   const excludes = id => id.startsWith(excluded.prefix);
@@ -171,21 +177,31 @@ function editorFixture(adapter, timeOverride, Wave = WaveHarness, options = {}) 
   const exclusionCall = editorCapture.one(node => ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken && ts.isCallExpression(node.operand) && ts.isIdentifier(node.operand.expression), timeNode).operand;
   const activeCall = editorCapture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments.length === 2 && ts.isPropertyAccessExpression(node.arguments[0]) && node.arguments[0].name.text === 'id', timeNode);
   const loopCall = editorCapture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments.length === 5 && ts.isPropertyAccessExpression(node.arguments[4]) && node.arguments[4].name.text === 'playFromTime', timeNode);
-  const timeBindings = [
-    [recordCall.arguments[0].expression, { id: trackId }], [leader.expression.expression, trackIds],
-    [trackTable, tracks.current],
-    [editorCapture.member(timeNode, 'update').expression, clock], [recordCall.expression.expression, coverage],
-    [excludedId.right, 'loop'], [exclusionCall.expression, excludes], [activeCall.expression, active], [loopCall.expression, loop],
-    [editorCapture.member(timeNode, 'playFromTime').expression, { playFromTime }]
-  ];
-  const nativeTime = timeOverride || (options.source
-    ? evaluate(options.source, Object.fromEntries(timeBindings.map(([reference, value]) => [reference.getText(editorCapture.ast), value])))
-    : editorCapture.evaluate(timeNode, editorCapture.bindings(timeBindings)));
-  const handlers = { onReady() { effects.push(['ready', this === handlers]); }, onTimeUpdate: nativeTime };
-  const track = { id: trackId, colors: { wave: 'blue', progress: 'red', region: 'gray' }, audioUrl: '/native.wav' };
-  const result = create(track, new Element(), handlers, null, 150, true, 150);
+  // eV(track, container, handlers, spectrogramContainer, spectrogramHeight(nK, mode, height), readOnly, height)
+  const createCall = editorCapture.one(node => ts.isCallExpression(node) && node.arguments.length === 7 && ts.isObjectLiteralExpression(node.arguments[2]), initNode);
+  const spectrogram = createCall.arguments[4];
+  const containers = initNode.body.statements[0].declarationList.declarations[0].initializer.expression.expression;
+  const name = reference => reference.getText(editorCapture.ast);
+  const workbench = {
+    [name(containers)]: { current: Object.fromEntries(trackIds.map(id => [id, new Element()])) },
+    [name(createCall.expression)]: nativeInit,
+    [name(spectrogram.arguments[0])]: false, [name(spectrogram.arguments[1])]: 'transcription',
+    [name(createCall.arguments[5])]: true, [name(createCall.arguments[6])]: 150,
+    [name(leader.expression.expression)]: trackIds, [name(trackTable)]: tracks.current,
+    [name(editorCapture.member(timeNode, 'update').expression)]: clock, [name(recordCall.expression.expression)]: coverage,
+    [name(excludedId.right)]: 'loop', [name(exclusionCall.expression)]: excludes, [name(activeCall.expression)]: active, [name(loopCall.expression)]: loop,
+    [name(editorCapture.member(timeNode, 'playFromTime').expression)]: withInert({ playFromTime }),
+    ...options.scope
+  };
+  const initSource = name(initNode), offset = initNode.getStart(editorCapture.ast);
+  const source = options.source === undefined ? initSource
+    : initSource.slice(0, timeNode.getStart(editorCapture.ast) - offset) + options.source + initSource.slice(timeNode.end - offset);
+  const nativeCreate = evaluateInit(source, workbench), create = adaptCallback(nativeCreate);
+  const track = { id: trackId, label: 'Native', colors: { wave: 'blue', progress: 'red', region: 'gray' }, audioUrl: '/native.wav' };
+  create(track);
+  const result = tracks.current[trackId];
   if (Wave === WaveHarness) Object.assign(result.wavesurfer, player(trackId));
-  return { result, plugin: result.plugins.regions, wave: result.wavesurfer, create, nativeCreate, handlers, nativeTime,
+  return { result, plugin: result.plugins.regions, wave: result.wavesurfer, create, nativeCreate,
     effects, excluded, tracks, playback, playFromTime };
 }
 
@@ -230,7 +246,7 @@ class ClockWaveHarness extends WaveHarness {
 
 test('native pause refreshes the reactive clock before editor and pause consumers can rewind', async () => {
   const notices = [], adapter = createNativeWaveAdapters(value => notices.push(value));
-  const fixture = editorFixture(adapter, undefined, ClockWaveHarness);
+  const fixture = editorFixture(adapter, ClockWaveHarness);
   const { wave, plugin, effects } = fixture, media = wave.getMediaElement();
   addRegion(plugin, 'initial', 0, 1); addRegion(plugin, 'paused', 1, 2);
   const times = [], pauseTimes = [];
@@ -384,7 +400,7 @@ test('native event callback keeps overlap order, marker endpoints and private pr
 
 test('indexed native callbacks retain coverage, clock, loop, active setter and current exclusion closures', async () => {
   const notices = [], adapter = createNativeWaveAdapters(value => notices.push(value)), fixture = editorFixture(adapter);
-  const { plugin, wave, handlers, nativeTime, effects } = fixture;
+  const { plugin, wave, effects } = fixture;
   assert.equal(adapter.adaptCallback(fixture.nativeCreate), fixture.create);
   assert.equal(fixture.tracks.current.track, fixture.result);
   wave.emit('ready', 100);
@@ -406,19 +422,19 @@ test('indexed native callbacks retain coverage, clock, loop, active setter and c
   assert.equal(effects.filter(value => value[0] === 'clock').length, 9);
   assert.equal(effects.filter(value => value[0] === 'coverage').length, 9);
   assert.equal(effects.filter(value => value[0] === 'loop').length, 9);
-  assert.ok(effects.some(value => value[0] === 'ready' && value[1]));
+  assert.deepEqual(effects.find(value => value[0] === 'duration'), ['duration', 'track', 100], 'Native onReady runs through the wave');
   assert.ok(notice(notices, 'wave-active-query', 'installed'));
   adapter.release();
   assert.equal(adapter.adaptCallback(fixture.nativeCreate), fixture.create, 'Teardown must not retrigger native player-creation effects');
-  assert.equal(handlers.onTimeUpdate, nativeTime);
   wave.emit('timeupdate', 2);
   assert.equal(effects.filter(value => value[0] === 'coverage').length, 10);
+  assert.equal(Object.hasOwn(wave, 'on'), false, 'Event registration is wrapped only while the track initializer runs');
   await defer(); wave.destroy();
 });
 
 async function currentQueryScenario({ optimized, source = currentTimeSource, trackId = 'track', trackIds = ['track'] }) {
   const notices = [], adapter = createNativeWaveAdapters(value => notices.push(value));
-  const fixture = editorFixture(adapter, undefined, WaveHarness, { optimized, source, trackId, trackIds });
+  const fixture = editorFixture(adapter, WaveHarness, { optimized, source, trackId, trackIds });
   const { plugin, wave, effects, playback } = fixture, snapshots = [];
   const step = (label, time) => {
     effects.length = 0;
@@ -447,7 +463,6 @@ async function currentQueryScenario({ optimized, source = currentTimeSource, tra
     for (const state of Object.values(playback)) state.playing = false;
     step('all-paused-fallback', 100);
     adapter.release();
-    assert.equal(fixture.handlers.onTimeUpdate, fixture.nativeTime);
     step('released', 3);
     assert.equal(Object.hasOwn(plugin.regions, 'filter'), false);
     assert.equal(Object.hasOwn(plugin.regions, 'find'), false);
@@ -608,10 +623,10 @@ test('timeline visibility keeps native edge widths and restores live methods wit
 
 test('unknown query and event shapes leave native side effects intact and disable only their boundaries', async () => {
   const notices = [], adapter = createNativeWaveAdapters(value => notices.push(value)), calls = [];
-  const fixture = editorFixture(adapter, function(time) { calls.push([time, this]); });
+  const fixture = editorFixture(adapter, WaveHarness, { source: 'function(time) { calls.push([time, this]); }', scope: { calls } });
   fixture.wave.emit('timeupdate', 2);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0][1], fixture.handlers);
+  assert.equal(typeof calls[0][1].onReady, 'function', 'The native handler keeps its handlers receiver');
   assert.ok(notice(notices, 'wave-active-query', 'unsupported'));
   assert.ok(notice(notices, 'wave-regions-viewport', 'installed'));
   assert.ok(notice(notices, 'wave-scroll', 'installed'));

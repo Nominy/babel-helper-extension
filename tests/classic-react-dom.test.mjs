@@ -24,7 +24,7 @@ test('ReactDOM is found in webpack’s module map whatever its module ID', () =>
 });
 
 test('a loader without a module map tries the captured IDs and never probes other members', () => {
-  const require = new Proxy(id => { if (id !== 71869) throw new Error(`unavailable ${id}`); return reactDom; }, {
+  const require = new Proxy(id => { if (id !== 1072) throw new Error(`unavailable ${id}`); return reactDom; }, {
     get(target, property) { throw new Error(`Unsupported helper ${String(property)}`); }
   });
   assert.equal(findNativeReactDom(require), reactDom);

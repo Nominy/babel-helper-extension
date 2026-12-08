@@ -31,6 +31,28 @@ function isTurn(props) {
     Array.isArray(props.issues) && typeof props.playhead?.subscribe === 'function' &&
     typeof props.playhead?.getTime === 'function';
 }
+const timedWords = value => Array.isArray(value) &&
+  value.every(word => typeof word?.startTime === 'number' && typeof word?.endTime === 'number');
+/** React Compiler memo cache of the row: its timed words are the output slot after the
+ * four dependency slots [content, start, end, vocabulary], in the compiler's order. */
+function cachedWords(caches, props) {
+  const dependencies = [typeof props.turn.content === 'string' ? props.turn.content : '',
+    props.turn.startTimeInSeconds ?? 0, props.turn.endTimeInSeconds ?? 0, props.vocabulary];
+  const matches = [];
+  for (const cache of caches) {
+    for (let index = 0; index + 4 < cache.length; index++) {
+      if (!dependencies.some(dependency => Object.is(dependency, cache[index]))) continue;
+      const remaining = [...dependencies];
+      for (let slot = index; slot < index + 4; slot++) {
+        const at = remaining.findIndex(dependency => Object.is(dependency, cache[slot]));
+        if (at < 0) break;
+        remaining.splice(at, 1);
+      }
+      if (!remaining.length) matches.push(cache[index + 4]);
+    }
+  }
+  return matches;
+}
 
 /** These facades belong to one executing native factory, never the shared modules. */
 export function createNativeEditorAdapter(report: (status: { boundary: string; state: string; reason?: string }) => void = () => {}) {
@@ -105,13 +127,13 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
         if (prior && prior.issues !== props.issues && sameIssues(prior.issues, props.issues)) props = { ...props, issues: prior.issues };
         state.current.rowProps = props;
       }
-      scope = { supported, props, state: state.current, words: null };
+      scope = { supported, props, state: state.current, caches: [] };
       if (!supported) notice('turn-playhead', 'unsupported', 'Native component props changed ownership or shape');
       try {
         const result = type(props);
         if (!released && supported && !scope.wordStoreMatched && !state.current.wordUnsupported) {
           state.current.wordUnsupported = true;
-          notice('turn-playhead', 'unsupported', 'Native timed-word memo or matching playhead subscription was not observed');
+          notice('turn-playhead', 'unsupported', 'Native timed-word cache or matching playhead subscription was not observed');
         }
         return result;
       }
@@ -155,30 +177,32 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
     return facade(namespace, overrides);
   }
 
+  function adaptCompilerRuntime(namespace) {
+    const cache = namespace.c;
+    return facade(namespace, { c(size) {
+      const slots = cache(size);
+      if (scope?.supported) scope.caches.push(slots);
+      return slots;
+    } });
+  }
+
   function adaptReact(namespace) {
     React = namespace;
     errorFocus.setReact(namespace);
     loading.setReact(namespace);
     return facade(namespace, {
       useCallback(callback, dependencies) { return wave.adaptCallback(namespace.useCallback(callback, dependencies)); },
-      useMemo(calculate, dependencies) {
-        const value = namespace.useMemo(calculate, dependencies);
-        const current = scope;
-        const props = current?.props;
-        // Native timed words: useMemo(..., [content, start, end, vocabulary]).
-        if (current?.supported && dependencies?.length === 4 && dependencies[3] === props.vocabulary &&
-          dependencies[0] === (typeof props.turn.content === 'string' ? props.turn.content : '') &&
-          dependencies[1] === (props.turn.startTimeInSeconds ?? 0) && dependencies[2] === (props.turn.endTimeInSeconds ?? 0)) {
-          if (Array.isArray(value) && value.every(word => typeof word?.startTime === 'number' && typeof word?.endTime === 'number')) current.words = value;
-          else notice('turn-playhead', 'unsupported', 'Native word memo no longer returns timed words');
-        }
-        return value;
-      },
       useSyncExternalStore(subscribe, snapshot, serverSnapshot) {
         const current = scope;
-        if (!released && current?.supported && !current.state.wordUnsupported && current.words && subscribe === current.props.playhead.subscribe) {
+        if (!released && current?.supported && !current.state.wordUnsupported && subscribe === current.props.playhead.subscribe) {
           current.wordStoreMatched = true;
-          const record = bridgeFor(current.props.playhead).record(current.words);
+          const words = cachedWords(current.caches, current.props);
+          if (words.length !== 1 || !timedWords(words[0])) {
+            current.state.wordUnsupported = true;
+            notice('turn-playhead', 'unsupported', 'Native row cache no longer holds one timed-word list');
+            return namespace.useSyncExternalStore(subscribe, snapshot, serverSnapshot);
+          }
+          const record = bridgeFor(current.props.playhead).record(words[0]);
           if (Object.is(snapshot(), record.snapshot()) && (!serverSnapshot || Object.is(serverSnapshot(), record.snapshot()))) {
             notice('turn-playhead', 'installed');
             return namespace.useSyncExternalStore(record.subscribe, record.snapshot, serverSnapshot ? record.snapshot : undefined);
@@ -224,6 +248,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
       if (released) return namespace;
       let result;
       if (ownFunctions(namespace, ['useMemo', 'useSyncExternalStore', 'memo', 'forwardRef'])) result = adaptReact(namespace);
+      else if (ownFunctions(namespace, ['c', '$dispatcherGuard', '$structuralCheck'])) result = adaptCompilerRuntime(namespace);
       else if (ownFunctions(namespace, ['jsx', 'jsxs'])) result = adaptJsx(namespace);
       else {
         result = adaptHistory(namespace, moduleId);

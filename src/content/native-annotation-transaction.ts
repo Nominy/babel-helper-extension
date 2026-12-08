@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { compiledLastDependencies } from './native-memo-cache';
 
 /** Dependency identity is meaningful only in the current workbench's hooks. */
 export function currentMemoDependencies(editor, value) {
@@ -45,10 +46,9 @@ export function resolveNativeAnnotationTransaction(editor, binding) {
   }
   if (!candidate) throw new Error('native-annotation-command-unsupported');
   const { execute, writeAnnotations } = candidate;
-  const historyDeps = currentMemoDependencies(editor, execute);
-  if (typeof binding.history?.executeAndPush !== 'function' ||
-      !/\.executeAndPush\(/.test(source(execute)) || !historyDeps?.some(value =>
-        value?.executeAndPush === binding.history.executeAndPush)) {
+  // Babel's command hook is a compiled scope over the undo history (2026-12-08).
+  if (typeof binding.history?.executeAndPush !== 'function' || !/\.executeAndPush\(/.test(source(execute)) ||
+      !compiledLastDependencies(editor, execute).some(value => value?.executeAndPush === binding.history.executeAndPush)) {
     throw new Error('native-annotation-history-unsupported');
   }
   if (!/isSyncingAnnotationsToWaveSurferRef\.current/.test(source(writeAnnotations)) ||

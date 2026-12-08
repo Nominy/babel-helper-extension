@@ -4,6 +4,9 @@ import type { EditorInputState } from './editor-input';
 
 const SEEK_BRANCHES = /"ArrowLeft"===[\w$]+\?\([\w$]+\.preventDefault\(\),[\w$]+\(\)\):"ArrowRight"===[\w$]+\?\([\w$]+\.preventDefault\(\),[\w$]+\(\)\)/;
 const BUBBLING_KEYDOWN = /window\.addEventListener\("keydown",[\w$]+\)/;
+// Since 2026-12-08 the React Compiler caches the handler and passes the cached
+// binding: `…seek branches…},c[i]=x,…,c[n]=h):h=c[n],(0,hook.L)(h)`.
+const COMPILED_HOOK_CALL = /^[^{}]*\}(?:,[\w$]+\[\d+\]=[\w$]+)*\):([\w$]+)=[\w$]+\[\d+\],\(0,([\w$]+)\.[\w$]+\)\(\1\)/;
 
 /**
  * Suppression stops propagation at document, so it holds only while Babel's
@@ -16,7 +19,8 @@ export function hasNativeArrowSeekContract(source: string, importSource: (module
   const seek = SEEK_BRANCHES.exec(source);
   if (!seek) return false;
   if (BUBBLING_KEYDOWN.test(source)) return true;
-  const hook = [...source.slice(0, seek.index).matchAll(/\(0,([\w$]+)\.[\w$]+\)\([\w$]+=>\{/g)].at(-1)?.[1];
+  const hook = COMPILED_HOOK_CALL.exec(source.slice(seek.index + seek[0].length))?.[2] ??
+    [...source.slice(0, seek.index).matchAll(/\(0,([\w$]+)\.[\w$]+\)\([\w$]+=>\{/g)].at(-1)?.[1];
   if (!hook) return false;
   const moduleId = new RegExp(`(?:^|[,;{\\s])${hook.replaceAll('$', '\\$')}=[\\w$]+\\((\\d+)\\)`).exec(source)?.[1];
   const hookSource = moduleId ? importSource(moduleId) : null;

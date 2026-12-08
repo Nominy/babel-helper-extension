@@ -2,7 +2,7 @@
  * Where each word of Babel's Diff View text sits in the turn's own text.
  *
  * In Diff View a turn shows its words compared with another version: words of both sides in one
- * line, the other side's marked by status. Babel's editor (module 23859) maps an Alt-press
+ * line, the other side's marked by status. Babel's editor (module 34682) maps an Alt-press
  * on such a word to a position in the turn's text this way, and Helper uses the same rule so a
  * word means the same position in both. Ported from that code, not redesigned:
  *  - the text is compared in NFKC form, grapheme by grapheme, and positions are mapped back to

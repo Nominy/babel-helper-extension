@@ -148,7 +148,7 @@ export function waitForNativeStreamingDownload(
 }
 
 /**
- * Native media/PCM/shared-clock contract verified against editor factory 23859.
+ * Native media/PCM/shared-clock contract verified against streaming module 28119 (editor 34682).
  * Never assign src or call loadBlob: that releases the media, leaves its clock and aborts PCM.
  * Completed PCM requestFrom is inert; media startSegment reads PCM channels directly.
  */

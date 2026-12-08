@@ -1,9 +1,9 @@
 import ts from 'typescript';
-import { nativeFactorySource, nativeFactoryExports, nativeEmitterModuleId, nativePcmModuleId, nativeWaveModuleId } from './native-factory-source.mjs';
+import { nativeFactorySource, nativeFactoryExports, nativeEmitterModuleId, nativePcmModuleId, nativeStreamingModuleId, nativeWaveModuleId } from './native-factory-source.mjs';
 import { nativeCapture } from './native-render-capture.mjs';
 
-const capture = nativeCapture();
-// The editor imports its WAV/PCM codec helpers (errors, header parsing, sample conversion).
+const capture = nativeCapture(nativeStreamingModuleId);
+// Babel's streaming playback module imports its WAV/PCM codec helpers (errors, header parsing, sample conversion).
 const pcmImport = capture.one(node => ts.isVariableDeclaration(node) && node.initializer && ts.isCallExpression(node.initializer) &&
   node.initializer.arguments.length === 1 && ts.isNumericLiteral(node.initializer.arguments[0]) &&
   Number(node.initializer.arguments[0].text) === nativePcmModuleId);

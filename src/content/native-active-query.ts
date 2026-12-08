@@ -3,7 +3,7 @@ import { parse } from 'acorn';
 import { traverse } from 'estree-toolkit';
 
 type NativeActiveQuery = Readonly<{ predicateSource: string }>;
-const contracts = new WeakMap<Function, NativeActiveQuery | null>();
+const trackInits = new Map<string, NativeActiveQuery | null | undefined>();
 const isFunction = node => node?.type === 'ArrowFunctionExpression' || node?.type === 'FunctionExpression';
 const memberName = node => node?.type === 'MemberExpression'
   ? node.computed ? node.property.type === 'Literal' ? node.property.value : null : node.property.name : null;
@@ -37,8 +37,8 @@ function countRegionsAccess(node) {
 
 /** Read only the owned filter/find dataflow. Unrelated native lookups are not
  * part of this boundary. Scope tracking distinguishes bindings, not spellings. */
-function inspectQuery(callback): NativeActiveQuery | null {
-  const text = `(${Function.prototype.toString.call(callback)})`;
+function inspectQuery(source: string): NativeActiveQuery | null {
+  const text = `(${source})`;
   let ast;
   try { ast = parse(text, { ecmaVersion: 'latest', sourceType: 'script' }); }
   catch (error) { if (error instanceof SyntaxError) return null; throw error; }
@@ -128,12 +128,40 @@ function inspectQuery(callback): NativeActiveQuery | null {
   return found;
 }
 
-/** Function identity is the cache lifetime; no AST or scope graph survives
- * inspection, and playback ticks never parse or traverse source. */
-export function readNativeActiveQuery(callback): NativeActiveQuery | null {
-  if (typeof callback !== 'function') return null;
-  if (contracts.has(callback)) return contracts.get(callback);
-  const contract = inspectQuery(callback);
-  contracts.set(callback, contract);
+/** The per-track handlers object Babel passes to its wave creation call. A
+ * callback without one is not a track initializer (undefined). */
+function inspectTrackInit(source: string): NativeActiveQuery | null | undefined {
+  const text = `(${source})`;
+  let ast;
+  try { ast = parse(text, { ecmaVersion: 'latest', sourceType: 'script' }); }
+  catch (error) { if (error instanceof SyntaxError) return undefined; throw error; }
+  const handlers = [];
+  traverse(ast, {
+    CallExpression(path) {
+      for (const argument of path.node.arguments) {
+        if (argument.type !== 'ObjectExpression') continue;
+        for (const property of argument.properties) {
+          if (property.type === 'Property' && !property.computed && property.key.type === 'Identifier' &&
+              property.key.name === 'onTimeUpdate') handlers.push(property.value);
+        }
+      }
+    }
+  });
+  if (!handlers.length) return undefined;
+  if (handlers.length !== 1 || !isFunction(handlers[0])) return null;
+  return inspectQuery(text.slice(handlers[0].start, handlers[0].end));
+}
+
+/** Babel's track initializer passes `{ ..., onTimeUpdate }` to its wave creation
+ * call. Returns the handler's active-region query, null when that handler changed,
+ * or undefined for any other callback. Source text is the cache key: re-created
+ * callbacks never re-parse, and playback ticks never parse or traverse source. */
+export function readNativeTrackInit(callback): NativeActiveQuery | null | undefined {
+  if (typeof callback !== 'function') return undefined;
+  const source = Function.prototype.toString.call(callback);
+  if (!source.includes('onTimeUpdate')) return undefined;
+  if (trackInits.has(source)) return trackInits.get(source);
+  const contract = inspectTrackInit(source);
+  trackInits.set(source, contract);
   return contract;
 }

@@ -417,8 +417,8 @@ export async function publishWordTimings(page) {
 // Babel toolbar
 // ---------------------------------------------------------------------------
 
-/** Babel's playback-toolbar Undo (icon button whose tooltip reads "Undo"). */
-export const toolbarUndo = (page) => page.locator('button:has(svg.lucide-undo2)').filter({ visible: true }).first();
+/** Babel's playback-toolbar Undo (icon button labelled "Undo"). */
+export const toolbarUndo = (page) => page.locator('button[aria-label="Undo"]').filter({ visible: true }).first();
 
 export async function clickToolbarUndo(page) {
   const button = toolbarUndo(page);

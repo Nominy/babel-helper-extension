@@ -130,25 +130,24 @@ function findMergePanel(editor, binding) {
 }
 
 /**
- * The native panel's eligibility useMemo owns the menu records. Its inputs are
- * the current sorted transcription annotations and the real lock flag.
+ * The native panel's compiled eligibility scope owns the menu records, written after its
+ * inputs in the fiber memo cache: `eM[20]=lockSegments, eM[21]=transcriptionTurns, eM[22]=records`.
  */
 function findMergeEligibility(panel, binding) {
   const transcriptionCount = binding.annotations.filter(turn => turn.type === 'transcription').length;
-  for (let hook = panel.memoizedState; hook; hook = hook.next) {
-    const state = hook.memoizedState;
-    if (!Array.isArray(state) || state.length !== 2) continue;
-    const [records, dependencies] = state;
-    if (!records || typeof records !== 'object' || Array.isArray(records) ||
-        !Array.isArray(dependencies) || dependencies.length !== 2 ||
-        dependencies[1] !== Boolean(binding.panel.lockSegments) || !Array.isArray(dependencies[0]) ||
-        dependencies[0].length !== transcriptionCount ||
-        !dependencies[0].every(turn => binding.annotations.includes(turn) && turn.type === 'transcription')) continue;
-    const turns = dependencies[0];
-    if (!turns.length || Object.keys(records).length !== turns.length ||
-        !turns.every(turn => typeof records[turn.id]?.canMergeAbove === 'boolean' &&
-          typeof records[turn.id]?.canMergeBelow === 'boolean')) continue;
-    return { records, turns };
+  const lock = binding.panel.lockSegments !== undefined && binding.panel.lockSegments;
+  for (const data of panel.updateQueue?.memoCache?.data ?? []) {
+    if (!Array.isArray(data)) continue;
+    for (let index = 2; index < data.length; index++) {
+      const records = data[index], turns = data[index - 1];
+      if (data[index - 2] !== lock || !records || typeof records !== 'object' || Array.isArray(records) ||
+          !Array.isArray(turns) || !turns.length || turns.length !== transcriptionCount ||
+          !turns.every(turn => binding.annotations.includes(turn) && turn.type === 'transcription') ||
+          Object.keys(records).length !== turns.length ||
+          !turns.every(turn => typeof records[turn.id]?.canMergeAbove === 'boolean' &&
+            typeof records[turn.id]?.canMergeBelow === 'boolean')) continue;
+      return { records, turns };
+    }
   }
   return null;
 }

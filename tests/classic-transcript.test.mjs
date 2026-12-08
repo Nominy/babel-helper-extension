@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { nativeCommandScope } from './fixtures/native-compiled-scopes.mjs';
 
 const bundled = await build({ stdin: { contents: `
   export { replaceClassicTurns, readNativeTurn, replaceNativeTurn } from './src/content/native-transcript';
@@ -26,7 +27,6 @@ function fixture(t) {
     executeAndPush(command) { command.do(); this.undoStack.push(command); this.redoStack = []; },
     undo() { const command = this.undoStack.pop(); if (command) { command.undo(); this.redoStack.push(command); } },
     redo() { const command = this.redoStack.pop(); if (command) { command.do(); this.undoStack.push(command); } } };
-  const execute = command => history.executeAndPush(command);
   const writer = update => {
     const native = { isSyncingAnnotationsToWaveSurferRef: { current: false } };
     if (!native.isSyncingAnnotationsToWaveSurferRef.current) {
@@ -34,6 +34,8 @@ function fixture(t) {
       commit();
     }
   };
+  // Babel's compiled command scope; its memo cache keeps the history right before `execute`.
+  const { commands: { executeCustomCommand: execute }, memoCache } = nativeCommandScope(history, writer);
   const merge = (id, direction) => ({ content: direction === 'above' ? 'above' : 'below',
     start: Math.min(1, 2), end: Math.max(3, 4), do: () => {}, undo: () => {} });
   const controller = { editTurn() {}, leaveTurn() {}, selectTurn() {}, seekTurn() {}, updateTime() {},
@@ -80,7 +82,8 @@ function fixture(t) {
       hosts.get(annotation.id).memoizedProps.turn = annotation;
     }
     workbench.memoizedState = hooks([[merge, [annotations, execute, writer]],
-      [execute, [history]], [controller, [controller.updateText, merge, controller.split, controller.remove]]]);
+      [controller, [controller.updateText, merge, controller.split, controller.remove]]]);
+    workbench.updateQueue = { memoCache };
   }
   commit();
   const change = (id, text) => {

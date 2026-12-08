@@ -11,6 +11,8 @@ export const nativeRegionsModuleId = Number(manifest.regionsModuleId);
 export const nativeWaveModuleId = Number(manifest.waveModuleId);
 export const nativePcmModuleId = Number(manifest.pcmModuleId);
 export const nativeKeydownHookModuleId = Number(manifest.keydownHookModuleId);
+export const nativeStreamingModuleId = Number(manifest.streamingModuleId);
+export const nativeSyncGuardModuleId = Number(manifest.syncGuardModuleId);
 export const nativeCjkModuleId = Number(manifest.cjkModuleId);
 for (const [id, expected] of Object.entries(manifest.sourceSHA256)) {
   if (typeof sources[id] !== 'string' || createHash('sha256').update(sources[id]).digest('hex') !== expected) {

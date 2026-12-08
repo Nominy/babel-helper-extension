@@ -5,6 +5,17 @@ import { build } from 'esbuild';
 const built = await build({ entryPoints: ['src/content/native-render-editor.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
 const { createNativeEditorAdapter } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`);
 const jsx = (type, props, key) => ({ type, props, key });
+const SENTINEL = Symbol.for('react.memo_cache_sentinel');
+/** React Compiler output for Babel's row words: dependency slots [end, vocabulary, start, content], then the words. */
+function compiledWords(cache, props, calculate) {
+  const content = typeof props.turn.content === 'string' ? props.turn.content : '';
+  const start = props.turn.startTimeInSeconds ?? 0, end = props.turn.endTimeInSeconds ?? 0;
+  if (cache[0] !== end || cache[1] !== props.vocabulary || cache[2] !== start || cache[3] !== content) {
+    cache[4] = calculate();
+    cache[0] = end; cache[1] = props.vocabulary; cache[2] = start; cache[3] = content;
+  }
+  return cache[4];
+}
 
 function harness() {
   let active;
@@ -43,7 +54,12 @@ function harness() {
     createContext(value) { return { value }; }
   };
   React.useEffect = React.useLayoutEffect;
-  return { React, instance(type) {
+  // react-compiler-runtime: `c` is React's per-component memo cache hook.
+  const compiler = {
+    c(size) { const index = active.cursor++; return active.hooks[index] ||= Array.from({ length: size }, () => SENTINEL); },
+    $dispatcherGuard() {}, $structuralCheck() {}
+  };
+  return { React, compiler, instance(type) {
     const owner = { hooks: [], cursor: 0, effects: [], dirty: true };
     return {
       owner,
@@ -69,9 +85,9 @@ function clock() {
 function setup() {
   const runtime = harness(), reports = [];
   const adapter = createNativeEditorAdapter(value => reports.push(value));
-  const React = adapter.adaptImport(runtime.React);
+  const React = adapter.adaptImport(runtime.React), c = adapter.adaptImport(runtime.compiler).c;
   const runtimeJsx = { jsx, jsxs: jsx };
-  return { ...runtime, nativeReact: runtime.React, React, reports, adapter, jsx: adapter.adaptImport(runtimeJsx).jsx, runtimeJsx };
+  return { ...runtime, nativeReact: runtime.React, React, c, reports, adapter, jsx: adapter.adaptImport(runtimeJsx).jsx, runtimeJsx };
 }
 function rowProps(playhead, id, start = 0) {
   return { turn: { id, content: 'native tokens', startTimeInSeconds: start, endTimeInSeconds: start + 2 },
@@ -79,14 +95,14 @@ function rowProps(playhead, id, start = 0) {
     readOnly: false, localEdits: false, isEditing: false, diffMap: null };
 }
 
-test('real native word memo stays authoritative; rows share one clock subscription with indexed notifications', () => {
+test('real native word cache stays authoritative; rows share one clock subscription with indexed notifications', () => {
   const run = setup(), playhead = clock();
   let bodies = 0, tokenizations = 0;
   function RenamedNativeTurn(props) {
     bodies++;
-    const words = run.React.useMemo(() => { tokenizations++; return [
+    const words = compiledWords(run.c(5), props, () => { tokenizations++; return [
       { nativeToken: 'custom-private-tokenizer', startTime: props.turn.startTimeInSeconds, endTime: props.turn.endTimeInSeconds }
-    ]; }, [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.vocabulary]);
+    ]; });
     const snapshot = () => words.findIndex(word => playhead.getTime() >= word.startTime && playhead.getTime() < word.endTime);
     const active = run.React.useSyncExternalStore(props.playhead.subscribe, snapshot, snapshot);
     const [local, setLocal] = run.React.useState('native-local');
@@ -127,10 +143,9 @@ test('native vocabulary dependencies refresh indexed word boundaries without dis
   const run = setup(), playhead = clock();
   playhead.update(1.25);
   function NativeVocabularyTurn(props) {
-    const words = run.React.useMemo(() => props.vocabulary.length
+    const words = compiledWords(run.c(5), props, () => props.vocabulary.length
       ? [{ text: props.vocabulary[0], startTime: 0, endTime: 2 }]
-      : [{ text: 'first', startTime: 0, endTime: 1 }, { text: 'second', startTime: 1, endTime: 2 }],
-    [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.vocabulary]);
+      : [{ text: 'first', startTime: 0, endTime: 1 }, { text: 'second', startTime: 1, endTime: 2 }]);
     const snapshot = () => words.findIndex(word => playhead.getTime() >= word.startTime && playhead.getTime() < word.endTime);
     return { words, active: run.React.useSyncExternalStore(props.playhead.subscribe, snapshot, snapshot) };
   }
@@ -152,14 +167,19 @@ test('native vocabulary dependencies refresh indexed word boundaries without dis
   run.adapter.release();
 });
 
-test('a native row error cannot leak its render scope into later memos', () => {
+test('a native row error cannot leak its render scope into later components', () => {
   const run = setup(), playhead = clock(), props = rowProps(playhead, 'bad');
   function ThrowingTurn() { throw new Error('native failure'); }
   const wrapped = run.jsx(ThrowingTurn, props).props.children.type;
   assert.throws(() => run.instance(wrapped).render(props), /native failure/);
-  // Same dependency shape as the failed row's timed-word memo, outside any row.
-  const outside = run.instance(() => run.React.useMemo(() => 'untouched', ['native tokens', 0, 2, props.vocabulary]));
-  assert.equal(outside.render({}), 'untouched');
+  // Same cached words and store as the failed row, outside any row.
+  const snapshot = () => 'native store';
+  const outside = run.instance(() => {
+    compiledWords(run.c(5), props, () => [{ startTime: 0, endTime: 2 }]);
+    return run.React.useSyncExternalStore(playhead.subscribe, snapshot, snapshot);
+  });
+  assert.equal(outside.render({}), 'native store');
+  assert.equal(run.reports.some(report => report.boundary === 'turn-playhead'), false);
   assert.equal(run.reports.some(report => report.state === 'unsupported'), false);
   run.adapter.release();
 });
@@ -168,8 +188,7 @@ test('task data that disagrees with the indexed playhead keeps Babel’s own sto
   const run = setup(), playhead = clock();
   playhead.update(0.5);
   function OtherSnapshotTurn(props) {
-    const words = run.React.useMemo(() => [{ startTime: 0, endTime: 1 }, { startTime: 1, endTime: 2 }],
-      [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.vocabulary]);
+    const words = compiledWords(run.c(5), props, () => [{ startTime: 0, endTime: 1 }, { startTime: 1, endTime: 2 }]);
     // A word index, but not the first half-open interval Helper would pick.
     const snapshot = () => words.length;
     return run.React.useSyncExternalStore(props.playhead.subscribe, snapshot, snapshot);
@@ -197,7 +216,7 @@ test('Editable forwards refs/native props and uses only the latest committed bef
   assert.equal(next.props.onDOMBeforeInput, handler); assert.equal(next.props.readOnly, true);
   handler(); assert.deepEqual(calls, ['first']);
   editable.commit(); handler(); assert.deepEqual(calls, ['first', 'second']);
-  assert.notEqual(run.React.useMemo, run.nativeReact.useMemo);
+  assert.notEqual(run.React.useSyncExternalStore, run.nativeReact.useSyncExternalStore);
   assert.equal(run.runtimeJsx.jsx, jsx);
   run.adapter.release();
   assert.equal(run.jsx(Editable, nextProps).type, firstElement.type);
@@ -224,8 +243,7 @@ test('renamed Slate-history exports bind the actual returned editor and native A
 test('teardown preserves mounted row identity, native local state and ongoing clock notifications', () => {
   const run = setup(), playhead = clock(), props = rowProps(playhead, 'mounted');
   function NativeTurn(props) {
-    const words = run.React.useMemo(() => [{ startTime: 0, endTime: 2 }],
-      [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.vocabulary]);
+    const words = compiledWords(run.c(5), props, () => [{ startTime: 0, endTime: 2 }]);
     const snapshot = () => words.findIndex(word => playhead.getTime() >= word.startTime && playhead.getTime() < word.endTime);
     const active = run.React.useSyncExternalStore(playhead.subscribe, snapshot, snapshot);
     const [pendingEdit, edit] = run.React.useState('initial');
@@ -252,8 +270,7 @@ test('teardown preserves mounted row identity, native local state and ongoing cl
 test('abandoned renders never subscribe and fully unmounted clocks can remount before teardown', () => {
   const run = setup(), playhead = clock(), props = rowProps(playhead, 'remount');
   function NativeTurn(props) {
-    const words = run.React.useMemo(() => [{ startTime: 0, endTime: 2 }],
-      [props.turn.content, props.turn.startTimeInSeconds, props.turn.endTimeInSeconds, props.vocabulary]);
+    const words = compiledWords(run.c(5), props, () => [{ startTime: 0, endTime: 2 }]);
     const snapshot = () => words.findIndex(word => playhead.getTime() >= word.startTime && playhead.getTime() < word.endTime);
     return run.React.useSyncExternalStore(playhead.subscribe, snapshot, snapshot);
   }
