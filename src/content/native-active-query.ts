@@ -2,7 +2,10 @@
 import { parse } from 'acorn';
 import { traverse } from 'estree-toolkit';
 
-type NativeActiveQuery = Readonly<{ predicateSource: string }>;
+/** `predicateSource` is the inline eligibility predicate's source, or null when Babel's compiler
+ * hoisted it out of the handler: the filter then names a function the handler's source cannot
+ * contain, and the predicate that actually runs is validated by `isNativeEligibilityPredicate`. */
+type NativeActiveQuery = Readonly<{ predicateSource: string | null }>;
 const trackInits = new Map<string, NativeActiveQuery | null | undefined>();
 const isFunction = node => node?.type === 'ArrowFunctionExpression' || node?.type === 'FunctionExpression';
 const memberName = node => node?.type === 'MemberExpression'
@@ -23,6 +26,49 @@ function predicateBody(node) {
 function conjunction(node) {
   return node?.type === 'LogicalExpression' && node.operator === '&&'
     ? [...conjunction(node.left), ...conjunction(node.right)] : [node];
+}
+
+const compare = (node, operator, left, right) => node?.type === 'BinaryExpression' &&
+  node.operator === operator && left(node.left) && right(node.right);
+
+/** Babel's region eligibility predicate: `region.id !== overlayId && !isOverlay(region.id)`,
+ * with the overlay id and the prefix test free of the region. */
+function eligibilityShape(predicate, binding) {
+  const region = binding(predicate.params?.[0]);
+  const clauses = conjunction(predicateBody(predicate));
+  if (!region?.constant || clauses.length !== 2) return false;
+  const isBound = node => binding(node) === region;
+  const isId = node => memberName(node) === 'id' && !node.optional && isBound(node.object);
+  return clauses.some(node => compare(node, '!==', isId, value => value?.type === 'Identifier' && !isBound(value))) &&
+    clauses.some(node => node?.type === 'UnaryExpression' && node.operator === '!' &&
+      node.argument.type === 'CallExpression' && !node.argument.optional &&
+      node.argument.callee.type === 'Identifier' && !isBound(node.argument.callee) &&
+      node.argument.arguments.length === 1 && isId(node.argument.arguments[0]));
+}
+
+const predicates = new WeakMap<Function, boolean>(), predicateSources = new Map<string, boolean>();
+function inspectPredicate(source: string): boolean {
+  let ast;
+  try { ast = parse(`(${source})`, { ecmaVersion: 'latest', sourceType: 'script' }); }
+  catch (error) { if (error instanceof SyntaxError) return false; throw error; }
+  const root = ast.body[0]?.expression;
+  if (!singleIdentifierParameter(root)) return false;
+  const bindings = new WeakMap();
+  traverse(ast, { $: { scope: true }, Identifier(path) { bindings.set(path.node, path.scope?.getBinding(path.node.name)); } });
+  return eligibilityShape(root, node => node?.type === 'Identifier' ? bindings.get(node) : null);
+}
+
+/** Whether a function Babel hands to `filter` has the eligibility predicate shape. A hoisted predicate
+ * is only visible when it runs; results are cached per function and per source, never per tick. */
+export function isNativeEligibilityPredicate(predicate): boolean {
+  if (typeof predicate !== 'function') return false;
+  let result = predicates.get(predicate);
+  if (result !== undefined) return result;
+  const source = Function.prototype.toString.call(predicate);
+  result = predicateSources.get(source);
+  if (result === undefined) predicateSources.set(source, result = inspectPredicate(source));
+  predicates.set(predicate, result);
+  return result;
 }
 
 function countRegionsAccess(node) {
@@ -61,8 +107,6 @@ function inspectQuery(source: string): NativeActiveQuery | null {
   const isBound = (node, owner) => Boolean(owner && binding(node) === owner);
   const isField = (node, owner, name) => memberName(node) === name &&
     !node.optional && isBound(node.object, owner);
-  const compare = (node, operator, left, right) => node?.type === 'BinaryExpression' &&
-    node.operator === operator && left(node.left) && right(node.right);
   // `left operator right`, or the same relation written as `right mirrored left`.
   const either = (node, operator, mirrored, left, right) =>
     compare(node, operator, left, right) || compare(node, mirrored, right, left);
@@ -77,16 +121,10 @@ function inspectQuery(source: string): NativeActiveQuery | null {
     if (!methodCall(filter, 'filter') || filter.arguments.length !== 1 ||
         countRegionsAccess(filter.callee.object) !== 1) continue;
     const eligible = binding(declaration.id), predicate = filter.arguments[0];
-    const body = predicateBody(predicate), region = binding(predicate.params?.[0]);
-    const clauses = conjunction(body);
-    if (!eligible?.constant || !region?.constant || clauses.length !== 2) continue;
-    const exclusion = clauses.find(node => compare(node, '!==', value => isField(value, region, 'id'),
-      value => value?.type === 'Identifier' && !isBound(value, region)));
-    const overlay = clauses.find(node => node?.type === 'UnaryExpression' && node.operator === '!' &&
-      node.argument.type === 'CallExpression' && !node.argument.optional &&
-      node.argument.callee.type === 'Identifier' && !isBound(node.argument.callee, region) &&
-      node.argument.arguments.length === 1 && isField(node.argument.arguments[0], region, 'id'));
-    if (!exclusion || !overlay) continue;
+    if (!eligible?.constant) continue;
+    // Inline predicate, or an identifier free in this handler: a hoisted module-level function.
+    const hoisted = predicate.type === 'Identifier' && !binding(predicate);
+    if (!hoisted && !eligibilityShape(predicate, binding)) continue;
 
     for (const queryDeclaration of declarations) {
       const query = queryDeclaration.init;
@@ -122,7 +160,7 @@ function inspectQuery(source: string): NativeActiveQuery | null {
       if (eligible.references.length !== references.size ||
           eligible.references.some(reference => !references.has(reference.node))) continue;
       if (found) return null;
-      found = { predicateSource: text.slice(predicate.start, predicate.end) };
+      found = { predicateSource: hoisted ? null : text.slice(predicate.start, predicate.end) };
     }
   }
   return found;

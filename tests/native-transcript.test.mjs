@@ -2,29 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
+import { compiledCallback } from './fixtures/native-compiled-scopes.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/native-transcript.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`;
 const { readNativeTurn, replaceNativeTurn, bindNativeSlateHistory, useNativeSlateBeforeInput } = await import(moduleUrl);
 
+// The controller's `leaveTurn` is a compiled memo-cache callback over the editing-state setter
+// that the same controller exposes as `editTurn`.
 function nativeLeaveTurn(setEditing) {
-  const source = ts.createSourceFile('native-editor.js', `(${nativeFactorySource(nativeEditorModuleId)})`, ts.ScriptTarget.Latest, true);
-  const controllers = [];
-  function visit(node) {
-    if (ts.isObjectLiteralExpression(node)) {
-      const properties = new Map(node.properties.filter(ts.isPropertyAssignment).map(property => [property.name.getText(source), property]));
-      if (properties.has('editTurn') && properties.has('leaveTurn') && properties.has('selectTurn')) controllers.push(properties);
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(source);
+  const native = nativeCapture();
+  const controllers = native.nodes(node => ts.isObjectLiteralExpression(node) &&
+    native.hasProperties(node, 'editTurn', 'leaveTurn', 'selectTurn'));
   assert.equal(controllers.length, 1);
-  const properties = controllers[0];
-  const setter = properties.get('editTurn').initializer;
+  const { callback, dependencies } = compiledCallback(native, native.property(controllers[0], 'leaveTurn'));
+  const setter = native.property(controllers[0], 'editTurn');
   assert.ok(ts.isIdentifier(setter));
-  return new Function(setter.text, `return (${properties.get('leaveTurn').initializer.getText(source)});`)(setEditing);
+  assert.equal(dependencies.length, 1);
+  assert.equal(native.declaration(dependencies[0]), native.declaration(setter));
+  return native.evaluate(callback, native.bindings([[setter, setEditing]]));
 }
 
 test('current captured leaveTurn cannot deactivate a newer row', () => {

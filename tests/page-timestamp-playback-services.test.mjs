@@ -274,7 +274,8 @@ function installNativeTranscriptModel(pageWindow, initial = []) {
   const workbench = { memoizedProps: { reviewActionId: 'review-action-live',
     transcriptionChunkProcessedRecordings: tracks.map((track, index) => ({
       processedRecordingId: track.id, speaker: index + 1, processedRecordingUrl: ''
-    })) }, memoizedState: { memoizedState: [controller, []] }, child: panel };
+    })) }, memoizedState: { memoizedState: [] },
+    updateQueue: { memoCache: { data: [[controller]], index: 0 } }, child: panel };
   const root = { child: workbench };
   root.stateNode = { current: root };
   workbench.return = root; panel.return = workbench; panel.child = transcript; transcript.return = panel;
@@ -287,7 +288,7 @@ function installNativeTranscriptModel(pageWindow, initial = []) {
     transcript.memoizedProps.turns = state.annotations;
     root.stateNode.current = root;
   }
-  return { state, tracks, panel, transcript, workbench, root, main, history, commit };
+  return { state, tracks, panel, transcript, workbench, root, main, history, controller, commit };
 }
 
 function installCapturedReplacementModel(pageWindow, initial, { autoCommit = true } = {}) {
@@ -313,7 +314,7 @@ function installCapturedReplacementModel(pageWindow, initial, { autoCommit = tru
   // functional updates. Its panel callbacks retain the original annotation array.
   const { commands } = nativeCommandScope(model.history, update);
   model.panel.memoizedProps.onDeleteAnnotation =
-    currentNativeEditor.callbackFor('deleteAnnotation', [initial, commands.delete]);
+    currentNativeEditor.callbackFor('deleteAnnotation', [commands.delete, initial]);
   model.panel.memoizedProps.onCreateAnnotation =
     currentNativeEditor.callbackFor('createAnnotation', [commands.create, 'review-action-live']);
   return { ...model, issued: issued.promise, get commits() { return commits; },
@@ -1057,11 +1058,10 @@ test('native controller without private refs splits exact pending text atomicall
     startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Saved text', metadata: { preserve: true } };
   const model = installNativeTranscriptModel(pageWindow, [original]);
   const nativeSplit = currentNativeEditor.callbackFor('splitAnnotation', [
-    { get current() { return model.state.annotations; } },
     command => { model.state.mutations.push('split'); model.history.executeAndPush(command); },
     update => { model.state.annotations = update(model.state.annotations); model.commit(); }
-  ]);
-  model.workbench.memoizedState.memoizedState[0].split = (...args) => {
+  ], {}, { annotationsRef: { get current() { return model.state.annotations; } } });
+  model.controller.split = (...args) => {
     model.state.splitArguments = args;
     return nativeSplit(...args);
   };
@@ -1820,7 +1820,7 @@ test('malformed native split results never reach trim and roll back their actual
     'wrong-text', 'wrong-outer-start', 'wrong-outer-end', 'invalid-inner-range'];
   for (const defect of defects) await t.test(defect, async t => {
     const h = await nativeCutHarness(t);
-    const controller = h.model.workbench.memoizedState.memoizedState[0];
+    const controller = h.model.controller;
     const split = controller.split;
     controller.split = (...args) => {
       const ids = split(...args);
@@ -1866,7 +1866,7 @@ test('in-flight preview movement cannot combine cached times with current geomet
 test('an invoked cut command without exactly one new history entry remains explicitly partial', async t => {
   for (const mode of ['untracked', 'extra-command']) await t.test(mode, async t => {
     const h = await nativeCutHarness(t);
-    const controller = h.model.workbench.memoizedState.memoizedState[0];
+    const controller = h.model.controller;
     const split = controller.split;
     controller.split = (...args) => {
       const execute = h.model.history.executeAndPush;

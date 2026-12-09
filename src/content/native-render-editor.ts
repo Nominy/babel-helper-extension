@@ -33,6 +33,10 @@ function isTurn(props) {
 }
 const timedWords = value => Array.isArray(value) &&
   value.every(word => typeof word?.startTime === 'number' && typeof word?.endTime === 'number');
+/** React's own `react/compiler-runtime` (2026-12-09; previously the standalone polyfill):
+ * `c(size)` returns the current component's dispatcher memo cache. */
+const isCompilerRuntime = namespace => ownFunctions(namespace, ['c']) &&
+  /\.useMemoCache\(/.test(Function.prototype.toString.call(namespace.c));
 /** React Compiler memo cache of the row: its timed words are the output slot after the
  * four dependency slots [content, start, end, vocabulary], in the compiler's order. */
 function cachedWords(caches, props) {
@@ -191,7 +195,11 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
     errorFocus.setReact(namespace);
     loading.setReact(namespace);
     return facade(namespace, {
-      useCallback(callback, dependencies) { return wave.adaptCallback(namespace.useCallback(callback, dependencies)); },
+      // The compiled workbench's track initializer lives in a ref (2026-12-09), not a useCallback.
+      useRef(initial) {
+        const ref = namespace.useRef(initial);
+        return typeof initial === 'function' ? wave.adaptRef(ref) : ref;
+      },
       useSyncExternalStore(subscribe, snapshot, serverSnapshot) {
         const current = scope;
         if (!released && current?.supported && !current.state.wordUnsupported && subscribe === current.props.playhead.subscribe) {
@@ -248,7 +256,7 @@ export function createNativeEditorAdapter(report: (status: { boundary: string; s
       if (released) return namespace;
       let result;
       if (ownFunctions(namespace, ['useMemo', 'useSyncExternalStore', 'memo', 'forwardRef'])) result = adaptReact(namespace);
-      else if (ownFunctions(namespace, ['c', '$dispatcherGuard', '$structuralCheck'])) result = adaptCompilerRuntime(namespace);
+      else if (isCompilerRuntime(namespace)) result = adaptCompilerRuntime(namespace);
       else if (ownFunctions(namespace, ['jsx', 'jsxs'])) result = adaptJsx(namespace);
       else {
         result = adaptHistory(namespace, moduleId);

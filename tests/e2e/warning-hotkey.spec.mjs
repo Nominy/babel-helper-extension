@@ -53,13 +53,20 @@ test('warnings.acceptAll: native acknowledgement includes offscreen rows, preser
     await heightControl.click();
   }
   await expect(heightControl).toHaveAccessibleName('Waveform height: Medium');
-  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.setViewportSize({ width: 1280, height: 520 });
   await editors(page).first().scrollIntoViewIfNeeded();
   await selectText(editors(page).first(), 4, 10);
   const selection = await textSelection(editors(page).first());
+  // Offscreen: outside the viewport clipped by every scrolling ancestor (the transcript scrolls inside the page).
   expect(await editors(page).nth(2).evaluate(element => {
     const box = element.getBoundingClientRect();
-    return box.top >= innerHeight || box.bottom <= 0;
+    let top = 0, bottom = innerHeight;
+    for (let node = element.parentElement; node; node = node.parentElement) {
+      if (!/^(auto|scroll|hidden|clip)$/.test(getComputedStyle(node).overflowY)) continue;
+      const clip = node.getBoundingClientRect();
+      top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom);
+    }
+    return box.top >= bottom || box.bottom <= top;
   })).toBe(true);
   await page.keyboard.press('Alt+Shift+KeyA');
   await expectAcceptedWithoutEdits(page);

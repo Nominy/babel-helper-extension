@@ -31,7 +31,7 @@ const createNativeHistory = (() => {
     capture.hasProperties(node, 'restore', 'save', 'recordCommit', 'isOwnCommit', 'forgetCommits'));
   const requireParameter = capture.ast.statements[0].expression.expression.parameters[2];
   return capture.evaluate(owner, capture.bindings([[requireParameter.name, id => {
-    assert.equal(id, 37883);
+    assert.equal(id, 29459);
     return { EY: { isText: node => typeof node.text === 'string' } };
   }]]));
 })();
@@ -98,14 +98,13 @@ class NativeEditorFixture {
     // Execute the recovered annotation command, not an imitation split or event echo.
     this.commands = [];
     this.splitAnnotation = nativeEditor.callbackFor('splitAnnotation', [
-      this.annotations,
       command => { this.commands.push(command); command.do(); },
       update => {
         this.annotations.current = update(this.annotations.current);
         this.writes += 1;
         this.rebuild(this.annotations.current);
       }
-    ], { crypto });
+    ], { crypto }, { annotationsRef: this.annotations });
   }
   select(trackId, regionId) { this.selected = { ...this.selected, [trackId]: { activeRegionId: regionId } }; this.selectionHook.memoizedState = this.selected; }
   register(wave, region) {

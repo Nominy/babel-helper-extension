@@ -3,7 +3,7 @@ import { errorMessage } from '../core/error-message';
 import { findBabelEditorFiber, readBabelTranscriptBindings, readBabelClassicInput, flushBabelClassicInputs, subscribeBabelEditorCommits, isNativeText, nativeText } from '@nominy/babel-babel-runtime';
 import { findNativeDescendant, getNativeSlateEditor, indexNativeTurnFibers, serializeNativeSlate, TRANSCRIPT_EDITOR_SELECTOR } from './native-transcript';
 import { resolveNativeAnnotationTransaction } from './native-annotation-transaction';
-import { compiledLastDependencies } from './native-memo-cache';
+import { compiledDependencies, compiledLastDependencies } from './native-memo-cache';
 import { isBabelEditBlocked } from '../core/babel-editor-contract';
 
 let prepared = null;
@@ -241,20 +241,15 @@ export function discardBaselineReset(request) {
   return { ok: true };
 }
 
-function memoDependencies(root, callback) {
-  for (let hook = root.memoizedState; hook; hook = hook.next) {
-    if (Array.isArray(hook.memoizedState) && hook.memoizedState[0] === callback) return hook.memoizedState[1];
-  }
-  return null;
-}
-
 /** Resolve the same registry used by the writer's native region deletion callback. */
 function regionReader(root, transaction, ids) {
-  const dependencies = memoDependencies(root, transaction.writeAnnotations);
-  const helpers = dependencies?.filter(value => own(value, 'isSyncingAnnotationsToWaveSurferRef') &&
-    typeof own(value, 'deleteRegionFromWaveSurfer') === 'function');
-  if (helpers?.length !== 1) fail('baseline-region-reader-unavailable');
-  const remove = helpers[0].deleteRegionFromWaveSurfer;
+  // The writer is a compiled scope over [debounced lint, wave sync, waveSurferHelpers] (2026-12-09);
+  // its other occurrences, as later scopes' dependencies, fail the helpers role check.
+  const dependencies = compiledDependencies(root, transaction.writeAnnotations, 3).flat();
+  const helpers = new Set(dependencies.filter(value => own(value, 'isSyncingAnnotationsToWaveSurferRef') &&
+    typeof own(value, 'deleteRegionFromWaveSurfer') === 'function'));
+  if (helpers.size !== 1) fail('baseline-region-reader-unavailable');
+  const [{ deleteRegionFromWaveSurfer: remove }] = helpers;
   // Compiled region hook: `g[12]=getTracksRef, g[13]=remove`; `remove` recurs as the helpers
   // object's dependency after the two-argument create callback.
   const readers = new Set(compiledLastDependencies(root, remove).filter(value => typeof value === 'function' && value.length === 0));

@@ -5,7 +5,7 @@ import {
   updateVisibleNotches, virtualAppendRegion
 } from './native-render-algorithms';
 import { createPitchPreservingMedia } from './pitch-preserving-media';
-import { readNativeTrackInit } from './native-active-query';
+import { isNativeEligibilityPredicate, readNativeTrackInit } from './native-active-query';
 import { methods, nativeWaveClassKind } from './native-wave-classes';
 
 const identifier = '[A-Za-z_$][\\w$]*';
@@ -113,7 +113,9 @@ function forwardsTimeUpdate(callback) {
 
 export function createNativeWaveAdapters(report) {
   let released = false, trackInit = null;
-  const notices = new Map(), namespaces = new WeakMap(), classes = new WeakMap(), callbacks = new WeakMap();
+  const notices = new Map(), namespaces = new WeakMap(), classes = new WeakMap(), callbacks = new WeakMap(), refs = new WeakSet();
+  // Restores for adapted track-initializer refs; one per mounted workbench.
+  const adaptedRefs = new Set<() => void>();
   const instances = new WeakMap(), owned = new Set();
   const notify = (boundary, state, reason) => {
     if (notices.get(boundary) === 'unsupported' || notices.get(boundary) === state) return;
@@ -399,12 +401,16 @@ export function createNativeWaveAdapters(report) {
     return function(time) {
       const call = () => Reflect.apply(forward, this, arguments);
       if (released || !instances.get(plugin)?.indexSupported) return call();
-      const array = plugin.regions;
-      return withOwnFilter(array, function(predicate, thisArg, restore) {
-        if (this !== array || typeof predicate !== 'function' ||
-            Function.prototype.toString.call(predicate) !== query.predicateSource) {
+      const array = plugin.regions, hoisted = query.predicateSource === null;
+      let matched = false;
+      const result = withOwnFilter(array, function(predicate, thisArg, restore) {
+        // A hoisted predicate is not part of the handler's source: judge the function that runs.
+        if (this !== array || typeof predicate !== 'function' || (hoisted
+          ? !isNativeEligibilityPredicate(predicate)
+          : Function.prototype.toString.call(predicate) !== query.predicateSource)) {
           return Array.prototype.filter.call(this, predicate, thisArg);
         }
+        matched = true;
         restore();
         const candidates = readNativeRegionState(plugin).index.query(time, time, true);
         // Evaluate Babel's actual exclusion predicate, including its closure,
@@ -416,6 +422,8 @@ export function createNativeWaveAdapters(report) {
         if (last && !candidates.includes(last)) candidates.push(last);
         return candidates.filter(predicate, thisArg);
       }, call, () => unsupported('wave-active-query', 'Native regions filter is not locally writable'));
+      if (hoisted && !matched) unsupported('wave-active-query', 'Native region eligibility predicate changed');
+      return result;
     };
   }
   /** Waves created by a track initializer: wrap its `timeupdate` forwarder while it registers. */
@@ -433,8 +441,8 @@ export function createNativeWaveAdapters(report) {
     if (restore) scope.restores.push(restore);
     else unsupported('wave-active-query', 'Wave event registration is not locally writable');
   }
-  /** Babel's track initializer (a workbench useCallback) passes its per-track handlers
-   * to the compiled wave creation function; only the initializer's source exposes them. */
+  /** Babel's track initializer passes its per-track handlers to the compiled wave creation
+   * function; only the initializer's source exposes them. */
   function adaptCallback(callback) {
     if (typeof callback !== 'function') return callback;
     if (callbacks.has(callback)) return callbacks.get(callback);
@@ -459,12 +467,35 @@ export function createNativeWaveAdapters(report) {
     callbacks.set(callback, adapted);
     return adapted;
   }
+  /** The compiled workbench (2026-12-09) keeps its track initializer in a ref, `useRef(init)`, which an
+   * effect re-assigns (`ref.current = init`) and the track effects call (`ref.current(track)`).
+   * Inspect each ref once, at mount; only a track initializer's ref reads back adapted callbacks. */
+  function adaptRef(ref) {
+    if (released || refs.has(ref)) return ref;
+    refs.add(ref);
+    const descriptor = Object.getOwnPropertyDescriptor(ref, 'current');
+    if (!descriptor || !('value' in descriptor) || adaptCallback(descriptor.value) === descriptor.value) return ref;
+    if (!descriptor.configurable) {
+      unsupported('wave-active-query', 'Native track initializer ref is not locally writable');
+      return ref;
+    }
+    let value = descriptor.value;
+    const get = () => adaptCallback(value);
+    Object.defineProperty(ref, 'current', { configurable: true, enumerable: descriptor.enumerable, get, set: next => { value = next; } });
+    adaptedRefs.add(() => {
+      if (Object.getOwnPropertyDescriptor(ref, 'current')?.get !== get) return;
+      Object.defineProperty(ref, 'current', { configurable: true, enumerable: descriptor.enumerable, writable: true, value });
+    });
+    return ref;
+  }
   return {
-    adaptImport, adaptCallback,
+    adaptImport, adaptCallback, adaptRef,
     release() {
       if (released) return;
       released = true;
       for (const state of [...owned]) state.release();
+      for (const restore of adaptedRefs) restore();
+      adaptedRefs.clear();
     }
   };
 }

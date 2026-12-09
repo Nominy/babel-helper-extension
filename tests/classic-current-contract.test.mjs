@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { build } from 'esbuild';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
+import { compiledCallback } from './fixtures/native-compiled-scopes.mjs';
 import { isNativeText, nativeText } from '@nominy/babel-babel-runtime';
 
 const built = await build({ entryPoints: ['src/classic/classic-editor.generated.ts'], bundle: true,
@@ -31,24 +32,26 @@ function evaluate(source, bindings) {
   return new Function(...Object.keys(bindings), `return (${source});`)(...Object.values(bindings));
 }
 
-// Execute the actual captured native text command. Its two dependencies are
-// the authoritative annotations and before/after history command.
+// Execute the actual captured native text command: the compiled `updateAnnotationLabel` callback.
+// Its dependencies are bound by role: the authoritative annotations it searches and the
+// before/after history command it calls.
 const nativeTextCommand = (() => {
-  const file = nativeSource;
-  let command;
-  const visit = node => {
-    if (ts.isPropertyAssignment(node) && node.name.getText(file) === 'updateAnnotationLabel' && ts.isIdentifier(node.initializer)) {
-      const owner = currentNative.declaration(node.initializer);
-      if (owner && ts.isVariableDeclaration(owner) && ts.isCallExpression(owner.initializer)) command = owner.initializer;
-    }
-    ts.forEachChild(node, visit);
+  const exposed = currentNative.one(node => ts.isPropertyAssignment(node) &&
+    node.name.getText(nativeSource) === 'updateAnnotationLabel' && ts.isIdentifier(node.initializer));
+  const { callback, dependencies } = compiledCallback(currentNative, exposed.initializer);
+  assert.equal(dependencies.length, 2, 'Native text command depends on the annotations and the update command');
+  const roleOf = isRole => {
+    const matches = dependencies.filter(dependency => currentNative.nodes(node => ts.isIdentifier(node) && isRole(node) &&
+      currentNative.declaration(node) === currentNative.declaration(dependency), callback).length);
+    assert.equal(matches.length, 1, 'Native text command has exactly one dependency in each role');
+    return matches[0];
   };
-  visit(file);
-  assert.ok(command, 'Current controller must directly expose its native text command');
-  const [callback, dependencies] = command.arguments;
-  assert.ok(ts.isArrayLiteralExpression(dependencies));
-  assert.equal(dependencies.elements.length, 2);
-  return new Function(...dependencies.elements.map(item => item.getText(file)), `return (${callback.getText(file)});`);
+  const annotationsDependency = roleOf(node => ts.isPropertyAccessExpression(node.parent) &&
+    node.parent.expression === node && node.parent.name.text === 'find');
+  const updateDependency = roleOf(node => ts.isCallExpression(node.parent) && node.parent.expression === node);
+  return (annotations, update) => currentNative.evaluate(callback, currentNative.bindings([
+    [annotationsDependency, annotations], [updateDependency, update]
+  ]));
 })();
 
 function hooks() {

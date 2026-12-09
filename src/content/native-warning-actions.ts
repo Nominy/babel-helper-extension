@@ -1,7 +1,8 @@
 import { errorMessage } from '../core/error-message';
 import { findBabelEditorFiber, readBabelTranscriptBindings, subscribeBabelEditorCommits, nativeText,
   type BabelNativeAnnotation, type BabelNativeTranscriptBindings } from '@nominy/babel-babel-runtime';
-import { currentMemoDependencies } from './native-annotation-transaction';
+import { compiledDependencies } from './native-memo-cache';
+import { isNativeHistoryCommand } from './native-annotation-transaction';
 import { BRIDGE_TEARDOWN_EVENT } from '../core/window-bridge';
 
 interface Warning { annotationId: string; reason: string; severity: string; signal?: unknown }
@@ -45,13 +46,17 @@ const WARNING_ASSERTION_CONTRACT: Array<[RegExp, string]> = [
   [/\.find\(\(?\w+\)?=>\w+\.id===\w+\)/, 'segment lookup'],
   // `(r=t)?r:…` before 2026-11-25; since then an inlined `function(e,t,n){if(n)return n;…}(…,reason)`.
   [/\(\w+=\w+\)\?\w+:|function\(\w+,\w+,(\w+)\)\{if\(\1\)return \1;/, 'explicit reason'],
-  [/metadata:\{\.\.\.\w+\.metadata,assertedWarnings:\w+/, 'assertedWarnings write']
+  // Since 2026-12-09 the write spreads a conditional `{assertedWarnings,assertedWarningInstances}`.
+  [/metadata:\{\.\.\.\w+\.metadata,(?:assertedWarnings:\w+|\.\.\.\w+\.asserted\.includes\(\w+\)\?\{assertedWarnings:)/, 'assertedWarnings write']
 ];
 const LEGACY_REASON_ADD = /\.asserted\.includes\(\w+\)\)\{?(?:var \w+;)?\w+=\[\.\.\.\w+\.asserted,\w+\]/;
 // Babel now records the warning instance alongside its reason. Check that the
 // same reason is added to both and that both updated values reach the native write.
 const INSTANCE_REASON_WRITE =
   /(\w+)\.asserted\.includes\((\w+)\)\|\|\((\w+)=\[\.\.\.\1\.asserted,\2\],(\w+)\[\2\]=\w+\[\2\]\?\?""\),\w+\(\w+,\{\.\.\.\w+,metadata:\{\.\.\.\w+\.metadata,assertedWarnings:\3,assertedWarningInstances:\4\}/;
+// 2026-12-09: an asserted reason is removed, any other reason is appended with its instance.
+const CONDITIONAL_REASON_WRITE =
+  /(\w+)\.asserted\.includes\((\w+)\)\?\{assertedWarnings:\1\.asserted\.filter\(\(?(\w+)\)?=>\3!==\2\),assertedWarningInstances:(\w+)\}:\{assertedWarnings:\[\.\.\.\1\.asserted,\2\],assertedWarningInstances:\{\.\.\.\4,\[\2\]:\w+\[\2\]\?\?""\}\}/;
 /**
  * What acceptAllNativeWarnings relies on, proven without calling it: Babel's
  * acknowledgement callback looks the segment up in the current annotation list,
@@ -65,9 +70,16 @@ export function missingNativeWarningAssertionContract(editor: unknown, binding: 
   if (toggle.length !== 2) return 'toggleWarningAssertion(annotationId, reason)';
   const callback = Function.prototype.toString.call(toggle);
   const missing = WARNING_ASSERTION_CONTRACT.filter(([pattern]) => !pattern.test(callback)).map(([, part]) => part);
-  if (!LEGACY_REASON_ADD.test(callback) && !INSTANCE_REASON_WRITE.test(callback)) missing.push('reason added');
+  if (!LEGACY_REASON_ADD.test(callback) && !INSTANCE_REASON_WRITE.test(callback) && !CONDITIONAL_REASON_WRITE.test(callback)) {
+    missing.push('reason added');
+  }
   if (missing.length) return missing.join(', ');
-  if (currentMemoDependencies(editor, toggle)?.[0] !== binding.annotations) return 'current annotation list';
+  // The compiled scope's dependencies (2026-12-09): warning reasons, the current annotation list
+  // and the history-backed update command, in any order.
+  const current = compiledDependencies(editor, toggle, 3).some(dependencies =>
+    dependencies.filter(value => value === binding.annotations).length === 1 &&
+    dependencies.filter(isNativeHistoryCommand).length === 1);
+  if (!current) return 'current annotation list';
   return '';
 }
 

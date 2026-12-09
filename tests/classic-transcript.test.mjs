@@ -8,7 +8,6 @@ const bundled = await build({ stdin: { contents: `
   export { registerBabelClassicInput } from '@nominy/babel-babel-runtime';
 `, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
 const api = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`);
-const hooks = entries => entries.reduceRight((next, memoizedState) => ({ memoizedState, next }), null);
 
 function fixture(t) {
   const installed = new Map();
@@ -81,9 +80,10 @@ function fixture(t) {
       if (input.annotation !== annotation) { input.annotation = annotation; input.text = annotation.content; }
       hosts.get(annotation.id).memoizedProps.turn = annotation;
     }
-    workbench.memoizedState = hooks([[merge, [annotations, execute, writer]],
-      [controller, [controller.updateText, merge, controller.split, controller.remove]]]);
-    workbench.updateQueue = { memoCache };
+    // Compiled workbench caches: the merge after [execute, annotations, writer], `mergeUp` after
+    // [annotationsRef, merge] and the controller after its dependencies, beside the command scope.
+    workbench.updateQueue = { memoCache: { index: 0, data: [...memoCache.data, [execute, annotations, writer, merge],
+      [{ current: annotations }, merge, controller.mergeUp, controller.updateText, controller.split, controller]] } };
   }
   commit();
   const change = (id, text) => {

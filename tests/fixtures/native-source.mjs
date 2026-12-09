@@ -6,7 +6,6 @@ export function createNativeSource(text) {
   assert.ok(text, 'The current captured native source must be available');
   const source = ts.createSourceFile('native-oracle.js', `(${text})`, ts.ScriptTarget.Latest, true);
   assert.equal(source.parseDiagnostics.length, 0, 'The captured native source must parse');
-  const callbackFactories = new Map();
 
   function find(root, predicate, label) {
     const matches = [];
@@ -19,12 +18,39 @@ export function createNativeSource(text) {
     return matches[0];
   }
 
-  function callbackCall(node) {
-    if (!ts.isCallExpression(node)) return false;
-    let callee = node.expression;
-    while (ts.isParenthesizedExpression(callee)) callee = callee.expression;
-    if (ts.isBinaryExpression(callee) && callee.operatorToken.kind === ts.SyntaxKind.CommaToken) callee = callee.right;
-    return ts.isPropertyAccessExpression(callee) && callee.name.text === 'useCallback';
+  const isFunction = node => ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node);
+  const unwrap = node => { while (ts.isParenthesizedExpression(node)) node = node.expression; return node; };
+  const isOperator = (node, kind) => ts.isBinaryExpression(node) && node.operatorToken.kind === kind;
+  const enclosingFunction = node => { let at = node.parent; while (at && !isFunction(at)) at = at.parent; return at; };
+
+  // The compiled hook returns its object through the memo cache:
+  // `return cache[n] !== dep || … ? (G = {…}, cache[n] = …, G) : G = cache[m], G`.
+  function isReturned(literal) {
+    let at = literal;
+    while (ts.isParenthesizedExpression(at.parent) || ts.isConditionalExpression(at.parent) ||
+      isOperator(at.parent, ts.SyntaxKind.CommaToken) || isOperator(at.parent, ts.SyntaxKind.EqualsToken)) at = at.parent;
+    return ts.isReturnStatement(at.parent);
+  }
+
+  // Dependency bindings of a compiled scope, in listed order: `cache[i] !== dep || …`.
+  // A scope without dependencies checks the memo-cache sentinel instead.
+  function compiledDependencies(condition) {
+    const dependencies = [];
+    (function visit(node) {
+      node = unwrap(node);
+      if (isOperator(node, ts.SyntaxKind.BarBarToken)) {
+        visit(node.left);
+        visit(node.right);
+      } else if (isOperator(node, ts.SyntaxKind.ExclamationEqualsEqualsToken)) {
+        assert.ok(ts.isElementAccessExpression(node.left), 'Compiled dependency compares a memo-cache slot');
+        assert.ok(ts.isIdentifier(node.right), 'Compiled dependency is a binding');
+        dependencies.push(node.right.text);
+      } else {
+        assert.ok(isOperator(node, ts.SyntaxKind.EqualsEqualsEqualsToken) && ts.isElementAccessExpression(node.left),
+          'Compiled scope condition is a memo-cache check');
+      }
+    })(condition);
+    return dependencies;
   }
 
   return {
@@ -33,52 +59,45 @@ export function createNativeSource(text) {
         ts.isVariableDeclaration(node)) && node.name && ts.isIdentifier(node.name) && node.name.text === name, `declaration ${name}`);
       return ts.isVariableDeclaration(node) ? `const ${node.getText(source)};` : node.getText(source);
     },
-    hook(returnProperty, scope) {
-      const node = find(source, node => ts.isFunctionExpression(node) &&
-        node.body.statements.some(statement => ts.isReturnStatement(statement) && statement.expression &&
-          ts.isObjectLiteralExpression(statement.expression) && statement.expression.properties.some(property =>
-            ts.isPropertyAssignment(property) && property.name.getText(source) === returnProperty)),
+    /**
+     * The callback the compiled annotation hook returns as `returnProperty`, evaluated unmodified.
+     * `dependencyValues` bind the compiled scope's dependencies in the order it lists them.
+     * `hookValues` bind hook bindings the callback closes over without listing them, keyed by
+     * the hook's returned property (for example `annotationsRef`).
+     */
+    callbackFor(returnProperty, dependencyValues, globals = {}, hookValues = {}) {
+      const literal = find(source, node => ts.isObjectLiteralExpression(node) && isReturned(node) &&
+        node.properties.some(property => ts.isPropertyAssignment(property) && property.name.getText(source) === returnProperty),
       `hook returning ${returnProperty}`);
-      return new Function(...Object.keys(scope), `return (${node.getText(source)});`)(...Object.values(scope));
-    },
-    callbackFor(returnProperty, dependencyValues, globals = {}) {
-      const root = find(source, node => ts.isFunctionExpression(node) &&
-        node.body.statements.some(statement => ts.isReturnStatement(statement) && statement.expression &&
-          ts.isObjectLiteralExpression(statement.expression) && statement.expression.properties.some(property =>
-            ts.isPropertyAssignment(property) && property.name.getText(source) === returnProperty)),
-        `hook returning ${returnProperty}`);
-      const returned = root.body.statements.find(ts.isReturnStatement).expression;
-      const reference = returned.properties.find(property => ts.isPropertyAssignment(property) &&
-        property.name.getText(source) === returnProperty).initializer;
-      assert.ok(ts.isIdentifier(reference), 'Native callback is a directly returned binding');
-      const owner = find(root, node => ts.isVariableDeclaration(node) && node.name.getText(source) === reference.text,
-        `callback for ${returnProperty}`);
-      assert.ok(callbackCall(owner.initializer));
-      const [callback, dependencies] = owner.initializer.arguments;
-      assert.ok(ts.isArrayLiteralExpression(dependencies));
-      assert.equal(dependencies.elements.length, dependencyValues.length, `${returnProperty} dependency contract`);
-      const scope = { ...globals, ...Object.fromEntries(dependencies.elements.map((node, index) =>
-        [node.getText(source), dependencyValues[index]])) };
-      return new Function(...Object.keys(scope), `return (${callback.getText(source)});`)(...Object.values(scope));
-    },
-    callback(name, scope, hookProperty) {
-      const parameters = Object.keys(scope);
-      const key = JSON.stringify([hookProperty, name, parameters]);
-      let factory = callbackFactories.get(key);
-      if (!factory) {
-        // Hook return properties identify the lexical scope without pinning its local aliases.
-        const root = hookProperty ? find(source, node => ts.isFunctionExpression(node) &&
-          node.body.statements.some(statement => ts.isReturnStatement(statement) && statement.expression &&
-            ts.isObjectLiteralExpression(statement.expression) && statement.expression.properties.some(property =>
-              ts.isPropertyAssignment(property) && property.name.getText(source) === hookProperty)), `hook returning ${hookProperty}`) : source;
-        const declaration = find(root, node => ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) &&
-          node.name.text === name && node.initializer && callbackCall(node.initializer), `callback ${name}`);
-        const callback = declaration.initializer.arguments[0];
-        assert.ok(callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)), `Native ${name} must contain a callback`);
-        factory = new Function(...parameters, `return (${callback.getText(source)});`);
-        callbackFactories.set(key, factory);
+      const hook = enclosingFunction(literal);
+      const returnedBinding = property => {
+        const assignment = literal.properties.find(candidate => ts.isPropertyAssignment(candidate) &&
+          candidate.name.getText(source) === property);
+        assert.ok(assignment && ts.isIdentifier(assignment.initializer), `Native ${property} is a returned binding`);
+        return assignment.initializer.text;
+      };
+      // `let eU = F`: the returned binding aliases the variable its compiled scope assigns.
+      const binding = returnedBinding(returnProperty);
+      const alias = find(hook, node => ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) &&
+        node.name.text === binding && node.initializer && ts.isIdentifier(node.initializer), `binding for ${returnProperty}`);
+      const output = alias.initializer.text;
+      const assignment = find(hook, node => isOperator(node, ts.SyntaxKind.EqualsToken) && ts.isIdentifier(node.left) &&
+        node.left.text === output && isFunction(unwrap(node.right)), `callback for ${returnProperty}`);
+      let scope = assignment.parent;
+      while (!ts.isConditionalExpression(scope)) scope = scope.parent;
+      assert.ok(scope.whenTrue.pos <= assignment.pos && assignment.end <= scope.whenTrue.end,
+        `${returnProperty} is computed inside its compiled scope`);
+      const dependencies = compiledDependencies(scope.condition);
+      assert.equal(dependencies.length, dependencyValues.length, `${returnProperty} dependency contract`);
+      const bindings = Object.fromEntries(dependencies.map((name, index) => [name, dependencyValues[index]]));
+      for (const [property, value] of Object.entries(hookValues)) {
+        const name = returnedBinding(property);
+        assert.ok(!(name in bindings), `Native ${property} is not a listed dependency of ${returnProperty}`);
+        bindings[name] = value;
       }
-      return factory(...Object.values(scope));
+      const scopeValues = { ...globals, ...bindings };
+      return new Function(...Object.keys(scopeValues), `return (${unwrap(assignment.right).getText(source)});`)(
+        ...Object.values(scopeValues));
     }
   };
 }

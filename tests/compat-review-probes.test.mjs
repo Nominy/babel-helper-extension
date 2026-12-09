@@ -41,6 +41,8 @@ const EDITOR_SOURCE = nativeFactorySource(nativeEditorModuleId);
 const TASK = 'task-1';
 
 /** Records every call so a probe touching the live task fails the test. */
+const CURRENT_TOGGLE_SOURCE = `(e,t)=>{let n=eh.find(t=>t.id===e);if(!n)return;let a=eO(e),r=aM(n.metadata),i=function(e,t,n){if(n)return n;let a=e.find(e=>!t.includes(e));return a||[...t].reverse().find(t=>e.includes(t))}(Object.keys(a),r.asserted,t);if(!i)return;let s=Object.fromEntries(Object.entries(r.instances).filter(e=>{let[t]=e;return t!==i}));eM(n,{...n,metadata:{...n.metadata,...r.asserted.includes(i)?{assertedWarnings:r.asserted.filter(e=>e!==i),assertedWarningInstances:s}:{assertedWarnings:[...r.asserted,i],assertedWarningInstances:{...s,[i]:a[i]??""}}},updatedAt:new Date().toISOString()})}`;
+
 function untouchable(name, calls) {
   return (...args) => { calls.push([name, ...args]); };
 }
@@ -103,17 +105,16 @@ function babelTask({ toolbar = true, diffSwitch = toolbar } = {}) {
     getCurrentResult: () => ({ status: 'success', data: null }), getCurrentQuery: () => diffQuery, refetch: untouchable('refetch', calls)
   };
   const definitions = [{ id: 'input-a', label: 'Accuracy' }];
-  // Shaped like Babel's acknowledgement callback (missingNativeWarningAssertionContract); never called.
-  const toggleWarningAssertion = (0, eval)(`(e,t)=>{globalThis.reviewTask.calls.push(['toggleWarningAssertion',e,t]);
-    let n=globalThis.reviewTask.annotations.find(r=>r.id===e);let o=(i=t)?i:null,s=n.asserted;
-    if(!n.asserted.includes(o)){s=[...n.asserted,o]}return{metadata:{...n.metadata,assertedWarnings:s}}}`);
+  // Babel's acknowledgement callback as deployed (module 72850, 2026-12-09); never called.
+  const toggleWarningAssertion = (0, eval)(CURRENT_TOGGLE_SOURCE.replace('{', `{globalThis.reviewTask.calls.push(['toggleWarningAssertion',e,t]);`));
+  // Its history-backed update command, a dependency of the compiled acknowledgement scope; never called.
+  const update = (0, eval)(`(e,t)=>{globalThis.reviewTask.calls.push(['update',e]);globalThis.reviewTask.history.executeAndPush(t)}`);
   const hooks = hookChain([
     annotations, false, issues, 3, { current: annotations },
     diffObserver,
     { options: { mutationKey: [['transcriptionFeedbackForm', 'getOrCreateDraft']] } },
     { options: { queryKey: [['forms', 'getFormInputsByStepId'], { input: { stepId: 'step-1' } }] }, getCurrentResult: () => ({ data: definitions }) },
-    { current: definitions.map(({ id, label }) => ({ id, label })) },
-    [toggleWarningAssertion, [annotations, () => {}]]
+    { current: definitions.map(({ id, label }) => ({ id, label })) }
   ]);
   hooks[0].queue = { dispatch: untouchable('setAnnotations', calls) };
   hooks[1].queue = { dispatch: untouchable('setDirty', calls) };
@@ -124,8 +125,11 @@ function babelTask({ toolbar = true, diffSwitch = toolbar } = {}) {
   };
   const root = { stateNode: null, child: null, memoizedProps: null };
   root.stateNode = { current: root };
+  // The compiled acknowledgement scope: [warning reasons, annotations, update], then the callback.
+  const warningCache = [() => ({}), annotations, update, toggleWarningAssertion];
   const editor = { return: root, memoizedState: hooks[0], child: null, memoizedProps: { reviewActionId: TASK, projectId: 'project-1',
-    transcriptionChunkProcessedRecordings: [{ processedRecordingId: 'rec-1', speaker: 1 }, { processedRecordingId: 'rec-2', speaker: 2 }] } };
+    transcriptionChunkProcessedRecordings: [{ processedRecordingId: 'rec-1', speaker: 1 }, { processedRecordingId: 'rec-2', speaker: 2 }] },
+    updateQueue: { memoCache: { index: 0, data: [warningCache] } } };
   root.child = editor;
   if (toolbar) editor.child = { return: editor, memoizedProps: toolbarProps, memoizedState: null };
   const transcript = {
@@ -165,7 +169,7 @@ function babelTask({ toolbar = true, diffSwitch = toolbar } = {}) {
   const mainLanes = new Map(lanes.map(({ host }, index) => [host, { trackId: `rec-${index + 1}`, pixelsPerSecond: 100 }]));
   const queriedLanes = new Map(mainLanes);
   return globalThis.reviewTask = {
-    calls, annotations, issues, hooks, editor, toolbarProps, diffObserver, transcript, elements, windowRef, documentRef, bridge, definitions,
+    calls, annotations, issues, hooks, warningCache, editor, toolbarProps, diffObserver, transcript, elements, windowRef, documentRef, bridge, definitions,
     lanes, playback, lists, attributes, mode: 'native', mainLanes, queriedLanes, library,
     turns: { 'turn-1': { processedRecordingId: 'rec-1' }, 'turn-2': { processedRecordingId: 'rec-2' } }
   };
@@ -307,16 +311,20 @@ test('contract C-TEXT-1: linter state reads Babel’s numeric segment content as
 });
 
 test('warning compatibility accepts Babel’s instance-aware callback only when it commits the updated reasons', async () => {
-  // Callback from the deployed workbench (module 7791). The probe must not execute it.
+  // Callback from the 2026-11-25 workbench (module 7791). The probe must not execute it.
   const source = `(e,t)=>{let a=m.find(t=>t.id===e);if(!a)return;let n=W(e),r=a3(a.metadata),s=function(e,t,a){if(a)return a;let n=e.find(e=>!t.includes(e));return n||[...t].reverse().find(t=>e.includes(t))}(Object.keys(n),r.asserted,t);if(!s)return;let{[s]:i,...o}=r.instances,l=r.asserted.filter(e=>e!==s);r.asserted.includes(s)||(l=[...r.asserted,s],o[s]=n[s]??""),P(a,{...a,metadata:{...a.metadata,assertedWarnings:l,assertedWarningInstances:o},updatedAt:new Date().toISOString()})}`;
   for (const [callback, expected] of [
     [source, 'pass'],
-    [source.replace('assertedWarnings:l', 'assertedWarnings:r.asserted'), 'fail']
+    [source.replace('assertedWarnings:l', 'assertedWarnings:r.asserted'), 'fail'],
+    [CURRENT_TOGGLE_SOURCE, 'pass'],
+    // Appending no longer adds the reason, or removing no longer drops it.
+    [CURRENT_TOGGLE_SOURCE.replace('assertedWarnings:[...r.asserted,i]', 'assertedWarnings:r.asserted'), 'fail'],
+    [CURRENT_TOGGLE_SOURCE.replace('r.asserted.filter(e=>e!==i)', 'r.asserted'), 'fail']
   ]) {
     const task = babelTask();
     const toggleWarningAssertion = new Function(`return (${callback})`)();
     task.transcript.controller = { toggleWarningAssertion };
-    task.hooks.at(-1).memoizedState = [toggleWarningAssertion, [task.annotations]];
+    task.warningCache[3] = toggleWarningAssertion;
     const outcome = await run('lint-warnings', task);
     assert.equal(outcome.status, expected, outcome.debug);
     assertUntouched(task);

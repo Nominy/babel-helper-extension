@@ -5,7 +5,7 @@ import { importBundle } from './fixtures/bundle.mjs';
 import { nativeEditorModuleId, nativeFactorySource, nativeKeydownHookModuleId } from './fixtures/native-factory-source.mjs';
 import ts from 'typescript';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
-import { nativeCommandScope, nativeRegionScope } from './fixtures/native-compiled-scopes.mjs';
+import { compiledCallback, nativeCommandScope, nativeRegionScope } from './fixtures/native-compiled-scopes.mjs';
 
 const RENDER_LEASE = Symbol.for('babel-helper/native-render-performance');
 const MERGE_LEASE = Symbol.for('babel-helper.native-merge-policy/v1');
@@ -71,7 +71,7 @@ function nativeTask({ mode = 'native', readOnly = false } = {}) {
   const state = { isSyncingAnnotationsToWaveSurferRef: { current: false } };
   const writer = update => { if (!state.isSyncingAnnotationsToWaveSurferRef.current && "function" == typeof update) update(annotations); };
   // Babel's compiled command scope; its memo cache keeps the history right before `execute`.
-  const { commands: { executeCustomCommand: execute }, memoCache } = nativeCommandScope(history, writer);
+  const { commands: { executeCustomCommand: execute, update }, memoCache } = nativeCommandScope(history, writer);
   const nativeMerge = (id, direction) => ({ content: direction === "above" ? 'a' : 'b',
     start: Math.min(1, 2), end: Math.max(3, 4), lowConfidenceResolved: true, do: () => {}, undo: () => {} });
   const onMergeUp = id => { nativeMerge(id, "above"); return "There's no earlier turn within "; };
@@ -107,15 +107,20 @@ function nativeTask({ mode = 'native', readOnly = false } = {}) {
   // The panel's compiled eligibility scope: `eM[20]=lockSegments, eM[21]=turns, eM[22]=records`.
   const panelFiber = { memoizedProps: panel, child: turns[0],
     updateQueue: { memoCache: { data: [[Symbol.for('react.memo_cache_sentinel'), false, annotations, eligibility]], index: 0 } } };
-  const hooks = [[nativeMerge, [annotations, execute, writer]],
-    [controller, [nativeMerge]], [controller.toggleWarningAssertion, [annotations, () => {}, () => {}]]];
+  // The compiled workbench (2026-12-09): the inlined annotation hook's cache keeps each callback after
+  // its dependencies (merge over [execute, annotations, writer], acknowledgement over [reasons,
+  // annotations, update]); the workbench's own cache holds `mergeUp` over [annotationsRef, merge]
+  // and the controller after its dependencies.
+  const annotationCache = [execute, annotations, writer, nativeMerge, () => '', annotations, update, controller.toggleWarningAssertion];
+  const workbenchCache = [{ current: annotations }, nativeMerge, onMergeUp, controller.split, onMergeUp, controller];
+  memoCache.data.push(annotationCache, workbenchCache);
   const editor = { memoizedProps: { reviewActionId: 'task-a', projectCategory: 'transcription' }, child: panelFiber,
-    memoizedState: hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null),
-    updateQueue: { memoCache } };
+    memoizedState: null, updateQueue: { memoCache } };
   const rows = annotations.map((turn, index) => new Element({ 'data-annotation-id': turn.id },
     { 'button[aria-haspopup="menu"]': [triggers[index]], '[data-offset]': [new Element()] }));
   for (const row of rows) row.ownerDocument = pageDocument;
-  return { binding, editor, rows, items, menus, panelFiber, handlers, mode, subscriptions: 0, classicInputs: new Map() };
+  return { binding, editor, writer, annotationCache, workbenchCache, rows, items, menus, panelFiber, handlers, mode,
+    subscriptions: 0, classicInputs: new Map() };
 }
 
 function lease({ states = {}, sources = { [nativeEditorModuleId]: editorSource },
@@ -126,7 +131,7 @@ function lease({ states = {}, sources = { [nativeEditorModuleId]: editorSource }
   release.importSource = id => modules[id] ?? null;
   return release;
 }
-const HEALTHY = { 'editor-imports': { state: 'installed' }, 'slate-history-import': { state: 'installed', reason: '8252/$k' },
+const HEALTHY = { 'editor-imports': { state: 'installed' }, 'slate-history-import': { state: 'installed', reason: '59154/$k' },
   'turn-memo': { state: 'installed' }, 'turn-playhead': { state: 'fallback' } };
 
 /** Installs the task and page state; waitFor evaluates once, then (as at the deadline) its timeout. */
@@ -184,7 +189,7 @@ test('editor: an unsupported boundary fails with its cause; wave boundaries belo
 });
 
 test('editor: every Slate editor must get the wrapped history, in source and when mounted', async () => {
-  const historyAlias = editorSource.match(/(?:^|[,;{\s])([\w$]+)=[\w$]+\(8252\)/)?.[1];
+  const historyAlias = editorSource.match(/(?:^|[,;{\s])([\w$]+)=[\w$]+\(59154\)/)?.[1];
   assert.ok(historyAlias, 'The captured editor imports the native history module');
   const wrap = new RegExp(`\\(0,${historyAlias}\\.\\$k\\)\\((\\(0,[\\w$]+\\.[\\w$]+\\)\\(\\(0,[\\w$]+\\.[\\w$]+\\)\\(\\)\\))\\)`);
   assert.ok(wrap.test(editorSource), 'The captured editor creates Slate through withHistory');
@@ -237,7 +242,7 @@ test('editor updates: a commit hook that cannot attach fails', () => {
 test('undoable segment changes resolve Babel’s current merge command, history and region writer', () => {
   const task = nativeTask();
   assert.equal(probe('annotation-transaction', context(task)).status, 'pass');
-  task.editor.memoizedState = null;
+  task.workbenchCache.length = 0;
   const result = probe('annotation-transaction', context(task));
   assert.deepEqual([result.status, result.debug], ['fail', 'native-annotation-controller-unsupported']);
 });
@@ -300,7 +305,7 @@ test('find and replace: reads every segment and answers the popup’s status req
     assert.equal(request.operation, 'native-replacement-status');
     pageWindow.removeEventListener('babel-helper-recovered-editor-request', respond);
     assert.equal((await probe('find-replace', ctx)).detail, 'Find and replace isn’t connected. Reload the page.');
-    task.editor.memoizedState = null;
+    task.workbenchCache.length = 0;
     assert.equal((await probe('find-replace', ctx)).debug, 'native-annotation-controller-unsupported');
   } finally {
     pageWindow.removeEventListener('babel-helper-recovered-editor-request', respond);
@@ -417,14 +422,16 @@ test('error focus: only error tasks are checked', async () => {
 
 test('accept all warnings: Babel’s acknowledgement callback writes the given reason over the current list', () => {
   const capture = nativeCapture();
-  const reference = capture.one(node => ts.isPropertyAssignment(node) && node.name.text === 'toggleWarningAssertion').initializer;
-  const callback = capture.declaration(reference).initializer.arguments[0];
+  // The annotation hook's returned acknowledgement callback, a compiled scope since 2026-12-09.
+  const reference = capture.one(node => ts.isPropertyAssignment(node) && node.name.text === 'toggleWarningAssertion' &&
+    capture.hasProperties(node.parent, 'localAnnotations')).initializer;
+  const { callback } = compiledCallback(capture, reference);
   const toggle = new Function(`return (${callback.getText(capture.ast)})`)();
   const task = nativeTask();
   task.binding.controller.toggleWarningAssertion = toggle;
-  task.editor.memoizedState = { memoizedState: [toggle, [task.binding.annotations]], next: null };
+  task.annotationCache[task.annotationCache.length - 1] = toggle;
   assert.equal(missingNativeWarningAssertionContract(task.editor, task.binding), '');
-  task.editor.memoizedState.memoizedState[1] = [[...task.binding.annotations]];
+  task.annotationCache[task.annotationCache.length - 3] = [...task.binding.annotations];
   assert.equal(missingNativeWarningAssertionContract(task.editor, task.binding), 'current annotation list');
   task.binding.controller.toggleWarningAssertion = (id, reason) => [id, reason];
   assert.match(missingNativeWarningAssertionContract(task.editor, task.binding), /assertedWarnings write/);
@@ -436,11 +443,8 @@ function baselineTask(query, registry = { 'rec-a': { plugins: { regions: { getRe
   const { helpers: regionHelpers, memoCache } = nativeRegionScope(() => registry);
   const helpers = { isSyncingAnnotationsToWaveSurferRef: regionHelpers.isSyncingAnnotationsToWaveSurferRef,
     deleteRegionFromWaveSurfer: regionHelpers.deleteRegionFromWaveSurfer };
-  const writer = task.editor.memoizedState.memoizedState[1][2];
-  let last = task.editor.memoizedState;
-  while (last.next) last = last.next;
-  last.next = { memoizedState: [writer, [helpers]], next: null };
-  task.editor.updateQueue.memoCache.data.push(...memoCache.data);
+  // The compiled writer scope: `[lint, sync, waveSurferHelpers]` before the writer.
+  task.editor.updateQueue.memoCache.data.push([() => {}, () => {}, helpers, task.writer], ...memoCache.data);
   Object.assign(task.editor.memoizedProps, { mode: 'transcription', transcriptionChunkProcessedRecordings: [{ processedRecordingId: 'rec-a' }] });
   const client = Object.create({ query, mutation() {}, requestAsPromise() {} });
   task.editor.return = { memoizedProps: { value: { client, queryClient: {} } } };

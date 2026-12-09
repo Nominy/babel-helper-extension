@@ -6,7 +6,6 @@ import { nativeCommandScope } from './fixtures/native-compiled-scopes.mjs';
 const bundle = await build({ entryPoints: ['src/content/native-annotation-transaction.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
 const { resolveNativeAnnotationTransaction } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
-const hooks = entries => entries.reduceRight((next, memoizedState) => ({ memoizedState, next }), null);
 
 function fixture() {
   let annotations = [{ id: 'one', content: 'before' }];
@@ -28,14 +27,18 @@ function fixture() {
   const merge = makeMerge();
   const retainedWrapper = () => { throw new Error('The old panel callback must never choose or execute the transaction'); };
   const controller = { editTurn() {}, updateText() {}, split() {}, remove() {}, mergeUp(id) { merge(id, 'above'); } };
-  const dependencies = [controller.editTurn, controller.updateText, merge, controller.split, controller.remove];
-  const entries = [[merge, [initial, execute, writer]], [controller, dependencies]];
-  const alternate = { memoizedState: hooks([[() => {}, []]]) };
-  const current = { alternate, memoizedState: hooks(entries), updateQueue: { memoCache } };
+  // The compiled workbench (2026-12-09): the annotation hook's cache keeps the merge after
+  // [execute, annotations, writer]; the workbench cache keeps `mergeUp` after [annotationsRef, merge]
+  // and the controller after its dependencies.
+  const annotationCache = [execute, initial, writer, merge];
+  const workbenchCache = [{ current: initial }, merge, controller.mergeUp, controller.editTurn, controller.split, controller];
+  memoCache.data.push(annotationCache, workbenchCache);
+  const alternate = { memoizedState: null, updateQueue: null };
+  const current = { alternate, memoizedState: null, updateQueue: { memoCache } };
   alternate.alternate = current;
   const binding = { annotations: initial, panel: { onMergeAnnotations: retainedWrapper }, controller, history };
-  return { current, binding, commands, entries, dependencies, makeMerge, merge, execute, writer,
-    refresh() { current.memoizedState = hooks(entries); }, annotations: () => annotations };
+  return { current, binding, commands, memoCache, annotationCache, workbenchCache, makeMerge, merge, execute, writer,
+    annotations: () => annotations };
 }
 
 test('direct native merge dependencies authorize a current transaction and Undo despite an obsolete panel callback', () => {
@@ -58,15 +61,14 @@ for (const drift of ['annotations', 'history', 'foreign-controller', 'alternate-
     if (drift === 'history') f.binding.history = { executeAndPush() { throw new Error('foreign history'); } };
     if (drift === 'foreign-controller') f.binding.controller = { ...f.binding.controller };
     if (drift === 'alternate-only-controller') {
-      f.current.alternate.memoizedState = f.current.memoizedState;
-      f.current.memoizedState = null;
+      f.current.alternate.updateQueue = f.current.updateQueue;
+      f.current.updateQueue = null;
     }
-    if (drift === 'raw-setter') f.entries[0][1][2] = () => { throw new Error('raw setter'); };
+    if (drift === 'raw-setter') f.annotationCache[2] = () => { throw new Error('raw setter'); };
     if (drift === 'ambiguous-command') {
       const merge = f.makeMerge();
-      f.dependencies.push(merge);
-      f.entries.push([merge, [f.binding.annotations, f.execute, f.writer]]);
-      f.refresh();
+      f.memoCache.data.push([f.execute, f.binding.annotations, f.writer, merge],
+        [{ current: f.binding.annotations }, merge, f.binding.controller.mergeUp]);
     }
     assert.throws(() => resolveNativeAnnotationTransaction(f.current, f.binding));
     assert.deepEqual(f.annotations(), [{ id: 'one', content: 'before' }]);
@@ -78,9 +80,9 @@ test('a legacy wrapper cannot authorize an otherwise valid merge command', () =>
   const f = fixture();
   const confidence = { clearSegment() { assert.fail('retired confidence callback must not run'); } };
   const wrapper = (id, direction) => { confidence.clearSegment(id); f.merge(id, direction); };
-  f.dependencies.splice(0, f.dependencies.length, wrapper);
-  f.entries.push([wrapper, [confidence, f.merge]]);
-  f.refresh();
+  // `mergeUp` now closes over the wrapper, itself a scope over [confidence, merge].
+  f.workbenchCache[1] = wrapper;
+  f.memoCache.data.push([confidence, f.merge, wrapper]);
   assert.throws(() => resolveNativeAnnotationTransaction(f.current, f.binding));
   assert.equal(f.commands.length, 0);
   assert.deepEqual(f.annotations(), [{ id: 'one', content: 'before' }]);

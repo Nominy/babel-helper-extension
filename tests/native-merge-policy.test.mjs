@@ -212,12 +212,22 @@ function nativeFixture() {
     start: Math.min(1, 2), end: Math.max(3, 4), do: () => {}, undo: () => {} });
   f.binding.panel.onMergeAnnotations = nativeMerge;
   f.binding.history = history;
-  f.binding.controller = { editTurn() {}, updateText() {}, split() {}, remove() {},
-    mergeUp(id) { nativeMerge(id, 'above'); } };
-  const hooks = [[nativeMerge, [f.binding.annotations, execute, writer]],
-    [f.binding.controller, [f.binding.controller.updateText, nativeMerge, f.binding.controller.split, f.binding.controller.remove]]];
-  const editor = { memoizedState: hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null),
-    updateQueue: { memoCache } };
+  // The compiled controller: the workbench keeps it after its dependencies.
+  const nativeController = mergeUp => ({ editTurn() {}, leaveTurn() {}, selectTurn() {}, seekTurn() {},
+    updateTime() {}, updateText() {}, split() {}, remove() {}, toggleWarningAssertion() {}, mergeUp });
+  // Babel's compiled workbench (2026-12-09): the annotation hook's cache keeps the merge after its
+  // dependencies [execute, annotations, writer]; the workbench cache keeps `mergeUp` over
+  // [annotationsRef, merge] and the controller after its own dependencies.
+  const annotationCache = [execute, f.binding.annotations, writer, nativeMerge];
+  const workbenchCache = [];
+  const useController = controller => {
+    f.binding.controller = controller;
+    workbenchCache.splice(0, workbenchCache.length, { current: f.binding.annotations }, nativeMerge,
+      controller.mergeUp, controller.split, controller);
+  };
+  useController(nativeController(function mergeUp(id) { nativeMerge(id, 'above'); }));
+  memoCache.data.push(annotationCache, workbenchCache);
+  const editor = { memoizedState: null, updateQueue: { memoCache } };
   const items = ['Above', 'Below'].map(suffix => ({ props: { disabled: true,
     onClick() { assert.fail('gap-limited native command must not be called'); },
     children: `Merge With ${suffix}` } }));
@@ -234,7 +244,7 @@ function nativeFixture() {
   // The panel's compiled eligibility scope: `eM[20]=lockSegments, eM[21]=turns, eM[22]=records`.
   editor.child = { memoizedProps: f.binding.panel, child: menu,
     updateQueue: { memoCache: { data: [[Symbol.for('react.memo_cache_sentinel'), false, f.binding.annotations, eligibility]], index: 0 } } };
-  return { ...f, editor, items, menuProps, hooks, eligibility, nativeMerge };
+  return { ...f, editor, items, menuProps, annotationCache, workbenchCache, useController, nativeController, eligibility, nativeMerge };
 }
 
 test('owned native menu JSX enables only gap-restricted items and restores its leases', () => {
@@ -269,12 +279,11 @@ test('native keyboard handler uses its proven controller dependency and restores
   let enabled = true;
   const nativeCalls = [];
   const callback = id => { nativeCalls.push({ id, direction: "above", hint: "There's no earlier turn within " }); };
-  const controller = { mergeUp: callback };
+  const controller = f.nativeController(callback);
   const handlers = { onMergeUp: callback };
   f.binding.transcript.handlers = handlers;
   f.binding.controller = controller;
-  f.hooks.push([handlers, [controller]], [controller, [f.nativeMerge]]);
-  f.editor.memoizedState = f.hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null);
+  f.useController(controller);
   const failures = [];
   const installed = policy.installNativeMergePolicy({ isEnabled: () => enabled,
     onFailure: error => failures.push(error), readBindings: () => f.binding, findEditor: () => f.editor });
@@ -311,7 +320,7 @@ test('menu merge waits on native text commits without changing raw tags or selec
     assert.equal(typeof listener, 'function');
     f.binding.annotations = f.binding.annotations.map(turn => turn.id === 'segment05'
       ? { ...turn, content: '[noise] Pending' } : turn);
-    f.hooks[0][1][0] = f.binding.annotations;
+    f.annotationCache[1] = f.binding.annotations;
     f.editor.child.updateQueue.memoCache.data[0][2] = f.binding.annotations;
     f.binding.pendingTextById = {};
     listener();
@@ -539,12 +548,11 @@ test('retained keyboard entrypoints dispatch through the current controller with
   const oldCalls = [], currentCalls = [];
   const createMergeUp = calls => id => { calls.push({ id, direction: "above", hint: "There's no earlier turn within " }); };
   const handlers = { onMergeUp: createMergeUp(oldCalls) };
-  const controller = { mergeUp: createMergeUp(currentCalls) };
+  const controller = f.nativeController(createMergeUp(currentCalls));
   f.binding.transcript.handlers = handlers;
   f.binding.controller = controller;
-  f.hooks.push([controller, [f.nativeMerge]]);
+  f.useController(controller);
   f.binding.panel.onMergeAnnotations = () => assert.fail('retired panel closure must not execute');
-  f.editor.memoizedState = f.hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null);
   const installed = policy.installNativeMergePolicy({ onFailure(error) { throw error; },
     readBindings: () => f.binding, findEditor: () => f.editor });
   try {
@@ -564,12 +572,11 @@ test('retained keyboard callbacks cannot mutate a replacement root on the same t
   globalThis.location = { pathname: '/task', search: '' };
   const calls = [], failures = [];
   const mergeUp = id => { calls.push({ id, direction: "above", hint: "There's no earlier turn within " }); };
-  const controller = { mergeUp };
+  const controller = f.nativeController(mergeUp);
   const handlers = { onMergeUp: mergeUp };
   f.binding.controller = controller;
   f.binding.transcript.handlers = handlers;
-  f.hooks.push([controller, [f.nativeMerge]]);
-  f.editor.memoizedState = f.hooks.reduceRight((next, memoizedState) => ({ next, memoizedState }), null);
+  f.useController(controller);
   let currentRoot = f.editor;
   const installed = policy.installNativeMergePolicy({ onFailure: error => failures.push(error.message),
     readBindings: () => f.binding, findEditor: () => currentRoot });

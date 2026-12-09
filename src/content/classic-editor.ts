@@ -15,9 +15,9 @@ import { formatTimeLabel } from '../hooks/parsing';
 import { showHelperNotice } from '../ui/helper-notice';
 
 const objectLike = value => value !== null && (typeof value === 'object' || typeof value === 'function');
-/** react-dom entry module ID of the captured Babel build (2026-12-08), for loaders without
+/** react-dom entry module ID of the captured Babel build (2026-12-09), for loaders without
  * webpack's module map, such as the e2e recreation. */
-const CAPTURED_REACT_DOM_IDS = [1072];
+const CAPTURED_REACT_DOM_IDS = [40364];
 /**
  * Babel's ReactDOM namespace, or null. Its webpack module ID changes with Babel's builds, so it is
  * found in webpack's module map (`require.m`): react-dom's entry factories are the ones that run React

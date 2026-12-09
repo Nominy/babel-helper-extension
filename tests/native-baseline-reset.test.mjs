@@ -83,7 +83,11 @@ function fixture(t) {
   }
   const helpers = { isSyncingAnnotationsToWaveSurferRef: regionHelpers.isSyncingAnnotationsToWaveSurferRef,
     deleteRegionFromWaveSurfer: regionHelpers.deleteRegionFromWaveSurfer };
-  f.root.memoizedState = { memoizedState: [writeAnnotations, [helpers]], next: null };
+  // Babel's compiled annotation hook (2026-12-09): the writer is cached right after its dependencies
+  // [debounced lint, wave sync, waveSurferHelpers], in the cache that also holds the region hook's.
+  const lint = () => {}, sync = () => {};
+  memoCache.data.push([lint, sync, helpers, writeAnnotations]);
+  f.root.memoizedState = null;
   f.root.updateQueue = { memoCache };
   f.transaction = { writeAnnotations, execute(command) {
     command.do(); f.binding.history.undoStack = [...f.binding.history.undoStack, command]; f.binding.history.redoStack = []; queueMicrotask(f.emit);

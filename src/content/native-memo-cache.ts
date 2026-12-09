@@ -16,3 +16,20 @@ export function compiledLastDependencies(fiber, value) {
   }
   return dependencies;
 }
+
+/**
+ * The `count` slots written before every occurrence of `value`. A compiled scope stores its
+ * dependencies contiguously before its first output, so callers pass the native scope's
+ * dependency count and prove each dependency's role; an occurrence as a later scope's
+ * dependency yields a set that fails those role checks.
+ */
+export function compiledDependencies(fiber, value, count) {
+  const dependencies = [];
+  for (const data of fiber?.updateQueue?.memoCache?.data ?? []) {
+    if (!Array.isArray(data)) continue;
+    for (let index = data.indexOf(value, count); index >= count; index = data.indexOf(value, index + 1)) {
+      dependencies.push(data.slice(index - count, index));
+    }
+  }
+  return dependencies;
+}

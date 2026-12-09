@@ -234,13 +234,12 @@ function hookState() {
     if (!previous || !deps || deps.some((value, i) => !Object.is(value, previous.deps[i]))) slots[index] = { value: callback(), deps };
     return slots[index].value;
   };
+  // React's own `react/compiler-runtime`: its only export `c` reads the dispatcher's memo cache.
+  const dispatcher = { useMemoCache: size => memo(() => Array.from({ length: size }, () => Symbol.for('react.memo_cache_sentinel')), []) };
   return {
     begin() { cursor = 0; },
     memo: value => value,
-    compiler: {
-      c: size => memo(() => Array.from({ length: size }, () => Symbol.for('react.memo_cache_sentinel')), []),
-      $dispatcherGuard() {}, $structuralCheck() {}
-    },
+    compiler: { c: size => dispatcher.useMemoCache(size) },
     forwardRef: render => props => render(props, props.ref),
     useLayoutEffect: callback => callback(),
     useMemo: memo,

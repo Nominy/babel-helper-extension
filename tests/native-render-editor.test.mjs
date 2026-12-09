@@ -54,11 +54,11 @@ function harness() {
     createContext(value) { return { value }; }
   };
   React.useEffect = React.useLayoutEffect;
-  // react-compiler-runtime: `c` is React's per-component memo cache hook.
-  const compiler = {
-    c(size) { const index = active.cursor++; return active.hooks[index] ||= Array.from({ length: size }, () => SENTINEL); },
-    $dispatcherGuard() {}, $structuralCheck() {}
+  // React's own `react/compiler-runtime`: its only export `c` reads the dispatcher's memo cache.
+  const dispatcher = {
+    useMemoCache(size) { const index = active.cursor++; return active.hooks[index] ||= Array.from({ length: size }, () => SENTINEL); }
   };
+  const compiler = { c(size) { return dispatcher.useMemoCache(size); } };
   return { React, compiler, instance(type) {
     const owner = { hooks: [], cursor: 0, effects: [], dirty: true };
     return {
