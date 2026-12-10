@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { importBundle } from './fixtures/bundle.mjs';
-import { nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
-import { Clock, Media, Pcm } from './fixtures/native-streaming.mjs';
+import { nativeFactoryOptions, nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
+
+const { Clock, Media, Pcm } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-streaming.mjs');
 
 // Minimal detached DOM for the captured WaveSurfer: no layout, so nothing renders.
 class Node extends EventTarget {}
@@ -41,7 +42,7 @@ Object.assign(globalThis, {
   Node, HTMLElement, requestAnimationFrame: () => 0, cancelAnimationFrame() {}
 });
 
-const Wave = new Function('AudioBuffer', `
+const Wave = nativeFactoryOptions.skip ? undefined : new Function('AudioBuffer', `
   const exports = {};
   (${nativeFactorySource(nativeWaveModuleId)})({}, exports, {
     d(target, definitions) { for (const [name, get] of Object.entries(definitions)) Object.defineProperty(target, name, { get }); }
@@ -77,7 +78,7 @@ async function handedOffWave(t, adapter) {
   return { wave, media };
 }
 
-test('streaming players publish their duration and settle each seek', async t => {
+test('streaming players publish their duration and settle each seek', nativeFactoryOptions, async t => {
   const { wave, media } = await handedOffWave(t, createNativeWaveAdapters(() => {}));
   assert.equal(wave.getState().duration.value, 3);
   media.currentTime = 1;
@@ -94,7 +95,7 @@ class SoundTouchNode {
   setStretchParameters(params) { this.stretch.push(params); }
 }
 
-test('each pitch-preserving SoundTouch node Babel connects gets speech stretch parameters', async t => {
+test('each pitch-preserving SoundTouch node Babel connects gets speech stretch parameters', nativeFactoryOptions, async t => {
   const adapter = createNativeWaveAdapters(() => {});
   const { media } = await handedOffWave(t, adapter);
   // Babel's connectNewProcessor: gain -> fresh SoundTouchNode on every play, seek and speed change.

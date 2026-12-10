@@ -2,7 +2,7 @@ import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeFactorySource, nativeTimelineModuleId, nativeRegionsModuleId, nativeWaveModuleId, nativeStreamingModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryOptions, nativeFactorySource, nativeTimelineModuleId, nativeRegionsModuleId, nativeWaveModuleId, nativeStreamingModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/native-render-wave.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
@@ -23,13 +23,13 @@ function nativeNode(id, accepts) {
   assert.ok(matches.length, 'Captured native boundary exists');
   return matches.sort((left, right) => left.length - right.length)[0];
 }
-const editorCapture = nativeCapture();
+const editorCapture = nativeFactoryOptions.skip ? undefined : nativeCapture();
 // The compiled tracks hook creates one wave per track; the workbench's track initializer
 // (a compiled scope kept in a ref) hands it the per-track handlers, onTimeUpdate among them.
-const createNode = editorCapture.one(node => ts.isArrowFunction(node) && editorCapture.hasMembers(node, 'onTimeUpdate', 'onReady') && editorCapture.hasProperties(node, 'wavesurfer', 'regions'));
-const timeNode = editorCapture.one(node => ts.isArrowFunction(node) && ts.isPropertyAssignment(node.parent) && node.parent.name.text === 'onTimeUpdate' && editorCapture.hasMembers(node, 'recordTime', 'getRegions'));
-const initNode = editorCapture.one(node => ts.isArrowFunction(node) && node !== timeNode && node.pos <= timeNode.pos && timeNode.end <= node.end && editorCapture.hasProperties(node, 'onReady'));
-const currentTimeSource = timeNode.getText(editorCapture.ast);
+const createNode = nativeFactoryOptions.skip ? undefined : editorCapture.one(node => ts.isArrowFunction(node) && editorCapture.hasMembers(node, 'onTimeUpdate', 'onReady') && editorCapture.hasProperties(node, 'wavesurfer', 'regions'));
+const timeNode = nativeFactoryOptions.skip ? undefined : editorCapture.one(node => ts.isArrowFunction(node) && ts.isPropertyAssignment(node.parent) && node.parent.name.text === 'onTimeUpdate' && editorCapture.hasMembers(node, 'recordTime', 'getRegions'));
+const initNode = nativeFactoryOptions.skip ? undefined : editorCapture.one(node => ts.isArrowFunction(node) && node !== timeNode && node.pos <= timeNode.pos && timeNode.end <= node.end && editorCapture.hasProperties(node, 'onReady'));
+const currentTimeSource = nativeFactoryOptions.skip ? undefined : timeNode.getText(editorCapture.ast);
 function transformCurrent(visitor, printOptions = {}) {
   const ast = ts.createSourceFile('current-time.js', `(${currentTimeSource})`, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const transformed = ts.transform(ast, [context => root => {
@@ -40,11 +40,11 @@ function transformCurrent(visitor, printOptions = {}) {
     return ts.createPrinter(printOptions).printNode(ts.EmitHint.Expression, transformed.transformed[0].statements[0].expression.expression, ast);
   } finally { transformed.dispose(); }
 }
-const scrollSource = nativeNode(nativeWaveModuleId, node => ts.isMethodDeclaration(node) && node.name.getText() === 'scrollIntoView');
-const nativeScroll = new Function(`return ({${scrollSource}}).scrollIntoView`)();
-const waveCapture = nativeCapture(nativeWaveModuleId);
-const signalNode = waveCapture.one(node => ts.isFunctionDeclaration(node) && waveCapture.hasProperties(node, 'subscribe') && waveCapture.hasMembers(node, 'is', 'forEach', 'set', 'add', 'delete'));
-const nativeSignal = waveCapture.evaluate(signalNode);
+const scrollSource = nativeFactoryOptions.skip ? undefined : nativeNode(nativeWaveModuleId, node => ts.isMethodDeclaration(node) && node.name.getText() === 'scrollIntoView');
+const nativeScroll = nativeFactoryOptions.skip ? undefined : new Function(`return ({${scrollSource}}).scrollIntoView`)();
+const waveCapture = nativeFactoryOptions.skip ? undefined : nativeCapture(nativeWaveModuleId);
+const signalNode = nativeFactoryOptions.skip ? undefined : waveCapture.one(node => ts.isFunctionDeclaration(node) && waveCapture.hasProperties(node, 'subscribe') && waveCapture.hasMembers(node, 'is', 'forEach', 'set', 'add', 'delete'));
+const nativeSignal = nativeFactoryOptions.skip ? undefined : waveCapture.evaluate(signalNode);
 function evaluate(source, scope) { return new Function(...Object.keys(scope), `return (${source})`)(...Object.values(scope)); }
 /** Workbench state the track initializer only passes through: callable, iterable, writable, inert. */
 const inert = new Proxy(function() {}, {
@@ -252,11 +252,11 @@ function clockWave(options = { plugins: [] }) {
   for (const plugin of options.plugins) if (plugin.getRegions) wave.registerPlugin(plugin);
   return wave;
 }
-class ClockWaveHarness extends WaveHarness {
+const ClockWaveHarness = nativeFactoryOptions.skip ? undefined : class ClockWaveHarness extends WaveHarness {
   static create(options) { return clockWave(options); }
 }
 
-test('native pause refreshes the reactive clock before editor and pause consumers can rewind', async () => {
+test('native pause refreshes the reactive clock before editor and pause consumers can rewind', nativeFactoryOptions, async () => {
   const notices = [], adapter = createNativeWaveAdapters(value => notices.push(value));
   const fixture = editorFixture(adapter, ClockWaveHarness);
   const { wave, plugin, effects } = fixture, media = wave.getMediaElement();
@@ -289,7 +289,7 @@ test('native pause refreshes the reactive clock before editor and pause consumer
   adapter.release(); await defer(); wave.destroy();
 });
 
-test('pause clock correction follows direct media stops and replacement, and releases with its instance', async () => {
+test('pause clock correction follows direct media stops and replacement, and releases with its instance', nativeFactoryOptions, async () => {
   const adapter = createNativeWaveAdapters(() => {}), wave = clockWave(), originalSet = wave.isPlayingSignal.set;
   class Wave extends ClockWaveHarness { static create() { return wave; } }
   adapter.adaptImport({ Wave }).Wave.create();
@@ -319,7 +319,7 @@ test('pause clock correction follows direct media stops and replacement, and rel
   live.destroy();
 });
 
-test('pause clock contracts decline changed or locked setters and preserve newer owners on release', () => {
+test('pause clock contracts decline changed or locked setters and preserve newer owners on release', nativeFactoryOptions, () => {
   for (const mode of ['changed', 'locked', 'newer']) {
     const notices = [], adapter = createNativeWaveAdapters(value => notices.push(value)), wave = clockWave();
     const nativeSet = wave.isPlayingSignal.set;
@@ -345,7 +345,7 @@ test('pause clock contracts decline changed or locked setters and preserve newer
   }
 });
 
-test('factory-local native class facades preserve constructors, initialization and unrelated exports', async () => {
+test('factory-local native class facades preserve constructors, initialization and unrelated exports', nativeFactoryOptions, async () => {
   const notices = [], adapter = createNativeWaveAdapters(value => notices.push(value));
   const Regions = nativeClass(nativeRegionsModuleId), Timeline = nativeClass(nativeTimelineModuleId);
   const regionsPrototype = Regions.prototype.virtualAppend, timelinePrototype = Timeline.prototype.updateVisibleNotches;
@@ -390,7 +390,7 @@ test('factory-local native class facades preserve constructors, initialization a
   assert.equal(wave.count('scroll'), 0);
 });
 
-test('native event callback keeps overlap order, marker endpoints and private previous state through release', async () => {
+test('native event callback keeps overlap order, marker endpoints and private previous state through release', nativeFactoryOptions, async () => {
   const run = async optimized => {
     const adapter = createNativeWaveAdapters(() => {}), Regions = nativeClass(nativeRegionsModuleId);
     const Plugin = optimized ? adapter.adaptImport({ arbitrary: Regions }).arbitrary : Regions;
@@ -410,7 +410,7 @@ test('native event callback keeps overlap order, marker endpoints and private pr
   assert.deepEqual(await run(true), await run(false));
 });
 
-test('indexed native callbacks retain coverage, clock, loop, active setter and current exclusion closures', async () => {
+test('indexed native callbacks retain coverage, clock, loop, active setter and current exclusion closures', nativeFactoryOptions, async () => {
   const notices = [], adapter = createNativeWaveAdapters(value => notices.push(value)), fixture = editorFixture(adapter);
   const { plugin, wave, effects } = fixture;
   assert.notEqual(fixture.create, fixture.nativeCreate);
@@ -489,7 +489,7 @@ async function currentQueryScenario({ optimized, source = currentTimeSource, pre
   }
 }
 
-test('current native active query preserves leadership, coverage, loop and tail semantics with an unrelated third find', async () => {
+test('current native active query preserves leadership, coverage, loop and tail semantics with an unrelated third find', nativeFactoryOptions, async () => {
   for (const trackId of ['track', 'peer']) {
     const options = { trackId, trackIds: ['peer', 'track'] };
     const native = await currentQueryScenario({ ...options, optimized: false });
@@ -511,7 +511,7 @@ test('current native active query preserves leadership, coverage, loop and tail 
   }
 });
 
-test('current native active query supports AST-equivalent names, formatting, comments and function callbacks', async () => {
+test('current native active query supports AST-equivalent names, formatting, comments and function callbacks', nativeFactoryOptions, async () => {
   const eligible = editorCapture.one(node => ts.isVariableDeclaration(node) && node.initializer && ts.isCallExpression(node.initializer) && ts.isPropertyAccessExpression(node.initializer.expression) && node.initializer.expression.name.text === 'filter' && editorCapture.hasMembers(node, 'getRegions'), timeNode);
   const selection = editorCapture.one(node => ts.isVariableDeclaration(node) && node.initializer && ts.isBinaryExpression(node.initializer) && editorCapture.hasMembers(node, 'find', 'start', 'end'), timeNode);
   const plugin = editorCapture.one(node => ts.isVariableDeclaration(node) && node.initializer && editorCapture.hasMembers(node.initializer, 'plugins', 'regions'), timeNode);
@@ -545,7 +545,7 @@ test('current native active query supports AST-equivalent names, formatting, com
   }
 });
 
-test('current native active query rejects changed endpoints, shadowed bindings and escaping or mutated eligible arrays', async () => {
+test('current native active query rejects changed endpoints, shadowed bindings and escaping or mutated eligible arrays', nativeFactoryOptions, async () => {
   const endpoint = (operator, replacement) => transformCurrent((node, children) => {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === operator && ts.isPropertyAccessExpression(node.right) && node.right.name.text === 'end') {
       return ts.factory.updateBinaryExpression(node, node.left, ts.factory.createToken(replacement), node.right);
@@ -602,7 +602,7 @@ test('current native active query rejects changed endpoints, shadowed bindings a
   }
 });
 
-test('native renderer clamping and drag rules use a single write without shared prototype changes', () => {
+test('native renderer clamping and drag rules use a single write without shared prototype changes', nativeFactoryOptions, () => {
   for (const [left, progress, playing, autoCenter, dragging] of [[0, 0.9, true, true, false], [850, 0.01, false, true, false], [0, 0.9, false, false, false], [890, 1, true, true, true], [0, 0, false, true, true], [100, 0.15, true, true, false]]) {
     const make = () => {
       let value = left, writes = 0;
@@ -621,7 +621,7 @@ test('native renderer clamping and drag rules use a single write without shared 
   }
 });
 
-test('timeline visibility keeps native edge widths and restores live methods without undoing a newer owner', () => {
+test('timeline visibility keeps native edge widths and restores live methods without undoing a newer owner', nativeFactoryOptions, () => {
   const run = optimized => {
     const adapter = createNativeWaveAdapters(() => {}), Timeline = nativeClass(nativeTimelineModuleId);
     const plugin = (optimized ? adapter.adaptImport({ timeline: Timeline }).timeline : Timeline).create();
@@ -648,7 +648,7 @@ test('timeline visibility keeps native edge widths and restores live methods wit
   assert.deepEqual(run(true), run(false));
 });
 
-test('unknown query and event shapes leave native side effects intact and disable only their boundaries', async () => {
+test('unknown query and event shapes leave native side effects intact and disable only their boundaries', nativeFactoryOptions, async () => {
   const notices = [], adapter = createNativeWaveAdapters(value => notices.push(value)), calls = [];
   const fixture = editorFixture(adapter, WaveHarness, { source: 'function(time) { calls.push([time, this]); }', scope: { calls } });
   fixture.wave.emit('timeupdate', 2);
@@ -669,7 +669,7 @@ test('unknown query and event shapes leave native side effects intact and disabl
   adapter.release(); await defer(); fixture.wave.destroy(); plugin.destroy();
 });
 
-test('warm playback queries inspect interval candidates rather than every native region', async () => {
+test('warm playback queries inspect interval candidates rather than every native region', nativeFactoryOptions, async () => {
   const adapter = createNativeWaveAdapters(() => {}), fixture = editorFixture(adapter);
   for (let index = 0; index < 300; index++) addRegion(fixture.plugin, `region-${index}`, index / 10, index / 10 + 0.05);
   await Promise.resolve();
@@ -690,7 +690,7 @@ test('warm playback queries inspect interval candidates rather than every native
   adapter.release(); await defer(); fixture.wave.destroy();
 });
 
-test('coverage subscribers retain native array identity and unrelated full-array filters', async () => {
+test('coverage subscribers retain native array identity and unrelated full-array filters', nativeFactoryOptions, async () => {
   const adapter = createNativeWaveAdapters(() => {}), fixture = editorFixture(adapter);
   for (let index = 0; index < 20; index++) addRegion(fixture.plugin, `region-${index}`, index, index + 0.5);
   const push = fixture.effects.push;

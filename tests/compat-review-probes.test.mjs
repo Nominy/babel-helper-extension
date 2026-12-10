@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { importBundle } from './fixtures/bundle.mjs';
-import { nativeEditorModuleId, nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryOptions, nativeEditorModuleId, nativeFactorySource } from './fixtures/native-factory-source.mjs';
+import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 // Babel's editor fiber, transcript bindings and page are fakes; the resolvers under test
 // (getNativeReviewHooks, the diff toolbar/query walks, Babel runtime's feedback-draft hook
@@ -37,11 +40,25 @@ const { REVIEW_COMPAT_CHECKS } = await importBundle({ entryPoints: ['src/core/co
   platform: 'neutral', write: false, logLevel: 'silent' });
 
 const RENDER_LEASE = Symbol.for('babel-helper/native-render-performance');
-const EDITOR_SOURCE = nativeFactorySource(nativeEditorModuleId);
+const EDITOR_SOURCE = nativeFactoryOptions.skip ? undefined : nativeFactorySource(nativeEditorModuleId);
 const TASK = 'task-1';
 
-/** Records every call so a probe touching the live task fails the test. */
-const CURRENT_TOGGLE_SOURCE = `(e,t)=>{let n=eh.find(t=>t.id===e);if(!n)return;let a=eO(e),r=aM(n.metadata),i=function(e,t,n){if(n)return n;let a=e.find(e=>!t.includes(e));return a||[...t].reverse().find(t=>e.includes(t))}(Object.keys(a),r.asserted,t);if(!i)return;let s=Object.fromEntries(Object.entries(r.instances).filter(e=>{let[t]=e;return t!==i}));eM(n,{...n,metadata:{...n.metadata,...r.asserted.includes(i)?{assertedWarnings:r.asserted.filter(e=>e!==i),assertedWarningInstances:s}:{assertedWarnings:[...r.asserted,i],assertedWarningInstances:{...s,[i]:a[i]??""}}},updatedAt:new Date().toISOString()})}`;
+const CURRENT_TOGGLE_SOURCE = nativeFactoryOptions.skip ? undefined : (() => {
+  const capture = nativeCapture();
+  return capture.one(node => ts.isArrowFunction(node) && node.parameters.length === 2 &&
+    capture.hasProperties(node, 'assertedWarnings', 'assertedWarningInstances') &&
+    capture.hasMembers(node, 'asserted', 'instances', 'includes', 'filter', 'find')).getText(capture.ast);
+})();
+
+function readLegacyWarningToggle() {
+  try {
+    return readFileSync(new URL('./fixtures/native-warning-toggle-2026-11-25.txt', import.meta.url), 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }
+}
+const legacyToggle = nativeFactoryOptions.skip ? null : readLegacyWarningToggle();
 
 function untouchable(name, calls) {
   return (...args) => { calls.push([name, ...args]); };
@@ -221,7 +238,7 @@ test('every review check has a probe', () => {
   assert.deepEqual(Object.keys(REVIEW_COMPAT_PROBES).sort(), Object.keys(REVIEW_COMPAT_CHECKS).sort());
 });
 
-test('a compatible Babel task passes every review check without touching it', async () => {
+test('a compatible Babel task passes every review check without touching it', nativeFactoryOptions, async () => {
   for (const toolbar of [true, false]) {
     const task = babelTask({ toolbar });
     for (const id of Object.keys(REVIEW_COMPAT_PROBES)) {
@@ -232,7 +249,7 @@ test('a compatible Babel task passes every review check without touching it', as
   }
 });
 
-test('linter connection waits for the bridge and reports its published load or start-up failure', async () => {
+test('linter connection waits for the bridge and reports its published load or start-up failure', nativeFactoryOptions, async () => {
   const task = babelTask();
   const script = new EventTarget();
   task.elements.set('script[data-babel-helper-linter-bridge="true"]', script);
@@ -265,7 +282,7 @@ test('linter connection waits for the bridge and reports its published load or s
   assert.match(missing.debug, /never added to the page/);
 });
 
-test('linter state fails when Babel changes the lint hooks, issue shape, segment fields or dispatch', async () => {
+test('linter state fails when Babel changes the lint hooks, issue shape, segment fields or dispatch', nativeFactoryOptions, async () => {
   let task = babelTask();
   task.hooks[3].memoizedState = 'v3';
   let outcome = await run('linter-state', task);
@@ -301,7 +318,7 @@ test('linter state fails when Babel changes the lint hooks, issue shape, segment
   assert.match(outcome.debug, /queue\.dispatch is not assignable/);
 });
 
-test('contract C-TEXT-1: linter state reads Babel’s numeric segment content as text', async () => {
+test('contract C-TEXT-1: linter state reads Babel’s numeric segment content as text', nativeFactoryOptions, async () => {
   const task = babelTask();
   task.annotations[0].content = 11;
   const outcome = await run('linter-state', task);
@@ -310,17 +327,8 @@ test('contract C-TEXT-1: linter state reads Babel’s numeric segment content as
   assertUntouched(task);
 });
 
-test('warning compatibility accepts Babel’s instance-aware callback only when it commits the updated reasons', async () => {
-  // Callback from the 2026-11-25 workbench (module 7791). The probe must not execute it.
-  const source = `(e,t)=>{let a=m.find(t=>t.id===e);if(!a)return;let n=W(e),r=a3(a.metadata),s=function(e,t,a){if(a)return a;let n=e.find(e=>!t.includes(e));return n||[...t].reverse().find(t=>e.includes(t))}(Object.keys(n),r.asserted,t);if(!s)return;let{[s]:i,...o}=r.instances,l=r.asserted.filter(e=>e!==s);r.asserted.includes(s)||(l=[...r.asserted,s],o[s]=n[s]??""),P(a,{...a,metadata:{...a.metadata,assertedWarnings:l,assertedWarningInstances:o},updatedAt:new Date().toISOString()})}`;
-  for (const [callback, expected] of [
-    [source, 'pass'],
-    [source.replace('assertedWarnings:l', 'assertedWarnings:r.asserted'), 'fail'],
-    [CURRENT_TOGGLE_SOURCE, 'pass'],
-    // Appending no longer adds the reason, or removing no longer drops it.
-    [CURRENT_TOGGLE_SOURCE.replace('assertedWarnings:[...r.asserted,i]', 'assertedWarnings:r.asserted'), 'fail'],
-    [CURRENT_TOGGLE_SOURCE.replace('r.asserted.filter(e=>e!==i)', 'r.asserted'), 'fail']
-  ]) {
+async function assertWarningVariants(variants) {
+  for (const [callback, expected] of variants) {
     const task = babelTask();
     const toggleWarningAssertion = new Function(`return (${callback})`)();
     task.transcript.controller = { toggleWarningAssertion };
@@ -329,9 +337,27 @@ test('warning compatibility accepts Babel’s instance-aware callback only when 
     assert.equal(outcome.status, expected, outcome.debug);
     assertUntouched(task);
   }
+}
+
+test('warning compatibility accepts Babel’s instance-aware callback only when it commits the updated reasons', nativeFactoryOptions, async () => {
+  await assertWarningVariants([
+    [CURRENT_TOGGLE_SOURCE, 'pass'],
+    // Appending no longer adds the reason, or removing no longer drops it.
+    [CURRENT_TOGGLE_SOURCE.replace('assertedWarnings:[...r.asserted,i]', 'assertedWarnings:r.asserted'), 'fail'],
+    [CURRENT_TOGGLE_SOURCE.replace('r.asserted.filter(e=>e!==i)', 'r.asserted'), 'fail']
+  ]);
 });
 
-test('warning actions fail without Babel’s lint issues or accept callback', async () => {
+test('warning compatibility also accepts the older instance-aware callback only when it commits the updated reasons', {
+  skip: nativeFactoryOptions.skip || (!legacyToggle && 'Local-only native-warning-toggle-2026-11-25.txt is required in tests/fixtures/.')
+}, async () => {
+  await assertWarningVariants([
+    [legacyToggle, 'pass'],
+    [legacyToggle.replace('assertedWarnings:l', 'assertedWarnings:r.asserted'), 'fail']
+  ]);
+});
+
+test('warning actions fail without Babel’s lint issues or accept callback', nativeFactoryOptions, async () => {
   let task = babelTask();
   delete task.transcript.transcript.lintIssues;
   let outcome = await run('lint-warnings', task);
@@ -358,7 +384,7 @@ test('warning actions fail without Babel’s lint issues or accept callback', as
   assert.match(outcome.debug, /type "transcription"/);
 });
 
-test('inline issues need Babel’s issue list in the editor source and native rows on the page', async () => {
+test('inline issues need Babel’s issue list in the editor source and native rows on the page', nativeFactoryOptions, async () => {
   let task = babelTask();
   task.windowRef[RENDER_LEASE] = { sources: () => ({ 1: EDITOR_SOURCE.replaceAll('"data-turn-issues":', '"data-turn-problems":') }) };
   let outcome = await run('inline-issues', task);
@@ -378,7 +404,7 @@ test('inline issues need Babel’s issue list in the editor source and native ro
   assert.equal(outcome.detail, 'Helper couldn’t read Babel’s editor code.');
 });
 
-test('comparison view accepts the deployed parameter-destructured toolbar before it mounts', async () => {
+test('comparison view accepts the deployed parameter-destructured toolbar before it mounts', nativeFactoryOptions, async () => {
   const task = babelTask({ toolbar: false });
   task.windowRef[RENDER_LEASE] = { sources: () => ({
     // Deployed workbench declares its toolbar props in the function signature.
@@ -389,7 +415,7 @@ test('comparison view accepts the deployed parameter-destructured toolbar before
   assertUntouched(task);
 });
 
-test('comparison view waits for the new task and its toolbar commit after in-page navigation', async () => {
+test('comparison view waits for the new task and its toolbar commit after in-page navigation', nativeFactoryOptions, async () => {
   const task = babelTask({ toolbar: false, diffSwitch: true });
   task.editor.memoizedProps.reviewActionId = 'previous-task';
   const { context, wake, deadline } = probeContext(task);
@@ -411,7 +437,7 @@ test('comparison view waits for the new task and its toolbar commit after in-pag
   assertUntouched(task);
 });
 
-test('comparison view fails on an unknown toolbar, a missing diff query or a changed toolbar contract', async () => {
+test('comparison view fails on an unknown toolbar, a missing diff query or a changed toolbar contract', nativeFactoryOptions, async () => {
   // Babel's metrics toolbar (annotation projects) has the switch but no diffResult/labels.
   let task = babelTask();
   delete task.toolbarProps.diffResult;
@@ -452,7 +478,7 @@ test('comparison view fails on an unknown toolbar, a missing diff query or a cha
   assertUntouched(task);
 });
 
-test('comparison marks need the MAIN lane responder, the same recording per lane and Babel’s timeline scale', async () => {
+test('comparison marks need the MAIN lane responder, the same recording per lane and Babel’s timeline scale', nativeFactoryOptions, async () => {
   // The responder may announce itself after the check starts.
   let task = babelTask();
   const responder = task.windowRef.__babelHelperMagnifierBridge;
@@ -505,7 +531,7 @@ test('comparison marks need the MAIN lane responder, the same recording per lane
   assertUntouched(task);
 });
 
-test('feedback drafts fail when Babel changes the draft hooks or the gate could not follow the form', async () => {
+test('feedback drafts fail when Babel changes the draft hooks or the gate could not follow the form', nativeFactoryOptions, async () => {
   let task = babelTask();
   task.hooks[6].memoizedState.options.mutationKey = [['transcriptionFeedbackForm', 'saveDraft']];
   let outcome = await run('feedback-draft', task);
@@ -532,17 +558,17 @@ test('feedback drafts fail when Babel changes the draft hooks or the gate could 
   assert.match(outcome.debug, /released by no-definitions-request/);
 });
 
-test('shortcuts list needs Babel’s dialog text, not just its Hotkeys button', async () => {
+test('shortcuts list needs Babel’s dialog text, not just its Hotkeys button', nativeFactoryOptions, async () => {
   const task = babelTask();
   task.windowRef[RENDER_LEASE] = { sources: () => ({ 1: EDITOR_SOURCE
-    .replace('children:"Keyboard Shortcuts"', 'children:"Shortcut reference"')
-    .replace('children:"Use these shortcuts to navigate and control the transcription workbench"', 'children:"Every key at a glance"') }) };
+    .replace('Keyboard Shortcuts', 'Shortcut reference')
+    .replace('Use these shortcuts to navigate and control the transcription workbench', 'Every key at a glance') }) };
   const outcome = await run('hotkeys-dialog', task);
   assert.equal(outcome.status, 'fail');
   assert.match(outcome.debug, /shortcuts-dialog patterns/);
 });
 
-test('website appearance resolves Babel’s transcript area, waveform lanes, regions and speaker column without theming them', async () => {
+test('website appearance resolves Babel’s transcript area, waveform lanes, regions and speaker column without theming them', nativeFactoryOptions, async () => {
   let task = babelTask();
   task.lists.set('main, [role="main"]', [{ querySelector: () => null }]);
   let outcome = await run('website-appearance', task);
@@ -596,7 +622,7 @@ test('website appearance resolves Babel’s transcript area, waveform lanes, reg
   assertUntouched(task);
 });
 
-test('appeal helper needs the task’s project, numbered rows, Babel’s WER and a readable style guide; no guide in the Library skips it', async () => {
+test('appeal helper needs the task’s project, numbered rows, Babel’s WER and a readable style guide; no guide in the Library skips it', nativeFactoryOptions, async () => {
   let task = babelTask();
   delete task.editor.memoizedProps.projectId;
   let outcome = await run('appeal', task);

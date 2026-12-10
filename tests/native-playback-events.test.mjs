@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { importBundle } from './fixtures/bundle.mjs';
-import { nativeEditorModuleId, nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
-import { nativeTransportImports } from './fixtures/native-transport.mjs';
+import { nativeFactoryOptions, nativeEditorModuleId, nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
+
+const { nativeTransportImports } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-transport.mjs');
 
 const nativeFixturePlugin = { name: 'native-fixture', setup(build) {
   build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'fixture' }));
@@ -28,7 +29,7 @@ const { subscribeNativePlayback } = await load('src/content/native-playback-even
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 
 // Execute the current WaveSurfer export with isolated media, timer and renderer seams.
-const NativeWave = new Function('AudioBuffer', `
+const NativeWave = nativeFactoryOptions.skip ? undefined : new Function('AudioBuffer', `
   const exports = {};
   (${nativeFactorySource(nativeWaveModuleId)})({}, exports, {
     d(target, definitions) {
@@ -249,7 +250,7 @@ test('pause commands settle from native events and retain only an explicit failu
   assert.equal(f.wave.listenerCount(), 0);
 });
 
-test('Escape pause keeps the audible shared-clock position instead of Babel\'s later stop time', async t => {
+test('Escape pause keeps the audible shared-clock position instead of Babel\'s later stop time', nativeFactoryOptions, async t => {
   const { fixture: streaming } = await import('./fixtures/native-streaming.mjs');
   const f = fixture(t);
   const { ctx, clock, entries } = await streaming({ tracks: 2 });
@@ -401,12 +402,12 @@ test('clock event bursts have a 66ms event-only cadence and ordinary commits pub
   release();
 });
 
-const capture = nativeCapture(nativeEditorModuleId);
-const hooks = capture.nodes(node => ts.isFunctionExpression(node) && node.body.statements.some(statement =>
+const capture = nativeFactoryOptions.skip ? undefined : nativeCapture(nativeEditorModuleId);
+const hooks = nativeFactoryOptions.skip ? undefined : capture.nodes(node => ts.isFunctionExpression(node) && node.body.statements.some(statement =>
   ts.isReturnStatement(statement) && statement.expression && ts.isObjectLiteralExpression(statement.expression) &&
   ['seekAllTracksToTime', 'playRegionOnce', 'togglePlayPause'].every(name =>
     statement.expression.properties.some(property => property.name?.getText(capture.ast) === name))));
-assert.equal(hooks.length, 1, 'The current native transport hook must be uniquely identifiable');
+if (!nativeFactoryOptions.skip) assert.equal(hooks.length, 1, 'The current native transport hook must be uniquely identifiable');
 // The current transport also recognizes streaming media and delegates its bounds
 // to their shared clock. Keep that real streaming import (and its media class) intact;
 // these browser-media fixtures exercise the non-streaming deadline fallback.
@@ -436,7 +437,7 @@ function boundedPlaybackFixture(f) {
     toggle: transport.togglePlayPause, cancel: () => { for (const cleanup of cleanups) cleanup(); } };
 }
 
-  test('native bounded playback uses rate-aware deadline and removes its listener at end crossing', t => {
+  test('native bounded playback uses rate-aware deadline and removes its listener at end crossing', nativeFactoryOptions, t => {
     const f = fixture(t), playback = boundedPlaybackFixture(f);
     playback.playRegion(1, 3);
     assert.equal([...f.timers.values()][0].delay, 2000, '2 audio seconds at 2x plus the native one-second grace');
@@ -449,7 +450,7 @@ function boundedPlaybackFixture(f) {
     assert.equal(f.wave.listenerCount(), 0);
   });
 
-  test('native bounded playback cancels on external seek, explicit seek and toggle without stale stops', t => {
+  test('native bounded playback cancels on external seek, explicit seek and toggle without stale stops', nativeFactoryOptions, t => {
     const f = fixture(t), playback = boundedPlaybackFixture(f);
     playback.playRegion(1, 3);
     f.wave.time = 20; f.wave.emit('timeupdate', 20);
@@ -476,7 +477,7 @@ function boundedPlaybackFixture(f) {
     assert.equal(f.wave.listenerCount(), 0, 'The native unmount cleanup is idempotent');
   });
 
-  test('native bounded playback deadline detects a seek even without a timeupdate', t => {
+  test('native bounded playback deadline detects a seek even without a timeupdate', nativeFactoryOptions, t => {
     const f = fixture(t), playback = boundedPlaybackFixture(f);
     playback.playRegion(1, 3);
     const deadline = [...f.timers.values()][0];
@@ -488,7 +489,7 @@ function boundedPlaybackFixture(f) {
     assert.equal(f.wave.listenerCount(), 0);
   });
 
-test('current captured WaveSurfer forwards media clock metadata and owns actual emitter unsubscription', async t => {
+test('current captured WaveSurfer forwards media clock metadata and owns actual emitter unsubscription', nativeFactoryOptions, async t => {
   const f = fixture(t), native = capturedWave(t), samples = [], times = [];
   f.bindings = { ...f.bindings, waves: [native] };
   const releaseTime = native.on('timeupdate', value => times.push(value));
@@ -518,7 +519,7 @@ test('current captured WaveSurfer forwards media clock metadata and owns actual 
   assert.equal(f.commits.size, 0);
 });
 
-test('current captured load decodes before ready and releases the decoder-owned zoom lease', async t => {
+test('current captured load decodes before ready and releases the decoder-owned zoom lease', nativeFactoryOptions, async t => {
   const f = fixture(t), native = capturedWave(t), events = [], samples = [];
   native.decodedData = null;
   f.bindings = { ...f.bindings, waves: [native] };

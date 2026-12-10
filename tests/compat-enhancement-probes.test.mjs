@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { importBundle } from './fixtures/bundle.mjs';
 import { AudioWorkerFixture } from './fixtures/audio-enhancement-worker.mjs';
-import { fixture } from './fixtures/native-streaming.mjs';
+import { nativeFactoryOptions } from './fixtures/native-factory-source.mjs';
+
+const { fixture } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-streaming.mjs');
 
 const TASK = 'task-a';
 const FRAMES = 96000, SAMPLE_RATE = 32000;
@@ -179,7 +181,7 @@ async function runAll(task, deadlineCap) {
   return outcomes;
 }
 
-test('compatible streaming task passes every denoising check without touching the live players', async t => {
+test('compatible streaming task passes every denoising check without touching the live players', nativeFactoryOptions, async t => {
   useWorker(t, AudioWorkerFixture);
   const task = await liveTask(t, { file: { trailer: 6 } });
   const before = task.waves.map(wave => ({ listeners: listenerCount(wave), own: Reflect.ownKeys(wave).length,
@@ -203,7 +205,7 @@ test('compatible streaming task passes every denoising check without touching th
   assert.equal(worker.terminated, true, 'the private worker is released');
 });
 
-test('one, three and eight speakers bind every lane; no speakers or more than eight fail with a plain reason', async t => {
+test('one, three and eight speakers bind every lane; no speakers or more than eight fail with a plain reason', nativeFactoryOptions, async t => {
   useWorker(t, AudioWorkerFixture);
   for (const trackCount of [1, 3]) {
     const task = await liveTask(t, { trackCount });
@@ -226,7 +228,7 @@ test('one, three and eight speakers bind every lane; no speakers or more than ei
   assert.deepEqual(await probes['denoise-players'](context(readOnly)), { status: 'skip', detail: 'Denoising is off for read-only tasks.' });
 });
 
-test('players the bridge cannot drive fail with the cause', async t => {
+test('players the bridge cannot drive fail with the cause', nativeFactoryOptions, async t => {
   const missing = await liveTask(t);
   missing.waves[1].loadBlob = undefined;
   const lacking = await probes['denoise-players'](context(missing));
@@ -263,7 +265,7 @@ test('players the bridge cannot drive fail with the cause', async t => {
   assert.equal((await probes['denoise-players'](context(session))).debug, 'commit root missing');
 });
 
-test('source audio Helper cannot capture fails before the user asks for denoising', async t => {
+test('source audio Helper cannot capture fails before the user asks for denoising', nativeFactoryOptions, async t => {
   const extensible = await liveTask(t, { file: { format: 65534 } });
   const format = await probes['denoise-source'](context(extensible));
   assert.equal(format.status, 'fail');
@@ -279,13 +281,13 @@ test('source audio Helper cannot capture fails before the user asks for denoisin
   assert.equal((await probes['denoise-source'](context(forbidden))).debug, 'Speaker 1: Source download returned HTTP 403.');
 });
 
-test('non-streaming players fall back to their decoded audio when the file can’t be read', async t => {
+test('non-streaming players fall back to their decoded audio when the file can’t be read', nativeFactoryOptions, async t => {
   const task = await liveTask(t, { streaming: false, status: 404 });
   assert.deepEqual(await probes['denoise-players'](context(task)), { status: 'pass', detail: 'Denoising can switch every speaker’s audio.' });
   assert.deepEqual(await probes['denoise-source'](context(task)), { status: 'pass', detail: 'Every speaker’s audio is ready for denoising.' });
 });
 
-test('denoising mix and controls explain a blocked worker, a missing bridge and a missing toolbar', async t => {
+test('denoising mix and controls explain a blocked worker, a missing bridge and a missing toolbar', nativeFactoryOptions, async t => {
   useWorker(t, class { constructor() { throw new Error('Refused to create a worker (CSP).'); } });
   const blocked = await liveTask(t);
   assert.deepEqual(await probes['denoise-mix'](context(blocked)), { status: 'fail',

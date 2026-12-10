@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { fixture, audioBuffer } from './fixtures/native-streaming.mjs';
 import { AudioWorkerFixture } from './fixtures/audio-enhancement-worker.mjs';
+import { nativeFactoryOptions } from './fixtures/native-factory-source.mjs';
+
+const { fixture, audioBuffer } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-streaming.mjs');
 
 function wav(sample, frames = 96000) {
   const bytes = new ArrayBuffer(44 + frames * 2), view = new DataView(bytes);
@@ -33,7 +35,7 @@ const bundle = await build({ entryPoints: ['src/content/audio-enhancement-bridge
   } }] });
 const bridgeUrl = `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`;
 
-for (const [playing, downloading] of [[false, false], [true, false], [false, true]]) test(`streaming enhancement preserves native pair and restores Original (${playing ? 'playing' : 'paused'}${downloading ? ', generated while Babel is still downloading' : ''})`, async t => {
+for (const [playing, downloading] of [[false, false], [true, false], [false, true]]) test(`streaming enhancement preserves native pair and restores Original (${playing ? 'playing' : 'paused'}${downloading ? ', generated while Babel is still downloading' : ''})`, nativeFactoryOptions, async t => {
   const saved = new Map();
   function install(key, value) {
     saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));

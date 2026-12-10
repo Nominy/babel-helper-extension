@@ -4,15 +4,16 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { importBundleFile } from './fixtures/bundle.mjs';
-import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryOptions, nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
 import { createNativeSource } from './fixtures/native-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
-import { nativeTransportImports } from './fixtures/native-transport.mjs';
 import { nativeCommandScope } from './fixtures/native-compiled-scopes.mjs';
 
+const { nativeTransportImports } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-transport.mjs');
+
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
-const currentNativeEditor = createNativeSource(nativeFactorySource(nativeEditorModuleId));
-const currentNativeCapture = nativeCapture();
+const currentNativeEditor = nativeFactoryOptions.skip ? undefined : createNativeSource(nativeFactorySource(nativeEditorModuleId));
+const currentNativeCapture = nativeFactoryOptions.skip ? undefined : nativeCapture();
 
 function importBundledTs(relativePath) {
   return importBundleFile({
@@ -321,7 +322,7 @@ function installCapturedReplacementModel(pageWindow, initial, { autoCommit = tru
     get commandCount() { return commandCount; } };
 }
 
-test('MAIN batched replacement applies 500 rows through captured native callbacks with one React commit', async t => {
+test('MAIN batched replacement applies 500 rows through captured native callbacks with one React commit', nativeFactoryOptions, async t => {
   const pageWindow = await loadTimestampBridge(t);
   const initial = Array.from({ length: 500 }, (_, index) => ({
     id: `original-${index}`, type: 'transcription', processedRecordingId: index % 2 ? 'recording-b' : 'recording-a',
@@ -369,7 +370,7 @@ test('MAIN batched replacement applies 500 rows through captured native callback
     reactCommitsForReplacement: 1, verifiedRows: after.rows.length }));
 });
 
-test('MAIN batched replacement rejects stale history and duplicate IDs before native commands', async t => {
+test('MAIN batched replacement rejects stale history and duplicate IDs before native commands', nativeFactoryOptions, async t => {
   const pageWindow = await loadTimestampBridge(t);
   const original = { id: 'guarded-batch', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 2, content: 'Original' };
@@ -385,7 +386,7 @@ test('MAIN batched replacement rejects stale history and duplicate IDs before na
   assert.equal(model.commandCount, 0);
 });
 
-test('MAIN batched replacement teardown preserves partial receipts without replay or a final commit', async t => {
+test('MAIN batched replacement teardown preserves partial receipts without replay or a final commit', nativeFactoryOptions, async t => {
   const pageWindow = await loadTimestampBridge(t);
   const original = { id: 'cancelled-batch', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 2, content: 'Original', metadata: { keep: true } };
@@ -1052,7 +1053,7 @@ test('isolated timestamp commands forward opaque guards and never retry a same-d
   }
 });
 
-test('native controller without private refs splits exact pending text atomically and undoes once', async t => {
+test('native controller without private refs splits exact pending text atomically and undoes once', nativeFactoryOptions, async t => {
   const pageWindow = await loadTimestampBridge(t);
   const original = { id: 'split', type: 'transcription', processedRecordingId: 'recording-a',
     startTimeInSeconds: 1, endTimeInSeconds: 5, content: 'Saved text', metadata: { preserve: true } };
@@ -1192,7 +1193,7 @@ test('native split rejects moved or relaned source identities before and after p
   assert.equal(model.history.undoStack.length, 0);
 });
 
-test('native seek preserves the exact partially-playing lane subset while synchronizing both clocks', async t => {
+test('native seek preserves the exact partially-playing lane subset while synchronizing both clocks', nativeFactoryOptions, async t => {
   const { createServiceRegistry } = await importBundledTs('src/mod-platform/service-registry.ts');
   const pageWindow = installPageGlobals(createServiceRegistry());
   const model = installNativeTranscriptModel(pageWindow);

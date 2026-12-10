@@ -9,7 +9,7 @@ const {
   entryPoints: ['src/core/helper-diagnostics.ts'], bundle: true, write: false, format: 'esm', platform: 'node', target: 'node20', logLevel: 'silent'
 });
 
-const TASK_ID = '3f2a9c1e-5717-4562-b3fc-2c963f66afa6';
+const TASK_ID = '11111111-2222-4333-8444-555555555555';
 
 function report(checks = [{ id: 'timestamps', status: 'failed', reason: 'gold-missing' }]) {
   return buildDiagnosticsReport({ helperVersion: '1.0.320', goldVersion: '0.4.5', browserMajor: 142, checks });

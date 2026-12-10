@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { nativeRegionScope } from './fixtures/native-compiled-scopes.mjs';
+import { nativeFactoryOptions } from './fixtures/native-factory-source.mjs';
 
 const NATIVE_TEXT = fileURLToPath(new URL('../node_modules/@nominy/babel-babel-runtime/src/native-text.mjs', import.meta.url));
 
@@ -112,7 +113,7 @@ test('authoritative selection prefers latest valid L1, excludes current and all 
   assert.throws(() => api.selectBaselineAction([{ ...action('invalid', 1), createdAt: 'invalid' }], 'current'), /invalid/);
 });
 
-test('prepare reads genuine native query client only, sends no content, and mutates nothing', async t => {
+test('prepare reads genuine native query client only, sends no content, and mutates nothing', nativeFactoryOptions, async t => {
   const f = fixture(t), before = structuredClone(f.binding.annotations), plan = await prepare();
   assert.equal(plan.ok, true); assert.equal(plan.level, 1); assert.equal(plan.segmentCount, 2);
   assert.equal('annotations' in plan, false); assert.equal(f.writes, 0); assert.equal(f.flushes, 0);
@@ -123,7 +124,7 @@ test('prepare reads genuine native query client only, sends no content, and muta
   assert.ok(f.calls.every(call => call.options.signal instanceof AbortSignal));
 });
 
-test('L0 used only if no other L1 exists; available L1 network errors never fall back', async t => {
+test('L0 used only if no other L1 exists; available L1 network errors never fall back', nativeFactoryOptions, async t => {
   const f = fixture(t); f.actions = [action('level-zero', 0)];
   f.response.annotations = f.response.annotations.map(row => ({ ...row, reviewActionId: 'level-zero' }));
   assert.equal((await prepare()).level, 0);
@@ -133,7 +134,7 @@ test('L0 used only if no other L1 exists; available L1 network errors never fall
   assert.equal(f.calls.length, 2); assert.equal(f.writes, 0);
 });
 
-test('malformed, partial, foreign and ambiguous baseline payloads are rejected whole', async t => {
+test('malformed, partial, foreign and ambiguous baseline payloads are rejected whole', nativeFactoryOptions, async t => {
   const f = fixture(t), original = structuredClone(f.response);
   for (const corrupt of [response => delete response.lintErrors, response => response.annotations.push(response.annotations[0]),
     response => response.annotations[0].reviewActionId = 'wrong', response => response.annotations[0].processedRecordingId = 'unknown',
@@ -145,7 +146,7 @@ test('malformed, partial, foreign and ambiguous baseline payloads are rejected w
   assert.equal((await prepare()).ok, false); assert.equal(f.writes, 0);
 });
 
-test('whole native command preserves exact layout/content/metadata and one Undo restores all original fields', async t => {
+test('whole native command preserves exact layout/content/metadata and one Undo restores all original fields', nativeFactoryOptions, async t => {
   const f = fixture(t), before = structuredClone(f.binding.annotations), plan = await prepare();
   const result = await apply(plan); assert.equal(result.ok, true, result.reason); assert.equal(f.writes, 1);
   assert.equal(f.binding.history.undoStack.length, 1);
@@ -160,7 +161,7 @@ test('whole native command preserves exact layout/content/metadata and one Undo 
   assert.equal((await apply(plan)).ok, false);
 });
 
-test('deleted-all current transcript and authoritative empty baseline both work', async t => {
+test('deleted-all current transcript and authoritative empty baseline both work', nativeFactoryOptions, async t => {
   const f = fixture(t); f.binding.annotations = [];
   assert.equal((await apply(await prepare())).ok, true);
   f.response.annotations = [];
@@ -168,7 +169,7 @@ test('deleted-all current transcript and authoritative empty baseline both work'
   assert.deepEqual(f.binding.annotations, []);
 });
 
-test('cancel, intervening text, metadata, task, route, read-only and recording changes fail before writes', async t => {
+test('cancel, intervening text, metadata, task, route, read-only and recording changes fail before writes', nativeFactoryOptions, async t => {
   const f = fixture(t);
   let plan = await prepare(); api.discardBaselineReset({ token: plan.token }); assert.equal((await apply(plan)).ok, false);
   const mutate = [() => f.binding.annotations[0].content += ' edit', () => f.binding.annotations[0].metadata.tags.push('edit'),
@@ -179,7 +180,7 @@ test('cancel, intervening text, metadata, task, route, read-only and recording c
   assert.equal(f.writes, 0);
 });
 
-test('Classic pending genuine text is flushed only after confirmation and preserved by reset Undo', async t => {
+test('Classic pending genuine text is flushed only after confirmation and preserved by reset Undo', nativeFactoryOptions, async t => {
   const f = fixture(t); f.classic.existing = { readOnly: false, input: { read: () => ({ text: 'genuine draft', composing: false }) } };
   f.binding.annotations[0].metadata.lowConfidenceResolved = false;
   const metadata = structuredClone(f.binding.annotations[0].metadata);
@@ -189,7 +190,7 @@ test('Classic pending genuine text is flushed only after confirmation and preser
   assert.deepEqual(f.binding.annotations[0].metadata, metadata, 'reset Undo restores typed text without fabricated confidence acknowledgement');
 });
 
-test('Slate pending source settles through native blur and remains in Undo', async t => {
+test('Slate pending source settles through native blur and remains in Undo', nativeFactoryOptions, async t => {
   const f = fixture(t); f.slate.existing = { children: [{ children: [{ text: 'slate draft' }] }] };
   f.binding.pendingTextById.existing = 'slate draft';
   document.activeElement = new HTMLElement(); document.activeElement.blur = () => { f.blurred = true; };
@@ -198,7 +199,7 @@ test('Slate pending source settles through native blur and remains in Undo', asy
   assert.equal(Object.hasOwn(f.binding.annotations[0].metadata, 'lowConfidenceResolved'), false);
 });
 
-test('IME, failed pending flush and cancellation during settling cannot reset', async t => {
+test('IME, failed pending flush and cancellation during settling cannot reset', nativeFactoryOptions, async t => {
   const f = fixture(t); f.classic.existing = { input: { read: () => ({ text: 'draft', composing: true }) } };
   assert.equal((await prepare()).reason, 'baseline-composition-active');
   f.classic.existing.input.read = () => ({ text: 'draft', composing: false });
@@ -207,7 +208,7 @@ test('IME, failed pending flush and cancellation during settling cannot reset', 
   assert.equal((await apply(plan)).ok, false); assert.equal(f.writes, 0);
 });
 
-test('assessment answers are never requested and arbitrary proxy provider getters are never invoked', async t => {
+test('assessment answers are never requested and arbitrary proxy provider getters are never invoked', nativeFactoryOptions, async t => {
   const f = fixture(t); f.root.memoizedProps.onboarding = {};
   assert.equal((await prepare()).reason, 'baseline-assessment-unsupported'); assert.equal(f.calls.length, 0);
   delete f.root.memoizedProps.onboarding; f.binding.panel.assessment = { phase: 'practice' };
@@ -216,13 +217,13 @@ test('assessment answers are never requested and arbitrary proxy provider getter
   assert.equal((await prepare()).reason, 'baseline-query-client-unavailable'); assert.equal(f.calls.length, 0);
 });
 
-test('task switch while baseline is loading aborts without annotation query or plan', async t => {
+test('task switch while baseline is loading aborts without annotation query or plan', nativeFactoryOptions, async t => {
   const f = fixture(t), gate = Promise.withResolvers(); f.query = () => gate.promise;
   const pending = prepare(); f.binding.reviewActionId = 'new-task'; gate.resolve(f.actions);
   assert.equal((await pending).ok, false); assert.equal(f.calls.length, 1); assert.equal(f.writes, 0);
 });
 
-test('source is captured at end of load; subsequent pending changes invalidate it', async t => {
+test('source is captured at end of load; subsequent pending changes invalidate it', nativeFactoryOptions, async t => {
   const f = fixture(t), gate = Promise.withResolvers();
   f.query = path => path.endsWith('getReviewActionsForChunk') ? Promise.resolve(f.actions) : gate.promise;
   const pending = prepare(); await Promise.resolve(); f.binding.annotations[0].content = 'during load'; gate.resolve(f.response);
@@ -231,7 +232,7 @@ test('source is captured at end of load; subsequent pending changes invalidate i
   api.reconcileBaselineReset(); assert.equal((await apply(plan)).ok, false); assert.equal(f.writes, 0);
 });
 
-test('nullable baseline content remains null and pre-reset source survives Undo', async t => {
+test('nullable baseline content remains null and pre-reset source survives Undo', nativeFactoryOptions, async t => {
   const f = fixture(t), before = structuredClone(f.binding.annotations);
   f.response.annotations[0].content = null;
   const result = await apply(await prepare()); assert.equal(result.ok, true, result.reason);
@@ -239,7 +240,7 @@ test('nullable baseline content remains null and pre-reset source survives Undo'
   f.binding.history.undoStack.at(-1).undo(); assert.deepEqual(f.binding.annotations, before);
 });
 
-test('invalidating an in-flight preparation cancels the read and leaves no hidden plan', async t => {
+test('invalidating an in-flight preparation cancels the read and leaves no hidden plan', nativeFactoryOptions, async t => {
   const f = fixture(t), gate = Promise.withResolvers(); f.query = () => gate.promise;
   const pending = prepare(); api.invalidateBaselineReset();
   assert.equal((await pending).reason, 'baseline-load-cancelled');
@@ -247,7 +248,7 @@ test('invalidating an in-flight preparation cancels the read and leaves no hidde
   assert.equal(f.writes, 0);
 });
 
-test('a tokenless discard without a running reset is a no-op and keeps the prepared plan', async t => {
+test('a tokenless discard without a running reset is a no-op and keeps the prepared plan', nativeFactoryOptions, async t => {
   fixture(t);
   assert.deepEqual(api.discardBaselineReset({}), { ok: true });
   const plan = await prepare();
@@ -255,7 +256,7 @@ test('a tokenless discard without a running reset is a no-op and keeps the prepa
   assert.equal((await apply(plan)).ok, true, 'a discard naming no token cannot cancel the prepared plan');
 });
 
-test('commit success is not published until native model, history and regions are committed', async t => {
+test('commit success is not published until native model, history and regions are committed', nativeFactoryOptions, async t => {
   const f = fixture(t), plan = await prepare(), original = f.transaction.execute;
   let deferred;
   f.transaction.execute = command => { deferred = () => original(command); };
@@ -268,7 +269,7 @@ test('commit success is not published until native model, history and regions ar
 });
 
 for (const transition of ['root', 'read-only', 'source', 'lock', 'panel-lock']) {
-  test(`pending baseline flush rejects ${transition} transitions before reset history or annotation writes`, async t => {
+  test(`pending baseline flush rejects ${transition} transitions before reset history or annotation writes`, nativeFactoryOptions, async t => {
     const f = fixture(t);
     f.classic.existing = { readOnly: false, input: { read: () => ({ text: 'pending text', composing: false }) } };
     const plan = await prepare();
@@ -288,7 +289,7 @@ for (const transition of ['root', 'read-only', 'source', 'lock', 'panel-lock']) 
   });
 }
 
-test('contract C-TEXT-1: current numeric content 11 is a valid committed source and is not pending', async t => {
+test('contract C-TEXT-1: current numeric content 11 is a valid committed source and is not pending', nativeFactoryOptions, async t => {
   const f = fixture(t); f.binding.annotations[0].content = 11;
   const before = structuredClone(f.binding.annotations), plan = await prepare();
   assert.equal(plan.ok, true, plan.reason);
@@ -296,14 +297,14 @@ test('contract C-TEXT-1: current numeric content 11 is a valid committed source 
   f.binding.history.undoStack.at(-1).undo(); assert.deepEqual(f.binding.annotations, before);
 });
 
-test('a mounted empty Slate for current numeric content 11 is committed, not a draft', async t => {
+test('a mounted empty Slate for current numeric content 11 is committed, not a draft', nativeFactoryOptions, async t => {
   const f = fixture(t); f.binding.annotations[0].content = 11;
   f.slate.existing = { children: [{ children: [{ text: '' }] }] };
   const plan = await prepare(); assert.equal(plan.ok, true, plan.reason);
   const result = await apply(plan); assert.equal(result.ok, true, result.reason); assert.equal(f.flushes, 0);
 });
 
-test('contract C-TEXT-1: baseline numeric content 11 is accepted and its region label 11 verifies', async t => {
+test('contract C-TEXT-1: baseline numeric content 11 is accepted and its region label 11 verifies', nativeFactoryOptions, async t => {
   const f = fixture(t); f.response.annotations[0].content = 11;
   const plan = await prepare(); assert.equal(plan.ok, true, plan.reason);
   const result = await apply(plan); assert.equal(result.ok, true, result.reason);

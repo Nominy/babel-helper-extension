@@ -2,16 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeEditorModuleId, nativeFactoryExports, nativeMediaModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryOptions, nativeEditorModuleId, nativeFactoryExports, nativeMediaModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
-import { fixture as streamingFixture } from './fixtures/native-streaming.mjs';
+
+const { fixture: streamingFixture } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-streaming.mjs');
 
 // Resolve lexical dependencies, not today's minified aliases, from the current store's public methods.
-const capture = nativeCapture(nativeEditorModuleId);
-const stores = capture.nodes(node => ts.isClassDeclaration(node) &&
+const capture = nativeFactoryOptions.skip ? undefined : nativeCapture(nativeEditorModuleId);
+const stores = nativeFactoryOptions.skip ? undefined : capture.nodes(node => ts.isClassDeclaration(node) &&
   ['playableDuration', 'trackFor', 'rebuildRequired', 'buildSnapshot'].every(name =>
     node.members.some(member => member.name?.getText(capture.ast) === name)));
-assert.equal(stores.length, 1, 'The current native listening store must be uniquely identifiable');
+if (!nativeFactoryOptions.skip) assert.equal(stores.length, 1, 'The current native listening store must be uniquely identifiable');
 function createStore(environment) {
   const Store = capture.evaluate(stores[0], new Map(), {
     localStorage: environment.localStorage, performance: environment.performance,
@@ -159,7 +160,7 @@ async function streamedCoverage(t, handoff = false) {
   return f;
 }
 
-test('native streaming handoff continues listening and persists genuine per-speaker progress', async t => {
+test('native streaming handoff continues listening and persists genuine per-speaker progress', nativeFactoryOptions, async t => {
   const f = await streamedCoverage(t, true);
   const { clock, entries } = f.stream;
   entries[1].media.muted = true;
@@ -174,7 +175,7 @@ test('native streaming handoff continues listening and persists genuine per-spea
   assertNativeSnapshot(f);
 });
 
-test('streaming seek, shared rate changes, buffering and paused time cannot manufacture listening', async t => {
+test('streaming seek, shared rate changes, buffering and paused time cannot manufacture listening', nativeFactoryOptions, async t => {
   const f = await streamedCoverage(t);
   const { clock, entries } = f.stream;
   clock.play(); f.tick(0.55);
@@ -203,7 +204,7 @@ test('streaming seek, shared rate changes, buffering and paused time cannot manu
   assertNativeSnapshot(f);
 });
 
-test('PCM selection replacement resets listening without losing the streaming transport', async t => {
+test('PCM selection replacement resets listening without losing the streaming transport', nativeFactoryOptions, async t => {
   const f = await streamedCoverage(t);
   const { clock, entries } = f.stream;
   clock.play(); f.tick(0.55); clock.pause();
@@ -220,7 +221,7 @@ test('PCM selection replacement resets listening without losing the streaming tr
 
 function assertNativeSnapshot(f) { assert.deepEqual(f.store.getSnapshot(), f.nativeSnapshot()); }
 
-test('current native accepted intervals and fractional speaker bins match the incremental store', t => {
+test('current native accepted intervals and fractional speaker bins match the incremental store', nativeFactoryOptions, t => {
   const duration = 3.07, segments = { a: [{ start: 0.07, end: 0.33 }, { start: 0.25, end: 1.03 }],
     b: [{ start: 1.13, end: 4 }] };
   const f = fixture(t, { duration, ids: ['a', 'b'], segments });
@@ -239,7 +240,7 @@ test('current native accepted intervals and fractional speaker bins match the in
   assertNativeSnapshot(f);
 });
 
-test('current native speaker-gap insertion order remains exact for unsorted annotation spans', t => {
+test('current native speaker-gap insertion order remains exact for unsorted annotation spans', nativeFactoryOptions, t => {
   const f = fixture(t, { duration: 4, segments: { a: [
     { start: 2, end: 2.2 }, { start: 0, end: 0.2 }, { start: 2.2, end: 2.4 }
   ] } });
@@ -251,7 +252,7 @@ test('current native speaker-gap insertion order remains exact for unsorted anno
   f.advance(0.13); f.media.pause(); assertNativeSnapshot(f);
 });
 
-test('helper persistence round-trips through current native task-scoped load and retention metadata', t => {
+test('helper persistence round-trips through current native task-scoped load and retention metadata', nativeFactoryOptions, t => {
   const f = fixture(t, { segments: { a: [{ start: 0, end: 2 }] } });
   f.attach(); f.media.play(); f.advance(1.25, false); f.store.flush();
   const saved = JSON.parse(f.storage.get('tx-listen-coverage:task-a'));
@@ -270,7 +271,7 @@ test('helper persistence round-trips through current native task-scoped load and
   assert.ok(native.timeline.has(12), 'Switching tasks retains the successful task checkpoint');
 });
 
-test('current native storage merges update existing Sets, required gaps and subsequent persistence', t => {
+test('current native storage merges update existing Sets, required gaps and subsequent persistence', nativeFactoryOptions, t => {
   const f = fixture(t, { duration: 6, segments: { a: [{ start: 2, end: 3 }] } });
   f.attach(); f.media.play(); f.advance(0.5);
   const timeline = f.store.timeline, heard = f.store.trackFor('a').heard;
@@ -289,7 +290,7 @@ test('current native storage merges update existing Sets, required gaps and subs
   assert.deepEqual([...native.trackFor('a').heard].sort((a, b) => a - b), [...heard].sort((a, b) => a - b));
 });
 
-test('multi-second and high-rate listening intentionally exceed the current native strict rejection', t => {
+test('multi-second and high-rate listening intentionally exceed the current native strict rejection', nativeFactoryOptions, t => {
   const f = fixture(t);
   const native = createStore(f.environment); native.setDuration(30); native.setTrackDuration('a', 30);
   f.attach(); f.media.play(); f.advance(6.2); f.media.pause();
@@ -304,7 +305,7 @@ test('multi-second and high-rate listening intentionally exceed the current nati
   assertNativeSnapshot(f);
 });
 
-test('advancing native media credits a multi-second UI stall including the endpoint before pause', t => {
+test('advancing native media credits a multi-second UI stall including the endpoint before pause', nativeFactoryOptions, t => {
   const f = fixture(t); f.attach(); f.media.play();
   f.advance(6.2, false); f.media.pause();
   assert.ok(f.store.timeline.has(61));
@@ -314,7 +315,7 @@ test('advancing native media credits a multi-second UI stall including the endpo
   assert.equal(f.timers.size, 0);
 });
 
-test('seeks, loop jumps, pause, mute, zero volume and source replacement never create connecting coverage', t => {
+test('seeks, loop jumps, pause, mute, zero volume and source replacement never create connecting coverage', nativeFactoryOptions, t => {
   const f = fixture(t, { duration: 60 }); f.attach(); f.media.play();
   f.advance(1, false); f.media.currentTime = 10;
   assert.equal(f.store.timeline.has(50), false);
@@ -332,7 +333,7 @@ test('seeks, loop jumps, pause, mute, zero volume and source replacement never c
   assertNativeSnapshot(f);
 });
 
-test('rate changes preserve old endpoints and use actual media progress at every selected speed', t => {
+test('rate changes preserve old endpoints and use actual media progress at every selected speed', nativeFactoryOptions, t => {
   const f = fixture(t, { duration: 120 }); f.attach(); f.media.play();
   let expected = 0;
   for (const rate of [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]) {
@@ -348,7 +349,7 @@ test('rate changes preserve old endpoints and use actual media progress at every
   assertNativeSnapshot(f);
 });
 
-test('monotonic elapsed time bounds positive media-clock jumps but never supplies missing progress', t => {
+test('monotonic elapsed time bounds positive media-clock jumps but never supplies missing progress', nativeFactoryOptions, t => {
   const f = fixture(t); f.attach(); f.media.play();
   f.media._time = 10; f.wall += 100; f.media.emit('timeupdate');
   assert.equal(f.store.timeline.size, 0, 'An unannounced impossible clock jump is not listening');
@@ -363,7 +364,7 @@ test('monotonic elapsed time bounds positive media-clock jumps but never supplie
 for (const { rate, stationaryMs, catchupMs } of [
   { rate: 1, stationaryMs: 80, catchupMs: 120 },
   { rate: 3, stationaryMs: 40, catchupMs: 60 }
-]) test(`repeated quantized native clock readings retain playback allowance at ${rate}x`, t => {
+]) test(`repeated quantized native clock readings retain playback allowance at ${rate}x`, nativeFactoryOptions, t => {
   const f = fixture(t); f.attach(); f.media.playbackRate = rate; f.media.play();
   f.wall = stationaryMs;
   f.media.emit('timeupdate');
@@ -378,7 +379,7 @@ for (const { rate, stationaryMs, catchupMs } of [
   assertNativeSnapshot(f);
 });
 
-test('quantized clock allowance cannot cross mute, seek or rate boundaries', t => {
+test('quantized clock allowance cannot cross mute, seek or rate boundaries', nativeFactoryOptions, t => {
   const f = fixture(t); f.attach(); f.media.play();
   f.wall = 80; f.media.emit('timeupdate');
   f.media.muted = true;
@@ -396,7 +397,7 @@ test('quantized clock allowance cannot cross mute, seek or rate boundaries', t =
   assertNativeSnapshot(f);
 });
 
-test('natural end credits only the native final position even when delivery is delayed', t => {
+test('natural end credits only the native final position even when delivery is delayed', nativeFactoryOptions, t => {
   const f = fixture(t, { duration: 10.03 }); f.attach(); f.media.play();
   f.advance(12, false); f.media.finish();
   assert.equal(f.store.getSnapshot().percent, 100);
@@ -404,7 +405,7 @@ test('natural end credits only the native final position even when delivery is d
   assertNativeSnapshot(f);
 });
 
-test('the native inclusive bins and last-half-second tail are unchanged for fractional durations', t => {
+test('the native inclusive bins and last-half-second tail are unchanged for fractional durations', nativeFactoryOptions, t => {
   const f = fixture(t, { duration: 10.03 }); f.attach(); f.media.play();
   f.advance(9.6, false); f.media.pause();
   assert.equal(f.store.getSnapshot().percent, 100);
@@ -412,7 +413,7 @@ test('the native inclusive bins and last-half-second tail are unchanged for frac
   assertNativeSnapshot(f);
 });
 
-test('waiting, seeking, insufficient readyState and stale tasks cannot gain wall-time credit', t => {
+test('waiting, seeking, insufficient readyState and stale tasks cannot gain wall-time credit', nativeFactoryOptions, t => {
   const f = fixture(t); f.attach(); f.media.play();
   f.advance(1, false); f.media.stalled = true; f.media.readyState = 1; f.media.emit('waiting');
   f.advance(20); assert.equal(f.store.timeline.has(15), false);
@@ -428,7 +429,7 @@ test('waiting, seeking, insufficient readyState and stale tasks cannot gain wall
   assertNativeSnapshot(f);
 });
 
-test('a replaced decoded buffer and an in-place source reload cannot connect listening spans', t => {
+test('a replaced decoded buffer and an in-place source reload cannot connect listening spans', nativeFactoryOptions, t => {
   const f = fixture(t); f.attach(); f.media.play(); f.advance(1);
   f.waves.get('a').decoded = { duration: 30 };
   f.advance(3);
@@ -441,7 +442,7 @@ test('a replaced decoded buffer and an in-place source reload cannot connect lis
   assertNativeSnapshot(f);
 });
 
-test('native pause/end ordering retains final credit when timeupdate is delivered first', t => {
+test('native pause/end ordering retains final credit when timeupdate is delivered first', nativeFactoryOptions, t => {
   const f = fixture(t, { duration: 10 }); f.attach(); f.media.play();
   f.advance(2, false); f.media.paused = true; f.media.emit('timeupdate'); f.media.emit('pause');
   assert.ok(f.store.timeline.has(19));
@@ -451,7 +452,7 @@ test('native pause/end ordering retains final credit when timeupdate is delivere
   assertNativeSnapshot(f);
 });
 
-test('only actual advancement below the rate-aware monotonic bound earns coverage', t => {
+test('only actual advancement below the rate-aware monotonic bound earns coverage', nativeFactoryOptions, t => {
   const f = fixture(t); f.attach(); f.media.play(); f.media.playbackRate = 2;
   f.wall += 10000; f.media._time = 0.5; f.media.emit('timeupdate'); f.media.pause();
   assert.ok(f.store.timeline.has(4));
@@ -459,7 +460,7 @@ test('only actual advancement below the rate-aware monotonic bound earns coverag
   assertNativeSnapshot(f);
 });
 
-test('native seeking notifications block even plausible forward jumps and backward loop jumps', t => {
+test('native seeking notifications block even plausible forward jumps and backward loop jumps', nativeFactoryOptions, t => {
   const f = fixture(t); f.attach(); f.media.play(); f.advance(1, false);
   f.wall += 5000; f.media._time = 4; f.media.seeking = true; f.media.emit('seeking');
   f.media.seeking = false; f.media.emit('seeked'); f.advance(1);
@@ -471,7 +472,7 @@ test('native seeking notifications block even plausible forward jumps and backwa
   assertNativeSnapshot(f);
 });
 
-test('speaker requirements stay independent of union timeline coverage and annotation edits rebuild only the index', t => {
+test('speaker requirements stay independent of union timeline coverage and annotation edits rebuild only the index', nativeFactoryOptions, t => {
   const f = fixture(t, { duration: 6.05, ids: ['a', 'b'], segments: { a: [{ start: 0, end: 2 }], b: [{ start: 2, end: 4 }] } });
   f.attach(); f.media.play(); f.advance(6.1); f.media.pause();
   assert.equal(f.store.getSnapshot().timelineGapCount, 0);
@@ -485,7 +486,7 @@ test('speaker requirements stay independent of union timeline coverage and annot
   assertNativeSnapshot(f);
 });
 
-test('incremental playback never scans old sets or required bins and snapshots stay stable without new bins', t => {
+test('incremental playback never scans old sets or required bins and snapshots stay stable without new bins', nativeFactoryOptions, t => {
   const f = fixture(t, { duration: 300, segments: { a: [{ start: 0, end: 300 }] } }); f.attach();
   f.store.timeline[Symbol.iterator] = () => { throw new Error('timeline full scan'); };
   f.store.required.get('a')[Symbol.iterator] = () => { throw new Error('required full scan'); };
@@ -497,7 +498,7 @@ test('incremental playback never scans old sets or required bins and snapshots s
   assert.ok(f.store.timeline.has(19));
 });
 
-test('writes are bounded during playback, getter reads do not cancel notifications, and native load receives flushed task data', t => {
+test('writes are bounded during playback, getter reads do not cancel notifications, and native load receives flushed task data', nativeFactoryOptions, t => {
   const f = fixture(t); f.attach();
   let notifications = 0; f.store.subscribe(() => notifications++);
   f.media.play();
@@ -513,7 +514,7 @@ test('writes are bounded during playback, getter reads do not cancel notificatio
   assert.equal(f.store.timeline.size, 0);
 });
 
-test('teardown restores only owned native methods and releases timers and source listeners', t => {
+test('teardown restores only owned native methods and releases timers and source listeners', nativeFactoryOptions, t => {
   const f = fixture(t); const descriptor = Object.getOwnPropertyDescriptor(f.media, 'currentTime'); f.attach();
   f.media.play(); f.advance(1);
   const foreign = () => 'new owner'; f.store.recordTime = foreign;
@@ -525,7 +526,7 @@ test('teardown restores only owned native methods and releases timers and source
   assert.equal([...f.waves.get('a').events.values()].reduce((sum, listeners) => sum + listeners.size, 0), 0);
 });
 
-test('teardown restores layered source-helper accessors and leaves later media owners untouched', t => {
+test('teardown restores layered source-helper accessors and leaves later media owners untouched', nativeFactoryOptions, t => {
   const f = fixture(t), layered = {};
   for (const key of ['currentTime', 'src']) {
     const native = Object.getOwnPropertyDescriptor(NativeMedia.prototype, key);
@@ -549,7 +550,7 @@ test('teardown restores layered source-helper accessors and leaves later media o
   assert.equal(f.media.pause, laterPause);
 });
 
-test('wave destruction flushes its boundary once and releases native media observation', t => {
+test('wave destruction flushes its boundary once and releases native media observation', nativeFactoryOptions, t => {
   const f = fixture(t); f.attach(); f.media.play(); f.advance(2, false);
   const wave = f.waves.get('a');
   wave.emit('destroy');
@@ -562,7 +563,7 @@ test('wave destruction flushes its boundary once and releases native media obser
   assertNativeSnapshot(f);
 });
 
-test('an unownable backend fails before playback mutation and rolls back the store lease', t => {
+test('an unownable backend fails before playback mutation and rolls back the store lease', nativeFactoryOptions, t => {
   const f = fixture(t);
   const native = Object.getOwnPropertyDescriptor(NativeMedia.prototype, 'currentTime');
   Object.defineProperty(f.media, 'currentTime', { ...native, configurable: false });
@@ -573,7 +574,7 @@ test('an unownable backend fails before playback mutation and rolls back the sto
   assert.equal(f.media.paused, true);
 });
 
-test('Fiber discovery requires the same real store in editor state and coverage props; lifecycle flush is authoritative', t => {
+test('Fiber discovery requires the same real store in editor state and coverage props; lifecycle flush is authoritative', nativeFactoryOptions, t => {
   const f = fixture(t);
   const document = new EventTarget(); document.hidden = false;
   f.editor = { memoizedProps: { reviewActionId: 'task-a' }, memoizedState: { memoizedState: f.store },
@@ -602,7 +603,7 @@ test('Fiber discovery requires the same real store in editor state and coverage 
   assert.equal(f.store.recordTime, f.originalRecord);
 });
 
-test('coverage discovery never owns a gate-free view or a store whose task has not loaded', t => {
+test('coverage discovery never owns a gate-free view or a store whose task has not loaded', nativeFactoryOptions, t => {
   const f = fixture(t), document = new EventTarget();
   f.editor = { memoizedProps: { reviewActionId: 'task-a' }, memoizedState: { memoizedState: f.store }, child: null };
   const saved = Object.getOwnPropertyDescriptor(globalThis, 'coverageFixture');
@@ -616,7 +617,7 @@ test('coverage discovery never owns a gate-free view or a store whose task has n
   assert.equal(f.media.paused, true);
 });
 
-test('captured WebAudio listening uses native ticks and never credits seeks, mute or an undecoded replacement', async t => {
+test('captured WebAudio listening uses native ticks and never credits seeks, mute or an undecoded replacement', nativeFactoryOptions, async t => {
   const exports = nativeFactoryExports(nativeMediaModuleId);
   const f = fixture(t), wave = f.waves.get('a'), gain = { connect() {}, disconnect() {}, gain: { value: 1 } };
   const context = {

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { importBundle } from './fixtures/bundle.mjs';
-import { nativeEditorModuleId, nativeFactorySource, nativeKeydownHookModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryOptions, nativeEditorModuleId, nativeFactorySource, nativeKeydownHookModuleId } from './fixtures/native-factory-source.mjs';
 import ts from 'typescript';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 import { compiledCallback, nativeCommandScope, nativeRegionScope } from './fixtures/native-compiled-scopes.mjs';
@@ -10,7 +10,7 @@ import { compiledCallback, nativeCommandScope, nativeRegionScope } from './fixtu
 const RENDER_LEASE = Symbol.for('babel-helper/native-render-performance');
 const MERGE_LEASE = Symbol.for('babel-helper.native-merge-policy/v1');
 const EDITOR_MODE = '__babelHelperEditorMode';
-const editorSource = nativeFactorySource(nativeEditorModuleId);
+const editorSource = nativeFactoryOptions.skip ? undefined : nativeFactorySource(nativeEditorModuleId);
 
 // The real runtime, with the editor readers pointed at the current fake task.
 const realRuntime = fileURLToPath(new URL('../node_modules/@nominy/babel-babel-runtime/src/index.mjs', import.meta.url));
@@ -149,13 +149,13 @@ function context(task, { mode = task.mode, renderLease = lease({ states: HEALTHY
 }
 const probe = (id, ctx) => EDITOR_COMPAT_PROBES[id](ctx);
 
-test('editor: a healthy page passes; fallback rendering counts as working', async () => {
+test('editor: a healthy page passes; fallback rendering counts as working', nativeFactoryOptions, async () => {
   const result = await probe('native-editor', context(nativeTask()));
   assert.equal(result.status, 'pass');
   assert.match(result.debug, /turn-playhead/);
 });
 
-test('editor: Classic and Tiling do not require unmounted native row boundaries', async () => {
+test('editor: Classic and Tiling do not require unmounted native row boundaries', nativeFactoryOptions, async () => {
   const states = { 'editor-imports': HEALTHY['editor-imports'], 'slate-history-import': HEALTHY['slate-history-import'] };
   for (const mode of ['classic', 'tiling']) {
     const task = nativeTask({ mode });
@@ -167,19 +167,19 @@ test('editor: Classic and Tiling do not require unmounted native row boundaries'
   }
 });
 
-test('editor: a page opened before Helper loaded asks for a reload', async () => {
+test('editor: a page opened before Helper loaded asks for a reload', nativeFactoryOptions, async () => {
   const result = await probe('native-editor', context(nativeTask(), { renderLease: null }));
   assert.deepEqual([result.status, result.detail], ['fail', 'Helper isn’t connected to this page. Reload the page.']);
 });
 
-test('editor: a required boundary that never reported fails instead of reading as healthy', async () => {
+test('editor: a required boundary that never reported fails instead of reading as healthy', nativeFactoryOptions, async () => {
   const { 'turn-playhead': _missing, ...states } = HEALTHY;
   const result = await probe('native-editor', context(nativeTask(), { renderLease: lease({ states }) }));
   assert.equal(result.status, 'fail');
   assert.match(result.debug, /turn-playhead/);
 });
 
-test('editor: an unsupported boundary fails with its cause; wave boundaries belong to the audio check', async () => {
+test('editor: an unsupported boundary fails with its cause; wave boundaries belong to the audio check', nativeFactoryOptions, async () => {
   const states = { ...HEALTHY, 'wave-scroll': { state: 'unsupported', reason: 'wave' } };
   assert.equal((await probe('native-editor', context(nativeTask(), { renderLease: lease({ states }) }))).status, 'pass');
   states['slate-history'] = { state: 'unsupported', reason: 'Native withHistory did not return a history editor' };
@@ -188,7 +188,7 @@ test('editor: an unsupported boundary fails with its cause; wave boundaries belo
   assert.match(result.debug, /withHistory/);
 });
 
-test('editor: every Slate editor must get the wrapped history, in source and when mounted', async () => {
+test('editor: every Slate editor must get the wrapped history, in source and when mounted', nativeFactoryOptions, async () => {
   const historyAlias = editorSource.match(/(?:^|[,;{\s])([\w$]+)=[\w$]+\(59154\)/)?.[1];
   assert.ok(historyAlias, 'The captured editor imports the native history module');
   const wrap = new RegExp(`\\(0,${historyAlias}\\.\\$k\\)\\((\\(0,[\\w$]+\\.[\\w$]+\\)\\(\\(0,[\\w$]+\\.[\\w$]+\\)\\(\\)\\))\\)`);
@@ -225,12 +225,12 @@ test('editor: the lease remembers an unsupported boundary even after another row
   release();
 });
 
-test('editor: a page still running another editor mode asks for a reload', async () => {
+test('editor: a page still running another editor mode asks for a reload', nativeFactoryOptions, async () => {
   const result = await probe('native-editor', context(nativeTask(), { activeMode: 'classic' }));
   assert.match(result.detail, /Classic editor\. Reload the page/);
 });
 
-test('editor updates: a commit hook that cannot attach fails', () => {
+test('editor updates: a commit hook that cannot attach fails', nativeFactoryOptions, () => {
   const task = nativeTask();
   assert.equal(probe('editor-commits', context(task)).status, 'pass');
   assert.equal(task.subscriptions, 0);
@@ -239,7 +239,7 @@ test('editor updates: a commit hook that cannot attach fails', () => {
   assert.deepEqual([result.status, result.debug], ['fail', task.commitError]);
 });
 
-test('undoable segment changes resolve Babel’s current merge command, history and region writer', () => {
+test('undoable segment changes resolve Babel’s current merge command, history and region writer', nativeFactoryOptions, () => {
   const task = nativeTask();
   assert.equal(probe('annotation-transaction', context(task)).status, 'pass');
   task.workbenchCache.length = 0;
@@ -247,7 +247,7 @@ test('undoable segment changes resolve Babel’s current merge command, history 
   assert.deepEqual([result.status, result.debug], ['fail', 'native-annotation-controller-unsupported']);
 });
 
-test('segment actions require every panel callback the timestamp bridge calls', () => {
+test('segment actions require every panel callback the timestamp bridge calls', nativeFactoryOptions, () => {
   const task = nativeTask();
   assert.equal(probe('segment-edits', context(task)).status, 'pass');
   delete task.binding.panel.onChangeAnnotationTime;
@@ -255,7 +255,7 @@ test('segment actions require every panel callback the timestamp bridge calls', 
   assert.match(probe('segment-edits', context(task)).debug, /panel\.onChangeAnnotationTime, controller\.split/);
 });
 
-test('segment menu: the menu button and its Delete/Merge items are found without opening it', async () => {
+test('segment menu: the menu button and its Delete/Merge items are found without opening it', nativeFactoryOptions, async () => {
   const task = nativeTask();
   assert.equal((await probe('segment-menu', context(task))).status, 'pass');
   task.items.pop();
@@ -264,7 +264,7 @@ test('segment menu: the menu button and its Delete/Merge items are found without
   assert.match(result.debug, /Delete/);
 });
 
-test('merge across gaps: closed menus prove item, dropdown and trigger shapes; a missing piece names its cause', async () => {
+test('merge across gaps: closed menus prove item, dropdown and trigger shapes; a missing piece names its cause', nativeFactoryOptions, async () => {
   const task = nativeTask();
   const healthy = await probe('merge-across-gaps', context(task));
   // Babel's contract holds; only the page's own policy is missing.
@@ -274,7 +274,7 @@ test('merge across gaps: closed menus prove item, dropdown and trigger shapes; a
   assert.deepEqual([result.detail, result.debug], ['Helper can’t merge segments across gaps.', 'native-merge-open-menu-unsupported']);
 });
 
-test('merge across gaps: the page’s installed policy is asked to inspect beneath its own patches', async () => {
+test('merge across gaps: the page’s installed policy is asked to inspect beneath its own patches', nativeFactoryOptions, async () => {
   const task = nativeTask();
   const calls = [];
   const policy = { merge() {}, reconcile() {}, handleInteraction() {}, dispose() {},
@@ -288,7 +288,7 @@ test('merge across gaps: the page’s installed policy is asked to inspect benea
   } finally { delete globalThis[MERGE_LEASE]; }
 });
 
-test('find and replace: reads every segment and answers the popup’s status request', async () => {
+test('find and replace: reads every segment and answers the popup’s status request', nativeFactoryOptions, async () => {
   const task = nativeTask();
   const ctx = context(task);
   let request = null;
@@ -313,7 +313,7 @@ test('find and replace: reads every segment and answers the popup’s status req
   }
 });
 
-test('contract C-TEXT-1: find and replace: a segment whose content is the number 11 reads as text', async () => {
+test('contract C-TEXT-1: find and replace: a segment whose content is the number 11 reads as text', nativeFactoryOptions, async () => {
   const task = nativeTask();
   task.binding.annotations[0].content = 11;
   const ctx = context(task);
@@ -331,7 +331,7 @@ test('contract C-TEXT-1: find and replace: a segment whose content is the number
   }
 });
 
-test('tag menu keys: Babel’s picker contract is proven from its editor source while no turn is edited', () => {
+test('tag menu keys: Babel’s picker contract is proven from its editor source while no turn is edited', nativeFactoryOptions, () => {
   const task = nativeTask();
   assert.equal(probe('tag-dropdown-keyboard', context(task)).status, 'pass');
   const changed = editorSource.replaceAll('byKeyboard', 'viaKeys');
@@ -339,7 +339,7 @@ test('tag menu keys: Babel’s picker contract is proven from its editor source 
   assert.deepEqual([result.status, result.debug], ['fail', 'Changed: wrap state']);
 });
 
-test('arrow keys: Babel’s bubbling window seek listener is required', () => {
+test('arrow keys: Babel’s bubbling window seek listener is required', nativeFactoryOptions, () => {
   const task = nativeTask();
   assert.equal(probe('arrow-seek', context(task)).status, 'pass');
   // The editor passes its seek handler to an imported hook that owns the window listener.
@@ -353,14 +353,14 @@ test('arrow keys: Babel’s bubbling window seek listener is required', () => {
   assert.equal(probe('arrow-seek', context(task, { renderLease: lease({ states: HEALTHY, sources: { 1: unseeking } }) })).status, 'fail');
 });
 
-test('quick region tags: vocabulary and the region text box are found', () => {
+test('quick region tags: vocabulary and the region text box are found', nativeFactoryOptions, () => {
   const task = nativeTask();
   assert.equal(probe('quick-region-autocomplete', context(task)).status, 'pass');
   delete task.binding.transcript.tagOptions;
   assert.equal(probe('quick-region-autocomplete', context(task)).detail, 'Helper can’t read Babel’s tag list.');
 });
 
-test('click without seeking: frozen handlers or players fail', () => {
+test('click without seeking: frozen handlers or players fail', nativeFactoryOptions, () => {
   const task = nativeTask();
   const playback = { waves: [{ seekTo() {} }] };
   assert.equal(probe('segment-click-seek', context(task, { playback })).status, 'pass');
@@ -370,14 +370,14 @@ test('click without seeking: frozen handlers or players fail', () => {
   assert.match(probe('segment-click-seek', context(task, { playback })).debug, /onSelect/);
 });
 
-test('click without seeking: a player whose seekTo is an inherited read-only method fails', () => {
+test('click without seeking: a player whose seekTo is an inherited read-only method fails', nativeFactoryOptions, () => {
   const task = nativeTask();
   const prototype = Object.defineProperty({}, 'seekTo', { value() {}, writable: false });
   const playback = { waves: [Object.create(prototype)] };
   assert.match(probe('segment-click-seek', context(task, { playback })).debug, /seekTo/);
 });
 
-test('text editing: the editor-control protocol answers and a static row can start editing', async () => {
+test('text editing: the editor-control protocol answers and a static row can start editing', nativeFactoryOptions, async () => {
   const task = nativeTask();
   const ctx = context(task);
   const answer = (target, request) => {
@@ -397,7 +397,7 @@ test('text editing: the editor-control protocol answers and a static row can sta
   assert.equal((await probe('text-editing', ctx)).detail, 'Helper can’t read the task from Babel’s editor.');
 });
 
-test('helper connection: Helper’s session error is reported plainly', async () => {
+test('helper connection: Helper’s session error is reported plainly', nativeFactoryOptions, async () => {
   const task = nativeTask();
   pageWindow.__babelHelperRecoveredEditorBridge = { getEditorSnapshot() {} };
   pageWindow.__babelHelperPlaybackBridge = {};
@@ -416,11 +416,11 @@ test('helper connection: Helper’s session error is reported plainly', async ()
   }
 });
 
-test('error focus: only error tasks are checked', async () => {
+test('error focus: only error tasks are checked', nativeFactoryOptions, async () => {
   assert.equal((await probe('error-focus', context(nativeTask()))).status, 'skip');
 });
 
-test('accept all warnings: Babel’s acknowledgement callback writes the given reason over the current list', () => {
+test('accept all warnings: Babel’s acknowledgement callback writes the given reason over the current list', nativeFactoryOptions, () => {
   const capture = nativeCapture();
   // The annotation hook's returned acknowledgement callback, a compiled scope since 2026-12-09.
   const reference = capture.one(node => ts.isPropertyAssignment(node) && node.name.text === 'toggleWarningAssertion' &&
@@ -457,7 +457,7 @@ const baselineRows = {
     content: 'old', intensity: null, processedRecordingId: 'rec-a', startTimeInSeconds: 0, endTimeInSeconds: 1 }] }
 };
 
-test('reset to earlier version: unreachable Babel skips; a changed endpoint or response fails', async () => {
+test('reset to earlier version: unreachable Babel skips; a changed endpoint or response fails', nativeFactoryOptions, async () => {
   const calls = [];
   const healthy = await probe('baseline-reset', context(baselineTask(async path => { calls.push(path); return baselineRows[path]; })));
   assert.equal(healthy.status, 'pass');
@@ -482,7 +482,7 @@ test('reset to earlier version: unreachable Babel skips; a changed endpoint or r
   assert.deepEqual((await probe('baseline-reset', context(regionless))).debug, 'baseline-regions-unavailable');
 });
 
-test('contract C-TEXT-1: reset to earlier version: numeric segment content in the current task and baseline passes', async () => {
+test('contract C-TEXT-1: reset to earlier version: numeric segment content in the current task and baseline passes', nativeFactoryOptions, async () => {
   const task = baselineTask(async path => path === 'transcriptions.getAnnotationsByReviewActionId'
     ? { ...baselineRows[path], annotations: baselineRows[path].annotations.map(row => ({ ...row, content: 11 })) } : baselineRows[path]);
   task.binding.annotations[0].content = 11;
@@ -491,7 +491,7 @@ test('contract C-TEXT-1: reset to earlier version: numeric segment content in th
   assert.equal(outcome.status, 'pass', `${outcome.detail} ${outcome.debug ?? ''}`);
 });
 
-test('loading screen: passes once Babel’s loader was recognised among the editor’s imports, fails otherwise', async () => {
+test('loading screen: passes once Babel’s loader was recognised among the editor’s imports, fails otherwise', nativeFactoryOptions, async () => {
   const attached = { ...HEALTHY, 'loading-screen': { state: 'installed' } };
   assert.equal((await probe('loading-screen', context(nativeTask(), { renderLease: lease({ states: attached }) }))).status, 'pass');
   const missing = await probe('loading-screen', context(nativeTask()));
@@ -509,7 +509,7 @@ function tilingContext() {
   return ctx;
 }
 
-test('Tiling: every pane carries Babel’s track colour, because speaker names are no longer on screen', async () => {
+test('Tiling: every pane carries Babel’s track colour, because speaker names are no longer on screen', nativeFactoryOptions, async () => {
   const ctx = tilingContext();
   const pane = color => Object.assign(new Element(), { style: { getPropertyValue: name => name === '--babel-tiling-speaker' ? color : '' } });
   pageDocument.queries['[data-babel-tiling-pane]'] = [pane('#64B5F6'), pane('#B083FF')];
@@ -520,7 +520,7 @@ test('Tiling: every pane carries Babel’s track colour, because speaker names a
   assert.equal(result.detail, 'Tiling can’t show the speakers’ colours.');
 });
 
-test('Tiling: Babel’s toolbar is taken out of the panel, and sits in the Diff View row whenever Babel renders that row', async () => {
+test('Tiling: Babel’s toolbar is taken out of the panel, and sits in the Diff View row whenever Babel renders that row', nativeFactoryOptions, async () => {
   const ctx = tilingContext();
   const diffSwitch = '#diff-mode[role="switch"], #show-answer[role="switch"]';
   assert.equal((await probe('classic-editor', ctx)).status, 'pass', 'no Diff View row: the toolbar stays in the panel');
@@ -536,7 +536,7 @@ test('Tiling: Babel’s toolbar is taken out of the panel, and sits in the Diff 
   assert.equal(absent.detail, 'Tiling couldn’t take over Babel’s toolbar.');
 });
 
-test('play buttons: Babel’s toolbar has jump back, play/pause, jump forward and a divider as neighbours', async () => {
+test('play buttons: Babel’s toolbar has jump back, play/pause, jump forward and a divider as neighbours', nativeFactoryOptions, async () => {
   const play = 'button:is([aria-label="Play all tracks"], [aria-label="Pause all tracks"])';
   const selectors = [`button[aria-label^="Jump back "]:has(+ ${play})`, play,
     `${play} + button[aria-label^="Jump forward "]`, `${play} + button[aria-label^="Jump forward "] + div`];
@@ -550,7 +550,7 @@ test('play buttons: Babel’s toolbar has jump back, play/pause, jump forward an
   assert.match(result.debug, /Jump forward/);
 });
 
-test('faulty task: the workbench names the review level as a number and the task’s rows can be numbered', async () => {
+test('faulty task: the workbench names the review level as a number and the task’s rows can be numbered', nativeFactoryOptions, async () => {
   const task = nativeTask({ mode: 'tiling' });
   const ctx = context(task);
   let result = await probe('fault-report', ctx);
@@ -566,7 +566,7 @@ test('faulty task: the workbench names the review level as a number and the task
   assert.equal(result.detail, 'Helper can’t number this task’s segments.');
 });
 
-test('word lookup: the transcript column’s parent is a flex row, where the panel becomes the left column', async t => {
+test('word lookup: the transcript column’s parent is a flex row, where the panel becomes the left column', nativeFactoryOptions, async t => {
   const card = new Element(), column = Object.assign(new Element(), { parentElement: card });
   const wrapper = Object.assign(new Element(), { parentElement: column }), scroll = Object.assign(new Element(), { parentElement: wrapper });
   let style = { display: 'flex', flexDirection: 'row' };

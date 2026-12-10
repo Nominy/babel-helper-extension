@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { nativeFactoryExports, nativeMediaModuleId } from './fixtures/native-factory-source.mjs';
-import { createNativeWave } from './fixtures/pitch-preserving-audio.mjs';
+import { nativeFactoryOptions, nativeFactoryExports, nativeMediaModuleId } from './fixtures/native-factory-source.mjs';
+
+const { createNativeWave } = nativeFactoryOptions.skip ? {} : await import('./fixtures/pitch-preserving-audio.mjs');
 
 const bundle = await build({ entryPoints: ['src/content/native-waveform-readiness.ts'], bundle: true,
   write: false, format: 'esm', platform: 'browser', logLevel: 'silent' });
@@ -91,9 +92,9 @@ test('destroyed or invalid native readiness cannot replay zoom or hide a failure
   assert.equal(unsupported.zoom, original);
 });
 
-const WebAudioPlayer = nativeFactoryExports(nativeMediaModuleId).A;
+const WebAudioPlayer = nativeFactoryOptions.skip ? undefined : nativeFactoryExports(nativeMediaModuleId).A;
 
-test('captured native WebAudio ready cannot reuse its old buffer while the separate media decoder is pending', async t => {
+test('captured native WebAudio ready cannot reuse its old buffer while the separate media decoder is pending', nativeFactoryOptions, async t => {
   const priorFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = priorFetch; });
   const decode = Promise.withResolvers(), entered = Promise.withResolvers(), played = [];
@@ -132,7 +133,7 @@ test('captured native WebAudio ready cannot reuse its old buffer while the separ
   assert.equal(media.listeners.canplay.size, 0);
 });
 
-test('native media readiness releases its exact listener and fails closed if the player is replaced', () => {
+test('native media readiness releases its exact listener and fails closed if the player is replaced', nativeFactoryOptions, () => {
   const context = { createGain: () => ({ connect() {} }), destination: {} };
   const media = new WebAudioPlayer(context);
   let current = media, notifications = 0;
@@ -147,7 +148,7 @@ test('native media readiness releases its exact listener and fails closed if the
     'ordinary HTML media retains its own asynchronous play boundary');
 });
 
-test('same-clock source handoff keeps real native seeking available while src temporarily clears its duration', () => {
+test('same-clock source handoff keeps real native seeking available while src temporarily clears its duration', nativeFactoryOptions, () => {
   const media = new WebAudioPlayer({ createGain: () => ({ connect() {}, gain: { value: 1 } }), destination: {}, currentTime: 0 });
   media.buffer = { duration: 12 };
   media.currentSrc = 'blob:old';
@@ -167,7 +168,7 @@ test('same-clock source handoff keeps real native seeking available while src te
   wave.unsubscribePlayerEvents();
 });
 
-test('a newer duration owner survives source readiness teardown', () => {
+test('a newer duration owner survives source readiness teardown', nativeFactoryOptions, () => {
   const media = new WebAudioPlayer({ createGain: () => ({ connect() {} }), destination: {} });
   const readiness = first.acquireNativeSourceReadiness({ getMediaElement: () => media }, () => {}, 12);
   const newer = () => 24;

@@ -416,8 +416,7 @@ export function initLinterBridge() {
     return improvProject ? disabledCustomLinterRuleIds.concat(IMPROV_OFF_RULE_IDS) : disabledCustomLinterRuleIds;
   }
 
-  // The improv guide writes addresses as they are (google.com, пример.ру/прайс, john@gmail.com):
-  // a period glued between a letter or digit and a lowercase letter or digit ends no sentence.
+  // On improv tasks, keep domains and e-mail addresses intact when checking sentence punctuation.
   function isAddressPeriodAt(text, index) {
     return improvProject && /[\p{L}\p{N}]/u.test(text[index - 1] || "") && /[\p{Ll}\p{N}]/u.test(text[index + 1] || "");
   }

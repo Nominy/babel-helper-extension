@@ -3,29 +3,30 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 import { importBundle, prebuildBundle } from './fixtures/bundle.mjs';
-import { nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryOptions, nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
 import { AUDIO_ENHANCEMENT_ACTIVE_REQUEST, AUDIO_ENHANCEMENT_PROTOCOL_VERSION, readAudioEnhancementState } from '@nominy/babel-babel-runtime';
 import { AudioWorkerFixture } from './fixtures/audio-enhancement-worker.mjs';
 import { createNativeSource } from './fixtures/native-source.mjs';
-import { BrowserAudio, Clock, NativeWave, createNativeWave } from './fixtures/pitch-preserving-audio.mjs';
 
-const nativeEditor = createNativeSource(nativeFactorySource(nativeEditorModuleId));
-const nativeEditorCapture = nativeCapture();
-const nativeRegionClick = nativeEditorCapture.one(node => ts.isCallExpression(node) &&
+const { BrowserAudio, Clock, NativeWave, createNativeWave } = nativeFactoryOptions.skip ? {} : await import('./fixtures/pitch-preserving-audio.mjs');
+
+const nativeEditor = nativeFactoryOptions.skip ? undefined : createNativeSource(nativeFactorySource(nativeEditorModuleId));
+const nativeEditorCapture = nativeFactoryOptions.skip ? undefined : nativeCapture();
+const nativeRegionClick = nativeFactoryOptions.skip ? undefined : nativeEditorCapture.one(node => ts.isCallExpression(node) &&
   ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'addEventListener' &&
   ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === 'click' &&
   nativeEditorCapture.hasMembers(node, 'ctrlKey', 'metaKey', 'shiftKey', 'playRegionOnce'));
-const nativeRegionSplit = nativeEditorCapture.one(node => ts.isCallExpression(node) &&
+const nativeRegionSplit = nativeFactoryOptions.skip ? undefined : nativeEditorCapture.one(node => ts.isCallExpression(node) &&
   ts.isIdentifier(node.expression) && node.arguments.length === 2 &&
   ts.isPropertyAccessExpression(node.arguments[0]) && node.arguments[0].name.text === 'id' &&
   !ts.isPropertyAccessExpression(node.arguments[1]), nativeRegionClick);
-const nativeRegionSelect = nativeEditorCapture.one(node => ts.isCallExpression(node) &&
+const nativeRegionSelect = nativeFactoryOptions.skip ? undefined : nativeEditorCapture.one(node => ts.isCallExpression(node) &&
   ts.isIdentifier(node.expression) && node.arguments.length === 2 &&
   node.arguments.every(argument => ts.isPropertyAccessExpression(argument) && argument.name.text === 'id'),
 nativeRegionClick);
-const nativeRegionEditGuard = nativeEditorCapture.one(node => ts.isPrefixUnaryExpression(node) &&
+const nativeRegionEditGuard = nativeFactoryOptions.skip ? undefined : nativeEditorCapture.one(node => ts.isPrefixUnaryExpression(node) &&
   node.operator === ts.SyntaxKind.ExclamationToken && ts.isCallExpression(node.operand), nativeRegionClick);
-const createNativeHistory = (() => {
+const createNativeHistory = nativeFactoryOptions.skip ? undefined : (() => {
   const capture = nativeEditorCapture;
   const owner = capture.one(node => ts.isFunctionDeclaration(node) &&
     capture.hasProperties(node, 'restore', 'save', 'recordCommit', 'isOwnCommit', 'forgetCommits'));
@@ -179,7 +180,7 @@ const { createPitchPreservingMedia } = await loadEntry('src/content/pitch-preser
 await Promise.all(['src/services/audio-enhancement-stream.ts', 'src/content/audio-enhancement-bridge.ts']
   .map(entryPoint => prebuildBundle(bundleOptions(entryPoint))));
 
-class NativeWaveFixture extends NativeWave {
+const NativeWaveFixture = nativeFactoryOptions.skip ? undefined : class NativeWaveFixture extends NativeWave {
   static instances = new Set();
   static decoding = null;
   constructor(id, otherWaves, onLoading, editor) {
@@ -304,7 +305,7 @@ for (const scenario of [
   { name: 'three speaker lanes', cache: {}, lanes: 3 }
 ]) {
 // The ordinary result also runs all 99 intermediate strengths through the real worker DSP (~5s on an idle host).
-test(`real native split and paired selection remain correct with ${scenario.name}`, { timeout: 30000 }, async t => {
+test(`real native split and paired selection remain correct with ${scenario.name}`, { ...nativeFactoryOptions, timeout: 30000 }, async t => {
   const saved = new Map();
   function install(name, value) {
     saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));

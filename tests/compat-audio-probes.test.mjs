@@ -3,9 +3,10 @@ import { setMaxListeners } from 'node:events';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { importBundle } from './fixtures/bundle.mjs';
-import { nativeEditorModuleId, nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryOptions, nativeEditorModuleId, nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
-import { Clock, Media, Pcm } from './fixtures/native-streaming.mjs';
+
+const { Clock, Media, Pcm } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-streaming.mjs');
 
 // Minimal detached DOM for the captured WaveSurfer: no layout, so nothing renders.
 class Node extends EventTarget {}
@@ -55,18 +56,18 @@ const pageWindow = Object.assign(new EventTarget(), { devicePixelRatio: 1, Abort
 Object.assign(globalThis, { window: pageWindow, document: pageDocument, Node, HTMLElement,
   requestAnimationFrame: () => 0, cancelAnimationFrame() {} });
 
-const Wave = new Function('AudioBuffer', `
+const Wave = nativeFactoryOptions.skip ? undefined : new Function('AudioBuffer', `
   const exports = {};
   (${nativeFactorySource(nativeWaveModuleId)})({}, exports, {
     d(target, definitions) { for (const [name, get] of Object.entries(definitions)) Object.defineProperty(target, name, { get }); }
   });
   return exports.A;
 `)({ prototype: {} });
-const capture = nativeCapture(nativeEditorModuleId);
-const [StoreDeclaration] = capture.nodes(node => ts.isClassDeclaration(node) &&
+const capture = nativeFactoryOptions.skip ? undefined : nativeCapture(nativeEditorModuleId);
+const [StoreDeclaration] = nativeFactoryOptions.skip ? [] : capture.nodes(node => ts.isClassDeclaration(node) &&
   ['playableDuration', 'trackFor', 'rebuildRequired', 'buildSnapshot'].every(name =>
     node.members.some(member => member.name?.getText(capture.ast) === name)));
-const Store = capture.evaluate(StoreDeclaration, new Map(), { localStorage: pageWindow.localStorage, performance, setTimeout, clearTimeout });
+const Store = nativeFactoryOptions.skip ? undefined : capture.evaluate(StoreDeclaration, new Map(), { localStorage: pageWindow.localStorage, performance, setTimeout, clearTimeout });
 
 const runtime = { name: 'compat-audio-runtime', setup(build) {
   build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'compat-audio' }));
@@ -259,7 +260,7 @@ function probeContext(task, { waves = task.lanes.filter(lane => lane.media).map(
 }
 const probe = (id, context) => Promise.resolve(probes[id](context));
 
-test('healthy current Babel: every audio probe passes together, waits for the download and leaves the live task untouched', async t => {
+test('healthy current Babel: every audio probe passes together, waits for the download and leaves the live task untouched', nativeFactoryOptions, async t => {
   const log = [];
   class LoggedPcm extends Pcm {
     constructor(url, ...rest) { super(url, ...rest); log.push(['create', url.split('/').slice(0, -1).join('/')]); }
@@ -298,7 +299,7 @@ test('healthy current Babel: every audio probe passes together, waits for the do
   sameLiveState(before, liveState(task));
 });
 
-test('a broken streaming contract fails the streaming checks with the native reason, never the live task', async t => {
+test('a broken streaming contract fails the streaming checks with the native reason, never the live task', nativeFactoryOptions, async t => {
   class ChangedMedia extends Media {}
   // A Babel release that drops the transport-reset notification Helper relies on.
   ChangedMedia.prototype.onTransportReset = undefined;
@@ -321,7 +322,7 @@ test('a broken streaming contract fails the streaming checks with the native rea
   sameLiveState(before, liveState(task));
 });
 
-test('a player whose seek no longer reaches the shared clock fails speaker sync with the observed positions', async t => {
+test('a player whose seek no longer reaches the shared clock fails speaker sync with the observed positions', nativeFactoryOptions, async t => {
   // A changed native player that ignores currentTime assignments.
   class SeeklessMedia extends Media {
     get currentTime() { return this.clock.currentTime; }
@@ -338,7 +339,7 @@ test('a player whose seek no longer reaches the shared clock fails speaker sync 
   sameLiveState(before, liveState(task));
 });
 
-test('standard players and views without a listening requirement skip the streaming and listening checks', async t => {
+test('standard players and views without a listening requirement skip the streaming and listening checks', nativeFactoryOptions, async t => {
   const task = await liveTask(t, { streaming: false, coverage: false });
   const context = probeContext(task, { waves: [] });
   assert.equal((await probe('playback', context)).status, 'pass');
@@ -347,7 +348,7 @@ test('standard players and views without a listening requirement skip the stream
   }
 });
 
-test('playback fails when Babel’s players no longer own their event subscriptions, and releases what it attached', async t => {
+test('playback fails when Babel’s players no longer own their event subscriptions, and releases what it attached', nativeFactoryOptions, async t => {
   const task = await liveTask(t);
   const wave = task.lanes[1].wave;
   // A WaveSurfer release whose `finish` subscription returns no disposer.
@@ -363,7 +364,7 @@ test('playback fails when Babel’s players no longer own their event subscripti
   sameLiveState(before, liveState(task));
 });
 
-test('playback names missing transport controls and media without rate notifications', async t => {
+test('playback names missing transport controls and media without rate notifications', nativeFactoryOptions, async t => {
   const task = await liveTask(t);
   task.playback.setSpeed = null;
   assert.equal((await probe('playback', probeContext(task))).detail, 'Helper can’t use speed.');
@@ -376,7 +377,7 @@ test('playback names missing transport controls and media without rate notificat
   assert.match(outcome.debug, /media ratechange subscription is unavailable/);
 });
 
-test('waveform hooks require every adapter Babel’s tracks trigger, including the timeline when tracks have one', async () => {
+test('waveform hooks require every adapter Babel’s tracks trigger, including the timeline when tracks have one', nativeFactoryOptions, async () => {
   class Timeline { initTimeline() {} updateVisibleNotches() {} defaultTimeInterval() {} }
   const context = hooks => {
     if (hooks) pageWindow[RENDER_LEASE] = renderLease(hooks);
@@ -395,7 +396,7 @@ test('waveform hooks require every adapter Babel’s tracks trigger, including t
   delete pageWindow[RENDER_LEASE];
 });
 
-test('playback speed needs Babel’s committed speed to match its players', async t => {
+test('playback speed needs Babel’s committed speed to match its players', nativeFactoryOptions, async t => {
   const task = await liveTask(t);
   assert.equal((await probe('playback-speed', probeContext(task))).status, 'pass');
   task.playback.speedValue = null;
@@ -407,7 +408,7 @@ test('playback speed needs Babel’s committed speed to match its players', asyn
   assert.equal(mismatch.debug, 'speedValue 1.5; rates 1, 1');
 });
 
-test('speaker lanes need lane toggles and a speaker filter that lists each lane, and skip tasks without speaker lanes', async t => {
+test('speaker lanes need lane toggles and a speaker filter that lists each lane, and skip tasks without speaker lanes', nativeFactoryOptions, async t => {
   const outcome = async options => {
     const task = await liveTask(t, { tracks: options && trackBindings(options) });
     return probe('speaker-tracks', probeContext(task));
@@ -421,7 +422,7 @@ test('speaker lanes need lane toggles and a speaker filter that lists each lane,
   assert.equal((await outcome(null)).detail, 'Helper couldn’t find Babel’s speaker lanes.');
 });
 
-test('a three-speaker task passes speaker sync on one shared clock and needs every speaker in the filter', async t => {
+test('a three-speaker task passes speaker sync on one shared clock and needs every speaker in the filter', nativeFactoryOptions, async t => {
   const ids = ['rec-a', 'rec-b', 'rec-c'];
   const task = await liveTask(t, { ids });
   const before = liveState(task);
@@ -436,7 +437,7 @@ test('a three-speaker task passes speaker sync on one shared clock and needs eve
   assert.match(unlisted.debug, /^Filter has no option for Speaker 3:/);
 });
 
-test('a cancelled run abandons its queued private scenarios', async t => {
+test('a cancelled run abandons its queued private scenarios', nativeFactoryOptions, async t => {
   const task = await liveTask(t);
   const context = probeContext(task);
   const first = probe('isolated-transport', context);

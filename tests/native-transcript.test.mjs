@@ -4,6 +4,7 @@ import { build } from 'esbuild';
 import ts from 'typescript';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 import { compiledCallback } from './fixtures/native-compiled-scopes.mjs';
+import { nativeFactoryOptions } from './fixtures/native-factory-source.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/native-transcript.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
@@ -25,7 +26,7 @@ function nativeLeaveTurn(setEditing) {
   return native.evaluate(callback, native.bindings([[setter, setEditing]]));
 }
 
-test('current captured leaveTurn cannot deactivate a newer row', () => {
+test('current captured leaveTurn cannot deactivate a newer row', nativeFactoryOptions, () => {
   let editingId = 'first';
   const leave = nativeLeaveTurn(update => { editingId = update(editingId); });
   editingId = 'second';

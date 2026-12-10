@@ -8,8 +8,7 @@ const { createCommunityCardController, isProjectsPage, COMMUNITY_CARD_ATTRIBUTE,
   await importBundle({ entryPoints: ['src/community/projects-card.ts'], bundle: true, write: false, format: 'esm',
     platform: 'node', target: 'node20', logLevel: 'silent' });
 
-// Babel's Projects page content (dashboard.babel.audio/projects, 2026-11-02): greeting, referral
-// banner, Active/Past filter and the projects grid with "Getting started" first.
+// Synthetic Projects page with the same info-card and project-link structure.
 const PAGE = JSON.parse(readFileSync(new URL('./fixtures/projects-grid.json', import.meta.url), 'utf8'));
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 

@@ -7,7 +7,7 @@ import { build } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
-import { nativeCjkModuleId, nativeFactoryExports } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryOptions, nativeCjkModuleId, nativeFactoryExports } from './fixtures/native-factory-source.mjs';
 import { nativeCommandScope } from './fixtures/native-compiled-scopes.mjs';
 
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'babel-native-merge-'));
@@ -62,24 +62,24 @@ for (const direction of ['above', 'below']) {
   });
 }
 
-const nativeMergeCapture = nativeCapture();
-const nativeDirectionalMerge = nativeMergeCapture.one(node => ts.isArrowFunction(node) && node.parameters.length === 2 &&
+const nativeMergeCapture = nativeFactoryOptions.skip ? undefined : nativeCapture();
+const nativeDirectionalMerge = nativeFactoryOptions.skip ? undefined : nativeMergeCapture.one(node => ts.isArrowFunction(node) && node.parameters.length === 2 &&
   nativeMergeCapture.hasMembers(node, 'min', 'max') && nativeMergeCapture.hasProperties(node, 'do', 'undo'));
 // The join is inlined into the merge (2026-12-08) and reads Babel's CJK ranges through the
 // editor's import of their own factory. Run the whole native merge on one pair of rows.
-const nativeCjkImport = nativeMergeCapture.one(node => ts.isVariableDeclaration(node) && node.initializer &&
+const nativeCjkImport = nativeFactoryOptions.skip ? undefined : nativeMergeCapture.one(node => ts.isVariableDeclaration(node) && node.initializer &&
   ts.isCallExpression(node.initializer) && node.initializer.arguments.length === 1 &&
   ts.isNumericLiteral(node.initializer.arguments[0]) && Number(node.initializer.arguments[0].text) === nativeCjkModuleId);
-const mergeCalls = nativeMergeCapture.nodes(node => ts.isCallExpression(node), nativeDirectionalMerge);
-const mergeAnnotations = mergeCalls.find(call => ts.isPropertyAccessExpression(call.expression) && call.expression.name.text === 'find').expression.expression;
-const mergeNeighbor = mergeCalls.find(call => ts.isIdentifier(call.expression) && call.arguments.length === 3 &&
+const mergeCalls = nativeFactoryOptions.skip ? undefined : nativeMergeCapture.nodes(node => ts.isCallExpression(node), nativeDirectionalMerge);
+const mergeAnnotations = nativeFactoryOptions.skip ? undefined : mergeCalls.find(call => ts.isPropertyAccessExpression(call.expression) && call.expression.name.text === 'find').expression.expression;
+const mergeNeighbor = nativeFactoryOptions.skip ? undefined : mergeCalls.find(call => ts.isIdentifier(call.expression) && call.arguments.length === 3 &&
   ts.isIdentifier(call.arguments[0]) && call.arguments[0].text === mergeAnnotations.text).expression;
-const mergeExecute = mergeCalls.find(call => call.arguments.length === 1 && ts.isObjectLiteralExpression(call.arguments[0]) &&
+const mergeExecute = nativeFactoryOptions.skip ? undefined : mergeCalls.find(call => call.arguments.length === 1 && ts.isObjectLiteralExpression(call.arguments[0]) &&
   nativeMergeCapture.hasProperties(call.arguments[0], 'do', 'undo'));
-const mergeWrite = nativeMergeCapture.property(mergeExecute.arguments[0], 'do').body.statements[0].expression.expression;
+const mergeWrite = nativeFactoryOptions.skip ? undefined : nativeMergeCapture.property(mergeExecute.arguments[0], 'do').body.statements[0].expression.expression;
 const mergeRows = [];
 let mergeWritten = null;
-const nativeMerge = nativeMergeCapture.evaluate(nativeDirectionalMerge, nativeMergeCapture.bindings([
+const nativeMerge = nativeFactoryOptions.skip ? undefined : nativeMergeCapture.evaluate(nativeDirectionalMerge, nativeMergeCapture.bindings([
   [nativeCjkImport.name, nativeFactoryExports(nativeCjkModuleId)],
   [mergeAnnotations, mergeRows],
   [mergeNeighbor, rows => rows.find(row => row.id === 'neighbor')],
@@ -98,7 +98,7 @@ for (const direction of ['above', 'below']) {
     ['你', '好', '你好'], ['𠀀', '界', '𠀀界'], ['foo', '你', 'foo 你'], ['你', 'foo', '你 foo'],
     ['  first  ', '  second  ', 'first second'], ['你。', '好', '你。好'],
     ['[laugh]', '你', '[laugh] 你'], ['<style>你</style>', '好', '<style>你</style> 好']
-  ]) test(`${direction} gap merge matches current native joining at ${JSON.stringify([left, right])}`, () => {
+  ]) test(`${direction} gap merge matches current native joining at ${JSON.stringify([left, right])}`, nativeFactoryOptions, () => {
     const f = fixture();
     const pair = policy.readSameLaneMerge(f.binding, 'segment05', direction);
     (direction === 'above' ? pair.neighbor : pair.turn).content = left;
@@ -247,7 +247,7 @@ function nativeFixture() {
   return { ...f, editor, items, menuProps, annotationCache, workbenchCache, useController, nativeController, eligibility, nativeMerge };
 }
 
-test('owned native menu JSX enables only gap-restricted items and restores its leases', () => {
+test('owned native menu JSX enables only gap-restricted items and restores its leases', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -272,7 +272,7 @@ test('owned native menu JSX enables only gap-restricted items and restores its l
   assert.deepEqual(f.items.map(item => item.props.onClick), originalClicks);
 });
 
-test('native keyboard handler uses its proven controller dependency and restores on disable', () => {
+test('native keyboard handler uses its proven controller dependency and restores on disable', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -304,7 +304,7 @@ test('native keyboard handler uses its proven controller dependency and restores
   }
 });
 
-test('menu merge waits on native text commits without changing raw tags or selection', () => {
+test('menu merge waits on native text commits without changing raw tags or selection', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -336,7 +336,7 @@ test('menu merge waits on native text commits without changing raw tags or selec
   }
 });
 
-test('an already-open disabled menu closes through native Radix state, never DOM attributes', () => {
+test('an already-open disabled menu closes through native Radix state, never DOM attributes', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -359,7 +359,7 @@ test('an already-open disabled menu closes through native Radix state, never DOM
   }
 });
 
-test('frozen native menu elements fail visibly instead of leaving a partial patch', () => {
+test('frozen native menu elements fail visibly instead of leaving a partial patch', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -373,7 +373,7 @@ test('frozen native menu elements fail visibly instead of leaving a partial patc
   } finally { globalThis.location = originalLocation; }
 });
 
-test('the transaction capability is available independently of the gap-policy setting', () => {
+test('the transaction capability is available independently of the gap-policy setting', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -392,7 +392,7 @@ test('the transaction capability is available independently of the gap-policy se
   }
 });
 
-test('playback-only native renders retain eligibility without reconciliation and route a fresh menu click once', () => {
+test('playback-only native renders retain eligibility without reconciliation and route a fresh menu click once', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -441,7 +441,7 @@ test('playback-only native renders retain eligibility without reconciliation and
   }
 });
 
-test('unknown native eligibility memo fails before enabling a gap menu', () => {
+test('unknown native eligibility memo fails before enabling a gap menu', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -454,7 +454,7 @@ test('unknown native eligibility memo fails before enabling a gap menu', () => {
   } finally { globalThis.location = originalLocation; }
 });
 
-test('obsolete unrestricted keyboard contracts fail before any native mutation', () => {
+test('obsolete unrestricted keyboard contracts fail before any native mutation', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -480,7 +480,7 @@ test('obsolete unrestricted keyboard contracts fail before any native mutation',
   }
 });
 
-test('independently bundled Helper commands share the owned MAIN policy lease', () => {
+test('independently bundled Helper commands share the owned MAIN policy lease', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -498,7 +498,7 @@ test('independently bundled Helper commands share the owned MAIN policy lease', 
   assert.throws(() => independent.invokeNativeSameLaneMerge(f.binding, 'segment05', 'below'), /policy-unavailable/);
 });
 
-test('replaced bundle owners cannot dispose a newer shared MAIN policy lease', () => {
+test('replaced bundle owners cannot dispose a newer shared MAIN policy lease', nativeFactoryOptions, () => {
   const firstFixture = nativeFixture(), secondFixture = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -518,7 +518,7 @@ test('replaced bundle owners cannot dispose a newer shared MAIN policy lease', (
   }
 });
 
-test('direct-controller gap merge avoids native-annotation-command-unsupported and restores exact source rows on Undo', () => {
+test('direct-controller gap merge avoids native-annotation-command-unsupported and restores exact source rows on Undo', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const previousLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -541,7 +541,7 @@ test('direct-controller gap merge avoids native-annotation-command-unsupported a
   } finally { installed.dispose(); globalThis.location = previousLocation; }
 });
 
-test('retained keyboard entrypoints dispatch through the current controller without old hook ownership', () => {
+test('retained keyboard entrypoints dispatch through the current controller without old hook ownership', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const previousLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -566,7 +566,7 @@ test('retained keyboard entrypoints dispatch through the current controller with
   } finally { installed.dispose(); globalThis.location = previousLocation; }
 });
 
-test('retained keyboard callbacks cannot mutate a replacement root on the same task and route', () => {
+test('retained keyboard callbacks cannot mutate a replacement root on the same task and route', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const previousLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };
@@ -603,7 +603,7 @@ for (const direction of ['above', 'below']) {
   });
 }
 
-test('contract C-TEXT-1: menu merge request treats numeric content 11 as unchanged text 11', () => {
+test('contract C-TEXT-1: menu merge request treats numeric content 11 as unchanged text 11', nativeFactoryOptions, () => {
   const f = nativeFixture();
   const originalLocation = globalThis.location;
   globalThis.location = { pathname: '/task', search: '' };

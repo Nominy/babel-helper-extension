@@ -140,7 +140,7 @@ A task of Babel's emotion improv project (category `i18n-emotion`, nickname `emo
 Why: Helper 1.0.333 failed three startup checks on every emotion task and reported the improv guide's own examples as errors (2026-11-23).
 Guarded by:
 - `tests/babel-project.test.mjs` — `contract C-IMPROV-1: a project is improv or emotion exactly when Babel’s own linter configuration says so`
-- `tests/linter-bridge.test.mjs` — `contract C-IMPROV-1: on an improv task the guide’s own stammers, ё and addresses are not Helper errors, and its fixes leave them`
+- `tests/linter-bridge.test.mjs` — `contract C-IMPROV-1: improv tasks accept raw stammers, ё and addresses without autofixing them`
 - `tests/linter-bridge.test.mjs` — `contract C-IMPROV-1: a sentence that starts with {written} {СКАЗ: spoken} needs no capital after it`
 - `tests/selected-number-to-skaz.test.mjs` — `contract C-IMPROV-1: the paired form puts the written text in braces of its own`
 - `tests/e2e/improv-project.spec.mjs` — `contract C-IMPROV-1: an improv task passes the startup check, and text its guide accepts gets no Helper error`

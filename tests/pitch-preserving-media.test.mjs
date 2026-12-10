@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
-import { nativeTransportImports } from './fixtures/native-transport.mjs';
+import { nativeFactoryOptions, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
-import { Clock, BrowserAudio, NativeWave, createNativeWave } from './fixtures/pitch-preserving-audio.mjs';
+
+const { nativeTransportImports } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-transport.mjs');
+const { Clock, BrowserAudio, NativeWave, createNativeWave } = nativeFactoryOptions.skip ? {} : await import('./fixtures/pitch-preserving-audio.mjs');
 
 const bundle = await build({ entryPoints: ['src/content/pitch-preserving-media.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
 const { createPitchPreservingMedia } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
@@ -30,14 +31,14 @@ function fixture(shared = {}) {
   }
   return { helper, wave, audio, clock, revoked, originals, ready };
 }
-const capture = nativeCapture(nativeEditorModuleId);
-const transportHooks = capture.nodes(node => ts.isFunctionExpression(node) && node.body.statements.some(statement =>
+const capture = nativeFactoryOptions.skip ? undefined : nativeCapture(nativeEditorModuleId);
+const transportHooks = nativeFactoryOptions.skip ? undefined : capture.nodes(node => ts.isFunctionExpression(node) && node.body.statements.some(statement =>
   ts.isReturnStatement(statement) && statement.expression && ts.isObjectLiteralExpression(statement.expression) &&
   ['seekAllTracksToTime', 'playRegionOnce', 'togglePlayPause'].every(name =>
     statement.expression.properties.some(property => property.name?.getText(capture.ast) === name))));
-assert.equal(transportHooks.length, 1, 'The current native transport hook must be uniquely identifiable');
-const transportHook = transportHooks[0];
-const transportEvents = Object.fromEntries(['play', 'pause'].map(kind => {
+if (!nativeFactoryOptions.skip) assert.equal(transportHooks.length, 1, 'The current native transport hook must be uniquely identifiable');
+const transportHook = nativeFactoryOptions.skip ? undefined : transportHooks[0];
+const transportEvents = nativeFactoryOptions.skip ? undefined : Object.fromEntries(['play', 'pause'].map(kind => {
   const callbacks = capture.nodes(node => ts.isPropertyAssignment(node) &&
     node.name.getText(capture.ast) === (kind === 'play' ? 'onPlay' : 'onPause') &&
     capture.hasMembers(node.initializer, 'playbackSyncingRef', 'syncPlayStateFromTrack'));
@@ -87,7 +88,7 @@ function pairedNativeTransport(t) {
   return { players, scope: transport, clock };
 }
 
-test('native play-all and pause-all keep their multi-track guard through queued media events', async t => {
+test('native play-all and pause-all keep their multi-track guard through queued media events', nativeFactoryOptions, async t => {
   const { players, scope, clock } = pairedNativeTransport(t);
   for (const f of players) { f.wave.setTime(5); f.audio.completeSeek(); }
   await new Promise(resolve => setImmediate(resolve));
@@ -104,7 +105,7 @@ test('native play-all and pause-all keep their multi-track guard through queued 
   assert.deepEqual(players.map(f => [f.wave.getCurrentTime(), f.audio.paused]), [[5.2, true], [5.2, true]]);
 });
 
-test('an individual native play or pause still synchronizes the other speaker', async t => {
+test('an individual native play or pause still synchronizes the other speaker', nativeFactoryOptions, async t => {
   const { players } = pairedNativeTransport(t);
   for (const [key, f] of players.entries()) { f.wave.setTime(key ? 8 : 3); f.audio.completeSeek(); }
   await new Promise(resolve => setImmediate(resolve));
@@ -117,7 +118,7 @@ test('an individual native play or pause still synchronizes the other speaker', 
   assert.deepEqual(players.map(f => [f.wave.getCurrentTime(), f.audio.paused]), [[3, true], [3, true]]);
 });
 
-test('backend-omitted native factories retain source position and bind native seek intent', t => {
+test('backend-omitted native factories retain source position and bind native seek intent', nativeFactoryOptions, t => {
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const documentRef = {
     createElement(name) { assert.equal(name, 'audio'); return new BrowserAudio(new Clock()); },
@@ -150,7 +151,7 @@ test('backend-omitted native factories retain source position and bind native se
   assert.equal(Object.hasOwn(options, 'media'), false);
 });
 
-test('uses native browser accessors without invented WebAudio or readiness state', () => {
+test('uses native browser accessors without invented WebAudio or readiness state', nativeFactoryOptions, () => {
   const f = fixture();
   assert.equal(f.helper.element, f.audio);
   assert.equal(f.audio.preload, 'auto');
@@ -170,7 +171,7 @@ test('uses native browser accessors without invented WebAudio or readiness state
   f.wave.destroy();
 });
 
-test('captured setSrc removal and load retain rate, volume, mute and latest source position', async () => {
+test('captured setSrc removal and load retain rate, volume, mute and latest source position', nativeFactoryOptions, async () => {
   const f = fixture(); f.ready();
   f.wave.setPlaybackRate(1.75, true); f.wave.setVolume(0.3); f.wave.setMuted(true);
   f.wave.setTime(18); f.audio.completeSeek();
@@ -191,7 +192,7 @@ test('captured setSrc removal and load retain rate, volume, mute and latest sour
   f.wave.destroy();
 });
 
-test('loading seeks supersede retained position and stale seek notifications cannot overwrite newer intent', () => {
+test('loading seeks supersede retained position and stale seek notifications cannot overwrite newer intent', nativeFactoryOptions, () => {
   const f = fixture(); f.ready();
   f.wave.setTime(7); f.audio.completeSeek();
   f.wave.setSrc('/replacement.wav');
@@ -211,7 +212,7 @@ test('loading seeks supersede retained position and stale seek notifications can
   f.wave.destroy();
 });
 
-test('native seeks before metadata retain requested seconds instead of the zero-duration clamp', () => {
+test('native seeks before metadata retain requested seconds instead of the zero-duration clamp', nativeFactoryOptions, () => {
   const f = fixture(); f.ready();
   f.wave.setTime(7); f.audio.completeSeek();
   f.wave.setSrc('/replacement.wav');
@@ -230,7 +231,7 @@ test('native seeks before metadata retain requested seconds instead of the zero-
   f.wave.destroy();
 });
 
-test('delayed seek completion preserves real playback advancement instead of seeking back', async () => {
+test('delayed seek completion preserves real playback advancement instead of seeking back', nativeFactoryOptions, async () => {
   const f = fixture(); f.ready();
   await f.wave.play();
   f.wave.setTime(10);
@@ -247,7 +248,7 @@ test('delayed seek completion preserves real playback advancement instead of see
   f.wave.destroy();
 });
 
-test('a second source before metadata retains pending intent; attribute transitions also use native selection', () => {
+test('a second source before metadata retains pending intent; attribute transitions also use native selection', nativeFactoryOptions, () => {
   const f = fixture(); f.ready();
   f.wave.setTime(8); f.audio.completeSeek();
   f.wave.setSrc('/first.wav'); f.audio.currentTime = 27;
@@ -259,7 +260,7 @@ test('a second source before metadata retains pending intent; attribute transiti
   f.wave.destroy();
 });
 
-test('native bounded play has one background deadline and re-arms at a new selected rate', async () => {
+test('native bounded play has one background deadline and re-arms at a new selected rate', nativeFactoryOptions, async () => {
   const f = fixture(); f.ready();
   const updates = []; f.wave.on('timeupdate', time => updates.push(time));
   const playing = f.wave.play(4, 8); f.audio.completeSeek(); await playing;
@@ -278,7 +279,7 @@ test('native bounded play has one background deadline and re-arms at a new selec
   f.wave.destroy();
 });
 
-test('bounded clips cancel during buffering and re-arm on native playing and direct media seeks', async () => {
+test('bounded clips cancel during buffering and re-arm on native playing and direct media seeks', nativeFactoryOptions, async () => {
   const f = fixture(); f.ready();
   const playing = f.wave.play(2, 10); f.audio.completeSeek(); await playing;
   f.clock.advance(1000); f.audio.waitForData();
@@ -297,7 +298,7 @@ test('bounded clips cancel during buffering and re-arm on native playing and dir
   f.wave.destroy();
 });
 
-test('native setTime cancels its bound; later unbounded play and source teardown leave no old deadline', async () => {
+test('native setTime cancels its bound; later unbounded play and source teardown leave no old deadline', nativeFactoryOptions, async () => {
   const f = fixture(); f.ready();
   const playing = f.wave.play(0, 3); f.audio.completeSeek(); await playing;
   f.wave.setTime(1); f.audio.completeSeek();
@@ -313,7 +314,7 @@ test('native setTime cancels its bound; later unbounded play and source teardown
   f.wave.destroy();
 });
 
-test('destroy aborts pending source/seek intent, frees external media and restores owned descriptors', async () => {
+test('destroy aborts pending source/seek intent, frees external media and restores owned descriptors', nativeFactoryOptions, async () => {
   const f = fixture(); f.ready();
   // Exercise the real captured blob creation branch, not a hand-written setSrc.
   const originalCreate = URL.createObjectURL, originalRevoke = URL.revokeObjectURL;
@@ -341,7 +342,7 @@ test('destroy aborts pending source/seek intent, frees external media and restor
   } finally { URL.createObjectURL = originalCreate; URL.revokeObjectURL = originalRevoke; }
 });
 
-test('descriptor restoration respects newer owners and follows their synchronous destroy cleanup', async () => {
+test('descriptor restoration respects newer owners and follows their synchronous destroy cleanup', nativeFactoryOptions, async () => {
   const f = fixture();
   const saved = Object.getOwnPropertyDescriptor(f.audio, 'currentTime');
   const wrapper = { configurable: true, get() { return saved.get.call(this); }, set(value) { saved.set.call(this, value); } };
@@ -355,7 +356,7 @@ test('descriptor restoration respects newer owners and follows their synchronous
   assert.equal(f.wave.play, replacementPlay, 'A newer method owner is not overwritten');
 });
 
-test('cancelling a native-owned blob source revokes only owned URLs, not external blob sources', () => {
+test('cancelling a native-owned blob source revokes only owned URLs, not external blob sources', nativeFactoryOptions, () => {
   const f = fixture();
   const originalCreate = URL.createObjectURL;
   URL.createObjectURL = () => 'blob:native-cancelled';
@@ -371,7 +372,7 @@ test('cancelling a native-owned blob source revokes only owned URLs, not externa
   } finally { URL.createObjectURL = originalCreate; }
 });
 
-test('disposing while native play is pending cannot schedule a late bounded deadline', async () => {
+test('disposing while native play is pending cannot schedule a late bounded deadline', nativeFactoryOptions, async () => {
   const f = fixture(); f.ready();
   const playing = f.wave.play(0, 4);
   f.wave.destroy();

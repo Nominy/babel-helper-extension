@@ -1,27 +1,43 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
-const sources = JSON.parse(readFileSync(new URL('./native-factories.json', import.meta.url), 'utf8'));
-const manifest = JSON.parse(readFileSync(new URL('./native-factories.manifest.json', import.meta.url), 'utf8'));
-export const nativeEditorModuleId = Number(manifest.editorModuleId);
-export const nativeMediaModuleId = Number(manifest.mediaModuleId);
-export const nativeEmitterModuleId = Number(manifest.emitterModuleId);
-export const nativeTimelineModuleId = Number(manifest.timelineModuleId);
-export const nativeRegionsModuleId = Number(manifest.regionsModuleId);
-export const nativeWaveModuleId = Number(manifest.waveModuleId);
-export const nativePcmModuleId = Number(manifest.pcmModuleId);
-export const nativeKeydownHookModuleId = Number(manifest.keydownHookModuleId);
-export const nativeStreamingModuleId = Number(manifest.streamingModuleId);
-export const nativeSyncGuardModuleId = Number(manifest.syncGuardModuleId);
-export const nativeCjkModuleId = Number(manifest.cjkModuleId);
-for (const [id, expected] of Object.entries(manifest.sourceSHA256)) {
-  if (typeof sources[id] !== 'string' || createHash('sha256').update(sources[id]).digest('hex') !== expected) {
-    throw new Error(`Captured native factory ${id} does not match its provenance.`);
+function readCapture() {
+  const read = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
+  try {
+    const sources = read('./native-factories.json');
+    const manifest = read('./native-factories.manifest.json');
+    for (const [id, expected] of Object.entries(manifest.sourceSHA256)) {
+      if (typeof sources[id] !== 'string' || createHash('sha256').update(sources[id]).digest('hex') !== expected) {
+        throw new Error(`Captured native factory ${id} does not match its provenance.`);
+      }
+    }
+    return { sources, manifest };
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
   }
 }
 
+const capture = readCapture();
+export const nativeFactoryOptions = {
+  skip: !capture && 'Local-only native-factories.json and native-factories.manifest.json are required in tests/fixtures/.'
+};
+const id = key => capture ? Number(capture.manifest[key]) : undefined;
+export const nativeEditorModuleId = id('editorModuleId');
+export const nativeMediaModuleId = id('mediaModuleId');
+export const nativeEmitterModuleId = id('emitterModuleId');
+export const nativeTimelineModuleId = id('timelineModuleId');
+export const nativeRegionsModuleId = id('regionsModuleId');
+export const nativeWaveModuleId = id('waveModuleId');
+export const nativePcmModuleId = id('pcmModuleId');
+export const nativeKeydownHookModuleId = id('keydownHookModuleId');
+export const nativeStreamingModuleId = id('streamingModuleId');
+export const nativeSyncGuardModuleId = id('syncGuardModuleId');
+export const nativeCjkModuleId = id('cjkModuleId');
+
 export function nativeFactorySource(id) {
-  const source = sources[id];
+  if (!capture) throw new Error(nativeFactoryOptions.skip);
+  const source = capture.sources[id];
   if (typeof source !== 'string') throw new Error(`Missing captured native factory: ${id}`);
   return source;
 }

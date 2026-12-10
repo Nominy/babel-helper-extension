@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { importBundle } from './fixtures/bundle.mjs';
-import { fixture, audioBuffer } from './fixtures/native-streaming.mjs';
+import { nativeFactoryOptions } from './fixtures/native-factory-source.mjs';
+
+const { fixture, audioBuffer } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-streaming.mjs');
 
 const { readNativeStreamingSource } = await importBundle({
   entryPoints: ['src/content/native-streaming-source.ts'], bundle: true,
@@ -12,7 +14,7 @@ async function prepare(binding, ctx, value, channelCount = binding.original.chan
   return binding.prepare(new ArrayBuffer(8));
 }
 
-test('captured native src clearing releases the transport; nonempty replacement is forbidden', async () => {
+test('captured native src clearing releases the transport; nonempty replacement is forbidden', nativeFactoryOptions, async () => {
   const { clock, entries: [{ pcm, media }] } = await fixture();
   assert.throws(() => { media.src = 'blob:replacement'; }, /source cannot change/);
   assert.equal(clock.members.size, 1);
@@ -24,7 +26,7 @@ test('captured native src clearing releases the transport; nonempty replacement 
   assert.equal(media.pannerNode.disconnects, 1);
 });
 
-test('both native tracks commit, render and roll back with selected scheduler samples and original transport state', async () => {
+test('both native tracks commit, render and roll back with selected scheduler samples and original transport state', nativeFactoryOptions, async () => {
   const { ctx, clock, entries } = await fixture({ tracks: 2 });
   const bindings = entries.map(({ wave }) => readNativeStreamingSource(wave));
   const originals = bindings.map(binding => binding.original.channels);
@@ -76,7 +78,7 @@ test('ordinary media and old WebAudio are not streaming, recognizably unsupporte
   assert.throws(() => readNativeStreamingSource({ getMediaElement: () => ({ pcm: {} }) }), /contract is missing/);
 });
 
-test('native offset and partial streams reject before PCM mutation', async () => {
+test('native offset and partial streams reject before PCM mutation', nativeFactoryOptions, async () => {
   for (const kind of ['offset', 'partial']) {
     const { entries: [{ wave, media, pcm }] } = await fixture();
     const original = pcm.channels;
@@ -107,7 +109,7 @@ function rangeServer(t) {
   return pending;
 }
 
-test('a finished seek-ahead reader cannot block enhancement after the full download completes', async t => {
+test('a finished seek-ahead reader cannot block enhancement after the full download completes', nativeFactoryOptions, async t => {
   rangeServer(t);
   const { ctx, clock, entries: [{ wave, pcm }] } = await fixture();
   // Babel leaves this reader in pcm.ahead after its loop exits on a complete stream.
@@ -122,7 +124,7 @@ test('a finished seek-ahead reader cannot block enhancement after the full downl
   clock.pause();
 });
 
-test('a seek-ahead read pending when the download completes cannot overwrite committed audio', async t => {
+test('a seek-ahead read pending when the download completes cannot overwrite committed audio', nativeFactoryOptions, async t => {
   const pending = rangeServer(t);
   const { ctx, entries: [{ wave, pcm }] } = await fixture();
   pcm.complete = false;
@@ -142,7 +144,7 @@ test('a seek-ahead read pending when the download completes cannot overwrite com
   assert.ok(selected.channels[0].subarray(32000, 36000).every(sample => sample === 0.75), 'Original range bytes were not appended');
 });
 
-test('decode uses the native-rate context and retained byte copy, rejecting every timing mismatch', async () => {
+test('decode uses the native-rate context and retained byte copy, rejecting every timing mismatch', nativeFactoryOptions, async () => {
   const { ctx, entries: [{ wave, pcm }] } = await fixture({ channelCount: 2 });
   const binding = readNativeStreamingSource(wave);
   const input = new ArrayBuffer(16);
@@ -159,7 +161,7 @@ test('decode uses the native-rate context and retained byte copy, rejecting ever
   assert.notEqual(source.peaks[0].buffer, source.channels[0].buffer);
 });
 
-test('stale identities, outside channel ownership and running clocks reject commit and restore', async () => {
+test('stale identities, outside channel ownership and running clocks reject commit and restore', nativeFactoryOptions, async () => {
   const { ctx, clock, entries: [{ wave, media, pcm }] } = await fixture();
   const binding = readNativeStreamingSource(wave);
   const source = await prepare(binding, ctx, 0.4);
@@ -184,7 +186,7 @@ test('stale identities, outside channel ownership and running clocks reject comm
   assert.throws(binding.assertCurrent, /source or transport ownership/);
 });
 
-test('identity or completion changes during decode reject before committing', async () => {
+test('identity or completion changes during decode reject before committing', nativeFactoryOptions, async () => {
   for (const kind of ['media', 'complete', 'format']) {
     const { ctx, entries: [{ wave, pcm }] } = await fixture();
     const binding = readNativeStreamingSource(wave);
@@ -201,7 +203,7 @@ test('identity or completion changes during decode reject before committing', as
   }
 });
 
-test('prepared sources are bound to one PCM owner and original samples survive feature restoration', async () => {
+test('prepared sources are bound to one PCM owner and original samples survive feature restoration', nativeFactoryOptions, async () => {
   const { ctx, entries } = await fixture({ tracks: 2 });
   const [first, second] = entries.map(({ wave }) => readNativeStreamingSource(wave));
   const selected = await prepare(first, ctx, 0.5);
@@ -213,7 +215,7 @@ test('prepared sources are bound to one PCM owner and original samples survive f
   assert.equal(first.pcm.channels[0][0], 1 / 16);
 });
 
-test('a failed second-track commit can restore the first without touching either native transport', async () => {
+test('a failed second-track commit can restore the first without touching either native transport', nativeFactoryOptions, async () => {
   const { ctx, clock, entries } = await fixture({ tracks: 2 });
   const [first, second] = entries.map(({ wave }) => readNativeStreamingSource(wave));
   const selected = [await prepare(first, ctx, 0.5), await prepare(second, ctx, -0.25)];
@@ -231,7 +233,7 @@ test('a failed second-track commit can restore the first without touching either
   });
 });
 
-test('renderer normalization of over-range peaks cannot alter native playback samples', async () => {
+test('renderer normalization of over-range peaks cannot alter native playback samples', nativeFactoryOptions, async () => {
   const { ctx, clock, entries: [{ wave, media }] } = await fixture();
   const binding = readNativeStreamingSource(wave);
   const selected = await prepare(binding, ctx, 2);

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { build } from 'esbuild';
 import ts from 'typescript';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
+import { nativeFactoryOptions } from './fixtures/native-factory-source.mjs';
 
 const bridgePath = path.resolve('src/content/linter-bridge.ts');
 
@@ -245,7 +246,7 @@ test('native lint publishes without controller memo state and repairs retained n
   assert.equal(bridge.window.__babelHelperLinterBridge.applyAllFixes('Да — нет.'), 'Да — нет.');
 });
 
-test('current native per-occurrence signal prompts survive retained setter repair and dispatch augmentation', async () => {
+test('current native per-occurrence signal prompts survive retained setter repair and dispatch augmentation', nativeFactoryOptions, async () => {
   const capture = nativeCapture();
   const method = capture.one(node => ts.isMethodDeclaration(node) && node.name.text === 'checkForeignTagDictionary');
   const signalNode = capture.one(node => ts.isArrowFunction(node) &&
@@ -1555,14 +1556,14 @@ test('native all-row acknowledgement records task/source-bound highlighted clear
 const lintingProject = nickname => ({ id: 'project', nickname, language: 'ru', category: 'i18n-emotion',
   productKind: 'transcription', transcriptionVariant: null });
 
-test('contract C-IMPROV-1: on an improv task the guide’s own stammers, ё and addresses are not Helper errors, and its fixes leave them', async () => {
-  const guide = [
-    '<заикаясь> Как насчёт- как насчёт? </заикаясь>',
-    '<заикаясь> Это к- это какой? </заикаясь>',
-    '<заикаясь> Й- я </заикаясь> хотел сказать, что не знаю.',
-    'Мне нужно ещё {*10 минут*} {СКАЗ: десять минут} хотя бы.',
-    'Зайди на google.com.',
-    'Открой пример.ру/прайс или напиши на john@gmail.com.',
+test('contract C-IMPROV-1: improv tasks accept raw stammers, ё and addresses without autofixing them', async () => {
+  const samples = [
+    '<заикаясь> Когда же- когда же? </заикаясь>',
+    '<заикаясь> Мне н- мне надо? </заикаясь>',
+    '<заикаясь> Й- я </заикаясь> оставил чайник на плите.',
+    'Мне нужно ещё {*7 минут*} {СКАЗ: семь минут} до конца.',
+    'Зайди на sample.example.',
+    'Открой пример.ру/новости или напиши на contact@example.com.',
   ];
   const lint = async nickname => {
     const fixture = nativeLintFixture();
@@ -1570,12 +1571,12 @@ test('contract C-IMPROV-1: on an improv task the guide’s own stammers, ё and 
     return (await bootLinterBridgeOverNativeFetch(fixture)).linter;
   };
   const improv = await lint('emotion-tx-improv-ru');
-  for (const text of guide) {
+  for (const text of samples) {
     assert.deepEqual(improv.buildIssues([{ annotationId: 'row', text }]).map(issue => issue.reason), [], text);
     assert.equal(improv.applyFixes(text), text);
   }
   // A sentence that follows an address still needs its space.
-  const reasons = improv.buildIssues([{ annotationId: 'row', text: 'Зайди на google.com.Потом расскажешь.' }])
+  const reasons = improv.buildIssues([{ annotationId: 'row', text: 'Зайди на sample.example.Потом расскажешь.' }])
     .map(issue => issue.reason);
   assert.ok(reasons.some(reason => reason.startsWith('Periods must be spaced')), String(reasons));
 
@@ -1584,9 +1585,9 @@ test('contract C-IMPROV-1: on an improv task the guide’s own stammers, ё and 
     const linter = await lint(nickname);
     const rules = new Map(linter.getRules().map(rule => [rule.id, rule.reason]));
     const found = text => linter.buildIssues([{ annotationId: 'row', text }]).map(issue => issue.reason);
-    assert.ok(found(guide[0]).includes(rules.get('normalized-stutters')), String(nickname));
-    assert.ok(found(guide[3]).includes(rules.get('unnecessary-yo')), String(nickname));
-    assert.ok(found(guide[4]).includes(rules.get('period-spacing')), String(nickname));
+    assert.ok(found(samples[0]).includes(rules.get('normalized-stutters')), String(nickname));
+    assert.ok(found(samples[3]).includes(rules.get('unnecessary-yo')), String(nickname));
+    assert.ok(found(samples[4]).includes(rules.get('period-spacing')), String(nickname));
   }
 });
 
@@ -1600,7 +1601,7 @@ test('contract C-IMPROV-1: a sentence that starts with {written} {СКАЗ: spok
     '{14} {СКАЗ: четырнадцать} человек пришло.',
     'Да. {14} {СКАЗ: четырнадцать} человек пришло.',
     '[смех] {1}, {СКАЗ: одна} а не две.',
-    'Да! {*10 минут*} {СКАЗ: десять минут} хотя бы.',
+    'Да! {*7 минут*} {СКАЗ: семь минут} хватит.',
     '{PDF} {СКАЗ: пэ-дэ-эф} не открылся.',
   ]) {
     assert.deepEqual(capitals(text), [], text);

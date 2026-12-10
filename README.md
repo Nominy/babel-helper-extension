@@ -850,8 +850,8 @@ Emotion projects write a pronunciation as `{written} {СКАЗ: spoken}` (Babel'
 
 On an improv task the linter follows that project's guide where it contradicts the gold one:
 
-- **Normalized stutters** and **Unnecessary ё** are off, with their autofixes, whatever Options says: the guide stammers phrases and sound-alike fragments (`<заикаясь> как насчёт- как насчёт </заикаясь>`, `Й- я`; Babel's own stammer linters check the form) and writes ё freely.
-- A period glued between a letter or digit and a lowercase letter or digit belongs to an address (`google.com`, `пример.ру/прайс`, `john@gmail.com`) and is neither spaced nor followed by a capital. A missing space before a lowercase word (`слово.слово`) is therefore not reported there.
+- **Normalized stutters** and **Unnecessary ё** are off, including their autofixes, whatever Options says. Babel's own stutter checks still run.
+- Helper leaves periods inside addresses such as `sample.example` and `contact@example.com` alone. It doesn't report a missing space in `слово.слово` either.
 
 Tag names come from Babel's `tagOptions` in every project, so tag autocomplete already offers the improv taxonomy.
 
@@ -924,6 +924,12 @@ npm run test:e2e:native
 The browser command requires the [shared browser setup](../shared/babel-extension-platform/README.md#browser-checks).
 
 User-facing rules and the `contract` tests that guard them are listed in [CONTRACTS.md](CONTRACTS.md).
+
+### Local-only data
+
+- `tests/fixtures/native-factories.json` and `tests/fixtures/native-factories.manifest.json` are a developer-provided native editor capture and its checksums. Unit tests that exercise the captured implementation skip without both files.
+- `tests/fixtures/native-warning-toggle-2026-11-25.txt` is an older native warning callback. Only the compatibility test for that revision skips without it.
+- The shared platform's `packages/babel-extension-e2e/fixtures/recreation/app/src/recovered/generated/` holds the local recreation capture. Browser checks and the recovered-query integration case skip without it.
 
 ## Package and publish
 

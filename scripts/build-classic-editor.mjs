@@ -312,8 +312,12 @@ function scopeCss(source) {
 }
 /** Name of the first output differing from the integrity record, or undefined when all match. */
 async function packageMismatch(integrity, destination, assets) {
-  if (hash(await fs.readFile(destination)) !== integrity.generated) return destination;
-  for (const [name, digest] of Object.entries(integrity.assets)) if (hash(await fs.readFile(path.join(assets, name))) !== digest) return name;
+  const textHash = async file => hash((await fs.readFile(file, 'utf8')).replaceAll('\r\n', '\n'));
+  if (await textHash(destination) !== integrity.generated) return destination;
+  for (const [name, digest] of Object.entries(integrity.assets)) {
+    const file = path.join(assets, name);
+    if ((name === 'editor.css' ? await textHash(file) : hash(await fs.readFile(file))) !== digest) return name;
+  }
   return undefined;
 }
 async function readOptional(file, encoding) {

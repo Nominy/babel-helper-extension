@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { fileURLToPath } from 'node:url';
 import { importBundle } from './fixtures/bundle.mjs';
-import { nativeEditorModuleId, nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryOptions, nativeEditorModuleId, nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
-import { Clock, Media, Pcm } from './fixtures/native-streaming.mjs';
+
+const { Clock, Media, Pcm } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-streaming.mjs');
 
 // Minimal detached DOM for the captured WaveSurfer: no layout, so nothing renders.
 class Node extends EventTarget {}
@@ -53,18 +54,18 @@ const pageWindow = Object.assign(new EventTarget(), { devicePixelRatio: 1, Abort
 Object.assign(globalThis, { window: pageWindow, document: pageDocument, Node, HTMLElement,
   requestAnimationFrame: () => 0, cancelAnimationFrame() {} });
 
-const Wave = new Function('AudioBuffer', `
+const Wave = nativeFactoryOptions.skip ? undefined : new Function('AudioBuffer', `
   const exports = {};
   (${nativeFactorySource(nativeWaveModuleId)})({}, exports, {
     d(target, definitions) { for (const [name, get] of Object.entries(definitions)) Object.defineProperty(target, name, { get }); }
   });
   return exports.A;
 `)({ prototype: {} });
-const capture = nativeCapture(nativeEditorModuleId);
-const [StoreDeclaration] = capture.nodes(node => ts.isClassDeclaration(node) &&
+const capture = nativeFactoryOptions.skip ? undefined : nativeCapture(nativeEditorModuleId);
+const [StoreDeclaration] = nativeFactoryOptions.skip ? [] : capture.nodes(node => ts.isClassDeclaration(node) &&
   ['playableDuration', 'trackFor', 'rebuildRequired', 'buildSnapshot'].every(name =>
     node.members.some(member => member.name?.getText(capture.ast) === name)));
-const Store = capture.evaluate(StoreDeclaration, new Map(), { localStorage: pageWindow.localStorage, performance, setTimeout, clearTimeout });
+const Store = nativeFactoryOptions.skip ? undefined : capture.evaluate(StoreDeclaration, new Map(), { localStorage: pageWindow.localStorage, performance, setTimeout, clearTimeout });
 
 // The real runtime, with the readers the runner and audio probes use pointed at the live task.
 const realRuntime = fileURLToPath(new URL('../node_modules/@nominy/babel-babel-runtime/src/index.mjs', import.meta.url));
@@ -212,7 +213,7 @@ const byId = result => Object.fromEntries(result.checks.map(check => [check.id, 
 const AUDIO_CHECKS = ['streaming-audio', 'listening-progress', 'isolated-audio-switch', 'isolated-transport', 'isolated-listening']
   .map(id => ({ id, group: id === 'streaming-audio' || id === 'isolated-audio-switch' ? 'Denoise audio' : 'Helper' }));
 
-test('healthy current Babel: every requested check is listed up front, results stream in, and the live task is untouched', async t => {
+test('healthy current Babel: every requested check is listed up front, results stream in, and the live task is untouched', nativeFactoryOptions, async t => {
   const task = await liveTask(t, { partialDownload: true });
   const before = liveState(task);
   let delivered = false;
@@ -235,14 +236,14 @@ test('healthy current Babel: every requested check is listed up front, results s
   sameLiveState(before, liveState(task));
 });
 
-test('unknown check ids are dropped and the run ends at once instead of waiting', async t => {
+test('unknown check ids are dropped and the run ends at once instead of waiting', nativeFactoryOptions, async t => {
   await liveTask(t);
   const results = await selfTest({ reviewActionId: 'task-a', checks: [{ id: 'not-a-check', group: 'Helper' }] });
   assert.equal(results.at(-1).done, true);
   assert.deepEqual(results.at(-1).checks, [], 'unknown ids are dropped, not run');
 });
 
-test('cancel stops a waiting run and releases its native subscriptions', async t => {
+test('cancel stops a waiting run and releases its native subscriptions', nativeFactoryOptions, async t => {
   const task = await liveTask(t);
   task.session = { reviewActionId: 'task-b', readOnly: false };
   const subscriptions = task.commits.size;

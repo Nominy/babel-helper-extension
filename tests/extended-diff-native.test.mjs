@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { build } from 'esbuild';
 
@@ -8,13 +10,16 @@ const bundled = await build({
   bundle: true, format: 'iife', platform: 'browser', write: false, logLevel: 'silent'
 });
 const source = bundled.outputFiles[0].text;
-const facadeBundle = await build({
-  entryPoints: ['../shared/babel-extension-platform/packages/babel-extension-e2e/fixtures/recreation/app/src/recovered/scenario-client.ts'],
-  bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
-  external: ['react', '@tanstack/react-query']
-});
+const recovered = new URL('../node_modules/@nominy/babel-extension-e2e/fixtures/recreation/app/src/recovered/', import.meta.url);
+const recreationSkip = !existsSync(new URL('generated/moduleSources.ts', recovered)) &&
+  'Local-only shared platform recreation capture is missing.';
 
-function recoveredFacade(client = {}) {
+async function recoveredFacade() {
+  const facadeBundle = await build({
+    entryPoints: [fileURLToPath(new URL('scenario-client.ts', recovered))],
+    bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
+    external: ['react', '@tanstack/react-query']
+  });
   const module = { exports: {} };
   // The editor runtime's own query-core skipToken, which the facade compares inputs against.
   const skipToken = Symbol('fixture-skip-token');
@@ -26,7 +31,7 @@ function recoveredFacade(client = {}) {
       throw new Error(`Unexpected facade import: ${name}`);
     }
   });
-  return module.exports.createTrpcFacade(client, {}, () => skipToken).F;
+  return module.exports.createTrpcFacade({}, {}, () => skipToken).F;
 }
 
 function payload() {
@@ -309,9 +314,9 @@ test('native diff readiness comes from the matching query, including cache-only 
   h.bridge.dispose();
 });
 
-test('recovered pending query is admitted before payload arrival and drives all readonly diff modes', () => {
+test('recovered pending query is admitted before payload arrival and drives all readonly diff modes', { skip: recreationSkip }, async () => {
   const input = { referenceReviewActionId: 'comparison', currentReviewActionId: 'task' };
-  const native = recoveredFacade().transcriptions.getTranscriptionDiff.useQuery(input, { enabled: true });
+  const native = (await recoveredFacade()).transcriptions.getTranscriptionDiff.useQuery(input, { enabled: true });
   assert.deepEqual(structuredClone(native.queryKey), [['transcriptions', 'getTranscriptionDiff'], { input, type: 'query' }]);
   const h = harness({ data: null, queryKey: native.queryKey });
   const pending = h.bridge.readExtendedDiffState();

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { nativeCommandScope } from './fixtures/native-compiled-scopes.mjs';
+import { nativeFactoryOptions } from './fixtures/native-factory-source.mjs';
 
 const bundle = await build({ entryPoints: ['src/content/native-annotation-transaction.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
@@ -41,7 +42,7 @@ function fixture() {
     annotations: () => annotations };
 }
 
-test('direct native merge dependencies authorize a current transaction and Undo despite an obsolete panel callback', () => {
+test('direct native merge dependencies authorize a current transaction and Undo despite an obsolete panel callback', nativeFactoryOptions, () => {
   const f = fixture();
   const capability = resolveNativeAnnotationTransaction(f.current, f.binding);
   const before = f.annotations();
@@ -55,7 +56,7 @@ test('direct native merge dependencies authorize a current transaction and Undo 
 });
 
 for (const drift of ['annotations', 'history', 'foreign-controller', 'alternate-only-controller', 'raw-setter', 'ambiguous-command']) {
-  test(`current controller rejects ${drift} without mutation`, () => {
+  test(`current controller rejects ${drift} without mutation`, nativeFactoryOptions, () => {
     const f = fixture();
     if (drift === 'annotations') f.binding.annotations = [{ id: 'replacement', content: 'different task data' }];
     if (drift === 'history') f.binding.history = { executeAndPush() { throw new Error('foreign history'); } };
@@ -76,7 +77,7 @@ for (const drift of ['annotations', 'history', 'foreign-controller', 'alternate-
   });
 }
 
-test('a legacy wrapper cannot authorize an otherwise valid merge command', () => {
+test('a legacy wrapper cannot authorize an otherwise valid merge command', nativeFactoryOptions, () => {
   const f = fixture();
   const confidence = { clearSegment() { assert.fail('retired confidence callback must not run'); } };
   const wrapper = (id, direction) => { confidence.clearSegment(id); f.merge(id, direction); };

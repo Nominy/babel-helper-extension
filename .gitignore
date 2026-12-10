@@ -23,3 +23,9 @@ keys/*.pem
 /node_modules
 /babel-helper-extension
 /docs/superpowers/
+
+# Local-only native test captures
+/tests/fixtures/native-factories.json
+/tests/fixtures/native-factories.manifest.json
+/tests/fixtures/native-warning-toggle-2026-11-25.txt
+/.private-build

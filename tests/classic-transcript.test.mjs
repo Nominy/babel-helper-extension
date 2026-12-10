@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { nativeCommandScope } from './fixtures/native-compiled-scopes.mjs';
+import { nativeFactoryOptions } from './fixtures/native-factory-source.mjs';
 
 const bundled = await build({ stdin: { contents: `
   export { replaceClassicTurns, readNativeTurn, replaceNativeTurn } from './src/content/native-transcript';
@@ -94,7 +95,7 @@ function fixture(t) {
   return { inputs, hosts, releases, original, history, panel, workbench, change, annotations: () => annotations };
 }
 
-test('Classic cross-row replacement flushes typing first then makes one native reversible command', t => {
+test('Classic cross-row replacement flushes typing first then makes one native reversible command', nativeFactoryOptions, t => {
   const f = fixture(t);
   f.inputs.get('first').text = 'typed first';
   const request = { reviewActionId: 'task', changes: [f.change('first', 'left'), f.change('second', 'right')] };
@@ -117,7 +118,7 @@ test('Classic cross-row replacement flushes typing first then makes one native r
   assert.deepEqual(f.annotations().map(row => row.content), ['left', 'right', 'untouched']);
 });
 
-test('Classic cross-row source, task, timing, readonly and composition failures write no rows', t => {
+test('Classic cross-row source, task, timing, readonly and composition failures write no rows', nativeFactoryOptions, t => {
   const f = fixture(t);
   for (const mutate of [
     request => { request.reviewActionId = 'other'; },
@@ -137,7 +138,7 @@ test('Classic cross-row source, task, timing, readonly and composition failures 
 });
 
 for (const transition of ['read-only', 'composition', 'source', 'task', 'root', 'input-remount']) {
-  test(`Classic cross-row replacement rejects ${transition} changing during native draft flush`, t => {
+  test(`Classic cross-row replacement rejects ${transition} changing during native draft flush`, nativeFactoryOptions, t => {
     const f = fixture(t), first = f.inputs.get('first'), flush = first.flush;
     first.text = 'pending typing';
     const request = { reviewActionId: 'task', changes: [f.change('first', 'left'), f.change('second', 'right')] };

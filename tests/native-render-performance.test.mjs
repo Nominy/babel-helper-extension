@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import ts from 'typescript';
-import { nativeFactorySource, nativeTimelineModuleId, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryOptions, nativeFactorySource, nativeTimelineModuleId, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 async function load(entry) {
@@ -61,7 +61,7 @@ test('word subscriptions notify only changed snapshots, including backwards seek
 });
 
 
-test('real captured timeline visibility agrees for edge widths and backward scroll', () => {
+test('real captured timeline visibility agrees for edge widths and backward scroll', nativeFactoryOptions, () => {
   const run = optimized => {
     const Plugin = exportPlugin(nativeTimelineModuleId);
     const plugin = Object.create(Plugin.prototype);
@@ -139,7 +139,7 @@ test('region viewport has one scroll subscription and moves only intersecting na
   assert.equal(wave.listenerCount('scroll'), 0);
 });
 
-test('auto-center uses one clamped write with the captured renderer final position', () => {
+test('auto-center uses one clamped write with the captured renderer final position', nativeFactoryOptions, () => {
   const original = nativeFactorySource(nativeWaveModuleId);
   const source = ts.createSourceFile('renderer.js', `(${original})`, ts.ScriptTarget.Latest, true);
   let method;
@@ -184,10 +184,10 @@ test('late installation fails closed and teardown never overwrites a newer push 
   assert.equal(windowRef.webpackChunk_N_E.push, newer);
 });
 
-const editorCapture = nativeCapture();
-const transcriptNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasMembers(node, 'ghosts', 'lintIssues', 'renderActions') && editorCapture.hasProperties(node, 'history', 'ghost'));
-const rowNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasProperties(node, 'data-annotation-id', 'onDraftTag') && editorCapture.hasMembers(node, 'onActivate', 'onChangeText'));
-const copyNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasMembers(node, 'getSelection', 'createTreeWalker', 'clipboardData'));
+const editorCapture = nativeFactoryOptions.skip ? undefined : nativeCapture();
+const transcriptNode = nativeFactoryOptions.skip ? undefined : editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasMembers(node, 'ghosts', 'lintIssues', 'renderActions') && editorCapture.hasProperties(node, 'history', 'ghost'));
+const rowNode = nativeFactoryOptions.skip ? undefined : editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasProperties(node, 'data-annotation-id', 'onDraftTag') && editorCapture.hasMembers(node, 'onActivate', 'onChangeText'));
+const copyNode = nativeFactoryOptions.skip ? undefined : editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasMembers(node, 'getSelection', 'createTreeWalker', 'clipboardData'));
 /** `(0,X.c)(size)`: the React Compiler memo-cache hook a compiled component calls first. */
 function compilerRuntimeOf(node) {
   const call = editorCapture.nodes(value => ts.isCallExpression(value) && ts.isParenthesizedExpression(value.expression) &&
@@ -282,7 +282,7 @@ function transcriptScenario(optimized) {
   return { props, render, NativeTurn };
 }
 
-test('native panel keeps rows mounted, current editing props and per-turn history across rerenders', () => {
+test('native panel keeps rows mounted, current editing props and per-turn history across rerenders', nativeFactoryOptions, () => {
   const native = transcriptScenario(false), optimized = transcriptScenario(true);
   const expected = native.render(), actual = optimized.render();
   assert.equal(actual.length, 3);
@@ -334,7 +334,7 @@ function elementOf(tree, type) {
   return null;
 }
 
-test('native row keeps local editing, draft suppression, history and current callbacks after optimization', () => {
+test('native row keeps local editing, draft suppression, history and current callbacks after optimization', nativeFactoryOptions, () => {
   for (const optimized of [false, true]) {
     const React = hookState(), calls = [];
     const playButton = editorCapture.one(node => ts.isObjectLiteralExpression(node) && node.properties.some(property => ts.isPropertyAssignment(property) && property.name.text === 'aria-label' && ts.isStringLiteral(property.initializer) && property.initializer.text === 'Play segment'), rowNode);
@@ -449,7 +449,7 @@ test('native row keeps local editing, draft suppression, history and current cal
   }
 });
 
-test('captured native Undo and Redo route locally before flushing to transcript history', () => {
+test('captured native Undo and Redo route locally before flushing to transcript history', nativeFactoryOptions, () => {
   const routeNode = editorCapture.one(node => ts.isFunctionDeclaration(node) && editorCapture.hasProperties(node, 'stepTranscriptHistory'));
   const calls = [], ownsCommit = () => true;
   const transcriptHistory = {
@@ -485,7 +485,7 @@ test('captured native Undo and Redo route locally before flushing to transcript 
   assert.deepEqual(calls, [['flush'], ['drop-trailing', ownsCommit], ['undo']]);
 });
 
-test('native copy preserves raw tags, partial selections and row boundaries without copying CJK decorations', () => {
+test('native copy preserves raw tags, partial selections and row boundaries without copying CJK decorations', nativeFactoryOptions, () => {
   class TextNode {
     constructor(data, raw = null) {
       this.data = data;
