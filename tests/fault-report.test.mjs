@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { classicTestOptions } from './fixtures/classic-capture.mjs';
 
 async function load(entry) {
   const bundle = await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
   return import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
 }
 const { parseFaultRequest, faultPlace, faultFormUrl } = await load('src/core/fault-report.ts');
-const { createRowMenuJsx } = await load('src/classic/runtime.ts');
+const { createRowMenuJsx } = classicTestOptions.skip ? {} : await load('src/classic/runtime.ts');
 
 const request = { reviewActionId: 'task-1', level: 1, rowId: 12, speaker: 'Speaker 1', startSeconds: 83.4 };
 
@@ -48,7 +49,7 @@ const jsx = { jsx: element, jsxs: element, Fragment: 'fragment' };
 const Item = () => null;
 const menuProps = { annotationId: 'row-7', onDelete() {}, onMergeAbove() {}, onMergeBelow() {}, canMergeAbove: true, canMergeBelow: false };
 
-test('the row menu gets Helper’s item last, with the row it belongs to; other components and menus of another shape are untouched', () => {
+test('the row menu gets Helper’s item last, with the row it belongs to; other components and menus of another shape are untouched', classicTestOptions, () => {
   const asked = [];
   const clicked = [];
   const facade = createRowMenuJsx(React, jsx, annotationId => { asked.push(annotationId); return { label: 'Брак в задании…', onClick: () => clicked.push(annotationId) }; }, () => Item);
@@ -75,7 +76,7 @@ test('the row menu gets Helper’s item last, with the row it belongs to; other 
   assert.equal(facade.jsx(() => odd, menuProps).type(menuProps), odd);
 });
 
-test('a row menu without an item (the feature is off) renders exactly as captured', () => {
+test('a row menu without an item (the feature is off) renders exactly as captured', classicTestOptions, () => {
   const facade = createRowMenuJsx(React, jsx, () => null, () => Item);
   const captured = element('menu', { children: [element('trigger', {}), element('content', { children: [element('item', {})] })] });
   assert.equal(facade.jsx(() => captured, menuProps).type(menuProps), captured);

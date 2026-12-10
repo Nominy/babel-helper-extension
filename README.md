@@ -16,6 +16,8 @@ Load `babel-helper-extension/` unpacked in `chrome://extensions`. Run `npm run b
 
 `build` preserves the version. Use `npm run version:patch` explicitly when preparing a new release. The manifest includes the official public identity key so the unpacked Helper can connect to Gold's broker.
 
+Public builds and GitHub release downloads use Babel’s layout only. Classic and Tiling are available in the Chrome Web Store build and in local builds with the private Classic capture installed. The build log reports which flavor it selected; restart `build:watch` if you add or remove the capture.
+
 `npm run build` emits development source maps and incrementally synchronizes the owned unpacked directory, copying changed files and deleting stale outputs. `npm run build:watch` watches bundles and editor assets but does not synchronize that directory; run `npm run sync:unpacked` after a watch rebuild before reloading it. `npm run build:core` builds release bundles without source maps and removes maps left by development builds. Packaging invokes `build:core` without updating the unpacked installation. Classic editor generation is cached by capture contents, generator source and TypeScript version; cached generated files and assets are checked against their integrity record, and byte-identical outputs are not rewritten. Generation-cache records live in `node_modules/.cache/babel-helper-build/`; removing them forces regeneration when the capture is available.
 
 ## Startup check
@@ -927,6 +929,7 @@ User-facing rules and the `contract` tests that guard them are listed in [CONTRA
 
 ### Local-only data
 
+- `src/classic/classic-editor.generated.ts` and all of `assets/classic/` are ignored, including the stylesheet, fonts and integrity record. Authorized developers can copy them from `Nominy/babel-helper-classic` to the same paths. Capture-dependent tests skip when the files are absent.
 - `tests/fixtures/native-factories.json` and `tests/fixtures/native-factories.manifest.json` are a developer-provided native editor capture and its checksums. Unit tests that exercise the captured implementation skip without both files.
 - `tests/fixtures/native-warning-toggle-2026-11-25.txt` is an older native warning callback. Only the compatibility test for that revision skips without it.
 - The shared platform's `packages/babel-extension-e2e/fixtures/recreation/app/src/recovered/generated/` holds the local recreation capture. Browser checks and the recovered-query integration case skip without it.
@@ -945,6 +948,8 @@ Commit the release version in `manifest.json`, `package.json`, and `package-lock
 
 Push to `main` creates a GitHub prerelease `v<version>`. To publish, manually run `.github/workflows/deploy-babel-helper-extension.yml` on that commit with `version=<version>` and `confirm=PUBLISH <version>`. The tag must still be a prerelease pointing at the selected commit. `publish_type` defaults to `DEFAULT_PUBLISH`: Google still reviews the update, then publishes it automatically on approval. Select `STAGED_PUBLISH` only when manual publication is intentional. `replace_pending_submission` cancels a pending review and remains off by default. A successful submission promotes the GitHub prerelease; it does not mean the Store update is already live.
 
+The public pre-release ZIP is checked for Classic files and captured code before upload. The manual Store job fetches the capture from `Nominy/babel-helper-classic` over SSH using the read-only `BABEL_HELPER_CLASSIC_SSH_KEY` in the `chrome-web-store` environment. That job requires the capture and sends its ZIP only to the Chrome Web Store. Promotion leaves the original public ZIP attached.
+
 Required Actions secrets: `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN`, `CWS_PUBLISHER_ID`, `CWS_EXTENSION_ID`. Optional short-lived fallback: `CWS_ACCESS_TOKEN`.
 
-For local publishing, copy `.env.cws.example` to ignored `.env.cws.local` and fill the credentials. Seed repository secrets with `node scripts/setup-github-secrets.mjs OWNER/REPO`; publish locally with `npm run publish:cws`.
+For local publishing, first build and package with the private capture, then copy `.env.cws.example` to ignored `.env.cws.local` and fill the credentials. Seed repository secrets with `node scripts/setup-github-secrets.mjs OWNER/REPO`; publish locally with `npm run publish:cws`.

@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
-async function bundle(entry) {
-  const built = await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
+async function bundle(entry, classic = true) {
+  const built = await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent',
+    define: { __BABEL_HELPER_CLASSIC_AVAILABLE__: JSON.stringify(classic) } });
   return import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`);
 }
 const { BUNDLED_LOADING_TIPS: TIPS, parseLoadingTips, resolveLoadingTips, orderLoadingTips, markLoadingTipSeen, loadingTipId } =
@@ -26,6 +27,12 @@ test('every bundled tip names real shortcuts and has a category the loading scre
   for (const category of Object.keys(LOADING_TIP_LABELS)) {
     assert.ok(tips.some(tip => tip.category === category), `${category} has tips`);
   }
+});
+
+test('public loading tips do not advertise a shortcut for the missing Tiling layout', async () => {
+  const { resolveLoadingTips } = await bundle('src/core/loading-tips.ts', false);
+  const tips = [{ category: 'tip', text: '{tiling.rotate} rotates panes.' }, { category: 'tip', text: '{playback.rewind} rewinds.' }];
+  assert.deepEqual(resolveLoadingTips(tips, [0, 1], {}), [{ category: 'tip', text: 'Alt + X rewinds.' }]);
 });
 
 test('tips show the user’s own keys, leave out disabled or unknown actions and keep one order for the page', () => {

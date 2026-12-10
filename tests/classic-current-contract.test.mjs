@@ -7,16 +7,18 @@ import { nativeCapture } from './fixtures/native-render-capture.mjs';
 import { compiledCallback } from './fixtures/native-compiled-scopes.mjs';
 import { isNativeText, nativeText } from '@nominy/babel-babel-runtime';
 import { nativeFactoryOptions } from './fixtures/native-factory-source.mjs';
+import { classicTestOptions } from './fixtures/classic-capture.mjs';
 
-const built = await build({ entryPoints: ['src/classic/classic-editor.generated.ts'], bundle: true,
+const captureOptions = { skip: classicTestOptions.skip || nativeFactoryOptions.skip };
+const built = captureOptions.skip ? null : await build({ entryPoints: ['src/classic/classic-editor.generated.ts'], bundle: true,
   format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
-const { classicFactories } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`);
+const { classicFactories } = built ? await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`) : {};
 const adapterSource = ts.createSourceFile('classic-editor.ts', readFileSync('src/content/classic-editor.ts', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const capturedSource = ts.createSourceFile('classic-row.js', `(${classicFactories[73681]})`, ts.ScriptTarget.Latest, true);
-const currentNative = nativeFactoryOptions.skip ? undefined : nativeCapture();
-const nativeSource = nativeFactoryOptions.skip ? undefined : currentNative.ast;
+const capturedSource = classicFactories && ts.createSourceFile('classic-row.js', `(${classicFactories[73681]})`, ts.ScriptTarget.Latest, true);
+const currentNative = captureOptions.skip ? undefined : nativeCapture();
+const nativeSource = currentNative?.ast;
 // The props Babel's workbench passes to its transcript panel in the captured editor.
-const nativePanelProps = nativeFactoryOptions.skip ? undefined : new Set(currentNative.one(node => ts.isObjectLiteralExpression(node) &&
+const nativePanelProps = currentNative && new Set(currentNative.one(node => ts.isObjectLiteralExpression(node) &&
   currentNative.hasProperties(node, 'renderTranscript', 'saveState', 'trackColorsMap', 'onSave')).properties
   .map(property => property.name.getText(nativeSource)));
 function declaration(file, name) {
@@ -36,7 +38,7 @@ function evaluate(source, bindings) {
 // Execute the actual captured native text command: the compiled `updateAnnotationLabel` callback.
 // Its dependencies are bound by role: the authoritative annotations it searches and the
 // before/after history command it calls.
-const nativeTextCommand = nativeFactoryOptions.skip ? undefined : (() => {
+const nativeTextCommand = currentNative && (() => {
   const exposed = currentNative.one(node => ts.isPropertyAssignment(node) &&
     node.name.getText(nativeSource) === 'updateAnnotationLabel' && ts.isIdentifier(node.initializer));
   const { callback, dependencies } = compiledCallback(currentNative, exposed.initializer);
@@ -184,7 +186,7 @@ function fixture(t) {
     get props() { return props; }, rerenderHost() { props = hostRender(); } };
 }
 
-test('Classic typing and autocomplete use current text history without the removed panel clear callback', nativeFactoryOptions, t => {
+test('Classic typing and autocomplete use current text history without the removed panel clear callback', captureOptions, t => {
   const f = fixture(t);
   f.type('typed word');
   assert.equal(f.annotation, f.original, 'typing retains the native debounce boundary');
@@ -210,7 +212,7 @@ test('Classic typing and autocomplete use current text history without the remov
   f.history.undo(); assert.equal(f.annotation.content, 'typed word');
 });
 
-test('Classic current row handlers keep committed owner and readonly contracts', nativeFactoryOptions, t => {
+test('Classic current row handlers keep committed owner and readonly contracts', captureOptions, t => {
   const f = fixture(t), originalProps = f.props;
   originalProps.onApplyLintFix('turn', [{ start: 0, end: 9, expected: 'uncertain', text: 'certain' }]);
   assert.equal(f.annotation.content, 'certain word');
@@ -236,7 +238,7 @@ test('Classic current row handlers keep committed owner and readonly contracts',
   assert.equal(f.annotation, f.original);
 });
 
-test('contract C-REVIEW-1: Classic rows refuse edits on a blocked read-only task and take them on Babel’s review page (localEdits)', nativeFactoryOptions, t => {
+test('contract C-REVIEW-1: Classic rows refuse edits on a blocked read-only task and take them on Babel’s review page (localEdits)', captureOptions, t => {
   const f = fixture(t);
   Object.assign(f.context.panelProps, { readOnly: true });
   Object.assign(f.context.transcriptProps, { readOnly: true });

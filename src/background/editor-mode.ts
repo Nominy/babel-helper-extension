@@ -1,8 +1,11 @@
 import {
+  CLASSIC_LAYOUTS_AVAILABLE,
+  CLASSIC_LAYOUTS_UNAVAILABLE,
   EDITOR_MODE_REGISTRATION_ID,
   EDITOR_MODE_SYNC_MESSAGE,
   SETTINGS_STORAGE_KEY,
   isEditorMode,
+  availableEditorMode,
   normalizeEditorMode,
   type EditorMode
 } from '../core/editor-mode';
@@ -95,7 +98,7 @@ export function handleUpdateMessage(
 }
 
 function storedMode(settings: unknown): EditorMode {
-  return normalizeEditorMode(settings && typeof settings === 'object' && 'editorMode' in settings ? settings.editorMode : undefined);
+  return availableEditorMode(normalizeEditorMode(settings && typeof settings === 'object' && 'editorMode' in settings ? settings.editorMode : undefined));
 }
 
 /** Updates the next-document registration only; never injects into or reloads an open tab. */
@@ -216,6 +219,10 @@ export function installEditorModeBackground(api: EditorModeChrome): void {
     if (!('type' in message) || message.type !== EDITOR_MODE_SYNC_MESSAGE) return;
     if (!('mode' in message) || !isEditorMode(message.mode)) {
       respond({ ok: false, error: 'Unknown editor mode.' });
+      return;
+    }
+    if (!CLASSIC_LAYOUTS_AVAILABLE && message.mode !== 'native') {
+      respond({ ok: false, error: CLASSIC_LAYOUTS_UNAVAILABLE });
       return;
     }
     void synchronize(message.mode).then(

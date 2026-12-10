@@ -12,7 +12,7 @@ import {
 } from '@nominy/babel-babel-runtime';
 import type { ExtensionSettings } from '../core/settings';
 import { CORE_COMPAT_GROUP, SUBSYSTEM_COMPAT, selectCompatChecks, type CompatCheckRequest, type CompatRoute } from '../core/compat';
-import type { EditorMode } from '../core/editor-mode';
+import { availableEditorMode, type EditorMode } from '../core/editor-mode';
 import { audioEnhancementOverallFraction } from '../core/overall-progress';
 import { FEATURE_REGISTRATIONS } from '../features/registry';
 import { createStartupGateDialog } from '../ui/startup-gate-dialog';
@@ -569,14 +569,15 @@ export function createStartupGateController(deps: StartupGateDeps): StartupGate 
     const selfTest: NonNullable<GateRun['selfTest']> = { result: null, error: '', cancel: null };
     target.selfTest = selfTest;
     const current = () => run === target && !disposed;
-    const checks = deps.selectChecks(settings, target.route, readOnly);
+    const mode = availableEditorMode(settings.editorMode);
+    const checks = deps.selectChecks(mode === settings.editorMode ? settings : { ...settings, editorMode: mode }, target.route, readOnly);
     if (!checks.length) {
       selfTest.result = { requestId: '', reviewActionId, done: true, checks: [] };
       deps.recordChecks({ reviewActionId, checks: [] });
       return;
     }
     selfTest.cancel = deps.selfTest.start(
-      { reviewActionId, mode: settings.editorMode, route: target.route, checks },
+      { reviewActionId, mode, route: target.route, checks },
       result => {
         if (!current() || result.reviewActionId !== reviewActionId) return;
         selfTest.result = result;
@@ -938,7 +939,8 @@ export function createStartupGate(options: {
     helperVersion: runtime?.getManifest().version ?? '',
     selfTest: createSelfTestPort(runtime, options.preparePlayback),
     selectChecks: (settings, route, readOnly) => selectCompatChecks([...FEATURE_REGISTRATIONS, ...SUBSYSTEM_COMPAT], {
-      features: { ...settings.features, websiteAppearance: settings.websiteAppearance.enabled }, mode: settings.editorMode, route, readOnly
+      features: { ...settings.features, websiteAppearance: settings.websiteAppearance.enabled },
+      mode: settings.editorMode, route, readOnly
     }),
     async checkForUpdate() {
       if (!runtime) return { ok: false, error: 'Helper\'s extension context is unavailable; reload the page.' };

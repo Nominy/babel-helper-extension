@@ -1,15 +1,17 @@
 import { watch as watchFileChanges } from 'node:fs';
-import { copyFile, cp, mkdir, readFile, rm } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, context } from 'esbuild';
 import { buildClassicEditor } from './scripts/build-classic-editor.mjs';
+import { CLASSIC_RESOURCE, missingClassicInputs } from './scripts/classic-inputs.mjs';
 
 const watch = process.argv.includes('--watch');
 // Development builds (`--dev`, watch) emit source maps; release builds (the default) omit them.
 const dev = watch || process.argv.includes('--dev');
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const manifest = JSON.parse(await readFile(path.join(rootDir, 'manifest.json'), 'utf8'));
+const manifestOutput = path.join(rootDir, 'dist/manifest.json');
 const userscriptDeclarationSource = path.join(rootDir, 'src/userscript/babel-mods.d.ts');
 const userscriptDeclarationOutput = path.join(rootDir, 'dist/userscript/babel-mods.d.ts');
 const websiteAppearanceSource = path.join(rootDir, 'src/content/website-appearance.css');
@@ -19,13 +21,39 @@ const classicAssetsOutput = path.join(rootDir, 'dist/classic');
 const tilingAssetsSource = path.join(rootDir, 'assets/tiling');
 const tilingAssetsOutput = path.join(rootDir, 'dist/tiling');
 
-await buildClassicEditor();
+const missingClassic = missingClassicInputs();
+const classic = missingClassic.length === 0;
+// Invalidate packaging metadata before touching outputs. A failed build must not be packable.
+await rm(manifestOutput, { force: true });
+if (!classic && process.argv.includes('--require-classic')) {
+  throw new Error(`The Store build requires the Classic capture; missing: ${missingClassic.join(', ')}`);
+}
+console.log(classic
+  ? 'Building with Classic and Tiling (local capture present).'
+  : `Building without Classic and Tiling (public build; missing: ${missingClassic.join(', ')}).`);
+
+const editorEntries = ['classic', 'tiling'].map(mode => `content/${mode}-performance-entry`);
+if (classic) {
+  await buildClassicEditor();
+} else {
+  manifest.web_accessible_resources = manifest.web_accessible_resources
+    .map(group => ({ ...group, resources: group.resources.filter(resource => resource !== CLASSIC_RESOURCE) }))
+    .filter(group => group.resources.length > 0);
+  await Promise.all([classicAssetsOutput, tilingAssetsOutput,
+    ...editorEntries.flatMap(entry => ['js', 'js.map', 'css', 'css.map'].map(ext => path.join(rootDir, `dist/${entry}.${ext}`)))
+  ].map(file => rm(file, { recursive: true, force: true })));
+}
 
 async function copyEditorAssets() {
   await Promise.all([
     cp(classicAssetsSource, classicAssetsOutput, { recursive: true }),
     cp(tilingAssetsSource, tilingAssetsOutput, { recursive: true })
   ]);
+}
+
+async function writeManifest() {
+  await mkdir(path.dirname(manifestOutput), { recursive: true });
+  await writeFile(manifestOutput, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 function watchEditorAssets() {
@@ -77,6 +105,8 @@ function watchWebsiteAppearanceStylesheet() {
 }
 
 const shared = {
+  absWorkingDir: rootDir,
+  define: { __BABEL_HELPER_CLASSIC_AVAILABLE__: JSON.stringify(classic) },
   bundle: true,
   minify: false,
   sourcemap: dev,
@@ -96,16 +126,12 @@ const tasks = [
     entryPoints: ['src/content/native-performance-entry.ts'],
     outfile: 'dist/content/native-performance-entry.js'
   },
-  {
+  ...(classic ? editorEntries.map(entry => ({
     ...shared,
-    entryPoints: ['src/content/classic-performance-entry.ts'],
-    outfile: 'dist/content/classic-performance-entry.js'
-  },
-  {
-    ...shared,
-    entryPoints: ['src/content/tiling-performance-entry.ts'],
-    outfile: 'dist/content/tiling-performance-entry.js'
-  },
+    logLevel: 'silent',
+    entryPoints: [`src/${entry}.ts`],
+    outfile: `dist/${entry}.js`
+  })) : []),
   {
     ...shared,
     entryPoints: ['src/background/editor-mode.ts'],
@@ -114,6 +140,7 @@ const tasks = [
   {
     ...shared,
     define: {
+      ...shared.define,
       __BABEL_MOD_INTERNALS_VERSION__: JSON.stringify(manifest.version)
     },
     entryPoints: ['src/mod-platform/page-host.ts'],
@@ -210,9 +237,10 @@ if (watch) {
   const contexts = await Promise.all(tasks.map((options) => context(options)));
   await Promise.all(contexts.map((ctx) => ctx.watch()));
   const enqueueWebsiteAppearanceCopy = watchWebsiteAppearanceStylesheet();
-  const enqueueEditorAssetsCopy = watchEditorAssets();
-  await Promise.all([copyUserscriptDeclaration(), enqueueWebsiteAppearanceCopy(), enqueueEditorAssetsCopy()]);
-  console.log('Watching extension bundles, website appearance stylesheet and editor assets...');
+  await Promise.all([copyUserscriptDeclaration(), enqueueWebsiteAppearanceCopy(),
+    ...(classic ? [watchEditorAssets()()] : [])]);
+  await writeManifest();
+  console.log('Watching extension bundles and stylesheets. Restart the watcher after adding or removing the Classic capture.');
 } else {
   // Imported CSS can emit a second map alongside a JavaScript entrypoint.
   if (!dev) await Promise.all(tasks.map(async (options) => {
@@ -222,6 +250,15 @@ if (watch) {
     if (['.js', '.mjs', '.cjs'].includes(extension)) maps.push(`${output.slice(0, -extension.length)}.css.map`);
     await Promise.all(maps.map((file) => rm(file, { force: true })));
   }));
-  await Promise.all(tasks.map((options) => build(options)));
-  await Promise.all([copyUserscriptDeclaration(), copyWebsiteAppearanceStylesheet(), copyEditorAssets()]);
+  await Promise.all(tasks.map(async options => {
+    if (options.logLevel !== 'silent') return build(options);
+    try {
+      return await build(options);
+    } catch {
+      // esbuild errors embed source excerpts; the Store job must not print private factories.
+      throw new Error(`Could not bundle ${options.outfile}. Check the private Classic build locally.`);
+    }
+  }));
+  await Promise.all([copyUserscriptDeclaration(), copyWebsiteAppearanceStylesheet(), ...(classic ? [copyEditorAssets()] : [])]);
+  await writeManifest();
 }

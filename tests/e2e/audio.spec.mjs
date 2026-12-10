@@ -1,6 +1,7 @@
 import { test, expect } from '@nominy/babel-extension-e2e/test';
 import { openAppearance, transcriptSelector as TEXT, readRows as rows, row as nativeRow, transcriptScroll, fillText, readText, selectText, textSelection } from './helper-editing-utils.mjs';
 import { selectedAudioReady, fitNativeTimeline } from './native-audio-utils.mjs';
+import { classicTestOptions } from '../fixtures/classic-capture.mjs';
 
 const HOST = '[data-babel-helper-minimap-host]';
 const ZOOM = '[role="slider"][data-orientation="horizontal"][aria-valuemin="10"][aria-valuemax="2000"]';
@@ -387,6 +388,7 @@ test('Alt+C creates an empty native region only over uncovered speech, then D de
 
 for (const extend of [false, true]) {
   test(`Classic Alt+C ${extend ? 'extends' : 'creates'} an offscreen segment without refocusing the covered other lane`, async ({ page, babel }) => {
+    test.skip(Boolean(classicTestOptions.skip), classicTestOptions.skip);
     const state = await babel.state();
     const annotations = state.action.annotations.filter(row => row.id !== 'row-2')
       .map(row => extend && row.id === 'row-1' ? { ...row, endTimeInSeconds: 2.8 }
@@ -441,6 +443,7 @@ for (const extend of [false, true]) {
 }
 
 test('Classic Tab centers the destination for focused and ghost lane switches without scrolling the page', async ({ page, babel }) => {
+  test.skip(Boolean(classicTestOptions.skip), classicTestOptions.skip);
   const { action } = await babel.state();
   const source = { ...action.annotations[0], endTimeInSeconds: 12 };
   const destination = { ...action.annotations[2], startTimeInSeconds: 7.5, endTimeInSeconds: 11 };
@@ -506,6 +509,7 @@ test('Classic Tab centers the destination for focused and ghost lane switches wi
 });
 
 test('Classic paused focus and playback use the same segment center', async ({ page, babel }) => {
+  test.skip(Boolean(classicTestOptions.skip), classicTestOptions.skip);
   const { action } = await babel.state();
   const targetAnnotation = { ...action.annotations[0], startTimeInSeconds: 4, endTimeInSeconds: 10 };
   const filler = Array.from({ length: 70 }, (_, index) => ({

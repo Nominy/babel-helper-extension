@@ -2,7 +2,7 @@ import { FEATURE_REGISTRATIONS } from '../features/registry';
 import { DEFAULT_HIGHLIGHTED_WORDS, normalizeHighlightedWords } from './highlighted-words';
 import { normalizeShortcutSettings, type ShortcutSettings } from './shortcuts';
 import { DEFAULT_PLAYBACK_REWIND_MS, normalizePlaybackRewindMs } from './rewind-amount';
-import { normalizeEditorMode, SETTINGS_STORAGE_KEY, type EditorMode } from './editor-mode';
+import { CLASSIC_LAYOUTS_AVAILABLE, normalizeEditorMode, SETTINGS_STORAGE_KEY, type EditorMode } from './editor-mode';
 
 export { SETTINGS_STORAGE_KEY } from './editor-mode';
 
@@ -362,6 +362,8 @@ export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
 export const FEATURE_KEYS: FeatureSettingKey[] = FEATURE_REGISTRATIONS.map(
   (registration) => registration.setting.key
 );
+
+export const AVAILABLE_FEATURE_KEYS = CLASSIC_LAYOUTS_AVAILABLE ? FEATURE_KEYS : FEATURE_KEYS.filter(key => key !== 'faultReport');
 
 export const FEATURE_META = Object.fromEntries(
   FEATURE_REGISTRATIONS.map(({ setting }) => [

@@ -1,5 +1,6 @@
 import { test, expect } from '@nominy/babel-extension-e2e/test';
 import { enableOnlyLinterRules } from './helper-editing-utils.mjs';
+import { classicTestOptions } from '../fixtures/classic-capture.mjs';
 import {
   CUT_PREVIEW, MAGNIFIER, ROW_EDITOR, altDragWaveform, annotations, clickGuideAction, clickMinimap, clickToolbarUndo,
   dragRegionEdge, editorText, expectGuideHidden, expectQuestComplete, expectTaskRestored, fitNativeTimeline, focusRow,
@@ -331,6 +332,7 @@ test('quest magnifier: dragging an edge needs an undo; toolbar Undo restores and
 for (const mode of ['native', 'classic']) {
   for (const route of ['ctrl-z', 'toolbar']) {
     test(`quest text-move (${mode}): Alt+] then undo by ${route}`, async ({ page, babel, context }) => {
+      test.skip(mode === 'classic' && Boolean(classicTestOptions.skip), classicTestOptions.skip);
       await begin({ page, babel, context }, 'text-move', { mode });
       const before = await annotations(page);
       const text = await editorText(rowEditor(page, 0));

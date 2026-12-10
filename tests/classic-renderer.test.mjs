@@ -1,14 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { classicTestOptions } from './fixtures/classic-capture.mjs';
 
-const built = await build({ entryPoints: ['src/classic/runtime.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
-const { createClassicViewBoundary, readClassicHostNonce, classicAutocomplete, classicOrderedRows, assertClassicTranscript } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`);
+const built = classicTestOptions.skip ? null : await build({ entryPoints: ['src/classic/runtime.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
+const { createClassicViewBoundary, readClassicHostNonce, classicAutocomplete, classicOrderedRows, assertClassicTranscript } = built
+  ? await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`) : {};
 
 const vocabulary = { bracketTypes: [{ open: '[', close: ']' }], tags: new Set(['new-project-tag']), styleTags: new Set(['current-style', 'foreign']) };
 const tagOptions = { bracket: [{ name: 'new-project-tag', group: 'Current group' }], style: [{ name: 'current-style', group: 'Tags' }, { name: 'foreign', group: 'French', foreign: { code: 'FR', format: 'marker' } }], curly: [{ name: 'PRON: ', group: 'Tags' }] };
 
-test('Classic autocomplete follows handed current project vocabulary, groups and foreign formatting', () => {
+test('Classic autocomplete follows handed current project vocabulary, groups and foreign formatting', classicTestOptions, () => {
   const value = classicAutocomplete({ vocabulary, tagOptions, isRTL: true });
   assert.deepEqual(value.bracketTags, ['new-project-tag']);
   assert.deepEqual(value.bracketTagGroups, [{ name: 'Current group', tags: ['new-project-tag'] }]);
@@ -19,7 +21,7 @@ test('Classic autocomplete follows handed current project vocabulary, groups and
   assert.throws(() => classicAutocomplete({ vocabulary: { ...vocabulary, tags: [] }, tagOptions }), /current transcript vocabulary/);
 });
 
-test('Classic interleaves native ghost objects without renumbering or cloning live turns', () => {
+test('Classic interleaves native ghost objects without renumbering or cloning live turns', classicTestOptions, () => {
   const first = { id: 'first', startTimeInSeconds: 5 }, second = { id: 'second', startTimeInSeconds: 10 };
   const ghost = { segmentInfo: { annotationId: 'deleted', startTimeInSeconds: 7 }, wordDiffs: [] };
   const turns = [first, second], ghosts = [ghost];
@@ -40,12 +42,12 @@ function nodes(element, predicate, result = []) {
 }
 
 
-test('unsupported current transcript contracts fail before mounting captured inputs', () => {
+test('unsupported current transcript contracts fail before mounting captured inputs', classicTestOptions, () => {
   assert.throws(() => assertClassicTranscript({ turns: [], ghosts: [], handlers: {} }), /contract changed/);
 });
 
 
-test('Classic view failures render an explicit alert and report once without replacing healthy children', () => {
+test('Classic view failures render an explicit alert and report once without replacing healthy children', classicTestOptions, () => {
   const reports = [], element = (type, props) => ({ type, props });
   class Component { constructor(props) { this.props = props; } }
   const Boundary = createClassicViewBoundary({ Component }, { jsx: element, jsxs: element }, error => reports.push(error));
@@ -64,7 +66,7 @@ test('Classic view failures render an explicit alert and report once without rep
   assert.equal(boundary.render().props.role, 'alert');
 });
 
-test('Classic nonce follows only the live loader own descriptor without proxy property probes', () => {
+test('Classic nonce follows only the live loader own descriptor without proxy property probes', classicTestOptions, () => {
   const target = () => {};
   const loader = new Proxy(target, { get() { throw new Error('Unowned webpack member probe'); } });
   assert.equal(readClassicHostNonce(loader), undefined);

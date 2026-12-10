@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const target = join(root, 'babel-helper-extension');
-const entries = ['manifest.json', 'options.html', 'popup.html', 'icons', 'dist'];
+const entries = { 'manifest.json': 'dist/manifest.json', 'options.html': 'options.html', 'popup.html': 'popup.html', icons: 'icons', dist: 'dist' };
 
 function lstatOrNull(path) {
   try { return lstatSync(path); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
@@ -36,8 +36,12 @@ function mirror(node, destination) {
   utimesSync(destination, from.atime, from.mtime);
 }
 
-for (const entry of entries) {
-  if (!existsSync(join(root, entry))) throw new Error(`Required build input is missing: ${entry}`);
-}
-mirror(Object.fromEntries(entries.map((entry) => [entry, join(root, entry)])), target);
+const input = Object.fromEntries(Object.entries(entries).map(([name, entry]) => {
+  const from = join(root, entry);
+  if (!existsSync(from)) throw new Error(`Required build input is missing: ${entry}`);
+  return [name, from];
+}));
+input.dist = Object.fromEntries(readdirSync(input.dist).filter(name => name !== 'manifest.json')
+  .map(name => [name, join(input.dist, name)]));
+mirror(input, target);
 console.log(`Load unpacked: ${target}`);

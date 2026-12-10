@@ -96,6 +96,11 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "zip_path=${ZIP_PATH}" >> "$GITHUB_OUTPUT"
 
+      - name: Check public ZIP for Classic files and captured code
+        env:
+          ZIP_PATH: ${{ steps.metadata.outputs.zip_path }}
+        run: node scripts/check-public-zip.mjs "$ZIP_PATH"
+
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
@@ -174,7 +179,6 @@ jobs:
             echo "::error::$TAG_NAME is already a published release; it cannot be published again."
             exit 1
           fi
-          echo "version=${REQUESTED_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "zip_path=${GITHUB_WORKSPACE}/.artifacts/babel-helper-extension-${REQUESTED_VERSION}.zip" >> "$GITHUB_OUTPUT"
 
@@ -198,30 +202,51 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Fetch private Classic editor capture
+        env:
+          CLASSIC_SSH_KEY: ${{ secrets.BABEL_HELPER_CLASSIC_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLASSIC_SSH_KEY" ]]; then
+            echo "::error::Set the BABEL_HELPER_CLASSIC_SSH_KEY deploy key in the chrome-web-store environment."
+            exit 1
+          fi
+          checkout="$(mktemp -d)"
+          trap 'rm -rf "$checkout"' EXIT
+          key_file="$checkout/deploy-key"
+          printf '%s\n' "$CLASSIC_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          export GIT_SSH_COMMAND="ssh -i $key_file -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          mkdir -p ~/.ssh
+          ssh-keyscan github.com >> ~/.ssh/known_hosts
+          git clone --quiet --depth 1 git@github.com:Nominy/babel-helper-classic.git "$checkout/classic"
+          generated=src/classic/classic-editor.generated.ts
+          for file in "$generated" assets/classic/editor.css assets/classic/capture-integrity.json; do
+            if [[ ! -s "$checkout/classic/$file" ]]; then
+              echo "::error::The private Classic checkout is missing $file."
+              exit 1
+            fi
+          done
+          cp "$checkout/classic/$generated" "$generated"
+          cp -R "$checkout/classic/assets/classic" assets/
+
       - name: Validate extension
         run: |
           npm run typecheck
           npm test
 
-      - name: Build release ZIP
+      - name: Build private Store ZIP
         env:
           BABEL_EXTENSION_ZIP_DIR: ${{ github.workspace }}/.artifacts
           ZIP_PATH: ${{ steps.request.outputs.zip_path }}
         run: |
-          npm run build:core
+          npm run build:core -- --require-classic
           npm run build:zip -- --no-build
           if ! git diff --quiet -- package.json package-lock.json manifest.json; then
             echo "::error::The build modified version files; refusing to publish a version that differs from the commit."
             exit 1
           fi
           test -f "$ZIP_PATH"
-
-      - name: Upload release artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: babel-helper-extension-${{ steps.request.outputs.version }}-published
-          path: ${{ steps.request.outputs.zip_path }}
-          if-no-files-found: error
 
       - name: Publish to Chrome Web Store
         env:
@@ -241,7 +266,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ steps.request.outputs.tag_name }}
-          ZIP_PATH: ${{ steps.request.outputs.zip_path }}
-        run: |
-          gh release upload "$TAG_NAME" "$ZIP_PATH" --repo "$GITHUB_REPOSITORY" --clobber
-          gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+        run: gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest

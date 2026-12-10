@@ -1,4 +1,5 @@
 import bundled from '../community/loading-tips.json';
+import { CLASSIC_LAYOUTS_AVAILABLE } from './editor-mode';
 import { LOADING_TIP_LABELS, type LoadingTip, type LoadingTipCategory } from './loading-screen';
 import { formatShortcut, type ShortcutSettings } from './shortcuts';
 
@@ -84,6 +85,7 @@ export function markLoadingTipSeen(seen: ReadonlySet<string>, id: string, showab
 
 /** `tip` with the user's key bindings, or null when it names a disabled or unknown action. */
 export function resolveLoadingTip(tip: LoadingTip, shortcuts: ShortcutSettings | undefined): LoadingTip | null {
+  if (!CLASSIC_LAYOUTS_AVAILABLE && /\{tiling\.[A-Za-z0-9]+\}/.test(tip.text)) return null;
   let disabled = false;
   const text = tip.text.replace(PLACEHOLDER, (_, id: string) => {
     const keys = formatShortcut(shortcuts, id);

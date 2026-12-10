@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { collectFiles, packExtension } from '@nominy/babel-extension-build';
+import { CLASSIC_RESOURCE, missingClassicInputs } from './classic-inputs.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const skipBuild = process.argv.includes('--no-build');
@@ -23,9 +24,16 @@ await packExtension({
     args: ['run', 'build:core']
   },
   collectPackResult() {
-    const manifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf-8').replace(/^\uFEFF/, ''));
+    const manifestFile = join(ROOT, 'dist/manifest.json');
+    const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
+    const classic = manifest.web_accessible_resources.some(group => group.resources.includes(CLASSIC_RESOURCE));
+    if (classic !== (missingClassicInputs().length === 0)) {
+      throw new Error('The previous build used different Classic inputs. Run npm run build:core before packaging.');
+    }
+    const { version } = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
+    if (manifest.version !== version) throw new Error('The built manifest is out of date. Run npm run build:core before packaging.');
     const files = [
-      { full: join(ROOT, 'manifest.json'), rel: 'manifest.json' },
+      { full: manifestFile, rel: 'manifest.json' },
       { full: join(ROOT, 'options.html'), rel: 'options.html' },
       { full: join(ROOT, 'popup.html'), rel: 'popup.html' }
     ];

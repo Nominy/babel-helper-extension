@@ -24,6 +24,10 @@ keys/*.pem
 /babel-helper-extension
 /docs/superpowers/
 
+# Local-only Classic editor capture
+/src/classic/classic-editor.generated.ts
+/assets/classic/
+
 # Local-only native test captures
 /tests/fixtures/native-factories.json
 /tests/fixtures/native-factories.manifest.json

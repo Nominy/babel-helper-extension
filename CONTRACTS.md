@@ -101,11 +101,13 @@ Guarded by:
 
 ## C-MODE-1 — The chosen editor mode sticks
 Classic or Tiling, once chosen, survives browser/extension restarts and unrelated settings changes; if switching fails the user is told and Helper does not silently fall back to the native editor.
+Public builds ship only Babel’s layout. They explain that Classic and Tiling are unavailable, remove stale editor registrations, and preserve the saved layout for builds that include the private capture.
 Why: editor mode registration regressions (Classic/Split lost after restart).
 Guarded by:
 - `tests/editor-mode.test.mjs` — `contract C-MODE-1: the Tiling registration persists across restart without duplicate scripts or unnecessary updates`
 - `tests/editor-mode.test.mjs` — `contract C-MODE-1: persistent Classic registration survives a worker restart and unrelated settings writes`
 - `tests/editor-mode.test.mjs` — `contract C-MODE-1: registration failure is explicit and never substitutes native or retries`
+- `tests/editor-mode.test.mjs` — `the public build discards stale layout registrations and refuses to activate unavailable layouts`
 
 ## C-TILE-1 — Diff View works in Tiling
 In Tiling, Babel's comparison (Diff View) shows every added or deleted segment in its own speaker's pane. A comparison speaker that matches no current track stops the Tiling transcript with an error; it is never placed by time, position or label.

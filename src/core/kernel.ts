@@ -1,4 +1,5 @@
 import { createConfig } from './config';
+import { CLASSIC_LAYOUTS_AVAILABLE } from './editor-mode';
 import { createState } from './state-store';
 import { createLogger } from './logger';
 import {
@@ -266,7 +267,7 @@ export function createHelperKernel() {
     } else {
       helper.unbindExtendedDiffView?.();
     }
-    if (helper.isFeatureEnabled('faultReport')) {
+    if (CLASSIC_LAYOUTS_AVAILABLE && helper.isFeatureEnabled('faultReport')) {
       faultReport ??= createFaultReportService();
       void faultReport.enable();
     } else {

@@ -13,13 +13,14 @@ function importTs(entryPoint) {
   }
   return modules.get(entryPoint);
 }
-const workerBundle = build({ entryPoints: ['src/background/editor-mode.ts'], bundle: true,
-  write: false, format: 'iife', target: 'chrome114', logLevel: 'silent' });
+const workerBundles = [false, true].map(classic => build({ entryPoints: ['src/background/editor-mode.ts'], bundle: true,
+  define: { __BABEL_HELPER_CLASSIC_AVAILABLE__: JSON.stringify(classic) },
+  write: false, format: 'iife', target: 'chrome114', logLevel: 'silent' }));
 const manifestPromise = readFile(new URL('../manifest.json', import.meta.url), 'utf8').then(JSON.parse);
 const nativeEntryBundle = build({ entryPoints: ['src/content/native-performance-entry.ts'], bundle: true,
   write: false, format: 'iife', target: 'chrome114', logLevel: 'silent' });
 
-async function workerFixture({ settings, manifest, initialScripts = [], beforeWrite } = {}) {
+async function workerFixture({ settings, manifest, initialScripts = [], beforeWrite, classic = true } = {}) {
   const listeners = {};
   const calls = [];
   const failures = [];
@@ -62,7 +63,7 @@ async function workerFixture({ settings, manifest, initialScripts = [], beforeWr
     }
   };
   manifest ??= await manifestPromise;
-  const bundle = await workerBundle;
+  const bundle = await workerBundles[Number(classic)];
   vm.runInNewContext(bundle.outputFiles[0].text, { chrome: api, URL, console: { error: (...args) => failures.push(args) } });
   return {
     listeners, calls, failures, api,
@@ -148,6 +149,19 @@ test('native install, update and startup need no dynamic script registration', a
   worker.listeners.startup();
   await worker.send('native');
   assert.equal(worker.calls.filter(call => call.kind !== 'read').length, 0);
+});
+
+test('the public build discards stale layout registrations and refuses to activate unavailable layouts', async () => {
+  const worker = await workerFixture({ classic: false, settings: { editorMode: 'tiling' },
+    initialScripts: [{ id: 'babel-helper-editor-mode', js: ['dist/content/tiling-performance-entry.js'] }] });
+  worker.listeners.installed();
+  for (const mode of ['classic', 'tiling']) {
+    assert.deepEqual(await worker.send(mode), { ok: false, error: 'Classic and Tiling are unavailable in this build.' });
+  }
+  assert.deepEqual(await worker.send('native'), { ok: true, mode: 'native' });
+  assert.deepEqual(worker.scripts, []);
+  assert.deepEqual(worker.calls.filter(call => call.kind !== 'read').map(call => call.kind), ['unregister']);
+  assert.deepEqual(worker.failures, []);
 });
 
 test('Classic registers preparation and CSS only; native removes both without injecting into the page', async () => {

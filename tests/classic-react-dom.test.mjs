@@ -1,16 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { classicTestOptions } from './fixtures/classic-capture.mjs';
 
-const bundled = await build({ stdin: { contents: `
+const bundled = classicTestOptions.skip ? null : await build({ stdin: { contents: `
   export { findNativeReactDom } from './src/content/classic-editor';
 `, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
-const { findNativeReactDom } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`);
+const { findNativeReactDom } = bundled ? await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`) : {};
 
 const reactDom = { createPortal() {}, flushSync() {} };
 const reactDomClient = { createRoot() {}, hydrateRoot() {} };
 
-test('ReactDOM is found in webpack’s module map whatever its module ID', () => {
+test('ReactDOM is found in webpack’s module map whatever its module ID', classicTestOptions, () => {
   const exports = { 5: reactDomClient, 812: reactDom, 9: { createPortal() {} } };
   const required = [];
   const require = id => { required.push(id); return exports[id]; };
@@ -23,7 +24,7 @@ test('ReactDOM is found in webpack’s module map whatever its module ID', () =>
   assert.deepEqual(required, [5, 812], 'only react-dom entry factories are required');
 });
 
-test('a loader without a module map tries the captured IDs and never probes other members', () => {
+test('a loader without a module map tries the captured IDs and never probes other members', classicTestOptions, () => {
   const require = new Proxy(id => { if (id !== 40364) throw new Error(`unavailable ${id}`); return reactDom; }, {
     get(target, property) { throw new Error(`Unsupported helper ${String(property)}`); }
   });

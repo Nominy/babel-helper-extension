@@ -1,9 +1,9 @@
 import { ensureUiStyles } from '@nominy/babel-extension-frontend';
 import {
+  AVAILABLE_FEATURE_KEYS,
   CUSTOM_LINTER_DEFAULTS_VERSION,
   CUSTOM_LINTER_RULE_SETTINGS,
   DEFAULT_EXTENSION_SETTINGS,
-  FEATURE_KEYS,
   FEATURE_META,
   decodeGhostCursorSettingsShare,
   encodeGhostCursorSettingsShare,
@@ -14,7 +14,7 @@ import {
   loadExtensionSettings,
   saveExtensionSettings
 } from '../core/settings';
-import { confirmEditorModeRegistration, normalizeEditorMode, type EditorMode } from '../core/editor-mode';
+import { CLASSIC_LAYOUTS_AVAILABLE, CLASSIC_LAYOUTS_UNAVAILABLE, availableEditorMode, confirmEditorModeRegistration, normalizeEditorMode, type EditorMode } from '../core/editor-mode';
 import { formatHighlightedWordsForTextarea, normalizeHighlightedWords } from '../core/highlighted-words';
 import {
   SHORTCUT_ACTIONS,
@@ -31,7 +31,6 @@ import {
 } from '../core/shortcuts';
 import { MAX_PLAYBACK_REWIND_MS, MIN_PLAYBACK_REWIND_MS } from '../core/rewind-amount';
 
-type InputMap = Record<FeatureSettingKey, HTMLInputElement>;
 type RuleInputMap = Record<string, HTMLInputElement>;
 type GhostCursorInputMap = {
   gradientEnabled: HTMLInputElement;
@@ -96,6 +95,7 @@ function createShortcutEditor(onChange: () => void) {
   const list = requireElement<HTMLElement>('[data-role="shortcut-list"]');
   const status = requireElement<HTMLElement>('[data-role="shortcut-status"]');
   const resetAll = requireElement<HTMLButtonElement>('[data-role="reset-shortcuts"]');
+  const actions = CLASSIC_LAYOUTS_AVAILABLE ? SHORTCUT_ACTIONS : SHORTCUT_ACTIONS.filter(action => action.id !== 'tiling.rotate');
   let settings: ShortcutSettings = {};
   let recording: { id: string; add: boolean; button: HTMLButtonElement; label: string; accessibleLabel: string } | null = null;
   let rightShiftPressed = false;
@@ -108,7 +108,7 @@ function createShortcutEditor(onChange: () => void) {
 
   /** Two shortcuts on one key are a problem only where one key press can mean both. */
   function refresh() {
-    for (const action of SHORTCUT_ACTIONS) {
+    for (const action of actions) {
       const row = rows.get(action.id)!;
       row.value.textContent = formatShortcut(settings, action.id);
       // The text owns the keys that type a character, so where a shortcut acts depends on its key.
@@ -116,7 +116,7 @@ function createShortcutEditor(onChange: () => void) {
         action.context !== 'text' && action.context !== 'lookup' && effectiveBindings(action).some(typesCharacter)
           ? ' Not while the caret is in text: there this key types a character.' : ''}`;
       const met = (kind: ShortcutClash) =>
-        SHORTCUT_ACTIONS.filter(other => shortcutClash(settings, action.id, other.id) === kind).map(other => other.label);
+        actions.filter(other => shortcutClash(settings, action.id, other.id) === kind).map(other => other.label);
       const conflicts = met('conflict'), takes = met('overrides'), yields = met('overridden');
       const notes = [
         conflicts.length ? `Conflicts with ${conflicts.join(', ')}.` : '',
@@ -140,7 +140,7 @@ function createShortcutEditor(onChange: () => void) {
     rightShiftPressed = false;
   }
 
-  for (const action of SHORTCUT_ACTIONS) {
+  for (const action of actions) {
     const card = document.createElement('fieldset');
     card.className = 'bui-card bui-stack';
     const title = document.createElement('legend');
@@ -214,7 +214,7 @@ function createShortcutEditor(onChange: () => void) {
     if (binding.shiftKey && rightShiftPressed) binding.rightShift = true;
     const { id, add, button } = recording;
     recordedCode = event.code;
-    const action = SHORTCUT_ACTIONS.find(item => item.id === id)!;
+    const action = actions.find(item => item.id === id)!;
     const next = add ? [...effectiveBindings(action), binding] : [binding];
     settings = normalizeShortcutSettings({ ...settings, [id]: next });
     stopRecording();
@@ -284,11 +284,11 @@ function createPlaybackRewindField(): { field: HTMLElement; input: HTMLInputElem
   return { field, input };
 }
 
-function renderFeatureCards(list: HTMLElement, playbackRewindField: HTMLElement): InputMap {
-  const inputs = {} as InputMap;
+function renderFeatureCards(list: HTMLElement, playbackRewindField: HTMLElement) {
+  const inputs = new Map<FeatureSettingKey, HTMLInputElement>();
   const fragment = document.createDocumentFragment();
 
-  for (const key of FEATURE_KEYS) {
+  for (const key of AVAILABLE_FEATURE_KEYS) {
     const card = document.createElement('label');
     card.className = 'feature-card bui-card bui-setting-toggle';
 
@@ -328,7 +328,7 @@ function renderFeatureCards(list: HTMLElement, playbackRewindField: HTMLElement)
     card.appendChild(input);
     card.appendChild(details);
     fragment.appendChild(card);
-    inputs[key] = input;
+    inputs.set(key, input);
   }
 
   list.prepend(fragment);
@@ -416,6 +416,17 @@ async function boot() {
   const featureList = requireElement<HTMLElement>('[data-role="feature-list"]');
   const statusElement = requireElement<HTMLElement>('[data-role="status"]');
   const editorModeInput = requireElement<HTMLSelectElement>('[data-role="editor-mode"]');
+  const editorModeHelp = requireElement<HTMLElement>('[data-role="editor-mode-help"]');
+  if (CLASSIC_LAYOUTS_AVAILABLE) {
+    editorModeInput.add(new Option('Classic table', 'classic'));
+    editorModeInput.add(new Option('Tiling (arrange speakers)', 'tiling'));
+    editorModeHelp.textContent = 'Tiling shows each speaker in its own pane, tinted in the speaker’s colour; drag the strip at the top of a pane to arrange them. Pick a track to give one speaker the whole view.';
+    requireElement<HTMLElement>('[data-role="editor-mode-project"]').hidden = false;
+    requireElement<HTMLElement>('[data-role="editor-mode-refresh"]').hidden = false;
+  } else {
+    editorModeInput.disabled = true;
+    editorModeHelp.textContent = CLASSIC_LAYOUTS_UNAVAILABLE;
+  }
   const autoGenerateInput = requireElement<HTMLInputElement>('[data-role="zipenhancer-auto-generate"]');
   const startupCheckInputs = getStartupCheckInputs();
   const zipEnhancerPage = requireElement<HTMLElement>('[data-role="zipenhancer-page"]');
@@ -453,7 +464,7 @@ async function boot() {
     shareInput.value = encodeGhostCursorSettingsShare(settings);
   };
   const applySettingsToForm = (settings: ExtensionSettings) => {
-    editorModeInput.value = settings.editorMode;
+    editorModeInput.value = availableEditorMode(settings.editorMode);
     playbackRewindMsInput.value = String(settings.playbackRewindMs);
     playbackRewindMsInput.disabled = !settings.features.rowActions;
     autoGenerateInput.checked = settings.zipEnhancer.autoGenerate;
@@ -461,9 +472,7 @@ async function boot() {
       startupCheckInputs[key].checked = settings.startupCheck[key];
       if (key !== 'enabled') startupCheckInputs[key].disabled = !settings.startupCheck.enabled;
     }
-    for (const key of FEATURE_KEYS) {
-      inputs[key].checked = Boolean(settings.features[key]);
-    }
+    for (const [key, input] of inputs) input.checked = settings.features[key];
     const disabledRuleIds = new Set(settings.disabledCustomLinterRuleIds);
     for (const rule of CUSTOM_LINTER_RULE_SETTINGS) {
       ruleInputs[rule.id].checked = !disabledRuleIds.has(rule.id);
@@ -486,7 +495,7 @@ async function boot() {
     refreshGhostCursorShare(settings.ghostCursor);
     if (!loaded) throw new Error('Couldn\'t load settings. Reopen this page.');
     formLoaded = true;
-    await confirmEditorModeRegistration(settings.editorMode);
+    await confirmEditorModeRegistration(availableEditorMode(settings.editorMode));
     setStatus('Ready.');
   } catch (error) {
     setStatus(error instanceof Error ? error.message : 'Couldn\'t load settings. Reopen this page.');
@@ -505,12 +514,8 @@ async function boot() {
       setStatus('Couldn\'t load settings. Reopen this page.');
       return saveQueue;
     }
-    const features = {} as ExtensionSettings['features'];
-    for (const key of FEATURE_KEYS) {
-      features[key] = inputs[key].checked;
-    }
+    const features = Object.fromEntries([...inputs].map(([key, input]) => [key, input.checked]));
     const formSettings = {
-      features,
       highlightedWordsEnabled: highlightedWordsEnabledInput.checked,
       highlightedWords: normalizeHighlightedWords(highlightedWordsInput.value),
       disabledCustomLinterRuleIds: CUSTOM_LINTER_RULE_SETTINGS
@@ -537,6 +542,7 @@ async function boot() {
         retainedWebsiteAppearance = websiteAppearanceOverride ?? latest.settings.websiteAppearance;
         const persisted = await saveExtensionSettings({
           ...formSettings,
+          features: { ...latest.settings.features, ...features },
           editorMode: editorModeOverride ?? latest.settings.editorMode,
           zipEnhancer: zipEnhancerOverride ?? latest.settings.zipEnhancer,
           startupCheck: startupCheckOverride ?? latest.settings.startupCheck,
@@ -565,7 +571,7 @@ async function boot() {
   const shortcutEditor = createShortcutEditor(() => { void save(); });
   shortcutEditor.setSettings(initialShortcuts);
 
-  editorModeInput.addEventListener('change', () => {
+  if (CLASSIC_LAYOUTS_AVAILABLE) editorModeInput.addEventListener('change', () => {
     void save(undefined, normalizeEditorMode(editorModeInput.value));
   });
   autoGenerateInput.addEventListener('change', () => {
@@ -578,7 +584,7 @@ async function boot() {
   }
 
   for (const input of [
-    ...FEATURE_KEYS.map((key) => inputs[key]),
+    ...inputs.values(),
     ...CUSTOM_LINTER_RULE_SETTINGS.map((rule) => ruleInputs[rule.id]),
     highlightedWordsInput,
     highlightedWordsEnabledInput,
@@ -593,8 +599,9 @@ async function boot() {
       void save();
     });
   }
-  inputs.rowActions.addEventListener('change', () => {
-    playbackRewindMsInput.disabled = !inputs.rowActions.checked;
+  const rowActionsInput = inputs.get('rowActions')!;
+  rowActionsInput.addEventListener('change', () => {
+    playbackRewindMsInput.disabled = !rowActionsInput.checked;
   });
   ghostCursorInputs.thickness.addEventListener('input', () => {
     ghostCursorInputs.thicknessValue.textContent = `${ghostCursorInputs.thickness.value} px`;

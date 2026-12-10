@@ -1,5 +1,6 @@
 import type { FeatureModule } from '../core/types';
 import type { FeatureCompat } from '../core/compat';
+import { CLASSIC_LAYOUTS_AVAILABLE } from '../core/editor-mode';
 import { formatShortcut, type ShortcutSettings } from '../core/shortcuts';
 import { DEFAULT_PLAYBACK_REWIND_MS, formatPlaybackRewind } from '../core/rewind-amount';
 import { createAudioEnhancementFeature } from './audio-enhancement-feature';
@@ -99,7 +100,7 @@ export const FEATURE_REGISTRATIONS = [
         for (let speaker = 1; speaker <= 9; speaker++) add(`speaker.${speaker}`, `Switch to Speaker ${speaker}`);
         add('speaker.reset', 'Show and unmute all speakers, select All Tracks');
       }
-      add('tiling.rotate', 'Rotate speakers between tiling panes');
+      if (CLASSIC_LAYOUTS_AVAILABLE) add('tiling.rotate', 'Rotate speakers between tiling panes');
       add('playback.rewind', `Rewind ${formatPlaybackRewind(playbackRewindMs)}`);
       if (featureSettings.playbackSpeedHotkeys) {
         add('playback.faster', 'Increase playback speed');

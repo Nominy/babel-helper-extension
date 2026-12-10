@@ -212,6 +212,9 @@ test('options render enhancement immediately and persist changes and reset witho
   await settle();
   const enhancement = () => document.querySelector('input[name="audioEnhancement"]');
   assert.equal(enhancement().checked, false);
+  assert.equal(role('editor-mode').disabled, true, 'public Options cannot offer a missing layout');
+  assert.match(role('editor-mode-help').textContent, /Classic and Tiling are unavailable/);
+  assert.equal(document.querySelector('input[name="faultReport"]'), null);
   const autoGenerate = role('zipenhancer-auto-generate');
   assert.equal(autoGenerate.checked, false);
   role('manage-zipenhancer').emit('click');

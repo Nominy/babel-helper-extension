@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { importBundle } from './fixtures/bundle.mjs';
 import { FakeDocument } from './fixtures/community-dom.mjs';
 
-const bundle = entryPoint => importBundle({
-  entryPoints: [entryPoint], bundle: true, write: false, format: 'esm', platform: 'node', target: 'node20', logLevel: 'silent'
+const bundle = (entryPoint, classic = true) => importBundle({
+  entryPoints: [entryPoint], bundle: true, write: false, format: 'esm', platform: 'node', target: 'node20', logLevel: 'silent',
+  define: { __BABEL_HELPER_CLASSIC_AVAILABLE__: JSON.stringify(classic) }
 });
 const { buildHelperSettingsSchema, applyHelperSettingsUpdate, createHelperSettingsPort } = await bundle('src/community/helper-settings.ts');
 const { DEFAULT_EXTENSION_SETTINGS, FEATURE_KEYS, normalizeExtensionSettings } = await bundle('src/core/settings.ts');
@@ -65,6 +66,20 @@ test('Helper updates go through the normalizer; unknown keys, wrong types and lo
   assert.equal(applyHelperSettingsUpdate(settings, 'playbackRewindMs', 99).ok, false, 'below the minimum');
   assert.equal(applyHelperSettingsUpdate(settings, 'playbackRewindMs', 1250.5).ok, false, 'whole milliseconds only');
   assert.equal(applyHelperSettingsUpdate(settings, 'playbackRewindMs', '1250').ok, false);
+});
+
+test('public settings explain why the saved layout is unavailable without offering it or faulty-task settings', async () => {
+  const { buildHelperSettingsSchema, applyHelperSettingsUpdate } = await bundle('src/community/helper-settings.ts', false);
+  const settings = normalizeExtensionSettings({ editorMode: 'classic' });
+  const schema = buildHelperSettingsSchema(settings, '1.0.316');
+  const layout = fieldOf(parseSettingsSchema(schema, 'helper'), 'editorMode');
+  assert.equal(layout.type, 'status');
+  assert.match(layout.value, /^Babel/);
+  assert.match(layout.help, /недоступны/);
+  assert.equal(fieldOf(schema, 'features.faultReport'), undefined);
+  assert.equal(applyHelperSettingsUpdate(settings, 'editorMode', 'tiling').ok, false);
+  const other = applyHelperSettingsUpdate(settings, 'features.minimap', false);
+  assert.equal(other.settings.editorMode, 'classic', 'an unrelated change must preserve the saved Store layout');
 });
 
 test('Helper\'s port rereads the stored record before each save and returns the fresh schema', async () => {

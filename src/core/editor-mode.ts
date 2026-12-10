@@ -1,6 +1,11 @@
 import { errorMessage } from './error-message';
 export type EditorMode = 'native' | 'classic' | 'tiling';
 
+// The extension build sets this in every bundle; an unconfigured bundle has no Classic assets.
+declare const __BABEL_HELPER_CLASSIC_AVAILABLE__: boolean;
+export const CLASSIC_LAYOUTS_AVAILABLE = typeof __BABEL_HELPER_CLASSIC_AVAILABLE__ !== 'undefined' && __BABEL_HELPER_CLASSIC_AVAILABLE__;
+export const CLASSIC_LAYOUTS_UNAVAILABLE = 'Classic and Tiling are unavailable in this build.';
+
 export const SETTINGS_STORAGE_KEY = 'settings';
 const EDITOR_MODE_RUNTIME_KEY = '__babelHelperEditorMode';
 export const EDITOR_MODE_REGISTRATION_ID = 'babel-helper-editor-mode';
@@ -14,6 +19,11 @@ export function isEditorMode(value: unknown): value is EditorMode {
 export function normalizeEditorMode(value: unknown): EditorMode {
   if (value === 'split' || value === 'split-horizontal' || value === 'split-vertical') return 'tiling';
   return isEditorMode(value) ? value : 'native';
+}
+
+/** Keep the stored preference intact while using only layouts shipped in this build. */
+export function availableEditorMode(mode: EditorMode): EditorMode {
+  return CLASSIC_LAYOUTS_AVAILABLE ? mode : 'native';
 }
 
 /** The MAIN-world selection is fixed for this document, never a live storage preference. */

@@ -1,7 +1,7 @@
 import { errorMessage } from '../core/error-message';
-import { confirmEditorModeRegistration } from '../core/editor-mode';
+import { CLASSIC_LAYOUTS_AVAILABLE, confirmEditorModeRegistration } from '../core/editor-mode';
 import {
-  FEATURE_KEYS, FEATURE_META, loadExtensionSettings, normalizeExtensionSettings, saveExtensionSettings,
+  AVAILABLE_FEATURE_KEYS, FEATURE_KEYS, loadExtensionSettings, normalizeExtensionSettings, saveExtensionSettings,
   type ExtensionSettings, type LoadSettingsResult
 } from '../core/settings';
 import type { ShortcutSettings } from '../core/shortcuts';
@@ -71,9 +71,12 @@ export function buildHelperSettingsSchema(settings: ExtensionSettings, version: 
       {
         id: 'layout',
         title: 'Внешний вид',
-        fields: [{
+        fields: CLASSIC_LAYOUTS_AVAILABLE ? [{
           key: 'editorMode', type: 'select', label: 'Вид редактора', value: settings.editorMode, options: EDITOR_MODE_OPTIONS,
           help: 'Применится после обновления страницы задачи. Сначала сохраните работу.'
+        }] : [{
+          key: 'editorMode', type: 'status', label: 'Вид редактора', value: 'Babel (по умолчанию)',
+          help: 'Классическая таблица и плитки недоступны в этой сборке.'
         }]
       },
       {
@@ -91,7 +94,7 @@ export function buildHelperSettingsSchema(settings: ExtensionSettings, version: 
       {
         id: 'features',
         title: 'Функции',
-        fields: FEATURE_KEYS.flatMap((key): SettingsField[] => {
+        fields: AVAILABLE_FEATURE_KEYS.flatMap((key): SettingsField[] => {
           const toggle: SettingsField = {
             key: `features.${key}`, type: 'boolean', label: FEATURE_TEXT_RU[key].label, help: FEATURE_TEXT_RU[key].help,
             value: settings.features[key]

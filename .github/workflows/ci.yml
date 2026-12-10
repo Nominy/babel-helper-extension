@@ -48,3 +48,6 @@ jobs:
           npm run typecheck
           npm test
           npm run build:core
+
+      - name: Check public bundles for Classic files and captured code
+        run: node scripts/check-public-zip.mjs dist
