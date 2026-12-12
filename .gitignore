@@ -32,4 +32,6 @@ keys/*.pem
 /tests/fixtures/native-factories.json
 /tests/fixtures/native-factories.manifest.json
 /tests/fixtures/native-warning-toggle-2026-11-25.txt
+
+# Local switch: every `npm run build` here is a private build (see scripts/private-build.mjs)
 /.private-build

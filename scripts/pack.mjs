@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { collectFiles, packExtension } from '@nominy/babel-extension-build';
 import { CLASSIC_RESOURCE, missingClassicInputs } from './classic-inputs.mjs';
+import { assertPublicEntries } from './private-build.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const skipBuild = process.argv.includes('--no-build');
@@ -49,6 +50,7 @@ await packExtension({
         files.push(entry);
       }
     }
+    assertPublicEntries(files);
 
     return {
       entries: files,

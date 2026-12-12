@@ -41,7 +41,11 @@ const input = Object.fromEntries(Object.entries(entries).map(([name, entry]) => 
   if (!existsSync(from)) throw new Error(`Required build input is missing: ${entry}`);
   return [name, from];
 }));
+// A private build leaves its own manifest in dist/private; a public build deletes that directory.
+const privateManifest = join(root, 'dist', 'private', 'manifest.json');
+const isPrivate = existsSync(privateManifest);
+if (isPrivate) input['manifest.json'] = privateManifest;
 input.dist = Object.fromEntries(readdirSync(input.dist).filter(name => name !== 'manifest.json')
   .map(name => [name, join(input.dist, name)]));
 mirror(input, target);
-console.log(`Load unpacked: ${target}`);
+console.log(`Load unpacked: ${target}${isPrivate ? ' (private build, not for the Store)' : ''}`);
