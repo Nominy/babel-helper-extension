@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Babel Helper — Task watcher</title>
+    <script defer src="task-watch.js"></script>
+  </head>
+  <body class="bui-root bui-page" data-bui-accent="purple">
+    <main class="bui-page-shell">
+      <header class="bui-header">
+        <h1 class="bui-title">Task watcher</h1>
+        <span class="bui-meta">Private build. Not part of the Store version.</span>
+      </header>
+      <section class="bui-card" aria-label="Watcher">
+        <p id="status" class="bui-status" role="status"></p>
+        <p id="sound-error" class="bui-status" data-tone="danger" role="alert" hidden></p>
+        <div class="bui-row">
+          <label><input id="enabled" type="checkbox"> Watch for tasks</label>
+          <label><input id="sound" type="checkbox"> Alert sound</label>
+        </div>
+        <div class="bui-row">
+          <button id="check" class="bui-button" type="button">Check now</button>
+          <button id="test" class="bui-button" type="button">Test alert</button>
+        </div>
+        <p id="action-result" class="bui-status" role="status" hidden></p>
+        <p class="bui-hint">Keep one Babel dashboard tab open: the check runs in it. An alert stays on screen and repeats with sound every minute until you click it, close it, or open that project's task. Clicking an alert opens the task, which claims it.</p>
+      </section>
+      <section class="bui-card" aria-labelledby="telegram-heading">
+        <h2 id="telegram-heading" class="bui-heading">Telegram</h2>
+        <p id="telegram-status" class="bui-status" role="status"></p>
+        <p id="telegram-error" class="bui-status" data-tone="danger" role="alert" hidden></p>
+        <div class="bui-row">
+          <label>Bot token <input id="telegram-token" class="bui-input" type="password" autocomplete="off" spellcheck="false" size="50"></label>
+          <label>Your Telegram user ID <input id="telegram-chat" class="bui-input" type="text" inputmode="numeric" autocomplete="off" size="14"></label>
+          <button id="telegram-connect" class="bui-button" type="button">Connect</button>
+        </div>
+        <p id="telegram-result" class="bui-status" role="status" hidden></p>
+        <p class="bui-hint">1. Paste the token of the bot to use (for an existing bot: @BotFather → /mybots → your bot → API Token). 2. Enter your own numeric Telegram user ID (send any message to @userinfobot to see it). 3. Open the bot in Telegram and press Start, or it cannot write to you. 4. Press Connect. "Tasks available", "tasks gone" and "not checking" are then sent to your private chat with the bot and nowhere else; group and channel IDs are refused. The watcher only sends through the bot and never reads its messages, so a bot that is already running elsewhere keeps working. Empty both fields and press Connect to disconnect. The computer still has to be on, with Chrome running and a dashboard tab open.</p>
+      </section>
+      <section class="bui-card" aria-labelledby="projects-heading">
+        <h2 id="projects-heading" class="bui-heading">Projects</h2>
+        <p id="no-projects" class="bui-hint" hidden>No projects read yet. They appear after the first check.</p>
+        <table class="bui-table">
+          <thead><tr><th>Project</th><th>Done today</th><th>Now</th><th>Alert</th></tr></thead>
+          <tbody id="projects"></tbody>
+        </table>
+      </section>
+      <section class="bui-card" aria-labelledby="log-heading">
+        <div class="bui-row" data-align="between">
+          <h2 id="log-heading" class="bui-heading">Log</h2>
+          <button id="export" class="bui-button" data-size="sm" type="button">Export JSON</button>
+        </div>
+        <p id="log-count" class="bui-hint"></p>
+        <table class="bui-table">
+          <thead><tr><th>Local time</th><th>UTC</th><th>Event</th><th>Project</th><th>Detail</th></tr></thead>
+          <tbody id="log"></tbody>
+        </table>
+      </section>
+    </main>
+  </body>
+</html>

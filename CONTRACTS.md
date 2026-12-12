@@ -163,3 +163,21 @@ The reviewer comparison sorts by name, average, or sample size (default: largest
 Guarded by:
 - `tests/review-analytics.test.mjs` — `contract C-REVIEW-ANALYTICS-1: attribution checks the form and author even when the matching L2 action is ambiguous`
 - `tests/review-analytics.test.mjs` — `contract C-REVIEW-ANALYTICS-1: stable reviewer aliases do not disclose nicknames or worker IDs`
+
+## C-WATCH-1 — The private task watcher is never in the Store package
+Code under `src/private` is bundled only by a private build (`npm run build:private`, or a local development build while `.private-build` exists). A release build (`npm run build:core`) never bundles it and deletes `dist/private`; packaging refuses to run while private bundles are present. The public `manifest.json` carries none of the watcher's permissions.
+Why: the task watcher is withheld from public users (2026-11-30).
+Guarded by:
+- `tests/task-watch.test.mjs` — `contract C-WATCH-1: packaging refuses private bundles and the public manifest asks for none of the watcher’s permissions`
+
+## C-WATCH-2 — The task watcher alerts until seen and never looks idle when it cannot check
+When Babel reports work for a watched project, the watcher raises one alert that stays on screen and repeats with sound every minute until the user clicks it, closes it, or has that project's task open. Clicking it opens the task at once, whatever else the watcher is doing. Work that goes clears its alert. A check that cannot run (no loaded dashboard tab, no answer within 25 s) or cannot be trusted (signed out, an error, an unexpected answer) is never read as "no tasks": the icon shows "!" and the log records it from the first failed check, and a notification follows on the second failed check in a row. Time in which no check ran at all is logged as a gap. Projects that are unticked, locked or at their limit are not asked about.
+With a Telegram bot connected, one message is sent when tasks appear (not for a project whose task is open), when they are gone, when the "not checking" notification is raised, when checking resumes after it, and, once checking resumes, for any stretch in which nothing ran at all. A "tasks appeared" message that Telegram does not accept is sent again with each repeat of the on-screen alert until it is delivered or the work is gone; any undelivered message is shown on the watcher page.
+Messages go to one person's private chat only: the chat is the user's own Telegram user ID, and group or channel IDs are refused when connecting and dropped if found in storage. The watcher only sends through the bot and never reads its updates, so a bot that already runs elsewhere is not disturbed.
+Why: an alert that can be missed, or a watcher that silently stopped checking, loses tasks.
+Guarded by:
+- `tests/task-watch.test.mjs` — `contract C-WATCH-2: work that appears alerts once and keeps nagging until the user has seen it`
+- `tests/task-watch.test.mjs` — `contract C-WATCH-2: an open task of that project needs no alert, and a project at its limit stops alerting`
+- `tests/task-watch.test.mjs` — `contract C-WATCH-2: a check that cannot be trusted is never read as "no tasks"; it notifies on the second failure in a row`
+- `tests/task-watch.test.mjs` — `contract C-WATCH-2: Telegram is told when tasks appear and go and when the watcher stops and resumes checking`
+- `tests/task-watch.test.mjs` — `contract C-WATCH-2: Telegram alerts go to one person’s private chat, never to a group or channel`

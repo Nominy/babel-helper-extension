@@ -1,15 +1,20 @@
-import { watch as watchFileChanges } from 'node:fs';
+import { existsSync, watch as watchFileChanges } from 'node:fs';
 import { copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, context } from 'esbuild';
 import { buildClassicEditor } from './scripts/build-classic-editor.mjs';
 import { CLASSIC_RESOURCE, missingClassicInputs } from './scripts/classic-inputs.mjs';
+import { PRIVATE_DIST, PRIVATE_MARKER, privateManifest, readPrivateSeed } from './scripts/private-build.mjs';
 
 const watch = process.argv.includes('--watch');
 // Development builds (`--dev`, watch) emit source maps; release builds (the default) omit them.
 const dev = watch || process.argv.includes('--dev');
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
+// Features withheld from the Store package: asked for with `--private`, or for every local
+// development build once the marker file exists. A release build is always public.
+const privateBuild = process.argv.includes('--private') || (dev && existsSync(path.join(rootDir, PRIVATE_MARKER)));
+const privateOutput = path.join(rootDir, PRIVATE_DIST);
 const manifest = JSON.parse(await readFile(path.join(rootDir, 'manifest.json'), 'utf8'));
 const manifestOutput = path.join(rootDir, 'dist/manifest.json');
 const userscriptDeclarationSource = path.join(rootDir, 'src/userscript/babel-mods.d.ts');
@@ -233,12 +238,39 @@ const tasks = [
   }
 ];
 
+const privatePages = ['task-watch.html', 'task-watch-offscreen.html'];
+if (privateBuild) {
+  tasks.push(
+    {
+      ...shared,
+      define: {
+        ...shared.define,
+        __TASK_WATCH_TELEGRAM_SEED__: JSON.stringify(await readPrivateSeed(path.join(rootDir, PRIVATE_MARKER)))
+      },
+      entryPoints: ['src/private/background.ts'], outfile: `${PRIVATE_DIST}/background.js`
+    },
+    { ...shared, entryPoints: ['src/private/task-watch/page.ts'], outfile: `${PRIVATE_DIST}/task-watch.js` },
+    { ...shared, entryPoints: ['src/private/task-watch/offscreen.ts'], outfile: `${PRIVATE_DIST}/task-watch-offscreen.js` }
+  );
+  console.log(`Private build: includes src/private (${process.argv.includes('--private') ? '--private' : PRIVATE_MARKER}).`);
+} else {
+  await rm(privateOutput, { recursive: true, force: true });
+}
+
+async function writePrivateFiles() {
+  await mkdir(privateOutput, { recursive: true });
+  await Promise.all([
+    writeFile(path.join(privateOutput, 'manifest.json'), `${JSON.stringify(privateManifest(manifest), null, 2)}\n`),
+    ...privatePages.map((page) => copyFile(path.join(rootDir, 'src/private/task-watch', page), path.join(privateOutput, page)))
+  ]);
+}
+
 if (watch) {
   const contexts = await Promise.all(tasks.map((options) => context(options)));
   await Promise.all(contexts.map((ctx) => ctx.watch()));
   const enqueueWebsiteAppearanceCopy = watchWebsiteAppearanceStylesheet();
   await Promise.all([copyUserscriptDeclaration(), enqueueWebsiteAppearanceCopy(),
-    ...(classic ? [watchEditorAssets()()] : [])]);
+    ...(classic ? [watchEditorAssets()()] : []), ...(privateBuild ? [writePrivateFiles()] : [])]);
   await writeManifest();
   console.log('Watching extension bundles and stylesheets. Restart the watcher after adding or removing the Classic capture.');
 } else {
@@ -259,6 +291,7 @@ if (watch) {
       throw new Error(`Could not bundle ${options.outfile}. Check the private Classic build locally.`);
     }
   }));
-  await Promise.all([copyUserscriptDeclaration(), copyWebsiteAppearanceStylesheet(), ...(classic ? [copyEditorAssets()] : [])]);
+  await Promise.all([copyUserscriptDeclaration(), copyWebsiteAppearanceStylesheet(), ...(classic ? [copyEditorAssets()] : []),
+    ...(privateBuild ? [writePrivateFiles()] : [])]);
   await writeManifest();
 }
