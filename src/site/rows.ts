@@ -2,7 +2,7 @@
 import { BABEL_TRANSCRIPT_ROW_SELECTOR, isBabelActiveRowClassList } from '../core/babel-editor-contract';
 import { getEditorControl, getEditorControlFromTarget, readTurnState, readNativeRowIdentityIndex } from './editor-control';
 import type { RowModules } from '../services/row-service';
-import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
+import { revealTranscriptCaret } from '../services/transcript-scroll';
 import { revealTilingRow } from '../core/tiling-layout';
 import { formatTimeLabel } from '../hooks/parsing';
 
@@ -387,16 +387,7 @@ export function createRowSiteApi(helper: any, api: Pick<RowModules, 'time'>) {
       // revealing the actual caret instead when a row exceeds the viewport.
       const viewport = row.closest('[data-transcript-scroll]');
       const caret = viewport && editor.getCaretRect(direction === 'backward' ? start : end);
-      if (caret) {
-        if (row.hasAttribute('data-babel-classic-row')) {
-          const target = getClassicTranscriptScrollTop(viewport, row, caret);
-          if (target !== null) scrollTranscriptTo(viewport, target);
-          return true;
-        }
-        const bounds = viewport.getBoundingClientRect();
-        viewport.scrollTop += caret.top + caret.height / 2 -
-          (bounds.top + viewport.clientTop + viewport.clientHeight / 2);
-      }
+      if (caret) revealTranscriptCaret(viewport, row, caret);
     }
     return true;
   };

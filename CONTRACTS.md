@@ -19,6 +19,13 @@ Why: c255475 (Escape restored the caret to the pre-seek position).
 Guarded by:
 - `tests/ghost-cursor-lifetime.test.mjs` — `contract C-ESC-2: rewinding before every segment retires the pre-seek ghost target instead of restoring it on Escape`
 
+## C-SCROLL-1 — Playback follows the spoken line in oversized segments
+When a segment is taller than its transcript pane, playback follows the spoken line using word timing when available and segment progress otherwise. Reflow does not suspend follow. Manual scrolling suspends it in that pane until playback restarts. Escape leaves a restored caret in place if it is already visible in the followed segment.
+Guarded by:
+- `tests/row-progress-scroll.test.mjs` — `contract C-SCROLL-1: word timestamps place the spoken line; the annotation timestamps spread it without them`
+- `tests/row-progress-scroll.test.mjs` — `contract C-SCROLL-1: reflow keeps following; manual scrolling yields until playback restarts`
+- `tests/row-progress-scroll.test.mjs` — `contract C-SCROLL-1: restoring a visible caret after playback keeps the position playback computed`
+
 ## C-TEXT-1 — Annotation text may be a string, a number or missing; numbers read as their digits
 Everywhere Helper reads segment text (Classic editor, find and replace, merge, reset to earlier version, linter, transcript replacement, timestamps, startup checks), Babel's `content: 11` reads as "11" and missing or non-text content reads as "".
 Why: Babel started delivering digit-only segment text as JSON numbers; fixed in Helper 1.0.318 (1cac7f2).

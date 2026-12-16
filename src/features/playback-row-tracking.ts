@@ -179,6 +179,7 @@ export function registerPlaybackRowTracking(helper: any) {
     unsubscribePlayback?.();
     unsubscribePlayback = null;
     helper.stopGhostCursor?.();
+    helper.stopRowProgress?.();
   }
 
   function handlePlaybackSample(playback) {
@@ -190,6 +191,7 @@ export function registerPlaybackRowTracking(helper: any) {
     if (!helper.runtime.isSessionInteractive()) return;
     helper.perf?.count?.('playback.sync.tick');
     helper.syncCurrentRowToPlayback?.(playback);
+    helper.followRowProgress?.(playback);
     // The played-row marks follow every sample, playing or paused, whatever the ghost cursor does.
     if (helper.playedRowsChanged && playback?.ok) {
       helper.playedRowsChanged(helper.getPlayedRowIdsBySpeaker?.(playback.currentTime) ?? []);

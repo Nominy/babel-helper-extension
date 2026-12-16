@@ -12,7 +12,7 @@ function fixture(options = {}) {
   const doc = { activeElement: null, defaultView: { matchMedia: () => ({ matches: true }), CSS: { escape: value => value }, getComputedStyle: () => ({ overflowY: 'auto' }) } };
   let rect = { top: 50, bottom: 80, height: 30 }, scrollTop = 0;
   const container = { ownerDocument: doc, get scrollTop() { return scrollTop; }, set scrollTop(value) { calls.push(value); scrollTop = value; }, scrollHeight: 1000, clientHeight: 200, clientTop: 0,
-    dispatchEvent() { return true; },
+    dispatchEvent(event) { events.get(event.type)?.(event); return true; },
     addEventListener: (name, callback) => events.set(name, callback),
     removeEventListener: name => events.delete(name),
     getBoundingClientRect: () => ({ top: 0, bottom: 200 }) };
@@ -69,10 +69,12 @@ test('textarea, input and contenteditable ownership suppress native follow', () 
 test('manual wheel and scrollbar scrolling suspend follow until playback restarts', () => {
   for (const event of ['wheel', 'touchmove', 'scroll']) {
     const h = fixture(); h.policy.setPlaying(true); h.policy.follow('row');
+    if (event === 'scroll') h.container.scrollTop = 40;
+    const before = h.container.scrollTop;
     h.events.get(event)(); h.move({ top: 250, bottom: 280, height: 30 });
-    h.policy.follow('row'); assert.equal(h.calls.length, 0);
+    h.policy.follow('row'); assert.equal(h.container.scrollTop, before);
     h.policy.setPlaying(false); h.policy.setPlaying(true); h.policy.follow('row');
-    assert.equal(h.calls.length, 1);
+    assert.equal(h.container.scrollTop, before + 155);
   }
 });
 

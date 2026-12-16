@@ -233,6 +233,10 @@ test('stopping playback seeks to the ghost cursor inside an oversized wrapped ro
     return { offsets, window: [window.scrollX, window.scrollY] };
   });
   const beforeOuter = await outerScroll();
+  // Before any manual scroll, playback must bring the wrapped text into view.
+  await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBeGreaterThan(200);
+  await expect(ghost).toBeVisible();
+  await test.info().attach('oversized-row-follow', { body: await page.screenshot(), contentType: 'image/png' });
   await scroll.evaluate((element) => { element.scrollTop = 2400; });
   await expect(ghost).toBeHidden();
   // Hidden already before the manual scroll is not a fresh geometry sample.
