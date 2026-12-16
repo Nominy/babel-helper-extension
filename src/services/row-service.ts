@@ -2,6 +2,7 @@ import { createRowSiteApi } from '../site/rows';
 import { createRowTimeApi } from '../site/row-time';
 import { createPlaybackSiteApi } from '../site/playback';
 import { registerGhostCursor } from '../features/ghost-cursor';
+import { registerRowProgressScroll } from '../features/row-progress-scroll';
 import { registerSpeakerWorkflow } from '../features/speaker-workflow';
 import { registerRowActions } from '../features/row-actions-feature';
 import { registerTextMove } from '../features/text-move-feature';
@@ -26,6 +27,7 @@ export function registerRowService(helper: any) {
   api.time = createRowTimeApi(helper);
   api.playback = createPlaybackSiteApi(helper);
   api.cursor = registerGhostCursor(helper, api);
+  registerRowProgressScroll(helper, api);
   api.speaker = registerSpeakerWorkflow(helper, api);
   registerRowActions(helper, api);
   registerTextMove(helper);

@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { cancelTranscriptScroll, getClassicTranscriptScrollTop, isTranscriptScrollAnimating, scrollTranscriptTo } from '../services/transcript-scroll';
+import { cancelTranscriptScroll, getClassicTranscriptScrollTop, scrollTranscriptTo, watchTranscriptScrollIntent, writeTranscriptScrollTop } from '../services/transcript-scroll';
 
 export interface ClassicScrollPolicy {
   setSurface(element: HTMLElement | null): void;
@@ -14,28 +14,20 @@ export interface ClassicScrollPolicy {
  * Manual scrolling suspends follow for the current playback run. Editing and
  * paused caret restoration never initiate a follow scroll. */
 export function createClassicScrollPolicy({ independent = false } = {}): ClassicScrollPolicy {
-  let surface = null, container = null, playing = false, manual = false, expectedTop = null;
-  const onScroll = () => {
-    if (isTranscriptScrollAnimating(container)) return;
-    if (expectedTop !== null && Math.abs(container.scrollTop - expectedTop) < 1) { expectedTop = null; return; }
-    expectedTop = null;
-    if (playing) manual = true;
-  };
-  const onIntent = () => { cancelTranscriptScroll(container); if (playing) manual = true; };
-  const listeners = [['scroll', onScroll], ['wheel', onIntent], ['touchmove', onIntent]];
+  let surface = null, container = null, playing = false, manual = false, unwatch = null;
+  const onManual = () => { if (playing) manual = true; };
   function detach() {
     if (!container) return;
     cancelTranscriptScroll(container);
-    for (const [type, listener] of listeners) container.removeEventListener(type, listener);
+    unwatch();
     container = null;
-    expectedTop = null;
+    unwatch = null;
   }
   function attach(value) {
     if (container === value) return;
     detach();
     container = value;
-    if (!container) return;
-    for (const [type, listener] of listeners) container.addEventListener(type, listener, { passive: true });
+    if (container) unwatch = watchTranscriptScrollIntent(container, onManual);
   }
   return {
     setSurface(value) { surface = value; if (!value) detach(); },
@@ -44,8 +36,7 @@ export function createClassicScrollPolicy({ independent = false } = {}): Classic
       if (!container) return;
       // An explicit position retires any in-flight follow; its frames would overwrite it.
       cancelTranscriptScroll(container);
-      expectedTop = Math.max(0, Math.min(container.scrollHeight - container.clientHeight, top));
-      container.scrollTop = expectedTop;
+      writeTranscriptScrollTop(container, top);
     },
     setPlaying(value) {
       if (playing !== value) manual = false;
@@ -70,7 +61,6 @@ export function createClassicScrollPolicy({ independent = false } = {}): Classic
       if (!row) return;
       const target = getClassicTranscriptScrollTop(container, row);
       if (target === null || Math.abs(target - container.scrollTop) < 1) return;
-      expectedTop = target;
       scrollTranscriptTo(container, target);
     },
     release() { detach(); surface = null; }

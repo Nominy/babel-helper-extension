@@ -293,6 +293,8 @@ test('focus restoration centers only the native transcript viewport and retains 
   const viewport = new ElementFixture();
   viewport.matches = selector => selector === '[data-transcript-scroll]';
   viewport.scrollTop = 120;
+  viewport.scrollHeight = 500;
+  viewport.dispatchEvent = () => true;
   viewport.clientTop = 2;
   viewport.clientHeight = 100;
   viewport.getBoundingClientRect = () => ({ top: 10 });

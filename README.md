@@ -725,6 +725,17 @@ reveal the requested caret instead; near-start visibility and bottom clamping
 remain intact. Only the transcript scrolls, and revealing a ghost destination
 does not focus its textarea.
 
+While playing through a row taller than the viewport, the transcript keeps the
+spoken line centered between the row's edges: word timestamps place it when word
+timing covers the row, otherwise the segment's start/end timestamps spread playback
+over its text. Every playback sample measures afresh, so text size, pane size, page
+zoom and scaled ancestors take effect on the next sample. Programmatic writes from
+either execution world announce themselves on the scrollport, and scrolling that
+arrives with a changed scroll or viewport height is reflow; neither suspends follow.
+Wheel, touch, scrollbar and keyboard scrolling suspend it until playback restarts.
+Pausing with Escape keeps that position: a restored caret already in view inside the
+row playback positioned does not scroll the transcript.
+
 Escape captures the displayed ghost before pausing. If no ghost has rendered yet,
 it resolves the selected visible lane against the current playback clock instead
 of restoring an old blur or the first transcript row. Escape always pauses: between

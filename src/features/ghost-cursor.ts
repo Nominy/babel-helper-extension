@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { onShortcut } from '../core/shortcut-hooks';
-import { getClassicTranscriptScrollTop, scrollTranscriptTo } from '../services/transcript-scroll';
+import { revealTranscriptCaret } from '../services/transcript-scroll';
 import { getCurrentL0PlaybackTimingIndex } from '../content/l0-timing-listener';
 import {
   createL0TimingAlignmentCache,
@@ -194,15 +194,7 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     const scrollParent = textarea.element?.closest('[data-transcript-scroll]');
     if (!scrollParent) return;
     const caret = textarea.getCaretRect(offset);
-    if (!caret) return;
-    if (row.hasAttribute('data-babel-classic-row')) {
-      const target = getClassicTranscriptScrollTop(scrollParent, row, caret);
-      if (target !== null) scrollTranscriptTo(scrollParent, target);
-      return;
-    }
-    const viewport = scrollParent.getBoundingClientRect();
-    scrollParent.scrollTop += caret.top + caret.height / 2 -
-      (viewport.top + scrollParent.clientTop + scrollParent.clientHeight / 2);
+    if (caret) revealTranscriptCaret(scrollParent, row, caret);
   }
 
 
@@ -281,6 +273,14 @@ export function registerGhostCursor(helper: any, api: Pick<RowModules, 'time' | 
     const range = api.time.getRowTimeRange(row);
     if (!range || typeof text !== 'string') return null;
     return computePreparedL0TimestampAtCharacterOffset(getL0AlignmentForRow(text, row, range), offset);
+  };
+
+  /** Word-timed character offset of playback `time` in the row's text; null without usable word timing. */
+  helper.getL0OffsetForRowTime = function getL0OffsetForRowTime(row, time, text = helper.getRowEditor(row)?.value) {
+    const range = api.time.getRowTimeRange(row);
+    if (!range || typeof text !== 'string') return null;
+    const alignment = getL0AlignmentForRow(text, row, range);
+    return alignment ? computePreparedL0TimedCharacterOffset(alignment, time) : null;
   };
 
 

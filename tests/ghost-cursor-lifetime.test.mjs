@@ -260,6 +260,7 @@ function createHarness(t) {
         pane.setAttribute('data-transcript-scroll', '');
         pane.clientTop = 0;
         pane.clientHeight = 24;
+        pane.scrollHeight = 2000;
         row.remove();
         pane.appendChild(row);
         return pane;
@@ -461,7 +462,7 @@ for (const [name, currentTime, offset] of [['current segment', 51.5, 11], ['gap 
       h.rows.push(row);
       const pane = tiling.panes[index];
       pane.appendChild(row);
-      pane.clientHeight = 200;
+      pane.clientHeight = pane.offsetHeight = 200;
       pane.getBoundingClientRect = () => ({ top: 100, bottom: 300, left: 0, right: 300, width: 300, height: 200 });
       row.editor.getCaretRect = caret => {
         assert.equal(pane.hidden, false, 'Hidden speaker geometry is never a navigation target');
@@ -694,6 +695,7 @@ test('ghost restore scrolls only the native viewport and has no outer fallback',
   viewport.matches = selector => selector === '[data-transcript-scroll]';
   viewport.clientTop = 1;
   viewport.clientHeight = 200;
+  viewport.offsetHeight = 202;
   viewport.scrollHeight = 500;
   viewport.scrollTop = 150;
   viewport.getBoundingClientRect = () => ({ top: 10, bottom: 212, height: 202 });
@@ -1358,6 +1360,7 @@ test('Classic caret restoration centers when reachable and preserves visible con
   h.body.setAttribute('data-transcript-scroll', '');
   h.body.clientTop = 0;
   h.body.clientHeight = 200;
+  h.body.offsetHeight = 200;
   h.body.scrollTop = 0;
   h.body.scrollHeight = 1000;
   h.body.getBoundingClientRect = () => ({ top: 100, bottom: 300, height: 200 });
