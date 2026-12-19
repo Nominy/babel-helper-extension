@@ -359,10 +359,16 @@ test('native row keeps local editing, draft suppression, history and current cal
     const [normalizeEmotion, emotionReason] = [emotionName, emptyEmotionReason].map(call => call.expression.expression.right);
     assert.equal(editorCapture.declaration(normalizeEmotion.expression), editorCapture.declaration(emotionReason.expression));
     // The speaker control is an imported Select (root, trigger, value, content, item), no longer a <select>.
-    const speakerSelect = editorCapture.jsxType(rowNode, 'value', 'disabled', 'onValueChange', 'onOpenChange').expression;
+    const speakerSelect = editorCapture.jsxType(rowNode, 'value', 'disabled', 'onValueChange').expression;
     const speakerParts = Object.fromEntries(editorCapture.nodes(node => ts.isPropertyAccessExpression(node) &&
       ts.isIdentifier(node.expression) && node.expression.text === speakerSelect.text, rowNode)
       .map(node => [node.name.text, `speaker-${node.name.text}`]));
+    // Row buttons use Babel's imported Button and the speaker select its imported Label; both render the native element.
+    const button = playButton.parent.arguments[0];
+    const label = editorCapture.one(node => ts.isObjectLiteralExpression(node) && editorCapture.hasProperties(node, 'htmlFor'), rowNode).parent.arguments[0];
+    // Focus-within reads go through an imported latest-value ref: useRef plus a layout effect that stores the newest value.
+    const latestRef = editorCapture.one(node => ts.isCallExpression(node) && node.arguments.length === 1 &&
+      ts.isPropertyAccessExpression(node.arguments[0]) && node.arguments[0].name.text === 'isFocusWithin', rowNode).expression.expression.right;
     const NativeTurn = capturedFunction(optimized, rowNode, React, [
       [normalizeEmotion.expression, { [normalizeEmotion.name.text]: name => name.normalize('NFC').trim().toLocaleLowerCase(),
         [emotionReason.name.text]: id => `native reason: ${id}` }],
@@ -370,6 +376,13 @@ test('native row keeps local editing, draft suppression, history and current cal
       [editorCapture.jsxType(rowNode, 'turnId', 'field', 'start', 'end'), 'timestamp'],
       [icon.expression, { [icon.name.text]: 'play-icon' }],
       [speakerSelect, speakerParts],
+      [button.expression, { [button.name.text]: 'button' }],
+      [label.expression, { [label.name.text]: 'label' }],
+      [latestRef.expression, { [latestRef.name.text]: value => {
+        const ref = React.useRef(value);
+        React.useLayoutEffect(() => { ref.current = value; });
+        return ref;
+      } }],
       ...iconBindings,
       [editorCapture.jsxType(rowNode, 'issues', 'assertedReasons', 'lintIsCurrent'), 'status'],
       [editorCapture.jsxType(rowNode, 'diffInfo', 'otherSideStatus'), 'diff'],
@@ -377,7 +390,8 @@ test('native row keeps local editing, draft suppression, history and current cal
       [editorCapture.jsxType(rowNode, 'history', 'initialSelection'), 'editor'],
       [editorCapture.jsxType(rowNode, 'onApplyText', 'onConfirmWarnings'), 'issues']
     // Native blur and outside-click checks test `instanceof Node`; this harness has no DOM nodes.
-    ], { document: { hasFocus: () => true }, Node: class Node {} });
+    // Row focus-within tracking listens for document focusin; nothing here dispatches one.
+    ], { document: { hasFocus: () => true, addEventListener() {}, removeEventListener() {} }, Node: class Node {} });
     // Babel's draft-suppressed reasons: a module Set of the empty style-tag, empty emotion-tag and double-space reasons.
     const draftReasons = editorCapture.one(node => ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Set' &&
       node.arguments?.length === 1 && ts.isArrayLiteralExpression(node.arguments[0]) && node.arguments[0].elements.some(element =>
@@ -398,7 +412,8 @@ test('native row keeps local editing, draft suppression, history and current cal
         { reason: 'unrelated', severity: 'error', highlights: [{ start: 14, end: 18 }] }
       ],
       vocabulary: { styleTags: new Set(['soft']), bracketTypes: [], tags: new Set() }, tagOptions: [], playhead: new algorithms.NativeRenderPlayhead(),
-      readOnly: true, localEdits: true, isEditing: true, highlightCjkSpaces: true, diffMap: null, lintVersion: 1, history
+      readOnly: true, localEdits: true, lockWords: false, lockTimes: false, isEditing: true, highlightCjkSpaces: true,
+      diffMap: null, lintVersion: 1, history
     };
     // React passes a new props object on every render; compiled caches compare against it.
     const render = () => { React.begin(); return NativeTurn({ ...props }); };
@@ -409,7 +424,8 @@ test('native row keeps local editing, draft suppression, history and current cal
     tree = render();
     const editor = elementOf(tree, 'editor').props;
     assert.equal(editor.history, history);
-    editor.onFocus();
+    // Babel activates the row from its container's focus-within handlers, not the editor.
+    tree.props.onFocus({ nativeEvent: {} });
     editor.onChange('local edit');
     assert.deepEqual(calls, [['activate', 'row'], ['change', 'row', 'local edit']]);
     assert.equal(editor.onDeleteEmpty(), true, 'Local edits retain the native delete callback');

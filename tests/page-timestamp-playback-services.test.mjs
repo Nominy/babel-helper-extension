@@ -7,7 +7,7 @@ import { importBundleFile } from './fixtures/bundle.mjs';
 import { nativeFactoryOptions, nativeFactorySource, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
 import { createNativeSource } from './fixtures/native-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
-import { nativeCommandScope } from './fixtures/native-compiled-scopes.mjs';
+import { compiledCallback, nativeCommandScope } from './fixtures/native-compiled-scopes.mjs';
 
 const { nativeTransportImports } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-transport.mjs');
 
@@ -1213,14 +1213,14 @@ test('native seek preserves the exact partially-playing lane subset while synchr
   const boundedCleanup = { current: () => { boundedCancellations++; } };
   const transportHook = capture.one(node => ts.isFunctionExpression(node) &&
     capture.hasProperties(node, 'seekAllTracksToTime', 'seekSyncRef'));
-  const seekReference = capture.property(transportHook, 'seekAllTracksToTime');
-  const seekDeclaration = capture.declaration(seekReference);
-  const seekDependencies = seekDeclaration.initializer.arguments[1].elements.map(reference =>
-    capture.declaration(reference).initializer.arguments[0]);
-  assert.equal(seekDependencies.length, 2, 'Native seek cancels bounded playback before synchronizing clocks');
-  const seekClocks = seekDependencies.find(node => capture.hasMembers(node, 'getDuration', 'seekTo'));
-  assert.ok(seekClocks, 'Native seek retains its duration-clamped lane synchronizer');
-  const cancelBounded = seekDependencies.find(node => node !== seekClocks);
+  // The hook is React-compiled: each callback is a memo-cache scope (compiledCallback).
+  const seekCallback = compiledCallback(capture, capture.property(transportHook, 'seekAllTracksToTime')).callback;
+  const seekSteps = capture.nodes(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression), seekCallback);
+  assert.equal(seekSteps.length, 2, 'Native seek cancels bounded playback before synchronizing clocks');
+  const seekDependencies = seekSteps.map(call => compiledCallback(capture, call.expression).callback);
+  const clocksIndex = seekDependencies.findIndex(node => capture.hasMembers(node, 'getDuration', 'seekTo'));
+  assert.equal(clocksIndex, 1, 'Native seek retains its duration-clamped lane synchronizer');
+  const [cancelBounded, seekClocks] = seekDependencies;
   const registryRead = capture.one(node => ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'keys' &&
     ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'Object', seekClocks);
@@ -1228,16 +1228,24 @@ test('native seek preserves the exact partially-playing lane subset while synchr
     node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
     ts.isPropertyAccessExpression(node.left) && node.left.name.text === 'current' &&
     node.right.kind === ts.SyntaxKind.NullKeyword, cancelBounded);
-  // Evaluate the returned native seek and both of its real callback dependencies.
-  // Only React's hook identities and the live registry/ref inputs belong to the harness. Native
-  // seek now re-enables waveform auto-scroll first; that flag is a ref that starts enabled.
-  const nativeSeek = capture.evaluate(seekReference, capture.bindings([
-    [capture.member(transportHook, 'useCallback').expression, { useCallback: callback => callback, useRef: current => ({ current }) }],
-    [capture.property(transportHook, 'seekSyncRef'), seekSyncRef],
-    [registryRead.arguments[0], registry],
-    [cleanupReset.left.expression, boundedCleanup],
-    ...nativeTransportImports(capture)
-  ]));
+  // Native seek re-enables waveform auto-scroll first; that flag is a ref that starts enabled.
+  const autoScrollCall = capture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression) &&
+    node.arguments.length === 1 && node.arguments[0].kind !== ts.SyntaxKind.ArrowFunction, seekClocks);
+  const autoScroll = compiledCallback(capture, autoScrollCall.expression).callback;
+  const autoScrollRef = capture.one(node => ts.isPropertyAccessExpression(node) && node.name.text === 'current', autoScroll);
+  // Evaluate the returned native seek and its real callback dependencies. Only the live
+  // registry and ref inputs belong to the harness.
+  const registryBinding = [registryRead.arguments[0], registry];
+  const evaluateCallback = (callback, pairs) => capture.evaluate(callback, capture.bindings(pairs));
+  const nativeSeek = evaluateCallback(seekCallback, [
+    [seekSteps[0].expression, evaluateCallback(cancelBounded, [[cleanupReset.left.expression, boundedCleanup]])],
+    [seekSteps[1].expression, evaluateCallback(seekClocks, [
+      [autoScrollCall.expression, evaluateCallback(autoScroll, [[autoScrollRef.expression, { current: true }], registryBinding])],
+      [capture.property(transportHook, 'seekSyncRef'), seekSyncRef],
+      registryBinding,
+      ...nativeTransportImports(capture)
+    ])]
+  ]);
   const panelSeek = capture.one(node => ts.isArrowFunction(node) &&
     capture.hasMembers(node, 'seekAllTracksToTime', 'startTimeInSeconds', 'processedRecordingId'));
   const selectRegion = capture.one(node => ts.isCallExpression(node) &&

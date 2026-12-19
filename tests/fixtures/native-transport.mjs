@@ -21,6 +21,30 @@ const streamingBindings = streaming.bindings([
 ]);
 const streamingExports = streaming.one(node => ts.isObjectLiteralExpression(node) && streaming.hasProperties(node, 'hj', 'QY', 'bP'));
 
+/**
+ * Babel's transport hook, compiled by the React Compiler and inlined into the editor as
+ * `function(e){…=(0,X.c)(size),{getTracksRef,…}=e…}({…})`. It returns the transport commands.
+ */
+export function nativeTransportHook(capture) {
+  return capture.one(node => ts.isFunctionExpression(node) &&
+    capture.hasProperties(node, 'seekAllTracksToTime', 'playRegionOnce', 'togglePlayPause'));
+}
+
+/** Runs the captured transport hook once with the harness's React hooks and a fresh memo cache. */
+export function nativeTransport(capture, react, props, globals) {
+  const hook = nativeTransportHook(capture);
+  const memoCache = capture.one(node => ts.isCallExpression(node) && node.arguments.length === 1 &&
+    ts.isNumericLiteral(node.arguments[0]) && ts.isParenthesizedExpression(node.expression) &&
+    ts.isBinaryExpression(node.expression.expression) &&
+    ts.isPropertyAccessExpression(node.expression.expression.right) && node.expression.expression.right.name.text === 'c', hook);
+  const compiler = { c: size => Array(size).fill(Symbol.for('react.memo_cache_sentinel')) };
+  return capture.evaluate(hook, capture.bindings([
+    [memoCache.expression.expression.right.expression, compiler],
+    [capture.member(hook, 'useRef').expression, react],
+    ...nativeTransportImports(capture)
+  ]), globals)(props);
+}
+
 /** Bindings for the editor transport hook's streaming and synchronization-guard imports. */
 export function nativeTransportImports(capture) {
   const transport = Object.fromEntries(['QY', 'bP'].map(name =>

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { importBundle } from './fixtures/bundle.mjs';
-import { nativeFactoryOptions, nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryOptions, nativeFactorySource, nativePcmStream, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
 
 const { Clock, Media, Pcm } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-streaming.mjs');
 
@@ -64,7 +64,7 @@ async function handedOffWave(t, adapter) {
   // Babel's handoff installs its SoundTouch latency table on the shared clock.
   clock.setProcessingDelay(babelDelay);
   const pcm = new Pcm('https://audio.example/rec-a.wav', { sampleRate: SAMPLE_RATE, channels: 1, bytesPerFrame: 4, encoding: 'float32' },
-    44, FRAMES, new Uint8Array(new Float32Array(FRAMES).buffer), { read: () => new Promise(() => {}), cancel() {} }, new AbortController());
+    44, FRAMES, new Uint8Array(new Float32Array(FRAMES).buffer), { read: () => new Promise(() => {}), cancel() {} }, ...nativePcmStream());
   await pcm.pump();
   const NativeWave = adapter ? adapter.adaptImport(Wave) : Wave;
   const wave = NativeWave.create({ container: document.createElement('div'), media: new InitialMedia() });

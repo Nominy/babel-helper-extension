@@ -5,7 +5,7 @@ import { importBundle } from './fixtures/bundle.mjs';
 import { nativeFactoryOptions, nativeEditorModuleId, nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
-const { nativeTransportImports } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-transport.mjs');
+const { nativeTransport } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-transport.mjs');
 
 const nativeFixturePlugin = { name: 'native-fixture', setup(build) {
   build.onResolve({ filter: /^@nominy\/babel-babel-runtime$/ }, () => ({ path: 'runtime', namespace: 'fixture' }));
@@ -403,11 +403,6 @@ test('clock event bursts have a 66ms event-only cadence and ordinary commits pub
 });
 
 const capture = nativeFactoryOptions.skip ? undefined : nativeCapture(nativeEditorModuleId);
-const hooks = nativeFactoryOptions.skip ? undefined : capture.nodes(node => ts.isFunctionExpression(node) && node.body.statements.some(statement =>
-  ts.isReturnStatement(statement) && statement.expression && ts.isObjectLiteralExpression(statement.expression) &&
-  ['seekAllTracksToTime', 'playRegionOnce', 'togglePlayPause'].every(name =>
-    statement.expression.properties.some(property => property.name?.getText(capture.ast) === name))));
-if (!nativeFactoryOptions.skip) assert.equal(hooks.length, 1, 'The current native transport hook must be uniquely identifiable');
 // The current transport also recognizes streaming media and delegates its bounds
 // to their shared clock. Keep that real streaming import (and its media class) intact;
 // these browser-media fixtures exercise the non-streaming deadline fallback.
@@ -424,15 +419,10 @@ function boundedPlaybackFixture(f) {
     useRef: current => ({ current }), useCallback: callback => callback, useMemo: callback => callback(),
     useEffect(callback) { const cleanup = callback(); if (cleanup) cleanups.push(cleanup); }
   };
-  const transport = capture.evaluate(hooks[0],
-    capture.bindings([
-      [capture.member(hooks[0], 'useCallback').expression, react],
-      ...nativeTransportImports(capture)
-    ]),
-    { window: f.window, performance: { now: () => f.now } })({
+  const transport = nativeTransport(capture, react, {
     getTracksRef: () => Object.fromEntries(waves.map((player, index) => [index, { wavesurfer: player }])),
     tracks: {}, localAnnotations: [], getTimelineIntervals: () => ({}), updateActiveRegion() {}, onTracksScrolled() {}
-  });
+  }, { window: f.window, performance: { now: () => f.now } });
   return { waves, playRegion: transport.playRegionOnce, seek: transport.seekAllTracksToTime,
     toggle: transport.togglePlayPause, cancel: () => { for (const cleanup of cleanups) cleanup(); } };
 }

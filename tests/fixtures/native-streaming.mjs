@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { nativeFactorySource, nativeFactoryExports, nativeEmitterModuleId, nativePcmModuleId, nativeStreamingModuleId, nativeWaveModuleId } from './native-factory-source.mjs';
+import { nativeFactorySource, nativeFactoryExports, nativeEmitterModuleId, nativePcmModuleId, nativePcmStream, nativeStreamingModuleId, nativeWaveModuleId } from './native-factory-source.mjs';
 import { nativeCapture } from './native-render-capture.mjs';
 
 const capture = nativeCapture(nativeStreamingModuleId);
@@ -60,7 +60,7 @@ export async function fixture({ tracks = 1, frames = 96000, channelCount = 1 } =
     const interleaved = new Float32Array(frames * channelCount).fill((track + 1) / 16);
     const pcm = new Pcm(`https://audio.example/track-${track}.wav`, {
       sampleRate: ctx.sampleRate, channels: channelCount, bytesPerFrame: 4 * channelCount, encoding: 'float32'
-    }, 44, frames, new Uint8Array(interleaved.buffer), { cancel() {} }, new AbortController());
+    }, 44, frames, new Uint8Array(interleaved.buffer), { cancel() {} }, ...nativePcmStream());
     await pcm.pump();
     const media = new Media(clock, pcm);
     media.joinClock();
