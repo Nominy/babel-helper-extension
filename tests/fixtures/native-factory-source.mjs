@@ -35,6 +35,13 @@ export const nativeStreamingModuleId = id('streamingModuleId');
 export const nativeSyncGuardModuleId = id('syncGuardModuleId');
 export const nativeCjkModuleId = id('cjkModuleId');
 
+/** The captured Pcm constructor's trailing `(request, controller)`: openOnce links the body request to the stream controller. */
+export function nativePcmStream() {
+  const controller = new AbortController(), request = new AbortController();
+  controller.signal.addEventListener('abort', () => request.abort(), { once: true });
+  return [request, controller];
+}
+
 export function nativeFactorySource(id) {
   if (!capture) throw new Error(nativeFactoryOptions.skip);
   const source = capture.sources[id];

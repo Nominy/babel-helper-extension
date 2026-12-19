@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { fileURLToPath } from 'node:url';
 import { importBundle } from './fixtures/bundle.mjs';
-import { nativeFactoryOptions, nativeEditorModuleId, nativeFactorySource, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
+import { nativeFactoryOptions, nativeEditorModuleId, nativeFactorySource, nativePcmStream, nativeWaveModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
 const { Clock, Media, Pcm } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-streaming.mjs');
@@ -115,7 +115,7 @@ async function liveTask(t, { streaming = true, MediaClass = Media, partialDownlo
       if (partial) deliver = () => remainder.resolve({ done: false, value: bytes.subarray(bytes.length / 2) });
       const reader = { read: () => remainder.promise, cancel() {} };
       lane.pcm = new Pcm(`https://audio.example/${id}.wav`, { sampleRate: SAMPLE_RATE, channels: 1, bytesPerFrame: 4, encoding: 'float32' },
-        44, FRAMES, partial ? bytes.subarray(0, bytes.length / 2) : bytes, reader, new AbortController());
+        44, FRAMES, partial ? bytes.subarray(0, bytes.length / 2) : bytes, reader, ...nativePcmStream());
       lane.pumped = lane.pcm.pump();
       if (!partial) await lane.pumped;
       lane.media = new MediaClass(clock, lane.pcm);

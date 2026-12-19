@@ -97,9 +97,14 @@ function createScenario(classes, probe, label) {
     const index = lanes.length;
     const samples = new Float32Array(FRAMES).fill(value);
     const reader = { read: () => Promise.resolve({ done: true, value: undefined }), cancel() {} };
+    // Native openOnce: the stream controller owns the current body request (aborted when the body completes).
+    const controller = new AbortController(), request = new AbortController();
+    controller.signal.addEventListener('abort', () => request.abort(), { once: true });
     const pcm = new classes.Pcm(`${scenario.id}/lane-${index}.wav`,
       { sampleRate: SAMPLE_RATE, channels: 1, bytesPerFrame: 4, encoding: 'float32' },
-      44, FRAMES, new Uint8Array(samples.buffer), reader, new AbortController());
+      44, FRAMES, new Uint8Array(samples.buffer), reader, request, controller);
+    expect(pcm.controller === controller && pcm.request === request,
+      'Babel\'s streaming audio no longer accepts a downloaded recording the way Helper expects.');
     const lane = { pcm, media: null, wave: null, initial: null, value };
     lanes.push(lane);
     await pcm.pump();

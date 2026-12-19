@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { nativeFactoryOptions, nativeEditorModuleId } from './fixtures/native-factory-source.mjs';
 import { nativeCapture } from './fixtures/native-render-capture.mjs';
 
-const { nativeTransportImports } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-transport.mjs');
+const { nativeTransport } = nativeFactoryOptions.skip ? {} : await import('./fixtures/native-transport.mjs');
 const { Clock, BrowserAudio, NativeWave, createNativeWave } = nativeFactoryOptions.skip ? {} : await import('./fixtures/pitch-preserving-audio.mjs');
 
 const bundle = await build({ entryPoints: ['src/content/pitch-preserving-media.ts'], bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
@@ -32,12 +32,6 @@ function fixture(shared = {}) {
   return { helper, wave, audio, clock, revoked, originals, ready };
 }
 const capture = nativeFactoryOptions.skip ? undefined : nativeCapture(nativeEditorModuleId);
-const transportHooks = nativeFactoryOptions.skip ? undefined : capture.nodes(node => ts.isFunctionExpression(node) && node.body.statements.some(statement =>
-  ts.isReturnStatement(statement) && statement.expression && ts.isObjectLiteralExpression(statement.expression) &&
-  ['seekAllTracksToTime', 'playRegionOnce', 'togglePlayPause'].every(name =>
-    statement.expression.properties.some(property => property.name?.getText(capture.ast) === name))));
-if (!nativeFactoryOptions.skip) assert.equal(transportHooks.length, 1, 'The current native transport hook must be uniquely identifiable');
-const transportHook = nativeFactoryOptions.skip ? undefined : transportHooks[0];
 const transportEvents = nativeFactoryOptions.skip ? undefined : Object.fromEntries(['play', 'pause'].map(kind => {
   const callbacks = capture.nodes(node => ts.isPropertyAssignment(node) &&
     node.name.getText(capture.ast) === (kind === 'play' ? 'onPlay' : 'onPause') &&
@@ -60,13 +54,10 @@ function pairedNativeTransport(t) {
     useRef: current => ({ current }), useCallback: callback => callback, useMemo: callback => callback(),
     useEffect(callback) { const cleanup = callback(); if (cleanup) cleanups.push(cleanup); }
   };
-  const transport = capture.evaluate(transportHook, capture.bindings([
-    [capture.member(transportHook, 'useCallback').expression, react],
-    ...nativeTransportImports(capture)
-  ]), { window: shared.documentRef.defaultView, performance: { now: () => clock.now } })({
+  const transport = nativeTransport(capture, react, {
     getTracksRef: () => Object.fromEntries(players.map((f, key) => [String(key), { wavesurfer: f.wave }])),
     tracks: {}, localAnnotations: [], getTimelineIntervals: () => ({}), updateActiveRegion() {}, onTracksScrolled() {}
-  });
+  }, { window: shared.documentRef.defaultView, performance: { now: () => clock.now } });
   for (const [key, f] of players.entries()) {
     for (const kind of ['play', 'pause']) {
       const callback = transportEvents[kind];
